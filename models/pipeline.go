@@ -227,6 +227,13 @@ var SupportedExecutionFeatures = []string{
 	// accepting ir_version 2.3 alone does not imply it, exactly as 2.2
 	// acceptance does not imply task-interface routing.
 	"mapped-groups",
+
+	// FeatureCall: this host runs a 'call' node -- it starts the named
+	// pipeline as a child run, parks until it finishes, and outputs its
+	// result (ADR-050 phase 3, #969). Advertised only because the call
+	// executor actually runs, so an SDK that emits a call is refused by a
+	// host that would otherwise leave the node with no handler.
+	"call",
 }
 
 var supportedConditionExpressions = []*regexp.Regexp{
@@ -361,6 +368,16 @@ const (
 	// runtime semantics are represented by this protocol"), not a gap.
 	// See docs/schema/task-bundle-v2.json and docs/schema/task-runtime-v1.json.
 	NodeTypeTask NodeType = "task"
+
+	// NodeTypeCall runs another pipeline as a step (ADR-050 phase 3, #969).
+	// Its Config names a pipeline (pipeline_id and either a pinned version
+	// or the current one) and the parameters to pass; executing it starts a
+	// child run, parks the parent until the child reaches a terminal state,
+	// and outputs the child's result. Child runs are ordinary runs linked to
+	// the parent (ParentRunID/ParentNodeID), so they keep their own history
+	// and retries, and cancelling the parent cancels them. Requires the
+	// "call" execution feature.
+	NodeTypeCall NodeType = "call"
 )
 
 // Position represents a node's position on the visual canvas.

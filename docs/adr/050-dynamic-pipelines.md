@@ -410,3 +410,37 @@ validator and conformance fixtures. What remains of #968 is the Python and
 TypeScript SDK group authoring and the UI rendering of groups -- no SDK
 emits a 2.3 group yet, and core computes no pipeline digest, so nothing is
 stranded.
+
+## Update 2026-11-29: phase 3 first slice (`call`, non-mapped)
+
+The first slice of follow-up 3 (#969) is implemented in core: a `call` node
+runs another pipeline as a step.
+
+Executing a `call` resolves and authorizes the named pipeline, starts it as
+a child run, and parks the parent on a `child_run` wait condition until the
+child reaches a terminal state -- reusing the phase-1 wait park/wake
+machinery (`engine/wait.go`, the scheduler's watcher), so the parent holds no
+run slot while it waits and a restart resumes it from the store. On wake the
+call node outputs a one-row summary of the child (its run id, pipeline and
+status) and succeeds, or fails when the child did not. Child runs are
+ordinary runs linked to the parent by two new persisted columns,
+`parent_run_id` and `parent_node_id`, in both store backends; `Engine.CancelRun`
+cascades along that link, so cancelling a parent requests cancel on every
+child it started. The server advertises the `call` execution feature when it
+runs one.
+
+Permissions are a seam, not core policy: a nil-able `Engine.CallAuthorizer`
+checks the caller against the called pipeline's workspace, defaulting to
+allow in the community build, exactly as a top-level run's permission check
+lives in its API handler rather than the engine -- the only difference is
+that a call runs below the request boundary, so the check moves to the
+engine.
+
+Deliberately out of this slice, each its own follow-up: running a **pinned**
+pipeline version (recognised in config but refused -- running a pinned
+snapshot through async dispatch is a separate mechanism from the current
+live-pipeline path); **materializing the child's terminal dataset** rather
+than reporting its outcome (the orchestration case -- "run B, then continue"
+-- needs only the outcome); and **mapping a call over a collection** (one
+child run per item), which arrives with the shared `fanOut` the other
+mappable nodes use. No SDK emits a `call` yet, so nothing is stranded.

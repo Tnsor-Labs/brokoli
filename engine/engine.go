@@ -108,6 +108,13 @@ type Engine struct {
 	// executing it.
 	WakeHandoff func(run *models.Run) (handled bool, err error)
 
+	// CallAuthorizer, when set, decides whether a `call` node may start a
+	// child run of another pipeline (ADR-050 phase 3). Nil -- the community
+	// default -- allows every call. The EE sets it to enforce the called
+	// pipeline's workspace permissions, the check that would run in an API
+	// handler for a top-level run but has no request to run in for a call.
+	CallAuthorizer CallAuthorizer
+
 	// DataCapIssuer mints the data-plane capabilities a remotely
 	// dispatched task presents to fetch input too large to inline
 	// (ADR-033 section 6). The server sets it from its own root secret;
@@ -505,6 +512,22 @@ func (e *Engine) CancelRun(runID string) error {
 		intentPersisted = persisted
 	}
 
+	// Cascade to the child runs this run's `call` nodes started (ADR-050
+	// phase 3): cancelling a parent cancels its children. Each child gets the
+	// same treatment -- its own durable intent and its own children -- so a
+	// deep call tree converges to cancelled. Best-effort: a child that cannot
+	// be cancelled (already terminal, or on an unreachable instance) does not
+	// fail the parent's cancel.
+	if cs, ok := e.store.(store.ChildRunStore); ok {
+		if children, cerr := cs.ChildRunIDs(runID); cerr == nil {
+			for _, childID := range children {
+				if childID != runID {
+					_ = e.CancelRun(childID)
+				}
+			}
+		}
+	}
+
 	// Case 1: the run executes in this process — cancel its Runner directly.
 	if e.cancelLocalRun(runID) {
 		return nil
@@ -766,6 +789,12 @@ type RunOptions struct {
 	// created and refers to by that ID. RunPipelineOpts only; the run
 	// can then be cancelled here by that ID.
 	RunID string
+	// ParentRunID and ParentNodeID link a child run to the `call` node that
+	// started it (ADR-050 phase 3). Both empty for a run not started by a
+	// call. Stamped on the run at creation so the parent can resume by
+	// looking its child up, and cancelling the parent cancels it.
+	ParentRunID  string
+	ParentNodeID string
 }
 
 func (e *Engine) RunPipeline(pipelineID string, params ...map[string]string) (*models.Run, error) {
@@ -817,6 +846,7 @@ func (e *Engine) countRunOutcome(err error) {
 func (e *Engine) configureRunner(r *Runner) *Runner {
 	r.nativeADBCWorker = e.NativeADBCWorker
 	r.waitInPlace = e.WaitInPlace
+	r.callStarter = e
 	return r
 }
 
@@ -874,6 +904,8 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 			FinishedAt:        &now,
 			PipelineVersion:   pipelineVersion,
 			OrgID:             pipe.OrgID,
+			ParentRunID:       opts.ParentRunID,
+			ParentNodeID:      opts.ParentNodeID,
 			Params:            opts.Params,
 			Parameters:        resolvedParams,
 			Trigger:           opts.Trigger,
@@ -910,6 +942,8 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 	runner.parameters = resolvedParams
 	runner.trigger = opts.Trigger
 	runner.triggeredBy = opts.TriggeredBy
+	runner.parentRunID = opts.ParentRunID
+	runner.parentNodeID = opts.ParentNodeID
 	runner.intervalStart = opts.DataIntervalStart
 	runner.intervalEnd = opts.DataIntervalEnd
 
@@ -1181,6 +1215,8 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 			FinishedAt:      &now,
 			PipelineVersion: pipelineVersion,
 			OrgID:           pipe.OrgID,
+			ParentRunID:     opts.ParentRunID,
+			ParentNodeID:    opts.ParentNodeID,
 		}
 		if runParams != nil {
 			blocked.Params = runParams
@@ -1215,6 +1251,8 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 			Status:          models.RunStatusPending,
 			PipelineVersion: pipelineVersion,
 			OrgID:           pipe.OrgID,
+			ParentRunID:     opts.ParentRunID,
+			ParentNodeID:    opts.ParentNodeID,
 			Parameters:      resolvedParams,
 		}
 		if runParams != nil {
@@ -1328,6 +1366,8 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 	// #241: the async path creates its run inside the runner, so the
 	// provenance has to reach it the same way the trigger does.
 	runner.triggeredBy = opts.TriggeredBy
+	runner.parentRunID = opts.ParentRunID
+	runner.parentNodeID = opts.ParentNodeID
 
 	runner.preRunID = runID
 	e.mu.Lock()

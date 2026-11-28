@@ -96,7 +96,11 @@ type Runner struct {
 	trigger       string // what created this run ("scheduled", "" = manual)
 	// triggeredBy is the provenance record (#241): what started this run
 	// and, when a person did, who. Nil means not recorded.
-	triggeredBy   *models.RunAttribution
+	triggeredBy *models.RunAttribution
+	// parentRunID/parentNodeID link a child run to the `call` node that
+	// started it (ADR-050 phase 3). Empty for a run not started by a call.
+	parentRunID   string
+	parentNodeID  string
 	intervalStart *time.Time // ADR-028 data interval, stamped by the dispatcher
 	intervalEnd   *time.Time
 	acceptedRun   *models.Run                     // queued run already persisted and atomically claimed
@@ -161,6 +165,11 @@ type Runner struct {
 	// attempt set instead of starting the clock again.
 	waitInPlace   bool
 	waitDeadlines sync.Map // node ID -> time.Time
+
+	// callStarter starts the child run a `call` node needs (ADR-050 phase 3).
+	// The Engine sets it in configureRunner; nil in a process that cannot
+	// start runs, where a call node fails rather than silently doing nothing.
+	callStarter CallStarter
 
 	// spillThreshold is the estimated encoded size at or above which a
 	// node's output is written to the artifact store instead of being held
@@ -2101,6 +2110,8 @@ func (r *Runner) runNodeLogic(node models.Node, input *common.DataSet, inputSche
 		return outputExecutionResult(r.runBash(ctx, node, input))
 	case models.NodeTypeWait:
 		return outputExecutionResult(r.runWait(ctx, node, input))
+	case models.NodeTypeCall:
+		return outputExecutionResult(r.runCall(ctx, node))
 	case models.NodeTypeUnion:
 		return outputExecutionResult(r.runUnion(node, allInputs))
 	case models.NodeTypeDatasetMap:
@@ -2674,6 +2685,8 @@ func (r *Runner) startRun(now time.Time) error {
 		OrgID:             r.orgID,
 		Trigger:           r.trigger,
 		TriggeredBy:       r.triggeredBy,
+		ParentRunID:       r.parentRunID,
+		ParentNodeID:      r.parentNodeID,
 		DataIntervalStart: r.intervalStart,
 		DataIntervalEnd:   r.intervalEnd,
 	}

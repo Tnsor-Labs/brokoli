@@ -53,6 +53,10 @@ const (
 	// RunTriggerKindAgent is an agent identity (ADR-046): UserID and
 	// UserName are the agent's, OnBehalfOf the person it acted for.
 	RunTriggerKindAgent RunTriggerKind = "agent"
+	// RunTriggerKindCall is a child run started by a `call` node of a parent
+	// run (ADR-050 phase 3): ParentRunID/ParentNodeID link it to the node
+	// that started it, and cancelling the parent cancels it.
+	RunTriggerKindCall RunTriggerKind = "call"
 )
 
 // ValidRunTriggerKind reports whether kind is one this build knows.
@@ -63,7 +67,8 @@ func ValidRunTriggerKind(kind RunTriggerKind) bool {
 	switch kind {
 	case RunTriggerKindUser, RunTriggerKindSchedule, RunTriggerKindWebhook,
 		RunTriggerKindDependency, RunTriggerKindBackfill,
-		RunTriggerKindAPIToken, RunTriggerKindRetry, RunTriggerKindAgent:
+		RunTriggerKindAPIToken, RunTriggerKindRetry, RunTriggerKindAgent,
+		RunTriggerKindCall:
 		return true
 	}
 	return false
@@ -170,6 +175,14 @@ type Run struct {
 	// ListRunIDsOlderThanByOrg) depend on to actually match anything
 	// beyond the schema default.
 	OrgID string `json:"org_id,omitempty"`
+
+	// ParentRunID and ParentNodeID link a child run to the `call` node of
+	// the parent run that started it (ADR-050 phase 3). Both empty for a run
+	// that was not started by a call. Together they identify a call's one
+	// child run -- the parent resumes by looking its child up by this pair,
+	// and cancelling the parent cancels every run that carries its id here.
+	ParentRunID  string `json:"parent_run_id,omitempty"`
+	ParentNodeID string `json:"parent_node_id,omitempty"`
 }
 
 // PopulateError sets the Error field from the final failed NodeRun.
