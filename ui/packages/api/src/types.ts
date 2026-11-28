@@ -66,6 +66,7 @@ export const KNOWN_NODE_TYPES = [
   'dataset_map',
   'dataset_filter',
   'task',
+  'group',
 ] as const
 
 export type KnownNodeType = (typeof KNOWN_NODE_TYPES)[number]
@@ -86,6 +87,19 @@ export interface PipelineNode {
   capabilities?: string[]
   /** ADR-032 task interface. Opaque to the UI, but it must round-trip. */
   interface?: Record<string, unknown>
+  /**
+   * ADR-050 phase 2: a `group` node's inner subgraph. Present only on a
+   * group node; it runs this subgraph once per mapped item (the map block
+   * is in `config.map`, like any mapped node). Absent on every other type.
+   */
+  nodes?: PipelineNode[]
+  edges?: PipelineEdge[]
+  /**
+   * How a mapped group's per-item outputs become its one output: 'union'
+   * (one dataset), 'none' (discard) or 'list' (one row per item). Present
+   * only on a group node.
+   */
+  collect?: 'union' | 'none' | 'list'
 }
 
 export interface PipelineEdge {

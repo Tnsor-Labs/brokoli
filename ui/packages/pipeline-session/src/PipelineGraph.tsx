@@ -2,9 +2,8 @@ import { useMemo } from 'react'
 import { Background, BackgroundVariant, Controls, ReactFlow, ReactFlowProvider } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PipelineEdge, PipelineNode } from '@brokoli/api'
-import { arrangeStacked } from './document'
 import { nodeTypes } from './NodeCard'
-import { toFlowEdges, toFlowNodes } from './flow'
+import { toFlowEdges, toFlowGraph } from './flow'
 import './graph.css'
 
 /*
@@ -31,13 +30,14 @@ export function PipelineGraph({
   edgeMarks?: Record<string, 'added' | 'removed'>
 }) {
   // A pipeline stored without a layout (built from code before the server
-  // laid such pipelines out) is drawn laid out rather than stacked.
-  const placed = useMemo(() => arrangeStacked(nodes, edges), [nodes, edges])
-  const flowNodes = useMemo(
-    () => toFlowNodes(placed, (n) => ({ status: statuses?.[n.id], readonly: true, mark: marks?.[n.id] }), selected),
-    [placed, statuses, selected, marks],
+  // laid such pipelines out) is drawn laid out rather than stacked; a mapped
+  // group is expanded into a container holding its inner subgraph.
+  const graph = useMemo(
+    () => toFlowGraph(nodes, edges, (n) => ({ status: statuses?.[n.id], readonly: true, mark: marks?.[n.id] }), selected),
+    [nodes, edges, statuses, selected, marks],
   )
-  const flowEdges = useMemo(() => toFlowEdges(edges, statuses, undefined, edgeMarks), [edges, statuses, edgeMarks])
+  const flowNodes = graph.nodes
+  const flowEdges = useMemo(() => toFlowEdges(graph.edges, statuses, undefined, edgeMarks), [graph.edges, statuses, edgeMarks])
   return (
     <ReactFlowProvider>
       <div className="ps-graph">

@@ -31,6 +31,13 @@ reconstruct from git archaeology.
   and failing the run with the count reached rather than truncating a
   collection. The server advertises the `mapped-groups` execution feature
   when it runs one. New schema `docs/schema/pipeline-ir-2.3.json`.
+- **The UI renders a mapped group as a container with its subgraph inside.**
+  A `group` node in the read-only pipeline graph (runs and change-review
+  views) draws as a framed container headed by its name and collect mode,
+  holding its inner nodes and edges laid out within it; nested groups nest,
+  and a per-item condition shows its true/false branches inside the group.
+  The visual editor shows a group as a single labelled card, since groups
+  are authored in the SDKs, not the palette.
 
 ### Fixed
 
