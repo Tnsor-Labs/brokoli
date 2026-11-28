@@ -210,7 +210,7 @@ func IsBuiltInNodeType(nodeType models.NodeType) bool {
 		models.NodeTypeSinkDB, models.NodeTypeSinkAPI, models.NodeTypeMigrate,
 		models.NodeTypeCondition, models.NodeTypeDBT, models.NodeTypeNotify, models.NodeTypeBash,
 		models.NodeTypeUnion, models.NodeTypeDatasetMap, models.NodeTypeDatasetFilter,
-		models.NodeTypeWait, models.NodeTypeGroup:
+		models.NodeTypeWait, models.NodeTypeGroup, models.NodeTypeCall:
 		return true
 	}
 	return false
@@ -495,6 +495,12 @@ func nodeIsSourceCapable(n models.Node, executors []extensions.NodeExecutor) boo
 	case models.NodeTypeSourceFile, models.NodeTypeSourceAPI, models.NodeTypeSourceDB,
 		models.NodeTypeDBT, models.NodeTypeMigrate:
 		return true
+	case models.NodeTypeCall:
+		// A call produces data from scratch -- the child run's result -- with
+		// no pipeline input, exactly like dbt/migrate, so it counts as a
+		// source and (like them) takes no incoming edge in this first slice.
+		// An ordering input, and a mapped call, come with map support.
+		return true
 	}
 	return false
 }
@@ -525,6 +531,10 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 		}
 	case models.NodeTypeTask:
 		for _, msg := range mappedTaskErrors(n) {
+			ve.Add(msg)
+		}
+	case models.NodeTypeCall:
+		for _, msg := range callNodeErrors(n) {
 			ve.Add(msg)
 		}
 	case models.NodeTypeSourceDB:

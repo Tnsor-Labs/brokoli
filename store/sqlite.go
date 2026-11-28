@@ -92,6 +92,7 @@ func (s *SQLiteStore) migrations() []migration {
 		{version: 3, name: "run indexes", apply: addRunIndexes},
 		{version: 4, name: "node watermarks", apply: addNodeWatermarksSQLite},
 		{version: 5, name: "pipeline max_instances", apply: addPipelineMaxInstancesSQLite},
+		{version: 6, name: "call parent linkage", apply: addRunParentLinkageSQLite},
 	}
 }
 
@@ -1360,13 +1361,60 @@ func sqliteCreateRun(x sqlExecer, r *models.Run) error {
 		return wrapStoreErr("CreateRun", r.ID, fmt.Errorf("marshal parameters: %w", err))
 	}
 	_, err = x.Exec(
-		`INSERT INTO runs (id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end, parameters) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, r.PipelineID, string(r.Status), formatTimePtr(r.StartedAt), formatTimePtr(r.FinishedAt), r.TraceID, r.Error, string(paramsJSON), r.PipelineVersion, r.ResumedFromRunID, r.OrgID, boolToInt(r.CancelRequested), r.Trigger, formatTimePtr(r.DataIntervalStart), formatTimePtr(r.DataIntervalEnd), string(parametersJSON),
+		`INSERT INTO runs (id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end, parameters, parent_run_id, parent_node_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, r.PipelineID, string(r.Status), formatTimePtr(r.StartedAt), formatTimePtr(r.FinishedAt), r.TraceID, r.Error, string(paramsJSON), r.PipelineVersion, r.ResumedFromRunID, r.OrgID, boolToInt(r.CancelRequested), r.Trigger, formatTimePtr(r.DataIntervalStart), formatTimePtr(r.DataIntervalEnd), string(parametersJSON), r.ParentRunID, r.ParentNodeID,
 	)
 	if isScheduledIntervalConflict(err) {
 		return ErrDuplicateScheduledRun
 	}
 	return wrapStoreErr("CreateRun", r.ID, err)
+}
+
+// ChildRun returns the run a `call` node started (ADR-050 phase 3),
+// identified by the parent run and node, or nil when none exists yet. Only
+// the fields the call node needs on resume are loaded (id, status, finish).
+func (s *SQLiteStore) ChildRun(parentRunID, parentNodeID string) (*models.Run, error) {
+	var run models.Run
+	var status string
+	var finished sql.NullString
+	err := s.db.QueryRow(
+		`SELECT id, status, finished_at FROM runs WHERE parent_run_id = ? AND parent_node_id = ? ORDER BY id DESC LIMIT 1`,
+		parentRunID, parentNodeID,
+	).Scan(&run.ID, &status, &finished)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, wrapStoreErr("ChildRun", parentRunID, err)
+	}
+	run.Status = models.RunStatus(status)
+	run.ParentRunID = parentRunID
+	run.ParentNodeID = parentNodeID
+	if finished.Valid {
+		if t, perr := parseTime(finished.String); perr == nil {
+			run.FinishedAt = &t
+		}
+	}
+	return &run, nil
+}
+
+// ChildRunIDs returns the ids of every run a parent run's `call` nodes
+// started, for cancel cascade (ADR-050 phase 3).
+func (s *SQLiteStore) ChildRunIDs(parentRunID string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT id FROM runs WHERE parent_run_id = ?`, parentRunID)
+	if err != nil {
+		return nil, wrapStoreErr("ChildRunIDs", parentRunID, err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, wrapStoreErr("ChildRunIDs", parentRunID, err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // ── Parked waits (#399) ─────────────────────────────────────

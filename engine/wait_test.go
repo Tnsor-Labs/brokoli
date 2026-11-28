@@ -449,6 +449,9 @@ func TestCancellingAParkedRun(t *testing.T) {
 type pipelineLookup struct{ err error }
 
 func (p pipelineLookup) GetPipeline(string) (*models.Pipeline, error) { return nil, p.err }
+func (p pipelineLookup) GetRun(string) (*models.Run, error) {
+	return nil, fmt.Errorf("GetRun must not be reached")
+}
 func (p pipelineLookup) ListRunsByPipeline(string, int) ([]models.Run, error) {
 	return nil, fmt.Errorf("ListRunsByPipeline must not be reached")
 }

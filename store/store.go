@@ -97,6 +97,18 @@ type RunCancelRequester interface {
 	RequestRunCancel(runID string) (requested bool, err error)
 }
 
+// ChildRunStore is an optional store capability (type-assert): look up the
+// runs a `call` node started (ADR-050 phase 3), by the parent run and node.
+// A `call` node's parent finds its child on resume with ChildRun, and the
+// cancel cascade finds every child of a run with ChildRunIDs.
+type ChildRunStore interface {
+	// ChildRun returns the one run the parent's call node started, or nil
+	// when none exists yet. Only id, status and finish time are loaded.
+	ChildRun(parentRunID, parentNodeID string) (*models.Run, error)
+	// ChildRunIDs returns the ids of every run the parent run started.
+	ChildRunIDs(parentRunID string) ([]string, error)
+}
+
 // LogBatchAppender is an optional store capability (type-assert): store
 // several log entries in one transaction. A running run's nodes log
 // concurrently, and one transaction per line is most of what a log write

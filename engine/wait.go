@@ -53,6 +53,12 @@ type waitCondition struct {
 	// today's dependency-gate shape, expressible as a wait.
 	PipelineID string `json:"pipeline_id,omitempty"`
 
+	// child_run: met when the run with ChildRunID reaches a terminal state
+	// (ADR-050 phase 3). Not a wait node's own condition -- a `call` node
+	// parks its run on this after starting its child, so the same watcher
+	// that wakes a wait wakes a call when its child finishes.
+	ChildRunID string `json:"child_run_id,omitempty"`
+
 	PollInterval string `json:"poll_interval,omitempty"`
 	Timeout      string `json:"timeout,omitempty"`
 }
@@ -202,6 +208,18 @@ func waitConditionMet(ctx context.Context, st waitStore, run *models.Run, c wait
 			return false, fmt.Errorf("wait pipeline %q: %w", c.PipelineID, err)
 		}
 		return len(runs) > 0 && runs[0].Status == models.RunStatusSuccess, nil
+	case "child_run":
+		// A `call` node's park (ADR-050 phase 3): met once the child run is
+		// in a terminal state, whatever it is -- the call node, on waking,
+		// reads the child's outcome and decides success or failure. A child
+		// not yet visible reads as not-yet, never an error, so a replication
+		// lag parks a little longer rather than failing the parent; the park
+		// timeout is the backstop.
+		child, err := st.GetRun(c.ChildRunID)
+		if err != nil || child == nil {
+			return false, nil
+		}
+		return isTerminalRunStatus(child.Status), nil
 	default:
 		return false, fmt.Errorf("unknown wait condition %q", c.Type)
 	}
@@ -211,6 +229,7 @@ func waitConditionMet(ctx context.Context, st waitStore, run *models.Run, c wait
 type waitStore interface {
 	ListRunsByPipeline(pipelineID string, limit int) ([]models.Run, error)
 	GetPipeline(id string) (*models.Pipeline, error)
+	GetRun(id string) (*models.Run, error)
 }
 
 // runWait is the wait node's handler: evaluate once; met passes the input

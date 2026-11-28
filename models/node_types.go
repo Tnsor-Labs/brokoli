@@ -43,6 +43,7 @@ var AllNodeTypes = []NodeType{
 	NodeTypeDatasetFilter,
 	NodeTypeTask,
 	NodeTypeGroup,
+	NodeTypeCall,
 }
 
 // IsKnownNodeType reports whether the engine recognises this type.

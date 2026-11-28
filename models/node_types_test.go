@@ -114,7 +114,7 @@ func nodeTypeValue(t *testing.T, name string) NodeType {
 		"NodeTypeBash":  NodeTypeBash,
 		"NodeTypeUnion": NodeTypeUnion, "NodeTypeDatasetMap": NodeTypeDatasetMap,
 		"NodeTypeDatasetFilter": NodeTypeDatasetFilter, "NodeTypeTask": NodeTypeTask,
-		"NodeTypeGroup": NodeTypeGroup,
+		"NodeTypeGroup": NodeTypeGroup, "NodeTypeCall": NodeTypeCall,
 	}
 	v, ok := all[name]
 	if !ok {

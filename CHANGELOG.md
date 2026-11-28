@@ -13,6 +13,20 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **`call`: run another pipeline as a step (ADR-050 phase 3, engine).** A
+  `call` node names a pipeline and the parameters to pass; executing it
+  starts that pipeline as a child run, parks the parent until the child
+  reaches a terminal state, and outputs a one-row summary of the child
+  (its run id, pipeline and status). It reuses the wait park/wake machinery,
+  so the parent holds no run slot while it waits. Child runs are ordinary
+  runs linked to the parent (`parent_run_id`/`parent_node_id`), keeping their
+  own history and retries, and cancelling the parent cancels them. The server
+  advertises the `call` execution feature when it runs one. This first slice
+  runs the pipeline's current version and reports the child's outcome;
+  a pinned version, materializing the child's dataset, and mapping a call
+  over a collection are refused or deferred, pending their follow-ups. A
+  nil-able authorizer seam lets a deployment check the caller against the
+  called pipeline's workspace; the community build allows every call.
 - **Mapped groups (IR 2.3, ADR-050 phase 2).** A `group` node holds its own
   subgraph (`nodes`/`edges`) and, with a `map` block, runs that subgraph
   once per item of its upstream collection, combining the per-item outputs

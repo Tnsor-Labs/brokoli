@@ -210,6 +210,8 @@ var columnLineageByType = map[models.NodeType]ColumnLineageFunc{
 		"a task node runs a user-authored harness; ADR-033's output contract declares shape, not column provenance"),
 	models.NodeTypeGroup: opaqueColumns(
 		"a group's output columns come from its subgraph's terminal node and its collect mode (ADR-050 phase 2), not from the group node itself"),
+	models.NodeTypeCall: opaqueColumns(
+		"a call node runs another pipeline (ADR-050 phase 3); its output is a summary of the child run, not columns traced from any input in this graph"),
 }
 
 func dedicatedOperatorColumns(req ColumnLineageRequest) ColumnLineage {
