@@ -107,6 +107,78 @@ describe('toFlowGraph with mapped groups', () => {
     expect(graph.edges).toContainEqual({ from: 'parts', to: 'per_part' })
   })
 
+  it('lays siblings out without overlap, sizing each group to its content', () => {
+    // A group with a wider inner subgraph (a per-item condition) must not
+    // overlap the group that follows it, nor the sink -- the layout spaces
+    // top-level nodes by each group's real container size.
+    const perTable: PipelineNode = {
+      id: 'per_table',
+      type: 'group',
+      name: 'Per table',
+      config: {},
+      position: { x: 0, y: 0 },
+      collect: 'union',
+      nodes: [
+        { id: 'read', type: 'code', name: 'Read', config: {}, position: { x: 0, y: 0 } },
+        {
+          id: 'gate',
+          type: 'condition',
+          name: 'Gate',
+          config: { expression: 'row_count > 0' },
+          position: { x: 0, y: 0 },
+        },
+        { id: 'keep', type: 'transform', name: 'Keep', config: {}, position: { x: 0, y: 0 } },
+        { id: 'skip', type: 'transform', name: 'Skip', config: {}, position: { x: 0, y: 0 } },
+        { id: 'both', type: 'union', name: 'Both', config: {}, position: { x: 0, y: 0 } },
+      ],
+      edges: [
+        { from: 'read', to: 'gate' },
+        { from: 'gate', to: 'keep', condition: true },
+        { from: 'gate', to: 'skip', condition: false },
+        { from: 'keep', to: 'both' },
+        { from: 'skip', to: 'both' },
+      ],
+    }
+    const graph = toFlowGraph(
+      [src('tables'), perTable, sink('sink')],
+      [
+        { from: 'tables', to: 'per_table' },
+        { from: 'per_table', to: 'sink' },
+      ],
+    )
+
+    const box = (id: string) => {
+      const n = graph.nodes.find((f) => f.id === id)!
+      const w = Number(n.style?.width) || 220
+      const h = Number(n.style?.height) || 64
+      return {
+        x1: n.position.x,
+        y1: n.position.y,
+        x2: n.position.x + w,
+        y2: n.position.y + h,
+        parent: n.parentId,
+      }
+    }
+    const overlaps = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) =>
+      a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2
+
+    // No two top-level siblings overlap.
+    const top = ['tables', 'per_table', 'sink'].map(box)
+    for (let i = 0; i < top.length; i++)
+      for (let j = i + 1; j < top.length; j++) expect(overlaps(top[i], top[j])).toBe(false)
+
+    // Every inner node fits inside the group container's content area.
+    const container = box('per_table')
+    for (const id of ['read', 'gate', 'keep', 'skip', 'both']) {
+      const child = box('' + id)
+      expect(child.parent).toBe('per_table')
+      // Child coords are relative to the parent; they must sit within its box.
+      expect(child.x2).toBeLessThanOrEqual(container.x2 - container.x1 + 1)
+      expect(child.y2).toBeLessThanOrEqual(container.y2 - container.y1 + 1)
+      expect(child.y1).toBeGreaterThanOrEqual(52) // below the header
+    }
+  })
+
   it('leaves a group-free pipeline flat', () => {
     const graph = toFlowGraph([src('a'), sink('b')], [{ from: 'a', to: 'b' }])
     expect(graph.nodes.every((n) => n.type === 'brokoli' && !n.parentId)).toBe(true)
