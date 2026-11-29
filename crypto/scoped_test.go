@@ -11,7 +11,9 @@ func orgBinder(workspaceToOrg map[string]string) TenantBinder {
 	return func(_ context.Context, scopeKey string) (string, []byte, error) {
 		org := workspaceToOrg[scopeKey]
 		if org == "" {
-			org = DefaultTenant
+			// Unmapped falls back to the default tenant with no binding, the
+			// shape the enterprise binder uses for a workspace with no org.
+			return DefaultTenant, nil, nil
 		}
 		return org, []byte(org), nil
 	}
@@ -126,5 +128,39 @@ func TestLegacyConfigIgnoresScope(t *testing.T) {
 	// Binding is ignored on the legacy path, so any binding decrypts it.
 	if got, err := cfg.DecryptScoped(context.Background(), []byte("whatever"), enc); err != nil || got != "secret" {
 		t.Fatalf("legacy decrypt: got %q err %v", got, err)
+	}
+}
+
+func TestBlobTenantAndTenantForScope(t *testing.T) {
+	cfg, _ := newEnvelopeConfig(t)
+	cfg.UseTenantBinder(orgBinder(map[string]string{"ws1": "orgA"}))
+	ctx := context.Background()
+
+	// TenantForScope reflects the binder.
+	if tn, b, err := cfg.TenantForScope(ctx, "ws1"); err != nil || tn != "orgA" || string(b) != "orgA" {
+		t.Fatalf("TenantForScope(ws1) = (%q,%q,%v), want orgA", tn, b, err)
+	}
+	if tn, b, err := cfg.TenantForScope(ctx, "unmapped"); err != nil || tn != DefaultTenant || b != nil {
+		t.Fatalf("TenantForScope(unmapped) = (%q,%v,%v), want default/nil", tn, b, err)
+	}
+
+	// BlobTenant reports the tenant an envelope blob is sealed under.
+	blob, err := cfg.EncryptInScope(ctx, "ws1", "secret")
+	if err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	tenant, isEnv, err := cfg.BlobTenant(ctx, blob)
+	if err != nil || !isEnv || tenant != "orgA" {
+		t.Fatalf("BlobTenant(orgA blob) = (%q,%v,%v), want orgA/true", tenant, isEnv, err)
+	}
+
+	// A legacy blob is reported as not-envelope (tenants predate it).
+	legacy := &Config{Key: cfg.Key}
+	leg, err := legacy.Encrypt("old")
+	if err != nil {
+		t.Fatalf("legacy encrypt: %v", err)
+	}
+	if tenant, isEnv, err := cfg.BlobTenant(ctx, leg); err != nil || isEnv || tenant != "" {
+		t.Fatalf("BlobTenant(legacy) = (%q,%v,%v), want empty/false", tenant, isEnv, err)
 	}
 }

@@ -287,3 +287,96 @@ func assertEnvelopeValue(t *testing.T, db *sql.DB, cfg *crypto.Config, query, wa
 		t.Fatalf("%s: decrypted %q, want %q", query, got, wantPlain)
 	}
 }
+
+// TestReencryptMigratesToPerTenantUnderBinder proves the scope-aware sweep:
+// with a workspace->org binder installed, a legacy blob and a default-tenant
+// envelope blob are both re-sealed under the row's org, a value already under
+// that org is left alone, and a second run is a no-op.
+func TestReencryptMigratesToPerTenantUnderBinder(t *testing.T) {
+	s, env, legacy := envelopeStore(t)
+	ctx := context.Background()
+	db := s.RawDB().(*sql.DB)
+
+	// Before installing the binder, env.Encrypt seals under the default tenant.
+	defBlob, err := env.Encrypt("conn-pw")
+	if err != nil {
+		t.Fatalf("default-tenant encrypt: %v", err)
+	}
+	if !crypto.IsEnvelope(defBlob) {
+		t.Fatalf("expected an envelope blob under the default tenant")
+	}
+	legBlob := legacyBlob(t, legacy, "var-secret")
+
+	// A connection in workspace wsA: password_enc default-envelope, password_ref
+	// the encrypted:// form of the same.
+	if err := s.CreateConnection(&models.Connection{
+		ID: "c1", ConnID: "c1", Type: models.ConnTypePostgres, WorkspaceID: "wsA",
+		Password: defBlob, PasswordRef: "encrypted://" + defBlob,
+	}); err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+	// A secret variable in wsA still in the legacy format.
+	if err := s.SetVariable(&models.Variable{Key: "k", Value: legBlob, Type: models.VarTypeSecret, WorkspaceID: "wsA"}); err != nil {
+		t.Fatalf("set var: %v", err)
+	}
+
+	// Install the per-org binder and sweep.
+	org := map[string]string{"wsA": "orgA", "wsB": "orgB"}
+	env.UseTenantBinder(func(_ context.Context, ws string) (string, []byte, error) {
+		o := org[ws]
+		if o == "" {
+			o = crypto.DefaultTenant
+		}
+		return o, []byte(o), nil
+	})
+
+	stats, err := s.ReencryptSecrets(ctx, env, false)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if got := stats["connections.password_enc"].Rewritten; got != 1 {
+		t.Fatalf("password_enc rewrote %d, want 1", got)
+	}
+	if got := stats["variables.value"].Rewritten; got != 1 {
+		t.Fatalf("variables.value rewrote %d, want 1", got)
+	}
+
+	// The connection password is now an envelope blob under orgA and decrypts
+	// under orgA's binding, to the original plaintext.
+	var encNow string
+	if err := db.QueryRow("SELECT password_enc FROM connections WHERE id='c1'").Scan(&encNow); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	tenant, isEnv, err := env.BlobTenant(ctx, encNow)
+	if err != nil || !isEnv || tenant != "orgA" {
+		t.Fatalf("password_enc tenant = %q isEnv=%v err=%v, want orgA", tenant, isEnv, err)
+	}
+	if got, err := env.DecryptScoped(ctx, []byte("orgA"), encNow); err != nil || got != "conn-pw" {
+		t.Fatalf("orgA decrypt: got %q err %v", got, err)
+	}
+	// And it no longer decrypts under the default tenant (binding moved).
+	if _, err := env.DecryptScoped(ctx, nil, encNow); err == nil {
+		t.Fatalf("migrated blob still decrypts with no binding")
+	}
+
+	// The legacy variable migrated straight to orgA too.
+	var varNow string
+	if err := db.QueryRow("SELECT value FROM variables WHERE workspace_id='wsA' AND key='k'").Scan(&varNow); err != nil {
+		t.Fatalf("read var: %v", err)
+	}
+	if got, err := env.DecryptScoped(ctx, []byte("orgA"), varNow); err != nil || got != "var-secret" {
+		t.Fatalf("orgA var decrypt: got %q err %v", got, err)
+	}
+
+	// Second run is a no-op: everything is already under orgA.
+	stats2, err := s.ReencryptSecrets(ctx, env, false)
+	if err != nil {
+		t.Fatalf("second sweep: %v", err)
+	}
+	if got := stats2["connections.password_enc"].Rewritten; got != 0 {
+		t.Fatalf("second run rewrote %d, want 0", got)
+	}
+	if got := stats2["connections.password_enc"].AlreadyNew; got != 1 {
+		t.Fatalf("second run already=%d, want 1", got)
+	}
+}

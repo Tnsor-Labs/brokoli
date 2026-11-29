@@ -151,6 +151,13 @@ API, so installing a binder is all it takes to turn on per-tenant keys.
   and left untouched, never rewritten. `--dry-run` reports the counts without
   writing.
 
+  The sweep is tenant-aware through the same `TenantBinder`: each row's scope
+  resolves to a target tenant, and a value is re-sealed under it — a legacy blob
+  directly, a default-tenant blob moved when the target is another tenant — while
+  a value already under its target tenant is skipped and one under a third tenant
+  is left alone and reported. With no binder the target is always the default
+  tenant, so the sweep only moves legacy blobs into the default-tenant envelope.
+
 ## Consequences
 
 **Positive**

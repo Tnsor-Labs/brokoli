@@ -119,6 +119,17 @@ func (m *DEKManager) DEKByID(ctx context.Context, id uint32) ([]byte, error) {
 	return dek, nil
 }
 
+// TenantByID returns the tenant a data key belongs to, for deciding whether a
+// blob is already sealed under the tenant a re-encrypt sweep wants (ADR-051).
+// It does not unwrap the DEK.
+func (m *DEKManager) TenantByID(ctx context.Context, id uint32) (string, error) {
+	dk, err := m.store.DataKeyByID(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("load data key %d: %w", id, err)
+	}
+	return dk.Tenant, nil
+}
+
 // EnsureDefault provisions the default tenant's DEK at startup, so the first
 // write does not pay for provisioning and two processes starting together do
 // not race on it.
