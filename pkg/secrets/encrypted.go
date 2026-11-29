@@ -23,7 +23,7 @@ func NewEncryptedResolver(c *crypto.Config) *EncryptedResolver {
 
 func (e *EncryptedResolver) Scheme() string { return "encrypted" }
 
-func (e *EncryptedResolver) Resolve(_ context.Context, _ Scope, ref string) (string, error) {
+func (e *EncryptedResolver) Resolve(ctx context.Context, scope Scope, ref string) (string, error) {
 	if e.crypto == nil {
 		return "", fmt.Errorf("secrets/encrypted: no encryption key configured")
 	}
@@ -37,7 +37,11 @@ func (e *EncryptedResolver) Resolve(_ context.Context, _ Scope, ref string) (str
 		return "", nil
 	}
 
-	plain, err := e.crypto.Decrypt(ciphertext)
+	// DecryptInScope recovers the tenant binding from the scope via the crypto
+	// config's tenant binder (ADR-051). In core the binder is unset, so this is
+	// a plain decrypt; an enterprise build binds it to the workspace's tenant,
+	// and a blob bound to a different tenant fails authentication here.
+	plain, err := e.crypto.DecryptInScope(ctx, scope.WorkspaceID, ciphertext)
 	if err != nil {
 		return "", fmt.Errorf("secrets/encrypted: decrypt failed: %w", err)
 	}

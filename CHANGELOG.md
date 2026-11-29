@@ -13,6 +13,18 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **Scoped encryption API for per-tenant data keys (ADR-051).** `crypto.Config`
+  gains `EncryptScoped`/`DecryptScoped` (seal and open under a named data-key
+  tenant, with a binding context authenticated into the blob) and
+  `EncryptInScope`/`DecryptInScope`, which map a scope key to a tenant and
+  binding through an installable `TenantBinder`. Core leaves the binder unset,
+  so every value uses the default tenant with no binding and behaviour is
+  unchanged; a deployment that installs a binder gets per-tenant keys and
+  binding, and a blob bound to one tenant fails authentication if read in
+  another. The encrypt and decrypt sites for connection credentials, secret-typed
+  variables, secret-store credentials and agent-trigger signing secrets, and the
+  `encrypted://` resolver, now carry the workspace scope through this API. Owner:
+  hc12r.
 - **Envelope encryption with rotatable data keys (ADR-051, foundation).**
   Stored credentials move from one process-wide key to a key hierarchy: a
   key-encryption key (KEK) wraps per-key data-encryption keys (DEKs), and

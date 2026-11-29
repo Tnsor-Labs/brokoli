@@ -157,7 +157,7 @@ func (h *SecretStoreHandler) validate(s *models.SecretStore) error {
 }
 
 // sealCredential encrypts a submitted credential into the store's reference.
-func (h *SecretStoreHandler) sealCredential(s *models.SecretStore) error {
+func (h *SecretStoreHandler) sealCredential(ctx context.Context, s *models.SecretStore) error {
 	if secretstore.AuthMethod(s.AuthMethod) != secretstore.AuthToken {
 		s.Credential, s.CredentialRef = "", ""
 		return nil
@@ -165,7 +165,7 @@ func (h *SecretStoreHandler) sealCredential(s *models.SecretStore) error {
 	if s.Credential == "" {
 		return nil // unchanged
 	}
-	enc, err := h.crypto.Encrypt(s.Credential)
+	enc, err := h.crypto.EncryptInScope(ctx, s.WorkspaceID, s.Credential)
 	if err != nil {
 		return fmt.Errorf("encrypt the credential: %w", err)
 	}
@@ -192,7 +192,7 @@ func (h *SecretStoreHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.sealCredential(&s); err != nil {
+	if err := h.sealCredential(r.Context(), &s); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -241,7 +241,7 @@ func (h *SecretStoreHandler) Update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.sealCredential(&s); err != nil {
+	if err := h.sealCredential(r.Context(), &s); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -345,7 +345,7 @@ func (h *SecretStoreHandler) referencingConnections(workspaceID, name string) []
 	for _, c := range conns {
 		extra := c.Extra
 		if strings.HasPrefix(c.ExtraRef, "encrypted://") && h.crypto != nil {
-			if plain, err := h.crypto.Decrypt(strings.TrimPrefix(c.ExtraRef, "encrypted://")); err == nil {
+			if plain, err := h.crypto.DecryptInScope(context.Background(), workspaceID, strings.TrimPrefix(c.ExtraRef, "encrypted://")); err == nil {
 				extra = plain
 			}
 		}

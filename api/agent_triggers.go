@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
@@ -212,11 +213,14 @@ func newTriggerSecret() (string, error) {
 	return triggerSecretPrefix + base64.StdEncoding.EncodeToString(b), nil
 }
 
-func (ts *TriggerStore) seal(secret string) (string, error) {
+func (ts *TriggerStore) seal(workspaceID, secret string) (string, error) {
 	if ts.crypto == nil || len(ts.crypto.Key) != 32 {
 		return "", errors.New("triggers need the server's encryption key, which is not configured")
 	}
-	return ts.crypto.Encrypt(secret)
+	// Bound to the trigger's workspace so the blob is sealed under that
+	// tenant's key (ADR-051). context.Background: the tenant lookup is a
+	// store read, not a request-scoped operation.
+	return ts.crypto.EncryptInScope(context.Background(), workspaceID, secret)
 }
 
 // Create records t and returns its signing secret: the only time it
@@ -232,7 +236,7 @@ func (ts *TriggerStore) Create(t *AgentTrigger) (string, error) {
 		if secret, err = newTriggerSecret(); err != nil {
 			return "", err
 		}
-		if sealed, err = ts.seal(secret); err != nil {
+		if sealed, err = ts.seal(t.WorkspaceID, secret); err != nil {
 			return "", err
 		}
 	}
@@ -357,9 +361,9 @@ func (ts *TriggerStore) Delete(agentID, id string) error {
 // RotateSecret gives a trigger a new signing secret and returns it. The
 // old one keeps signing alongside it for previousSecretOverlap.
 func (ts *TriggerStore) RotateSecret(agentID, id string) (string, error) {
-	var current, delivery string
-	if err := ts.db.QueryRow(ts.q(`SELECT secret, delivery FROM agent_triggers WHERE id = ? AND agent_id = ?`), id, agentID).
-		Scan(&current, &delivery); err != nil {
+	var current, delivery, workspaceID string
+	if err := ts.db.QueryRow(ts.q(`SELECT secret, delivery, workspace_id FROM agent_triggers WHERE id = ? AND agent_id = ?`), id, agentID).
+		Scan(&current, &delivery, &workspaceID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrTriggerNotFound
 		}
@@ -372,7 +376,7 @@ func (ts *TriggerStore) RotateSecret(agentID, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sealed, err := ts.seal(secret)
+	sealed, err := ts.seal(workspaceID, secret)
 	if err != nil {
 		return "", err
 	}
@@ -390,9 +394,9 @@ func (ts *TriggerStore) RotateSecret(agentID, id string) (string, error) {
 // SigningSecrets is what signs a delivery for trigger id now: its secret,
 // then the previous one while the rotation overlap lasts.
 func (ts *TriggerStore) SigningSecrets(id string, now time.Time) ([]string, error) {
-	var current, previous, until string
-	if err := ts.db.QueryRow(ts.q(`SELECT secret, previous_secret, previous_secret_until FROM agent_triggers WHERE id = ?`), id).
-		Scan(&current, &previous, &until); err != nil {
+	var current, previous, until, workspaceID string
+	if err := ts.db.QueryRow(ts.q(`SELECT secret, previous_secret, previous_secret_until, workspace_id FROM agent_triggers WHERE id = ?`), id).
+		Scan(&current, &previous, &until, &workspaceID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrTriggerNotFound
 		}
@@ -406,7 +410,7 @@ func (ts *TriggerStore) SigningSecrets(id string, now time.Time) ([]string, erro
 	}
 	out := make([]string, 0, len(sealed))
 	for _, s := range sealed {
-		plain, err := ts.crypto.Decrypt(s)
+		plain, err := ts.crypto.DecryptInScope(context.Background(), workspaceID, s)
 		if err != nil {
 			return nil, fmt.Errorf("trigger %s: decrypt signing secret: %w", id, err)
 		}

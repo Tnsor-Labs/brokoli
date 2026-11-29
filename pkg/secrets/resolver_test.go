@@ -250,3 +250,85 @@ func TestChainPassesTheScopeToTheBackend(t *testing.T) {
 		t.Fatalf("unscoped Resolve passed %+v, want the zero scope", rec.got)
 	}
 }
+
+// memDataKeyStore is a tiny in-memory crypto.DataKeyStore for wiring a
+// DEKManager in these tests.
+type memDataKeyStore struct {
+	rows map[uint32]crypto.DataKey
+	next uint32
+}
+
+func newMemDataKeyStore() *memDataKeyStore {
+	return &memDataKeyStore{rows: map[uint32]crypto.DataKey{}}
+}
+
+func (m *memDataKeyStore) ActiveDataKey(_ context.Context, tenant string) (crypto.DataKey, bool, error) {
+	for _, dk := range m.rows {
+		if dk.Tenant == tenant && dk.State == crypto.DataKeyActive {
+			return dk, true, nil
+		}
+	}
+	return crypto.DataKey{}, false, nil
+}
+
+func (m *memDataKeyStore) DataKeyByID(_ context.Context, id uint32) (crypto.DataKey, error) {
+	dk, ok := m.rows[id]
+	if !ok {
+		return crypto.DataKey{}, errNoKey
+	}
+	return dk, nil
+}
+
+func (m *memDataKeyStore) InsertDataKey(_ context.Context, dk crypto.DataKey) (uint32, error) {
+	m.next++
+	dk.ID = m.next
+	m.rows[m.next] = dk
+	return m.next, nil
+}
+
+var errNoKey = fmtError("data key not found")
+
+type fmtError string
+
+func (e fmtError) Error() string { return string(e) }
+
+// TestEncryptedResolverIsScopeBound proves the decrypt choke point passes the
+// scope's workspace to the tenant binder: a blob sealed for one workspace's
+// tenant resolves for that workspace and fails for another.
+func TestEncryptedResolverIsScopeBound(t *testing.T) {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 3)
+	}
+	kek, err := crypto.NewSoftwareKeyProvider(key)
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	cr := &crypto.Config{Key: key}
+	cr.UseDEKManager(crypto.NewDEKManager(newMemDataKeyStore(), kek))
+	// Workspace -> org tenant + binding, the enterprise shape.
+	cr.UseTenantBinder(func(_ context.Context, workspaceID string) (string, []byte, error) {
+		org := map[string]string{"wsA": "orgA", "wsB": "orgB"}[workspaceID]
+		if org == "" {
+			org = crypto.DefaultTenant
+		}
+		return org, []byte(org), nil
+	})
+
+	// Seal a value for workspace A's tenant.
+	blob, err := cr.EncryptInScope(context.Background(), "wsA", "token-A")
+	if err != nil {
+		t.Fatalf("encrypt in scope: %v", err)
+	}
+	r := NewEncryptedResolver(cr)
+
+	// Resolving in workspace A's scope recovers it.
+	got, err := r.Resolve(context.Background(), Scope{WorkspaceID: "wsA"}, "encrypted://"+blob)
+	if err != nil || got != "token-A" {
+		t.Fatalf("resolve in scope A: got %q err %v", got, err)
+	}
+	// Resolving in workspace B's scope must fail: the binding does not match.
+	if _, err := r.Resolve(context.Background(), Scope{WorkspaceID: "wsB"}, "encrypted://"+blob); err == nil {
+		t.Fatalf("a blob sealed for org A resolved in org B's scope")
+	}
+}

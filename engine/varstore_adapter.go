@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+
 	"github.com/Tnsor-Labs/brokoli/crypto"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
@@ -42,7 +44,10 @@ func (a *VarStoreAdapter) GetVariableValue(workspaceID, key string) (string, boo
 	if a.crypto == nil {
 		return v.Value, true, nil
 	}
-	dec, err := a.crypto.Decrypt(v.Value)
+	// Bound to the variable's workspace so a per-tenant key and binding are
+	// used (ADR-051). context.Background: the tenant lookup is a store read,
+	// not tied to a request.
+	dec, err := a.crypto.DecryptInScope(context.Background(), workspaceID, v.Value)
 	if err != nil {
 		return "", true, err
 	}

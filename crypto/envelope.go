@@ -2,7 +2,6 @@ package crypto
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -120,26 +119,4 @@ func aad(header, bindingContext []byte) []byte {
 	out = append(out, header...)
 	out = append(out, bindingContext...)
 	return out
-}
-
-// encryptEnvelope seals plaintext under the tenant's current DEK.
-func (c *Config) encryptEnvelope(ctx context.Context, plaintext string) (string, error) {
-	dek, keyID, err := c.dek.CurrentDEK(ctx, DefaultTenant)
-	if err != nil {
-		return "", err
-	}
-	blob, err := sealEnvelope(dek, keyID, plaintext, nil)
-	if err != nil {
-		return "", err
-	}
-	return encodeBlob(blob), nil
-}
-
-// decryptEnvelope reads a raw envelope blob by fetching its DEK by id.
-func (c *Config) decryptEnvelope(ctx context.Context, raw []byte) (string, error) {
-	dek, err := c.dek.DEKByID(ctx, envelopeKeyID(raw))
-	if err != nil {
-		return "", err
-	}
-	return openEnvelope(dek, raw, nil)
 }
