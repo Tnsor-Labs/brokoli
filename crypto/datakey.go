@@ -47,6 +47,16 @@ type DataKeyStore interface {
 	InsertDataKey(ctx context.Context, dk DataKey) (id uint32, err error)
 }
 
+// DataKeyRewrapper is the extra surface RotateKEK needs: list every data key
+// and replace a row's wrapped bytes and kek id. A store implements it so a KEK
+// rotation can re-wrap the DEKs under a new provider without touching field
+// data. Optional: a store without it cannot rotate the KEK.
+type DataKeyRewrapper interface {
+	DataKeyStore
+	ListDataKeys(ctx context.Context) ([]DataKey, error)
+	UpdateDataKeyWrapping(ctx context.Context, id uint32, wrapped []byte, kekID string) error
+}
+
 // DEKManager hands out data-encryption keys for field encryption. It unwraps
 // DEKs through the KeyProvider and caches the plaintext in memory so the KEK
 // is touched only on a cold key, not on the hot path. The cache holds keys
@@ -200,12 +210,59 @@ func (m *DEKManager) unwrap(ctx context.Context, dk DataKey) ([]byte, error) {
 // its kekID (the part before the first ':', e.g. "software" in "software:v1").
 // The caller holds m.mu, or calls before concurrent use.
 func (m *DEKManager) providerFor(kekID string) (KeyProvider, error) {
-	scheme := kekID
-	if i := strings.IndexByte(kekID, ':'); i >= 0 {
-		scheme = kekID[:i]
-	}
-	if p, ok := m.providers[scheme]; ok {
+	if p, ok := m.providers[kekScheme(kekID)]; ok {
 		return p, nil
 	}
-	return nil, fmt.Errorf("no KEK provider registered for %q", scheme)
+	return nil, fmt.Errorf("no KEK provider registered for %q", kekScheme(kekID))
+}
+
+// kekScheme is the provider-selecting prefix of a kekID: the part before the
+// first ':', or the whole string when there is none.
+func kekScheme(kekID string) string {
+	if i := strings.IndexByte(kekID, ':'); i >= 0 {
+		return kekID[:i]
+	}
+	return kekID
+}
+
+// RotateKEK re-wraps every data key under the active KEK provider, so a
+// deployment can move KEK custody (for example to an external key-management
+// service) without rewriting any field data -- only the data_keys rows change.
+// A data key already wrapped under the active provider is left alone, so the
+// rotation is idempotent and safe to re-run. The store must implement
+// DataKeyRewrapper. Run it with the server stopped or quiesced.
+func (m *DEKManager) RotateKEK(ctx context.Context) (rewrapped, skipped int, err error) {
+	rw, ok := m.store.(DataKeyRewrapper)
+	if !ok {
+		return 0, 0, fmt.Errorf("the store does not support KEK rotation")
+	}
+	keys, err := rw.ListDataKeys(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	active := m.kek.Name()
+	for _, dk := range keys {
+		if kekScheme(dk.KEKID) == active {
+			skipped++
+			continue
+		}
+		dek, err := m.unwrap(ctx, dk) // routes to the provider that sealed it
+		if err != nil {
+			return rewrapped, skipped, fmt.Errorf("rotate data key %d: %w", dk.ID, err)
+		}
+		wrapped, newKEKID, err := m.kek.WrapDEK(ctx, dek)
+		if err != nil {
+			return rewrapped, skipped, fmt.Errorf("rotate data key %d: wrap under active KEK: %w", dk.ID, err)
+		}
+		if err := rw.UpdateDataKeyWrapping(ctx, dk.ID, wrapped, newKEKID); err != nil {
+			return rewrapped, skipped, fmt.Errorf("rotate data key %d: update: %w", dk.ID, err)
+		}
+		// Drop any cached unwrapped copy; the plaintext DEK is unchanged, but
+		// this keeps no stale association to the old wrapping.
+		m.mu.Lock()
+		delete(m.byID, dk.ID)
+		m.mu.Unlock()
+		rewrapped++
+	}
+	return rewrapped, skipped, nil
 }

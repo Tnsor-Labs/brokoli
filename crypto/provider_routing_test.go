@@ -87,3 +87,65 @@ func TestDEKManagerRoutesUnwrapByKEKID(t *testing.T) {
 		t.Fatalf("expected an error unwrapping a key with no registered provider")
 	}
 }
+
+func TestRotateKEKRewrapsUnderActiveProvider(t *testing.T) {
+	ctx := context.Background()
+	st := newFakeDKStore()
+	sw, err := NewSoftwareKeyProvider(randKey(t))
+	if err != nil {
+		t.Fatalf("software provider: %v", err)
+	}
+	alt := altKEK{key: randKey(t)}
+
+	// Seed two data keys wrapped under the software KEK.
+	seed := func(tenant string) (uint32, []byte) {
+		dek := randKey(t)
+		wrapped, kekID, err := sw.WrapDEK(ctx, dek)
+		if err != nil {
+			t.Fatalf("seed wrap: %v", err)
+		}
+		id, err := st.InsertDataKey(ctx, DataKey{Tenant: tenant, WrappedDEK: wrapped, KEKID: kekID, State: DataKeyActive})
+		if err != nil {
+			t.Fatalf("seed insert: %v", err)
+		}
+		return id, dek
+	}
+	id1, dek1 := seed("a")
+	id2, dek2 := seed("b")
+
+	// Active provider is alt; software is kept to unwrap the existing rows.
+	mgr := NewDEKManager(st, alt)
+	mgr.AddUnwrapProvider(sw)
+
+	rewrapped, skipped, err := mgr.RotateKEK(ctx)
+	if err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+	if rewrapped != 2 || skipped != 0 {
+		t.Fatalf("rotate = rewrapped %d skipped %d, want 2/0", rewrapped, skipped)
+	}
+
+	// Both rows are now wrapped under alt and still unwrap to the same DEKs.
+	for id, want := range map[uint32][]byte{id1: dek1, id2: dek2} {
+		row, _ := st.DataKeyByID(ctx, id)
+		if kekScheme(row.KEKID) != alt.Name() {
+			t.Fatalf("row %d kekID = %q, want alt scheme", id, row.KEKID)
+		}
+		got, err := mgr.DEKByID(ctx, id)
+		if err != nil {
+			t.Fatalf("DEKByID %d after rotate: %v", id, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("row %d DEK changed across rotation", id)
+		}
+	}
+
+	// A second rotation is a no-op: everything is already under the active KEK.
+	rewrapped, skipped, err = mgr.RotateKEK(ctx)
+	if err != nil {
+		t.Fatalf("second rotate: %v", err)
+	}
+	if rewrapped != 0 || skipped != 2 {
+		t.Fatalf("second rotate = rewrapped %d skipped %d, want 0/2", rewrapped, skipped)
+	}
+}

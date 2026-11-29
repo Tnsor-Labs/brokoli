@@ -118,3 +118,45 @@ func TestEnvelopeEndToEndWithSQLiteStore(t *testing.T) {
 		t.Fatalf("no active data key persisted")
 	}
 }
+
+func TestDataKeyListAndRewrap(t *testing.T) {
+	s := openDataKeyStore(t)
+	ctx := context.Background()
+
+	for _, tn := range []string{"t1", "t2"} {
+		if _, err := s.InsertDataKey(ctx, crypto.DataKey{
+			Tenant: tn, WrappedDEK: []byte("old-wrap-" + tn), KEKID: "software:v1", State: crypto.DataKeyActive,
+		}); err != nil {
+			t.Fatalf("insert %s: %v", tn, err)
+		}
+	}
+
+	keys, err := s.ListDataKeys(ctx)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(keys) != 2 {
+		t.Fatalf("ListDataKeys returned %d, want 2", len(keys))
+	}
+
+	// Re-wrap one row and confirm only its wrapped bytes and kek id change.
+	target := keys[0]
+	if err := s.UpdateDataKeyWrapping(ctx, target.ID, []byte("new-wrap"), "infisical:key-9"); err != nil {
+		t.Fatalf("update wrapping: %v", err)
+	}
+	got, err := s.DataKeyByID(ctx, target.ID)
+	if err != nil {
+		t.Fatalf("by id: %v", err)
+	}
+	if string(got.WrappedDEK) != "new-wrap" || got.KEKID != "infisical:key-9" {
+		t.Fatalf("rewrap not applied: %+v", got)
+	}
+	if got.Tenant != target.Tenant || got.State != target.State {
+		t.Fatalf("rewrap changed tenant/state: %+v", got)
+	}
+	// The other row is untouched.
+	other, _ := s.DataKeyByID(ctx, keys[1].ID)
+	if other.KEKID != "software:v1" {
+		t.Fatalf("other row changed: %+v", other)
+	}
+}

@@ -13,6 +13,16 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **`reencrypt-kek` command: re-wrap data keys under the active KEK (ADR-051).**
+  `brokoli reencrypt-kek` re-wraps every data key under the active
+  key-encryption-key provider, changing only the wrapped-key bytes and key id in
+  `data_keys` — field data is untouched. It is how a deployment moves KEK
+  custody: point the server at a new KEK provider, then run this once so the
+  previous KEK no longer unwraps any data key and its key material can be
+  retired. It is idempotent (a data key already under the active KEK is skipped)
+  and a no-op in a plain core deployment, where the software KEK is the active
+  one. Adds `DEKManager.RotateKEK` and the store's `ListDataKeys` /
+  `UpdateDataKeyWrapping`. Owner: hc12r.
 - **Pluggable KEK provider with unwrap routing (ADR-051).** The data-key
   manager's active key-encryption-key provider is now selectable (`cmd` exposes
   a `KeyProviderFactory`, nil in core so it stays the software provider under

@@ -939,13 +939,26 @@ func encryptionKeyPath(databasePath string) string {
 // support, which stays in the legacy single-key format. serve and the
 // reencrypt command share it so both wire encryption identically.
 func enableEnvelopeEncryption(s store.Store, cfg *crypto.Config) (bool, error) {
+	mgr, on, err := buildDEKManager(s, cfg)
+	if err != nil || !on {
+		return on, err
+	}
+	cfg.UseDEKManager(mgr)
+	return true, nil
+}
+
+// buildDEKManager wires a DEK manager over the store's data keys with the
+// active KEK provider (and any unwrap-only providers), provisioning the default
+// tenant. on is false for a store with no data-key support. serve and the
+// reencrypt-kek command share it so both select the KEK the same way.
+func buildDEKManager(s store.Store, cfg *crypto.Config) (*crypto.DEKManager, bool, error) {
 	dks, ok := s.(crypto.DataKeyStore)
 	if !ok {
-		return false, nil
+		return nil, false, nil
 	}
 	active, unwrapOnly, err := keyProviders(cfg)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	mgr := crypto.NewDEKManager(dks, active)
 	// Extra providers unwrap DEKs wrapped under a previous KEK (e.g. the
@@ -954,10 +967,9 @@ func enableEnvelopeEncryption(s store.Store, cfg *crypto.Config) (bool, error) {
 		mgr.AddUnwrapProvider(p)
 	}
 	if err := mgr.EnsureDefault(context.Background()); err != nil {
-		return false, fmt.Errorf("initialise data keys: %w", err)
+		return nil, false, fmt.Errorf("initialise data keys: %w", err)
 	}
-	cfg.UseDEKManager(mgr)
-	return true, nil
+	return mgr, true, nil
 }
 
 // KeyProviderFactory lets a build supply the KEK provider that wraps new data

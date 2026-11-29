@@ -59,6 +59,29 @@ func (f *fakeDKStore) InsertDataKey(_ context.Context, dk DataKey) (uint32, erro
 	return f.next, nil
 }
 
+func (f *fakeDKStore) ListDataKeys(_ context.Context) ([]DataKey, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]DataKey, 0, len(f.rows))
+	for _, dk := range f.rows {
+		out = append(out, dk)
+	}
+	return out, nil
+}
+
+func (f *fakeDKStore) UpdateDataKeyWrapping(_ context.Context, id uint32, wrapped []byte, kekID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	dk, ok := f.rows[id]
+	if !ok {
+		return fmt.Errorf("data key %d not found", id)
+	}
+	dk.WrappedDEK = wrapped
+	dk.KEKID = kekID
+	f.rows[id] = dk
+	return nil
+}
+
 func randKey(t *testing.T) []byte {
 	t.Helper()
 	k := make([]byte, 32)

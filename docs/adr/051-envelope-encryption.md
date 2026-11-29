@@ -140,7 +140,11 @@ API, so installing a binder is all it takes to turn on per-tenant keys.
   writes use the new DEK; a re-encrypt pass rewrites `retiring` blobs; when none
   reference it, `revoked`.
 - **KEK rotation:** re-wrap only the DEK rows under the new KEK — cheap and
-  independent of field count.
+  independent of field count. The `brokoli reencrypt-kek` command does this:
+  it re-wraps every data key under the active KEK provider, skipping any already
+  under it, so it is idempotent and safe to re-run. In a plain core deployment
+  the active KEK is the software provider, so it is a no-op; it earns its keep
+  once an external provider is the active KEK.
 
 ## Rollout
 
