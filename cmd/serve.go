@@ -399,6 +399,24 @@ var serveCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		// ADR-051: envelope encryption. When the store can hold wrapped data
+		// keys, the master key becomes the KEK behind the software provider,
+		// and new writes use the rotatable, key-id'd envelope format; legacy
+		// blobs still read directly under the master key.
+		if dks, ok := s.(crypto.DataKeyStore); ok {
+			kek, kerr := crypto.NewSoftwareKeyProvider(cryptoCfg.Key)
+			if kerr != nil {
+				return kerr
+			}
+			mgr := crypto.NewDEKManager(dks, kek)
+			if derr := mgr.EnsureDefault(context.Background()); derr != nil {
+				return fmt.Errorf("initialise data keys: %w", derr)
+			}
+			cryptoCfg.UseDEKManager(mgr)
+			log.Printf("Encryption: envelope (software KEK, data keys)")
+		} else {
+			log.Printf("Encryption: legacy single-key (store has no data-key support)")
+		}
 
 		// Agent triggers (ADR-047): run events delivered to agents. The
 		// dispatcher works only while the scheduler leads, so it starts

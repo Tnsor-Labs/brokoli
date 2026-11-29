@@ -93,6 +93,7 @@ func (s *SQLiteStore) migrations() []migration {
 		{version: 4, name: "node watermarks", apply: addNodeWatermarksSQLite},
 		{version: 5, name: "pipeline max_instances", apply: addPipelineMaxInstancesSQLite},
 		{version: 6, name: "call parent linkage", apply: addRunParentLinkageSQLite},
+		{version: 7, name: "data keys", apply: addDataKeysSQLite},
 	}
 }
 

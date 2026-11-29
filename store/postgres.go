@@ -181,6 +181,7 @@ func (s *PostgresStore) migrations() []migration {
 		{version: 3, name: "node watermarks", apply: addNodeWatermarksPostgres},
 		{version: 4, name: "pipeline max_instances", apply: addPipelineMaxInstancesPostgres},
 		{version: 5, name: "call parent linkage", apply: addRunParentLinkagePostgres},
+		{version: 6, name: "data keys", apply: addDataKeysPostgres},
 	}
 }
 

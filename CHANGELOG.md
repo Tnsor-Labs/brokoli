@@ -13,6 +13,19 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **Envelope encryption with rotatable data keys (ADR-051, foundation).**
+  Stored credentials move from one process-wide key to a key hierarchy: a
+  key-encryption key (KEK) wraps per-key data-encryption keys (DEKs), and
+  fields are sealed under a DEK. Blobs are now self-describing
+  (`BRK1` magic + a 4-byte key id + AAD over the header), so a key can be
+  rotated and old blobs still read; legacy `base64(nonce+ciphertext)` blobs
+  keep decrypting, so the change is backward compatible with no migration
+  required to start. A `KeyProvider` interface custodies the KEK (a software
+  provider, wrapping DEKs under the existing master key, ships in core), and a
+  new `data_keys` table holds the wrapped keys with one active key per tenant.
+  New writes use the envelope format once the server attaches a DEK manager
+  (the built-in SQLite and Postgres stores). A batched re-encrypt sweep of
+  existing ciphertext follows separately. Owner: hc12r.
 - **`call`: run another pipeline as a step (ADR-050 phase 3, engine).** A
   `call` node names a pipeline and the parameters to pass; executing it
   starts that pipeline as a child run, parks the parent until the child
