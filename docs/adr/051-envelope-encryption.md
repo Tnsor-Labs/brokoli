@@ -94,6 +94,15 @@ The **software** provider wraps DEKs with AES-256-GCM under the master key from
 key stops encrypting field data directly and only wraps DEKs, so core gains
 rotation and key id with no new dependency.
 
+The active provider is selectable (`cmd` exposes a `KeyProviderFactory`, nil in
+core so it stays the software provider; a build can return an external KEK
+provider instead). The `DEKManager` holds one active provider that wraps every
+new DEK and routes **unwrap** by the scheme of a row's `kekID` (`software`,
+`vault`, …), so DEKs wrapped under a previous KEK keep opening while a rotation
+re-wraps them — register the old provider with `AddUnwrapProvider`. A `kekID`
+whose scheme has no registered provider fails to unwrap, loudly, rather than
+silently falling back.
+
 ### DEK storage, selection, caching
 
 `data_keys(id, tenant, wrapped_dek, kek_id, state, created_at, rotated_at)` with
