@@ -426,6 +426,15 @@ func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.
 		if ve := engine.ValidatePipeline(&p, h.executors...); ve.HasErrors() {
 			return nil, http.StatusBadRequest, ve.Error()
 		}
+	} else if !p.Draft {
+		// The full validation above is skipped for a non-draft save whose
+		// graph is unchanged, but the schedule is not part of the graph: a
+		// PUT that changes only the schedule to an invalid cron would be
+		// stored and then fail silently at registration (#1029). Check it
+		// here so every non-draft save validates the schedule.
+		if err := engine.ValidateSchedule(p.Schedule, p.ScheduleTimezone); err != nil {
+			return nil, http.StatusBadRequest, fmt.Sprintf("Invalid schedule %q: %v", p.Schedule, err)
+		}
 	}
 
 	// A published pipeline cannot be turned back into a draft. Allowing

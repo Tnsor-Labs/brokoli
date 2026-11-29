@@ -474,3 +474,48 @@ func TestPipelineRollbackRefusesGitManagedPipelines(t *testing.T) {
 		})
 	}
 }
+
+// TestPipelineUpdateValidatesScheduleOnGraphUnchangedSave covers #1029: a
+// non-draft PUT that leaves the graph byte-identical and changes only the
+// schedule is still schedule-validated, instead of storing an invalid cron
+// that fails silently at registration.
+func TestPipelineUpdateValidatesScheduleOnGraphUnchangedSave(t *testing.T) {
+	s := newOrgCheckStore(t)
+	p := &models.Pipeline{
+		ID: "sched-pipe", Name: "Sched", Enabled: true,
+		Nodes: []models.Node{
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "/in.csv"}},
+			{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.sql"}},
+		},
+		Edges:     []models.Edge{{From: "src", To: "out"}},
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}
+	if err := s.CreatePipeline(p); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.GetPipeline(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewPipelineHandler(s, nil)
+
+	// Graph byte-identical, only the schedule changes -- to an invalid cron.
+	bad := *stored
+	bad.Schedule = "not a cron"
+	rec := servePipelineHandler(t, http.MethodPut, "/pipelines/{id}", "/pipelines/sched-pipe", mustMarshalPipeline(&bad), h.Update)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Invalid schedule") {
+		t.Fatalf("invalid schedule on a graph-unchanged save: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	after, _ := s.GetPipeline(p.ID)
+	if after.Schedule == "not a cron" {
+		t.Fatalf("the invalid schedule was stored despite the 400")
+	}
+
+	// A valid cron on the same graph-unchanged save is accepted.
+	good := *stored
+	good.Schedule = "0 2 * * *"
+	rec = servePipelineHandler(t, http.MethodPut, "/pipelines/{id}", "/pipelines/sched-pipe", mustMarshalPipeline(&good), h.Update)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid schedule rejected: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}

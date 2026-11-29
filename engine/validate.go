@@ -49,10 +49,8 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 	// silently at registration: no run, no error, nothing in the editor to
 	// say why (#552). The scheduler's own parser decides, so this can
 	// never reject something that would have worked.
-	if p.Schedule != "" {
-		if _, err := scheduleFor(p.Schedule, p.ScheduleTimezone); err != nil {
-			ve.Add(fmt.Sprintf("Invalid schedule %q: %v", p.Schedule, err))
-		}
+	if err := ValidateSchedule(p.Schedule, p.ScheduleTimezone); err != nil {
+		ve.Add(fmt.Sprintf("Invalid schedule %q: %v", p.Schedule, err))
 	}
 
 	if !models.IsIRVersionSupported(p.IRVersion) {

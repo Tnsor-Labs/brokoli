@@ -13,6 +13,14 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A save that changes only the schedule is still validated (#1029).** Updating
+  a non-draft pipeline when its graph is unchanged skipped validation, so a PUT
+  that set only the `schedule` to an invalid cron expression was stored and then
+  failed silently when the scheduler tried to register it. The schedule is not
+  part of the graph, so a non-draft save now validates it on every path — the
+  graph-unchanged one included — and rejects an invalid cron with the same
+  `Invalid schedule %q` message the full validation gives. A new exported
+  `engine.ValidateSchedule` is the single check both paths use. Owner: hc12r.
 - **`source_api` rejects an unsupported `source_type` at validation, not
   mid-run (#1047).** A `source_api` node whose `source_type` is anything other
   than `rest` (the only registered fetcher today) used to fail part-way through
