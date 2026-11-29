@@ -610,9 +610,15 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 		if err := refuseDatabricksWrite(getStr(n.Config, "uri")); err != nil {
 			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
 		}
+		if err := refuseRedshiftWrite(getStr(n.Config, "uri")); err != nil {
+			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
+		}
 	case models.NodeTypeMigrate:
 		if strings.HasPrefix(getStr(n.Config, "dest_uri"), "snowflake://") {
 			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, errSnowflakeWrite))
+		}
+		if err := refuseRedshiftWrite(getStr(n.Config, "dest_uri")); err != nil {
+			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
 		}
 		for _, msg := range sqlParamPositionErrors(getStr(n.Config, "source_query")) {
 			ve.Add(fmt.Sprintf("Node %q: 'source_query': %s", n.Name, msg))
