@@ -13,6 +13,16 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **Tenant-aware re-encrypt sweep (ADR-051).** `brokoli reencrypt` now re-seals
+  each stored credential under the tenant its scope resolves to through the
+  `TenantBinder`, not just the default tenant: a legacy blob is sealed directly,
+  a default-tenant blob is moved when the scope's target is another tenant, a
+  value already under its target tenant is skipped, and one under a third tenant
+  is left alone and reported. With no binder installed the target is always the
+  default tenant, so the command's behaviour is unchanged (legacy blobs move to
+  the default-tenant envelope). `crypto.Config` gains `BlobTenant` (the tenant a
+  blob is sealed under, without decrypting) and `TenantForScope` to support it.
+  Owner: hc12r.
 - **Scoped encryption API for per-tenant data keys (ADR-051).** `crypto.Config`
   gains `EncryptScoped`/`DecryptScoped` (seal and open under a named data-key
   tenant, with a binding context authenticated into the blob) and

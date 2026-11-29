@@ -94,22 +94,26 @@ func runReencrypt(cmd *cobra.Command, args []string) error {
 	}
 	sort.Strings(cols)
 
-	var totRewrite, totAlready, totSkip, totUnread int
-	fmt.Printf("%-32s %9s %9s %9s %11s\n", "column", "rewrote", "already", "skipped", "unreadable")
+	var totRewrite, totAlready, totSkip, totUnread, totForeign int
+	fmt.Printf("%-32s %9s %9s %9s %9s %11s\n", "column", "rewrote", "already", "skipped", "foreign", "unreadable")
 	for _, c := range cols {
 		st := stats[c]
-		fmt.Printf("%-32s %9d %9d %9d %11d\n", c, st.Rewritten, st.AlreadyNew, st.Skipped, st.Unreadable)
+		fmt.Printf("%-32s %9d %9d %9d %9d %11d\n", c, st.Rewritten, st.AlreadyNew, st.Skipped, st.Foreign, st.Unreadable)
 		totRewrite += st.Rewritten
 		totAlready += st.AlreadyNew
 		totSkip += st.Skipped
 		totUnread += st.Unreadable
+		totForeign += st.Foreign
 	}
-	fmt.Printf("%-32s %9d %9d %9d %11d\n", "TOTAL", totRewrite, totAlready, totSkip, totUnread)
+	fmt.Printf("%-32s %9d %9d %9d %9d %11d\n", "TOTAL", totRewrite, totAlready, totSkip, totForeign, totUnread)
 
 	if reencryptDryRun {
 		fmt.Printf("\nDry run: %d value(s) would be rewritten.\n", totRewrite)
 	} else {
-		fmt.Printf("\nDone: %d value(s) rewritten in the envelope format.\n", totRewrite)
+		fmt.Printf("\nDone: %d value(s) rewritten under their tenant.\n", totRewrite)
+	}
+	if totForeign > 0 {
+		fmt.Printf("NOTE: %d value(s) were sealed under another tenant and were left unchanged.\n", totForeign)
 	}
 	if totUnread > 0 {
 		fmt.Printf("WARNING: %d value(s) looked like ciphertext but would not decrypt and were left unchanged.\n", totUnread)

@@ -142,6 +142,37 @@ func (c *Config) resolveScope(ctx context.Context, scopeKey string) (tenant stri
 	return c.binder(ctx, scopeKey)
 }
 
+// TenantForScope reports the tenant and binding a value for scopeKey would be
+// sealed under now (per the installed TenantBinder, or the default tenant with
+// no binding when none is installed). A re-encrypt sweep uses it to decide a
+// row's target tenant.
+func (c *Config) TenantForScope(ctx context.Context, scopeKey string) (tenant string, binding []byte, err error) {
+	return c.resolveScope(ctx, scopeKey)
+}
+
+// BlobTenant reports the tenant a stored blob is currently sealed under. For a
+// legacy (non-envelope) blob it returns ("", false, nil): legacy blobs predate
+// tenants. For an envelope blob it reads the key id and returns the tenant of
+// that data key. It does not decrypt. Without a DEK manager an envelope blob's
+// tenant cannot be resolved, so it reports not-envelope.
+func (c *Config) BlobTenant(ctx context.Context, encoded string) (tenant string, envelope bool, err error) {
+	if encoded == "" {
+		return "", false, nil
+	}
+	raw, err := decodeBlob(encoded)
+	if err != nil {
+		return "", false, nil // not a blob this server wrote
+	}
+	if c.dek == nil || !isEnvelope(raw) {
+		return "", false, nil
+	}
+	t, err := c.dek.TenantByID(ctx, envelopeKeyID(raw))
+	if err != nil {
+		return "", true, err
+	}
+	return t, true, nil
+}
+
 // encryptLegacy is the pre-envelope format: base64(nonce + AES-256-GCM(Key)).
 func (c *Config) encryptLegacy(plaintext string) (string, error) {
 	if len(c.Key) != 32 {

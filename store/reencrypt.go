@@ -32,10 +32,11 @@ import (
 
 // ReencryptStats is the outcome of the sweep for one table.column.
 type ReencryptStats struct {
-	Rewritten  int // legacy blob re-sealed in the envelope format
-	AlreadyNew int // already envelope format, left as is
+	Rewritten  int // re-sealed under the row's target tenant (legacy or a tenant move)
+	AlreadyNew int // already an envelope blob under the target tenant, left as is
 	Skipped    int // empty, masked, a non-encrypted:// reference, or not base64
 	Unreadable int // looked like a managed ciphertext but would not decrypt
+	Foreign    int // envelope under a non-default tenant that is not the target; left as is
 }
 
 // SecretReencryptor is implemented by the built-in stores; the reencrypt
@@ -65,19 +66,22 @@ var (
 type secretTable struct {
 	table  string
 	keys   []string
+	scope  string // the column whose value is the encryption scope key (workspace)
 	cols   []string
 	filter string
 }
 
 // secretTables is every place a stored credential lives. connections keep both
 // the bare *_enc columns (legacy read compat) and the encrypted:// *_ref
-// columns; both are swept so neither path is left on a legacy blob.
+// columns; both are swept so neither path is left on a legacy blob. scope is
+// the workspace column, which a TenantBinder maps to the tenant the row's
+// values should be sealed under.
 func secretTables() []secretTable {
 	return []secretTable{
-		{"connections", []string{"id"}, []string{"password_enc", "extra_enc", "password_ref", "extra_ref"}, ""},
-		{"variables", []string{"workspace_id", "key"}, []string{"value"}, "type = 'secret'"},
-		{"secret_stores", []string{"id"}, []string{"credential_ref"}, ""},
-		{"agent_triggers", []string{"id"}, []string{"secret", "previous_secret"}, ""},
+		{"connections", []string{"id"}, "workspace_id", []string{"password_enc", "extra_enc", "password_ref", "extra_ref"}, ""},
+		{"variables", []string{"workspace_id", "key"}, "workspace_id", []string{"value"}, "type = 'secret'"},
+		{"secret_stores", []string{"id"}, "workspace_id", []string{"credential_ref"}, ""},
+		{"agent_triggers", []string{"id"}, "workspace_id", []string{"secret", "previous_secret"}, ""},
 	}
 }
 
@@ -128,10 +132,11 @@ func reencryptTable(ctx context.Context, db *sql.DB, pg bool, cfg *crypto.Config
 }
 
 func collectChanges(ctx context.Context, db *sql.DB, cfg *crypto.Config, st secretTable, out map[string]*ReencryptStats) ([]rowChange, error) {
-	// Identifiers (table, columns, keys, filter) are constants from
-	// secretTables, never input; row values are read, not interpolated.
-	sel := fmt.Sprintf("SELECT %s, %s FROM %s", // #nosec G201 -- constant identifiers from secretTables, not input
-		strings.Join(st.keys, ", "), strings.Join(st.cols, ", "), st.table)
+	// Identifiers (table, columns, keys, scope, filter) are constants from
+	// secretTables, never input; row values are read, not interpolated. The
+	// scope column is selected first, then the key columns, then the values.
+	sel := fmt.Sprintf("SELECT %s, %s, %s FROM %s", // #nosec G201 -- constant identifiers from secretTables, not input
+		st.scope, strings.Join(st.keys, ", "), strings.Join(st.cols, ", "), st.table)
 	if st.filter != "" {
 		sel += " WHERE " + st.filter
 	}
@@ -144,7 +149,7 @@ func collectChanges(ctx context.Context, db *sql.DB, cfg *crypto.Config, st secr
 	var changes []rowChange
 	nkeys := len(st.keys)
 	for rows.Next() {
-		cells := make([]interface{}, nkeys+len(st.cols))
+		cells := make([]interface{}, 1+nkeys+len(st.cols))
 		ptrs := make([]interface{}, len(cells))
 		for i := range cells {
 			ptrs[i] = &cells[i]
@@ -152,13 +157,14 @@ func collectChanges(ctx context.Context, db *sql.DB, cfg *crypto.Config, st secr
 		if err := rows.Scan(ptrs...); err != nil {
 			return nil, err
 		}
+		scopeKey := asString(cells[0])
 		ch := rowChange{}
 		for i := 0; i < nkeys; i++ {
-			ch.keyVals = append(ch.keyVals, asString(cells[i]))
+			ch.keyVals = append(ch.keyVals, asString(cells[1+i]))
 		}
 		for i, col := range st.cols {
 			stat := out[st.table+"."+col]
-			newVal, action := reseal(cfg, asString(cells[nkeys+i]))
+			newVal, action := reseal(ctx, cfg, scopeKey, asString(cells[1+nkeys+i]))
 			switch action {
 			case actionRewrote:
 				stat.Rewritten++
@@ -168,6 +174,8 @@ func collectChanges(ctx context.Context, db *sql.DB, cfg *crypto.Config, st secr
 				stat.AlreadyNew++
 			case actionUnreadable:
 				stat.Unreadable++
+			case actionForeign:
+				stat.Foreign++
 			default:
 				stat.Skipped++
 			}
@@ -208,11 +216,28 @@ const (
 	actionRewrote
 	actionAlready
 	actionUnreadable
+	actionForeign
 )
 
-// reseal decides what to do with one stored value and, when it rewrites,
-// returns the new value preserving the original encrypted:// prefix.
-func reseal(cfg *crypto.Config, v string) (string, resealAction) {
+// reseal decides what to do with one stored value for the row's scope and, when
+// it rewrites, returns the new value preserving the original encrypted:// prefix.
+//
+// The target tenant is what a value for scopeKey is sealed under now (the
+// TenantBinder, or the default tenant when none is installed). The rule:
+//
+//   - a legacy (non-envelope) blob is decrypted under the master key and
+//     re-sealed under the target tenant;
+//   - an envelope blob already under the target tenant is left alone (so a
+//     second run is a no-op and the sweep resumes by re-running);
+//   - an envelope blob under the default tenant but whose target is a non-default
+//     tenant is moved: decrypted with no binding and re-sealed under the target;
+//   - an envelope blob under some other non-default tenant is left alone and
+//     counted foreign, rather than guessing the binding it was sealed with.
+//
+// With no binder the target is always the default tenant, so this reduces to
+// the Stage 1b behaviour: legacy blobs move to the default-tenant envelope and
+// everything already in that form is skipped.
+func reseal(ctx context.Context, cfg *crypto.Config, scopeKey, v string) (string, resealAction) {
 	cipher, prefix, managed := classifyManaged(v)
 	if !managed {
 		return "", actionSkipped
@@ -220,14 +245,35 @@ func reseal(cfg *crypto.Config, v string) (string, resealAction) {
 	if _, err := base64.StdEncoding.DecodeString(cipher); err != nil {
 		return "", actionSkipped // not a blob this server wrote
 	}
-	if crypto.IsEnvelope(cipher) {
-		return "", actionAlready
-	}
-	plain, err := cfg.Decrypt(cipher)
+
+	targetTenant, targetBinding, err := cfg.TenantForScope(ctx, scopeKey)
 	if err != nil {
-		return "", actionUnreadable // authentic ciphertext only; leave as is
+		return "", actionUnreadable // cannot resolve the scope; leave the row
 	}
-	sealed, err := cfg.Encrypt(plain)
+
+	var plain string
+	curTenant, isEnv, err := cfg.BlobTenant(ctx, cipher)
+	if err != nil {
+		return "", actionUnreadable
+	}
+	switch {
+	case isEnv && curTenant == targetTenant:
+		return "", actionAlready
+	case isEnv && curTenant != crypto.DefaultTenant:
+		return "", actionForeign // sealed under another tenant; don't guess its binding
+	case isEnv:
+		// Default-tenant envelope (no binding) moving to the target tenant.
+		if plain, err = cfg.DecryptScoped(ctx, nil, cipher); err != nil {
+			return "", actionUnreadable
+		}
+	default:
+		// Legacy blob under the master key, no binding.
+		if plain, err = cfg.Decrypt(cipher); err != nil {
+			return "", actionUnreadable
+		}
+	}
+
+	sealed, err := cfg.EncryptScoped(ctx, targetTenant, targetBinding, plain)
 	if err != nil {
 		// Encryption failing is systemic (no DEK), not a per-row problem;
 		// surface it as unreadable so the sweep does not claim a rewrite.
