@@ -1033,7 +1033,7 @@ func (e *Engine) fireTriggerModeDependents(finished *models.Run) {
 	}
 	for i := range summaries {
 		sum := &summaries[i]
-		if !hasTriggerOn(sum, finished.PipelineID) {
+		if !hasTriggerOn(sum, finished.PipelineID, finished.Status) {
 			continue
 		}
 		pid := sum.ID
@@ -1058,10 +1058,15 @@ func (e *Engine) fireTriggerModeDependents(finished *models.Run) {
 	}
 }
 
-// hasTriggerOn reports whether any rule on the summary is a trigger-mode dep on upstreamID.
-func hasTriggerOn(sum *models.PipelineDepSummary, upstreamID string) bool {
+// hasTriggerOn reports whether any trigger-mode rule on the summary depends on
+// upstreamID and is satisfied by status. A trigger rule carries a state
+// (defaulting to "succeeded") just as a gate rule does, so it must fire only on
+// a terminal status that satisfies it -- a state: "succeeded" trigger does not
+// fire after the upstream fails. This is the same matchesState check gate mode
+// applies (engine/dependencies.go).
+func hasTriggerOn(sum *models.PipelineDepSummary, upstreamID string, status models.RunStatus) bool {
 	for _, rule := range sum.EffectiveDependencies() {
-		if rule.PipelineID == upstreamID && rule.Mode == models.DepModeTrigger {
+		if rule.PipelineID == upstreamID && rule.Mode == models.DepModeTrigger && matchesState(status, rule.State) {
 			return true
 		}
 	}

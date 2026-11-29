@@ -51,6 +51,14 @@ reconstruct from git archaeology.
   by name — the same treatment Snowflake, Oracle and Databricks already get —
   until an S3-staged `COPY` path exists. Reading from Redshift (`source_db`) is
   unaffected. Owner: hc12r.
+- **Trigger-mode dependency rules respect their `state` (#1030).** A
+  trigger-mode `dependency_rule` fired the dependent on any terminal upstream
+  status, ignoring the rule's `state`, so a rule with `state: "succeeded"`
+  started the dependent even after the upstream *failed*. Trigger mode now fires
+  only when the upstream's terminal status satisfies the rule's state
+  (`succeeded` / `failed` / `completed`), the same `matchesState` check gate mode
+  already applies. A state-less rule still defaults to `succeeded`, as before.
+  Owner: hc12r.
 
 ### Added
 
