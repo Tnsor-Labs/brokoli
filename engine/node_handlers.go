@@ -1465,12 +1465,67 @@ func configBool(v interface{}) bool {
 // the materialising and streamed paths cannot disagree about what a node
 // meant.
 type apiSinkConfig struct {
-	url       string
-	method    string
-	headers   map[string]string
-	batchSize int
-	authUser  string
-	authPass  string
+	url          string
+	method       string
+	headers      map[string]string
+	batchSize    int
+	authUser     string
+	authPass     string
+	bodyTemplate interface{} // nil = send the rows array directly
+}
+
+// sinkRowsPlaceholder is the string value a sink_api body_template uses to mark
+// where the batch's rows go. A string value exactly equal to it is replaced by
+// the rows array; e.g. {"records":"{{rows}}"} sends {"records":[...rows...]}.
+const sinkRowsPlaceholder = "{{rows}}"
+
+// substituteSinkRows deep-copies a body template, replacing any string value
+// exactly equal to sinkRowsPlaceholder with rows. Other values are unchanged.
+func substituteSinkRows(tmpl interface{}, rows interface{}) interface{} {
+	switch v := tmpl.(type) {
+	case string:
+		if v == sinkRowsPlaceholder {
+			return rows
+		}
+		return v
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(v))
+		for k, val := range v {
+			out[k] = substituteSinkRows(val, rows)
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, len(v))
+		for i, val := range v {
+			out[i] = substituteSinkRows(val, rows)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// templateReferencesRows reports whether a body template uses the rows
+// placeholder anywhere. A template that does not would drop every row, which
+// validation refuses rather than letting it happen silently.
+func templateReferencesRows(tmpl interface{}) bool {
+	switch v := tmpl.(type) {
+	case string:
+		return v == sinkRowsPlaceholder
+	case map[string]interface{}:
+		for _, val := range v {
+			if templateReferencesRows(val) {
+				return true
+			}
+		}
+	case []interface{}:
+		for _, val := range v {
+			if templateReferencesRows(val) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func apiSinkConfigFrom(node models.Node) (apiSinkConfig, error) {
@@ -1495,6 +1550,7 @@ func apiSinkConfigFrom(node models.Node) (apiSinkConfig, error) {
 	}
 	cfg.authUser, _ = node.Config["auth_user"].(string)
 	cfg.authPass, _ = node.Config["auth_password"].(string)
+	cfg.bodyTemplate = node.Config["body_template"]
 	return cfg, nil
 }
 
@@ -1533,7 +1589,14 @@ func (r *Runner) sendAPIBatches(ctx context.Context, node models.Node, cfg apiSi
 		}
 		batchNum++
 
-		payload, err := json.Marshal(batch.Rows)
+		// With a body_template, the batch's rows are substituted into it (at
+		// the {{rows}} placeholder) and that is the request body; without one,
+		// the rows array is the body, as before.
+		var body interface{} = batch.Rows
+		if cfg.bodyTemplate != nil {
+			body = substituteSinkRows(cfg.bodyTemplate, batch.Rows)
+		}
+		payload, err := json.Marshal(body)
 		if err != nil {
 			return totalSent, batchNum, fmt.Errorf("marshal batch %d: %w", batchNum, err)
 		}
