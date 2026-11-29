@@ -981,3 +981,22 @@ func TestValidate_SourceAPIAllowsRestAndEmptySourceType(t *testing.T) {
 		}
 	}
 }
+
+func sinkNode(url string, bodyTemplate interface{}) models.Node {
+	cfg := map[string]interface{}{"url": url}
+	if bodyTemplate != nil {
+		cfg["body_template"] = bodyTemplate
+	}
+	return models.Node{ID: "sink", Type: models.NodeTypeSinkAPI, Name: "Sink", Config: cfg}
+}
+
+func sinkAPIPipeline(bodyTemplate interface{}) *models.Pipeline {
+	return &models.Pipeline{
+		Name: "test",
+		Nodes: []models.Node{
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "/in.csv"}},
+			sinkNode("https://api.example.com/x", bodyTemplate),
+		},
+		Edges: []models.Edge{{From: "src", To: "sink"}},
+	}
+}

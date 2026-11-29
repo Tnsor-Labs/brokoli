@@ -536,6 +536,12 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 		for _, msg := range mappedAPIErrors(n) {
 			ve.Add(msg)
 		}
+	case models.NodeTypeSinkAPI:
+		// A body_template that never names the rows placeholder would send the
+		// template without the rows -- the silent drop this guards against.
+		if bt, ok := n.Config["body_template"]; ok && bt != nil && !templateReferencesRows(bt) {
+			ve.Add(fmt.Sprintf("Node %q: body_template does not reference %s, so every row would be dropped; put %s where the batch rows should go", n.Name, sinkRowsPlaceholder, sinkRowsPlaceholder))
+		}
 	case models.NodeTypeTask:
 		for _, msg := range mappedTaskErrors(n) {
 			ve.Add(msg)

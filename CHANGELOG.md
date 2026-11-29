@@ -23,6 +23,17 @@ reconstruct from git archaeology.
   error, if ever reached, names them too. An empty `source_type` still defaults
   to `rest`. The fetcher set is now a registry, so a new fetcher is registered
   in one place and the validation and messages pick it up. Owner: hc12r.
+- **`sink_api` applies the request `body_template` instead of dropping it
+  (#1046).** A `sink_api` node's `body_template` (what the SDK's
+  `sink_api(body=...)` writes) was never read, so the configured body silently
+  never reached the outgoing requests. The engine now reads `body_template` and
+  sends each batch as that template with the batch's rows substituted in at the
+  `{{rows}}` placeholder — `{"records":"{{rows}}"}` sends
+  `{"records":[...rows...]}` — substituting wherever the placeholder appears,
+  nested objects and arrays included. With no `body_template` the rows array is
+  the body, as before. A `body_template` that never references `{{rows}}` would
+  drop every row, so pipeline validation now refuses it with a message saying
+  where to put the placeholder, closing the silent-drop gap. Owner: hc12r.
 
 ### Added
 
