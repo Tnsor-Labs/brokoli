@@ -8,6 +8,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
+	"github.com/Tnsor-Labs/brokoli/pkg/fetchers"
 	"github.com/Tnsor-Labs/brokoli/pkg/plugins"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundle"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
@@ -522,6 +523,12 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 	case models.NodeTypeSourceAPI:
 		if getStr(n.Config, "url") == "" {
 			ve.Add(fmt.Sprintf("Node %q: 'url' is required for source_api", n.Name))
+		}
+		// An empty source_type defaults to "rest" at run time; a non-empty one
+		// must name a registered fetcher, caught here rather than mid-run.
+		if st := getStr(n.Config, "source_type"); st != "" && !fetchers.SourceTypeSupported(st) {
+			ve.Add(fmt.Sprintf("Node %q: source_type %q is not supported; supported source types: %s",
+				n.Name, st, strings.Join(fetchers.SupportedSourceTypes(), ", ")))
 		}
 		for _, message := range executionProfileErrors(n.Config) {
 			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, message))

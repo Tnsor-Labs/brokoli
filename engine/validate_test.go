@@ -944,3 +944,40 @@ func TestValidate_PortlessEdgeStillValid(t *testing.T) {
 		t.Fatalf("a conventional edge was refused: %v", ve.Error())
 	}
 }
+
+func sourceAPIPipeline(sourceType string) *models.Pipeline {
+	cfg := map[string]interface{}{"url": "https://api.example.com/x"}
+	if sourceType != "" {
+		cfg["source_type"] = sourceType
+	}
+	return &models.Pipeline{
+		Name: "test",
+		Nodes: []models.Node{
+			{ID: "api", Type: models.NodeTypeSourceAPI, Name: "API", Config: cfg},
+			{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out"}},
+		},
+		Edges: []models.Edge{{From: "api", To: "out"}},
+	}
+}
+
+func TestValidate_SourceAPIRejectsUnsupportedSourceType(t *testing.T) {
+	ve := ValidatePipeline(sourceAPIPipeline("graphql"))
+	joined := strings.Join(ve.Errors, "; ")
+	if !strings.Contains(joined, `source_type "graphql" is not supported`) {
+		t.Fatalf("expected an unsupported source_type error, got %v", ve.Errors)
+	}
+	if !strings.Contains(joined, "rest") {
+		t.Fatalf("expected the error to name the supported types, got %v", ve.Errors)
+	}
+}
+
+func TestValidate_SourceAPIAllowsRestAndEmptySourceType(t *testing.T) {
+	for _, st := range []string{"rest", ""} {
+		ve := ValidatePipeline(sourceAPIPipeline(st))
+		for _, e := range ve.Errors {
+			if strings.Contains(e, "source_type") {
+				t.Fatalf("source_type %q should be accepted, got error %q", st, e)
+			}
+		}
+	}
+}

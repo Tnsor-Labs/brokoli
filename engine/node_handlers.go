@@ -175,7 +175,10 @@ func (r *Runner) runSourceAPI(ctx context.Context, node models.Node) (*common.Da
 
 	fetcher, err := fetchers.GetFetcher(sourceType)
 	if err != nil {
-		return nil, fmt.Errorf("get fetcher: %w", err)
+		// Validation catches this up front; if a run still reaches here, name
+		// the supported types rather than failing with a bare "unsupported".
+		return nil, fmt.Errorf("source_api source_type %q is not supported; supported source types: %s",
+			sourceType, strings.Join(fetchers.SupportedSourceTypes(), ", "))
 	}
 	r.attachArtifactSink(fetcher)
 
