@@ -1,8 +1,7 @@
 package crypto
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -13,77 +12,97 @@ import (
 	"path/filepath"
 )
 
-// Config holds the encryption key for secret storage.
+// Config holds the key material for secret storage.
+//
+// Key is the master key. On its own (dek nil) it encrypts fields directly, the
+// legacy format. With a DEKManager attached (UseDEKManager), it becomes the
+// key-encryption key behind the software provider: new writes use the envelope
+// format (per-key-id, rotatable), and legacy blobs still read under Key. See
+// ADR-051.
 type Config struct {
-	Key []byte // 32 bytes for AES-256
+	Key []byte      // 32 bytes for AES-256
+	dek *DEKManager // nil = legacy single-key mode
 }
 
-// Encrypt encrypts plaintext using AES-256-GCM.
-// Returns a base64-encoded string (nonce + ciphertext).
+// UseDEKManager switches this config to envelope encryption: new writes are
+// sealed under the manager's current data key, and reads route by format.
+func (c *Config) UseDEKManager(m *DEKManager) { c.dek = m }
+
+// Encrypt encrypts plaintext and returns a base64-encoded blob. With a
+// DEKManager attached the blob is the envelope format; otherwise it is the
+// legacy nonce+ciphertext under Key. An empty plaintext encrypts to "".
 func (c *Config) Encrypt(plaintext string) (string, error) {
-	if len(c.Key) != 32 {
-		return "", errors.New("encryption key must be 32 bytes")
-	}
 	if plaintext == "" {
 		return "", nil
 	}
-
-	block, err := aes.NewCipher(c.Key)
-	if err != nil {
-		return "", fmt.Errorf("create cipher: %w", err)
+	if c.dek != nil {
+		return c.encryptEnvelope(context.Background(), plaintext)
 	}
+	return c.encryptLegacy(plaintext)
+}
 
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("create GCM: %w", err)
+// Decrypt decrypts a base64-encoded blob of either format. An empty input
+// decrypts to "".
+func (c *Config) Decrypt(encoded string) (string, error) {
+	if encoded == "" {
+		return "", nil
 	}
+	raw, err := decodeBlob(encoded)
+	if err != nil {
+		return "", fmt.Errorf("decode base64: %w", err)
+	}
+	if c.dek != nil && isEnvelope(raw) {
+		if plain, err := c.decryptEnvelope(context.Background(), raw); err == nil {
+			return plain, nil
+		}
+		// Fall through: either a tampered envelope blob (the legacy path
+		// below also fails, authentically), or the ~2^-32 legacy blob whose
+		// nonce happens to start with the magic (the legacy path reads it).
+	}
+	return c.decryptLegacy(raw)
+}
 
+// encryptLegacy is the pre-envelope format: base64(nonce + AES-256-GCM(Key)).
+func (c *Config) encryptLegacy(plaintext string) (string, error) {
+	if len(c.Key) != 32 {
+		return "", errors.New("encryption key must be 32 bytes")
+	}
+	gcm, err := newGCM(c.Key)
+	if err != nil {
+		return "", err
+	}
 	nonce := make([]byte, gcm.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return "", fmt.Errorf("generate nonce: %w", err)
 	}
-
-	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
-	return base64.StdEncoding.EncodeToString(ciphertext), nil
+	return encodeBlob(gcm.Seal(nonce, nonce, []byte(plaintext), nil)), nil
 }
 
-// Decrypt decrypts a base64-encoded AES-256-GCM ciphertext.
-func (c *Config) Decrypt(encoded string) (string, error) {
+// decryptLegacy reads a legacy nonce+ciphertext blob under Key.
+func (c *Config) decryptLegacy(data []byte) (string, error) {
 	if len(c.Key) != 32 {
 		return "", errors.New("encryption key must be 32 bytes")
 	}
-	if encoded == "" {
-		return "", nil
-	}
-
-	data, err := base64.StdEncoding.DecodeString(encoded)
+	gcm, err := newGCM(c.Key)
 	if err != nil {
-		return "", fmt.Errorf("decode base64: %w", err)
+		return "", err
 	}
-
-	block, err := aes.NewCipher(c.Key)
-	if err != nil {
-		return "", fmt.Errorf("create cipher: %w", err)
-	}
-
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("create GCM: %w", err)
-	}
-
 	nonceSize := gcm.NonceSize()
 	if len(data) < nonceSize {
 		return "", errors.New("ciphertext too short")
 	}
-
 	nonce, ciphertext := data[:nonceSize], data[nonceSize:]
 	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
 	if err != nil {
 		return "", fmt.Errorf("decrypt: %w", err)
 	}
-
 	return string(plaintext), nil
 }
+
+// encodeBlob and decodeBlob are the base64 encoding shared by both formats.
+func encodeBlob(raw []byte) string { return base64.StdEncoding.EncodeToString(raw) }
+
+func decodeBlob(encoded string) ([]byte, error) { return base64.StdEncoding.DecodeString(encoded) }
 
 // LoadOrCreateKey returns the key that encrypts stored credentials.
 //
