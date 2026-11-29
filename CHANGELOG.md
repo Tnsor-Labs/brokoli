@@ -34,6 +34,15 @@ reconstruct from git archaeology.
   the body, as before. A `body_template` that never references `{{rows}}` would
   drop every row, so pipeline validation now refuses it with a message saying
   where to put the placeholder, closing the silent-drop gap. Owner: hc12r.
+- **Redshift writes are refused with a clear message instead of failing on an
+  unsupported SQL path (#1031).** A `redshift` connection takes the Postgres
+  write path, which bulk-loads with `COPY ... FROM STDIN` and upserts with
+  `INSERT ... ON CONFLICT` — neither of which Redshift supports (its `COPY`
+  loads from S3, not STDIN, and it has no `ON CONFLICT`). A `sink_db` or
+  `migrate` targeting Redshift is now refused, at validation and at run time,
+  by name — the same treatment Snowflake, Oracle and Databricks already get —
+  until an S3-staged `COPY` path exists. Reading from Redshift (`source_db`) is
+  unaffected. Owner: hc12r.
 
 ### Added
 

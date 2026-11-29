@@ -271,6 +271,9 @@ func ExecuteSQLContext(ctx context.Context, uri, sqlStatements string) (int64, e
 	if err := refuseDatabricksWrite(uri); err != nil {
 		return 0, err
 	}
+	if err := refuseRedshiftWrite(uri); err != nil {
+		return 0, err
+	}
 	driver, dsn, err := DetectDriver(uri)
 	if err != nil {
 		return 0, err
@@ -801,6 +804,9 @@ func streamQueryDatabase(ctx context.Context, uri, query string, args []interfac
 // commits in Oracle, so a failed load would leave the table emptied.
 func refuseUnearnedWrite(uri, mode string) error {
 	if err := refuseDatabricksWrite(uri); err != nil {
+		return err
+	}
+	if err := refuseRedshiftWrite(uri); err != nil {
 		return err
 	}
 	switch dialectForURI(uri) {
