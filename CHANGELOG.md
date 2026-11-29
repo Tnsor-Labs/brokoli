@@ -147,6 +147,18 @@ reconstruct from git archaeology.
   a tagged release, so this pins the pseudo-version the advisory names
   (`v1.5.4-0.20240701034025-d67f41855da4`). No API changes.
 
+### Fixed
+
+- **Task harnesses refuse a non-finite result at the field that holds it
+  (#1048).** A task that returned a `NaN`, `Infinity` or `-Infinity` float in a
+  dataset row used to fail silently or opaquely: the Python harness wrote the
+  JSON-invalid tokens `NaN`/`Infinity`, so a strict reader downstream rejected
+  the row far from its cause and named no field; the Node harness let
+  `JSON.stringify` turn it into `null`, corrupting the value with no error at
+  all. Both now locate the offending value and fail at it with a message naming
+  the row and field, e.g. `result[3].score is NaN, expected a finite number`,
+  matching the JVM SDK. Owner: hc12r.
+
 ## [0.25.0] - 2026-11-14
 
 A security and migrate release. It bumps excelize to patch a HIGH-severity

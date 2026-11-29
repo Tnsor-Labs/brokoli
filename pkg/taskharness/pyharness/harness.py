@@ -131,6 +131,39 @@ def read_input_rows(path):
     return rows
 
 
+def _nonfinite_name(value):
+    if value != value:  # NaN is the only value not equal to itself
+        return "NaN"
+    return "Infinity" if value > 0 else "-Infinity"
+
+
+def _find_nonfinite(value, path):
+    """Return (path, name) for the first non-finite float under value, or None.
+
+    A task that returns a non-finite float (an accidental 0/0, an overflow)
+    would otherwise be written as the JSON-invalid tokens NaN/Infinity and fail
+    downstream far from its cause. This locates the offending field so the
+    failure names it, e.g. ``result[3].score is NaN``.
+    """
+    if isinstance(value, float):
+        if value != value or value == float("inf") or value == float("-inf"):
+            return (path, _nonfinite_name(value))
+        return None
+    if isinstance(value, dict):
+        for k, v in value.items():
+            found = _find_nonfinite(v, "%s.%s" % (path, k))
+            if found is not None:
+                return found
+        return None
+    if isinstance(value, (list, tuple)):
+        for idx, v in enumerate(value):
+            found = _find_nonfinite(v, "%s[%d]" % (path, idx))
+            if found is not None:
+                return found
+        return None
+    return None
+
+
 def write_dataset_output(staging_dir, rows):
     """Serialize rows to NDJSON in staging_dir and describe them by reference.
 
@@ -159,7 +192,17 @@ def write_dataset_output(staging_dir, rows):
                     "task declares a dataset output but row %d is %s; every "
                     "row must be an object" % (i, type(row).__name__)
                 )
-            line = (json.dumps(row, separators=(",", ":")) + "\n").encode("utf-8")
+            bad = _find_nonfinite(row, "result[%d]" % i)
+            if bad is not None:
+                raise TypeError(
+                    "%s is %s, expected a finite number" % (bad[0], bad[1])
+                )
+            # allow_nan=False is a backstop: _find_nonfinite names the field,
+            # but this guarantees a non-finite float can never reach the file
+            # as the invalid-JSON tokens NaN/Infinity.
+            line = (
+                json.dumps(row, separators=(",", ":"), allow_nan=False) + "\n"
+            ).encode("utf-8")
             f.write(line)
             digest.update(line)
             size += len(line)
