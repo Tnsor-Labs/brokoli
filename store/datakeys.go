@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/crypto"
@@ -81,19 +82,34 @@ func (q dataKeySQL) timeArg(t time.Time) interface{} {
 
 const dataKeyColumns = `id, tenant, wrapped_dek, kek_id, state`
 
+// uint32ID narrows a database row id to the uint32 the envelope key-id field
+// carries (ADR-051). The on-disk blob references a DEK by a 4-byte id, so the
+// id space is 2^32. An id past that means the deployment has outrun the format;
+// that must fail loudly, never silently truncate and point a blob at the wrong
+// key.
+func uint32ID(id int64) (uint32, error) {
+	if id < 0 || id > math.MaxUint32 {
+		return 0, fmt.Errorf("data key id %d outside the uint32 key-id space (ADR-051)", id)
+	}
+	return uint32(id), nil // #nosec G115 -- guarded immediately above: id is in [0, math.MaxUint32].
+}
+
 func (q dataKeySQL) scan(row interface{ Scan(...interface{}) error }) (crypto.DataKey, error) {
 	var dk crypto.DataKey
 	var id int64
 	if err := row.Scan(&id, &dk.Tenant, &dk.WrappedDEK, &dk.KEKID, &dk.State); err != nil {
 		return crypto.DataKey{}, err
 	}
-	dk.ID = uint32(id)
+	var err error
+	if dk.ID, err = uint32ID(id); err != nil {
+		return crypto.DataKey{}, err
+	}
 	return dk, nil
 }
 
 func (q dataKeySQL) active(ctx context.Context, tenant string) (crypto.DataKey, bool, error) {
-	row := q.db.QueryRowContext(ctx,
-		`SELECT `+dataKeyColumns+` FROM data_keys WHERE tenant = `+q.ph(1)+` AND state = 'active'`, tenant)
+	query := `SELECT ` + dataKeyColumns + ` FROM data_keys WHERE tenant = ` + q.ph(1) + ` AND state = 'active'` // #nosec G202 -- the concatenated parts are a constant column list and a placeholder; the tenant is a bound argument.
+	row := q.db.QueryRowContext(ctx, query, tenant)
 	dk, err := q.scan(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return crypto.DataKey{}, false, nil
@@ -105,8 +121,8 @@ func (q dataKeySQL) active(ctx context.Context, tenant string) (crypto.DataKey, 
 }
 
 func (q dataKeySQL) byID(ctx context.Context, id uint32) (crypto.DataKey, error) {
-	row := q.db.QueryRowContext(ctx,
-		`SELECT `+dataKeyColumns+` FROM data_keys WHERE id = `+q.ph(1), id)
+	query := `SELECT ` + dataKeyColumns + ` FROM data_keys WHERE id = ` + q.ph(1) // #nosec G202 -- the concatenated parts are a constant column list and a placeholder; the id is a bound argument.
+	row := q.db.QueryRowContext(ctx, query, id)
 	dk, err := q.scan(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return crypto.DataKey{}, fmt.Errorf("data key %d not found", id)
@@ -125,7 +141,7 @@ func (q dataKeySQL) insert(ctx context.Context, dk crypto.DataKey) (uint32, erro
 		if err != nil {
 			return 0, err
 		}
-		return uint32(id), nil
+		return uint32ID(id)
 	}
 	res, err := q.db.ExecContext(ctx,
 		`INSERT INTO data_keys (tenant, wrapped_dek, kek_id, state, created_at)
@@ -138,7 +154,7 @@ func (q dataKeySQL) insert(ctx context.Context, dk crypto.DataKey) (uint32, erro
 	if err != nil {
 		return 0, err
 	}
-	return uint32(id), nil
+	return uint32ID(id)
 }
 
 func (s *SQLiteStore) dataKeys() dataKeySQL { return dataKeySQL{db: s.db} }
