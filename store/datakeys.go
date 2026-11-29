@@ -157,6 +157,30 @@ func (q dataKeySQL) insert(ctx context.Context, dk crypto.DataKey) (uint32, erro
 	return uint32ID(id)
 }
 
+func (q dataKeySQL) listAll(ctx context.Context) ([]crypto.DataKey, error) {
+	rows, err := q.db.QueryContext(ctx, `SELECT `+dataKeyColumns+` FROM data_keys ORDER BY id`) // #nosec G202 -- a constant column list, no input
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []crypto.DataKey
+	for rows.Next() {
+		dk, err := q.scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, dk)
+	}
+	return out, rows.Err()
+}
+
+func (q dataKeySQL) updateWrapping(ctx context.Context, id uint32, wrapped []byte, kekID string) error {
+	_, err := q.db.ExecContext(ctx,
+		`UPDATE data_keys SET wrapped_dek = `+q.ph(1)+`, kek_id = `+q.ph(2)+`, rotated_at = `+q.ph(3)+` WHERE id = `+q.ph(4), // #nosec G202 -- constant identifiers and placeholders; all values are bound arguments
+		wrapped, kekID, q.timeArg(time.Now()), int64(id))
+	return err
+}
+
 func (s *SQLiteStore) dataKeys() dataKeySQL { return dataKeySQL{db: s.db} }
 
 func (s *SQLiteStore) ActiveDataKey(ctx context.Context, tenant string) (crypto.DataKey, bool, error) {
@@ -167,6 +191,12 @@ func (s *SQLiteStore) DataKeyByID(ctx context.Context, id uint32) (crypto.DataKe
 }
 func (s *SQLiteStore) InsertDataKey(ctx context.Context, dk crypto.DataKey) (uint32, error) {
 	return s.dataKeys().insert(ctx, dk)
+}
+func (s *SQLiteStore) ListDataKeys(ctx context.Context) ([]crypto.DataKey, error) {
+	return s.dataKeys().listAll(ctx)
+}
+func (s *SQLiteStore) UpdateDataKeyWrapping(ctx context.Context, id uint32, wrapped []byte, kekID string) error {
+	return s.dataKeys().updateWrapping(ctx, id, wrapped, kekID)
 }
 
 func (s *PostgresStore) dataKeys() dataKeySQL { return dataKeySQL{db: s.db, pg: true} }
@@ -180,8 +210,16 @@ func (s *PostgresStore) DataKeyByID(ctx context.Context, id uint32) (crypto.Data
 func (s *PostgresStore) InsertDataKey(ctx context.Context, dk crypto.DataKey) (uint32, error) {
 	return s.dataKeys().insert(ctx, dk)
 }
+func (s *PostgresStore) ListDataKeys(ctx context.Context) ([]crypto.DataKey, error) {
+	return s.dataKeys().listAll(ctx)
+}
+func (s *PostgresStore) UpdateDataKeyWrapping(ctx context.Context, id uint32, wrapped []byte, kekID string) error {
+	return s.dataKeys().updateWrapping(ctx, id, wrapped, kekID)
+}
 
 var (
-	_ crypto.DataKeyStore = (*SQLiteStore)(nil)
-	_ crypto.DataKeyStore = (*PostgresStore)(nil)
+	_ crypto.DataKeyStore     = (*SQLiteStore)(nil)
+	_ crypto.DataKeyStore     = (*PostgresStore)(nil)
+	_ crypto.DataKeyRewrapper = (*SQLiteStore)(nil)
+	_ crypto.DataKeyRewrapper = (*PostgresStore)(nil)
 )
