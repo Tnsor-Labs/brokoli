@@ -1,0 +1,130 @@
+package crypto
+
+import (
+	"context"
+	"testing"
+)
+
+// orgBinder maps a workspace id to a tenant and binding, the shape an
+// enterprise build installs. Here "ws-"+org -> org, binding = org bytes.
+func orgBinder(workspaceToOrg map[string]string) TenantBinder {
+	return func(_ context.Context, scopeKey string) (string, []byte, error) {
+		org := workspaceToOrg[scopeKey]
+		if org == "" {
+			org = DefaultTenant
+		}
+		return org, []byte(org), nil
+	}
+}
+
+func TestEncryptScopedCrossTenantFailsClosed(t *testing.T) {
+	cfg, _ := newEnvelopeConfig(t)
+	ctx := context.Background()
+
+	enc, err := cfg.EncryptScoped(ctx, "orgA", []byte("orgA"), "secret")
+	if err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	// Same binding round-trips.
+	got, err := cfg.DecryptScoped(ctx, []byte("orgA"), enc)
+	if err != nil || got != "secret" {
+		t.Fatalf("same-binding decrypt: got %q err %v", got, err)
+	}
+	// A different binding must fail closed, not return another tenant's value.
+	if _, err := cfg.DecryptScoped(ctx, []byte("orgB"), enc); err == nil {
+		t.Fatalf("decrypt with a different binding succeeded")
+	}
+	// No binding (the core default path) must also fail on a bound blob.
+	if _, err := cfg.DecryptScoped(ctx, nil, enc); err == nil {
+		t.Fatalf("decrypt with no binding succeeded on a bound blob")
+	}
+}
+
+func TestEncryptInScopeUsesBinder(t *testing.T) {
+	cfg, st := newEnvelopeConfig(t)
+	cfg.UseTenantBinder(orgBinder(map[string]string{"ws1": "orgA", "ws2": "orgB"}))
+	ctx := context.Background()
+
+	encA, err := cfg.EncryptInScope(ctx, "ws1", "a-secret")
+	if err != nil {
+		t.Fatalf("encrypt ws1: %v", err)
+	}
+	encB, err := cfg.EncryptInScope(ctx, "ws2", "b-secret")
+	if err != nil {
+		t.Fatalf("encrypt ws2: %v", err)
+	}
+
+	// Each workspace's blob round-trips in its own scope.
+	if got, err := cfg.DecryptInScope(ctx, "ws1", encA); err != nil || got != "a-secret" {
+		t.Fatalf("ws1 round trip: got %q err %v", got, err)
+	}
+	if got, err := cfg.DecryptInScope(ctx, "ws2", encB); err != nil || got != "b-secret" {
+		t.Fatalf("ws2 round trip: got %q err %v", got, err)
+	}
+
+	// A blob from org A must not decrypt in org B's scope (binding = org id).
+	if _, err := cfg.DecryptInScope(ctx, "ws2", encA); err == nil {
+		t.Fatalf("org A blob decrypted under org B's scope")
+	}
+
+	// Two orgs means two active data keys were provisioned.
+	if _, _, err := st.ActiveDataKey(ctx, "orgA"); err != nil {
+		t.Fatalf("orgA active key: %v", err)
+	}
+	if _, _, err := st.ActiveDataKey(ctx, "orgB"); err != nil {
+		t.Fatalf("orgB active key: %v", err)
+	}
+}
+
+func TestNoBinderIsDefaultTenant(t *testing.T) {
+	cfg, st := newEnvelopeConfig(t) // no binder installed
+	ctx := context.Background()
+
+	enc, err := cfg.EncryptInScope(ctx, "any-workspace", "secret")
+	if err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	// Round-trips regardless of scope key, and uses the default tenant.
+	if got, err := cfg.DecryptInScope(ctx, "another-workspace", enc); err != nil || got != "secret" {
+		t.Fatalf("default-tenant round trip: got %q err %v", got, err)
+	}
+	// Equivalent to plain Decrypt (no binding), proving no binding was applied.
+	if got, err := cfg.Decrypt(enc); err != nil || got != "secret" {
+		t.Fatalf("plain Decrypt of an unscoped blob: got %q err %v", got, err)
+	}
+	if _, ok, _ := st.ActiveDataKey(ctx, DefaultTenant); !ok {
+		t.Fatalf("default tenant key not provisioned")
+	}
+}
+
+func TestBinderErrorPropagates(t *testing.T) {
+	cfg, _ := newEnvelopeConfig(t)
+	boom := context.Canceled
+	cfg.UseTenantBinder(func(_ context.Context, _ string) (string, []byte, error) {
+		return "", nil, boom
+	})
+	if _, err := cfg.EncryptInScope(context.Background(), "ws", "x"); err == nil {
+		t.Fatalf("binder error did not propagate through EncryptInScope")
+	}
+	if _, err := cfg.DecryptInScope(context.Background(), "ws", "QlJLMQ=="); err == nil {
+		t.Fatalf("binder error did not propagate through DecryptInScope")
+	}
+}
+
+func TestLegacyConfigIgnoresScope(t *testing.T) {
+	// Without a DEK manager, scoped calls fall back to the legacy format and
+	// ignore tenant/binding, so a core-only deployment is unchanged.
+	key := randKey(t)
+	cfg := &Config{Key: key}
+	enc, err := cfg.EncryptScoped(context.Background(), "orgA", []byte("orgA"), "secret")
+	if err != nil {
+		t.Fatalf("legacy encrypt: %v", err)
+	}
+	if IsEnvelope(enc) {
+		t.Fatalf("legacy config produced an envelope blob")
+	}
+	// Binding is ignored on the legacy path, so any binding decrypts it.
+	if got, err := cfg.DecryptScoped(context.Background(), []byte("whatever"), enc); err != nil || got != "secret" {
+		t.Fatalf("legacy decrypt: got %q err %v", got, err)
+	}
+}

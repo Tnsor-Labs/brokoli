@@ -113,6 +113,18 @@ begin writing the envelope format once a manager is attached (`cmd/serve.go`
 attaches one when the store can hold data keys). A store without data-key
 support stays in the legacy single-key format.
 
+The per-tenant hook is realized by a scoped API: `EncryptScoped`/`DecryptScoped`
+seal and open under a named tenant with a binding context (the envelope's
+`bindingContext`, authenticated as AAD), and `EncryptInScope`/`DecryptInScope`
+map a scope key (the workspace id the resolver already carries) to a tenant and
+binding through an installable `TenantBinder`. With no binder installed the
+scope resolves to the default tenant and an empty binding, exactly the
+single-key behaviour; a deployment that installs a binder gets one data key per
+tenant and a blob cryptographically bound to its tenant, so a ciphertext read
+under another tenant fails authentication and fails closed. The credential call
+sites and the `encrypted://` resolver carry the workspace scope through this
+API, so installing a binder is all it takes to turn on per-tenant keys.
+
 ### Rotation
 
 - **DEK rotation:** add a new `active` DEK, flip the old to `retiring`; new

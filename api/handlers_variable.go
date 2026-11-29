@@ -83,7 +83,7 @@ func (h *VariableHandler) List(w http.ResponseWriter, r *http.Request) {
 	for i := range vars {
 		if vars[i].Type == models.VarTypeSecret {
 			// Decrypt to verify it's valid, but return masked
-			dec, err := h.crypto.Decrypt(vars[i].Value)
+			dec, err := h.crypto.DecryptInScope(r.Context(), vars[i].WorkspaceID, vars[i].Value)
 			if err == nil && dec != "" {
 				vars[i].Value = "********"
 			} else {
@@ -191,7 +191,7 @@ func (h *VariableHandler) Set(w http.ResponseWriter, r *http.Request) {
 
 	// Encrypt secret values
 	if v.Type == models.VarTypeSecret && !keptCiphertext && v.Value != "" && v.Value != "********" {
-		enc, err := h.crypto.Encrypt(v.Value)
+		enc, err := h.crypto.EncryptInScope(r.Context(), v.WorkspaceID, v.Value)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "encryption failed")
 			return

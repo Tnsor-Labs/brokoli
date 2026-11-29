@@ -20,30 +20,70 @@ import (
 // format (per-key-id, rotatable), and legacy blobs still read under Key. See
 // ADR-051.
 type Config struct {
-	Key []byte      // 32 bytes for AES-256
-	dek *DEKManager // nil = legacy single-key mode
+	Key    []byte       // 32 bytes for AES-256
+	dek    *DEKManager  // nil = legacy single-key mode
+	binder TenantBinder // nil = single-tenant (default tenant, no binding)
 }
+
+// TenantBinder maps a scope key (a workspace id, say) to the data-key tenant a
+// value should be sealed under and the binding context authenticated into the
+// blob (ADR-051). It is the hook an enterprise build fills to get per-tenant
+// keys and per-tenant binding; a core build leaves it nil, so every value uses
+// the default tenant with no binding -- the single-key behaviour unchanged. The
+// scope key is opaque here: crypto does not know what a workspace or an org is.
+type TenantBinder func(ctx context.Context, scopeKey string) (tenant string, binding []byte, err error)
 
 // UseDEKManager switches this config to envelope encryption: new writes are
 // sealed under the manager's current data key, and reads route by format.
 func (c *Config) UseDEKManager(m *DEKManager) { c.dek = m }
 
+// UseTenantBinder installs the scope-to-tenant mapping (per ADR-051). With it
+// set, EncryptInScope/DecryptInScope seal and open per tenant with binding;
+// without it they fall back to the default tenant and no binding.
+func (c *Config) UseTenantBinder(b TenantBinder) { c.binder = b }
+
 // Encrypt encrypts plaintext and returns a base64-encoded blob. With a
 // DEKManager attached the blob is the envelope format; otherwise it is the
 // legacy nonce+ciphertext under Key. An empty plaintext encrypts to "".
 func (c *Config) Encrypt(plaintext string) (string, error) {
-	if plaintext == "" {
-		return "", nil
-	}
-	if c.dek != nil {
-		return c.encryptEnvelope(context.Background(), plaintext)
-	}
-	return c.encryptLegacy(plaintext)
+	return c.EncryptScoped(context.Background(), DefaultTenant, nil, plaintext)
 }
 
 // Decrypt decrypts a base64-encoded blob of either format. An empty input
 // decrypts to "".
 func (c *Config) Decrypt(encoded string) (string, error) {
+	return c.DecryptScoped(context.Background(), nil, encoded)
+}
+
+// EncryptScoped seals plaintext under the given tenant's active DEK and binds
+// the blob to bindingContext (authenticated as AAD, ADR-051). Without a
+// DEKManager it falls back to the legacy single-key format, ignoring tenant and
+// binding, so a core-only deployment is unchanged. An empty plaintext encrypts
+// to "".
+func (c *Config) EncryptScoped(ctx context.Context, tenant string, binding []byte, plaintext string) (string, error) {
+	if plaintext == "" {
+		return "", nil
+	}
+	if c.dek == nil {
+		return c.encryptLegacy(plaintext)
+	}
+	dek, keyID, err := c.dek.CurrentDEK(ctx, tenant)
+	if err != nil {
+		return "", err
+	}
+	blob, err := sealEnvelope(dek, keyID, plaintext, binding)
+	if err != nil {
+		return "", err
+	}
+	return encodeBlob(blob), nil
+}
+
+// DecryptScoped decrypts a blob, supplying bindingContext as the AAD an
+// envelope blob was sealed with. A binding that does not match the one the blob
+// was sealed under fails authentication and the decrypt fails closed -- this is
+// what stops a ciphertext being read outside the tenant it was bound to. A
+// legacy blob ignores binding. An empty input decrypts to "".
+func (c *Config) DecryptScoped(ctx context.Context, binding []byte, encoded string) (string, error) {
 	if encoded == "" {
 		return "", nil
 	}
@@ -52,14 +92,54 @@ func (c *Config) Decrypt(encoded string) (string, error) {
 		return "", fmt.Errorf("decode base64: %w", err)
 	}
 	if c.dek != nil && isEnvelope(raw) {
-		if plain, err := c.decryptEnvelope(context.Background(), raw); err == nil {
+		dek, err := c.dek.DEKByID(ctx, envelopeKeyID(raw))
+		if err != nil {
+			return "", err
+		}
+		if plain, err := openEnvelope(dek, raw, binding); err == nil {
 			return plain, nil
 		}
-		// Fall through: either a tampered envelope blob (the legacy path
-		// below also fails, authentically), or the ~2^-32 legacy blob whose
-		// nonce happens to start with the magic (the legacy path reads it).
+		// Fall through: either a tampered or wrong-binding envelope blob (the
+		// legacy path below also fails, authentically, so the decrypt fails
+		// closed), or the ~2^-32 legacy blob whose nonce happens to start with
+		// the magic (the legacy path reads it).
 	}
 	return c.decryptLegacy(raw)
+}
+
+// EncryptInScope seals plaintext for the given scope key, using the installed
+// TenantBinder to choose the tenant and binding. With no binder it is Encrypt
+// under the default tenant. An empty plaintext encrypts to "".
+func (c *Config) EncryptInScope(ctx context.Context, scopeKey, plaintext string) (string, error) {
+	if plaintext == "" {
+		return "", nil
+	}
+	tenant, binding, err := c.resolveScope(ctx, scopeKey)
+	if err != nil {
+		return "", err
+	}
+	return c.EncryptScoped(ctx, tenant, binding, plaintext)
+}
+
+// DecryptInScope decrypts a blob for the given scope key, using the installed
+// TenantBinder to recover the binding the blob must authenticate against. With
+// no binder it is Decrypt with no binding. An empty input decrypts to "".
+func (c *Config) DecryptInScope(ctx context.Context, scopeKey, encoded string) (string, error) {
+	if encoded == "" {
+		return "", nil
+	}
+	_, binding, err := c.resolveScope(ctx, scopeKey)
+	if err != nil {
+		return "", err
+	}
+	return c.DecryptScoped(ctx, binding, encoded)
+}
+
+func (c *Config) resolveScope(ctx context.Context, scopeKey string) (tenant string, binding []byte, err error) {
+	if c.binder == nil {
+		return DefaultTenant, nil, nil
+	}
+	return c.binder(ctx, scopeKey)
 }
 
 // encryptLegacy is the pre-envelope format: base64(nonce + AES-256-GCM(Key)).

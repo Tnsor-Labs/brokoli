@@ -249,7 +249,7 @@ func (h *ConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if c.PasswordRef != "" {
 		c.Password = "" // ref takes precedence, don't store bare ciphertext
 	} else if c.Password != "" {
-		enc, err := h.crypto.Encrypt(c.Password)
+		enc, err := h.crypto.EncryptInScope(r.Context(), c.WorkspaceID, c.Password)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "encryption failed")
 			return
@@ -260,7 +260,7 @@ func (h *ConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if c.ExtraRef != "" {
 		c.Extra = ""
 	} else if c.Extra != "" {
-		enc, err := h.crypto.Encrypt(c.Extra)
+		enc, err := h.crypto.EncryptInScope(r.Context(), c.WorkspaceID, c.Extra)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "encryption failed")
 			return
@@ -366,7 +366,7 @@ func (h *ConnectionHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if c.PasswordRef != "" {
 		c.Password = ""
 	} else if c.Password != "" {
-		enc, err := h.crypto.Encrypt(c.Password)
+		enc, err := h.crypto.EncryptInScope(r.Context(), c.WorkspaceID, c.Password)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "encryption failed")
 			return
@@ -381,7 +381,7 @@ func (h *ConnectionHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if c.ExtraRef != "" {
 		c.Extra = ""
 	} else if c.Extra != "" {
-		enc, err := h.crypto.Encrypt(c.Extra)
+		enc, err := h.crypto.EncryptInScope(r.Context(), c.WorkspaceID, c.Extra)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "encryption failed")
 			return
