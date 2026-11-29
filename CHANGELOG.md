@@ -13,6 +13,13 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **`reencrypt` extension hook (ADR-051).** `brokoli reencrypt` gains an optional
+  `cmd.ReencryptHook` (a `BeforeSweep` that runs before the core sweep and an
+  `ExtraTables` that runs after and merges its per-column counts into the
+  report), the same injection idiom as the api package's resolver funcs. It is
+  nil in core, so the command is unchanged; a build that layers its own tenancy
+  model fills it to re-seal per tenant and cover its own credential tables.
+  Owner: hc12r.
 - **Tenant-aware re-encrypt sweep (ADR-051).** `brokoli reencrypt` now re-seals
   each stored credential under the tenant its scope resolves to through the
   `TenantBinder`, not just the default tenant: a legacy blob is sealed directly,
