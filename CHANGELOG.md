@@ -11,6 +11,19 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`source_api` rejects an unsupported `source_type` at validation, not
+  mid-run (#1047).** A `source_api` node whose `source_type` is anything other
+  than `rest` (the only registered fetcher today) used to fail part-way through
+  the run with a bare "unsupported source type". Pipeline validation now checks
+  `source_type` against the registered fetchers up front and names the supported
+  values (`Node "x": source_type "graphql" is not supported; supported source
+  types: rest`), so the problem is caught before the run starts; the run-time
+  error, if ever reached, names them too. An empty `source_type` still defaults
+  to `rest`. The fetcher set is now a registry, so a new fetcher is registered
+  in one place and the validation and messages pick it up. Owner: hc12r.
+
 ### Added
 
 - **`reencrypt-kek` command: re-wrap data keys under the active KEK (ADR-051).**
