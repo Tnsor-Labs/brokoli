@@ -403,16 +403,11 @@ var serveCmd = &cobra.Command{
 		// keys, the master key becomes the KEK behind the software provider,
 		// and new writes use the rotatable, key-id'd envelope format; legacy
 		// blobs still read directly under the master key.
-		if dks, ok := s.(crypto.DataKeyStore); ok {
-			kek, kerr := crypto.NewSoftwareKeyProvider(cryptoCfg.Key)
-			if kerr != nil {
-				return kerr
-			}
-			mgr := crypto.NewDEKManager(dks, kek)
-			if derr := mgr.EnsureDefault(context.Background()); derr != nil {
-				return fmt.Errorf("initialise data keys: %w", derr)
-			}
-			cryptoCfg.UseDEKManager(mgr)
+		envelopeOn, eerr := enableEnvelopeEncryption(s, cryptoCfg)
+		if eerr != nil {
+			return eerr
+		}
+		if envelopeOn {
 			log.Printf("Encryption: envelope (software KEK, data keys)")
 		} else {
 			log.Printf("Encryption: legacy single-key (store has no data-key support)")
@@ -936,6 +931,28 @@ func encryptionKeyPath(databasePath string) string {
 		return "./brokoli.db.key"
 	}
 	return databasePath + ".key"
+}
+
+// enableEnvelopeEncryption attaches a software-KEK DEK manager to cfg when the
+// store can hold wrapped data keys (ADR-051), so new writes use the envelope
+// format. It returns false (without error) for a store that has no data-key
+// support, which stays in the legacy single-key format. serve and the
+// reencrypt command share it so both wire encryption identically.
+func enableEnvelopeEncryption(s store.Store, cfg *crypto.Config) (bool, error) {
+	dks, ok := s.(crypto.DataKeyStore)
+	if !ok {
+		return false, nil
+	}
+	kek, err := crypto.NewSoftwareKeyProvider(cfg.Key)
+	if err != nil {
+		return false, err
+	}
+	mgr := crypto.NewDEKManager(dks, kek)
+	if err := mgr.EnsureDefault(context.Background()); err != nil {
+		return false, fmt.Errorf("initialise data keys: %w", err)
+	}
+	cfg.UseDEKManager(mgr)
+	return true, nil
 }
 
 // syncPortEnvForSelfReferences keeps pkg/fetchers/rest_fetcher.go's

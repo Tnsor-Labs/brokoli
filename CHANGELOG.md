@@ -26,6 +26,17 @@ reconstruct from git archaeology.
   New writes use the envelope format once the server attaches a DEK manager
   (the built-in SQLite and Postgres stores). A batched re-encrypt sweep of
   existing ciphertext follows separately. Owner: hc12r.
+- **`brokoli reencrypt`: re-seal existing credentials in the envelope format
+  (ADR-051, Stage 1b).** A new operator command rewrites stored credentials
+  still in the legacy format — connection passwords and extra, secret-typed
+  variables, secret-store credentials, and agent-trigger signing secrets — into
+  the envelope format under the active data key, so the legacy read path can
+  eventually be retired. It is safe to re-run: an already-envelope value is
+  skipped, so an interrupted sweep resumes by running the command again, and a
+  value that will not decrypt under the current key is counted and left
+  untouched rather than rewritten. `--dry-run` reports what would change
+  without writing. It is a command, not a startup migration, so the rewrite can
+  be rehearsed on a copy of the database first. Owner: hc12r.
 - **`call`: run another pipeline as a step (ADR-050 phase 3, engine).** A
   `call` node names a pipeline and the parameters to pass; executing it
   starts that pipeline as a child run, parks the parent until the child
