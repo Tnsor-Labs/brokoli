@@ -943,16 +943,35 @@ func enableEnvelopeEncryption(s store.Store, cfg *crypto.Config) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	kek, err := crypto.NewSoftwareKeyProvider(cfg.Key)
+	active, unwrapOnly, err := keyProviders(cfg)
 	if err != nil {
 		return false, err
 	}
-	mgr := crypto.NewDEKManager(dks, kek)
+	mgr := crypto.NewDEKManager(dks, active)
+	// Extra providers unwrap DEKs wrapped under a previous KEK (e.g. the
+	// software KEK while a rotation to an external one is in flight).
+	for _, p := range unwrapOnly {
+		mgr.AddUnwrapProvider(p)
+	}
 	if err := mgr.EnsureDefault(context.Background()); err != nil {
 		return false, fmt.Errorf("initialise data keys: %w", err)
 	}
 	cfg.UseDEKManager(mgr)
 	return true, nil
+}
+
+// KeyProviderFactory lets a build supply the KEK provider that wraps new data
+// keys, plus any providers kept only to unwrap keys wrapped under a previous
+// KEK during a rotation. Nil in core, which uses the software provider under
+// the master key.
+var KeyProviderFactory func(cfg *crypto.Config) (active crypto.KeyProvider, unwrapOnly []crypto.KeyProvider, err error)
+
+func keyProviders(cfg *crypto.Config) (crypto.KeyProvider, []crypto.KeyProvider, error) {
+	if KeyProviderFactory != nil {
+		return KeyProviderFactory(cfg)
+	}
+	active, err := crypto.NewSoftwareKeyProvider(cfg.Key)
+	return active, nil, err
 }
 
 // syncPortEnvForSelfReferences keeps pkg/fetchers/rest_fetcher.go's

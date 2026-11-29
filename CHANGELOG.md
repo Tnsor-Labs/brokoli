@@ -13,6 +13,16 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **Pluggable KEK provider with unwrap routing (ADR-051).** The data-key
+  manager's active key-encryption-key provider is now selectable (`cmd` exposes
+  a `KeyProviderFactory`, nil in core so it stays the software provider under
+  the master key), and it routes DEK **unwrap** by the scheme of each row's
+  `kekID` (`software`, …) rather than assuming one KEK. Register an additional
+  provider with `DEKManager.AddUnwrapProvider` to keep opening DEKs wrapped
+  under a previous KEK while a rotation re-wraps them; a `kekID` whose scheme has
+  no registered provider now fails loudly instead of silently using the active
+  one. This is the seam an external key-management service plugs into. Owner:
+  hc12r.
 - **`reencrypt` extension hook (ADR-051).** `brokoli reencrypt` gains an optional
   `cmd.ReencryptHook` (a `BeforeSweep` that runs before the core sweep and an
   `ExtraTables` that runs after and merges its per-column counts into the

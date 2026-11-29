@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 )
 
@@ -53,20 +54,38 @@ type DataKeyStore interface {
 // a TTL and zero-on-evict are a later refinement (ADR-051).
 type DEKManager struct {
 	store DataKeyStore
-	kek   KeyProvider
+	kek   KeyProvider // the active provider: wraps every new DEK
 
-	mu     sync.Mutex
-	byID   map[uint32][]byte // key id -> unwrapped DEK
-	active map[string]uint32 // tenant -> active key id
+	mu        sync.Mutex
+	byID      map[uint32][]byte      // key id -> unwrapped DEK
+	active    map[string]uint32      // tenant -> active key id
+	providers map[string]KeyProvider // provider name -> provider, for unwrap routing
 }
 
-// NewDEKManager builds a manager over the given store and KEK provider.
+// NewDEKManager builds a manager over the given store and active KEK provider.
+// The active provider wraps every new DEK; it is also registered for unwrap.
+// Add more providers with AddUnwrapProvider to read DEKs wrapped under a
+// previous KEK during a rotation.
 func NewDEKManager(store DataKeyStore, kek KeyProvider) *DEKManager {
-	return &DEKManager{
-		store:  store,
-		kek:    kek,
-		byID:   map[uint32][]byte{},
-		active: map[string]uint32{},
+	m := &DEKManager{
+		store:     store,
+		kek:       kek,
+		byID:      map[uint32][]byte{},
+		active:    map[string]uint32{},
+		providers: map[string]KeyProvider{},
+	}
+	m.providers[kek.Name()] = kek
+	return m
+}
+
+// AddUnwrapProvider registers a provider used only to unwrap DEKs whose kekID
+// names it, for example the previous KEK while a rotation re-wraps data keys.
+// New DEKs are still wrapped under the active provider.
+func (m *DEKManager) AddUnwrapProvider(p KeyProvider) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.providers[p.Name()]; !ok {
+		m.providers[p.Name()] = p
 	}
 }
 
@@ -163,7 +182,11 @@ func (m *DEKManager) provision(ctx context.Context, tenant string) (DataKey, err
 }
 
 func (m *DEKManager) unwrap(ctx context.Context, dk DataKey) ([]byte, error) {
-	dek, err := m.kek.UnwrapDEK(ctx, dk.WrappedDEK, dk.KEKID)
+	p, err := m.providerFor(dk.KEKID)
+	if err != nil {
+		return nil, fmt.Errorf("unwrap data key %d: %w", dk.ID, err)
+	}
+	dek, err := p.UnwrapDEK(ctx, dk.WrappedDEK, dk.KEKID)
 	if err != nil {
 		return nil, fmt.Errorf("unwrap data key %d: %w", dk.ID, err)
 	}
@@ -171,4 +194,18 @@ func (m *DEKManager) unwrap(ctx context.Context, dk DataKey) ([]byte, error) {
 		return nil, fmt.Errorf("unwrap data key %d: got %d bytes, want 32", dk.ID, len(dek))
 	}
 	return dek, nil
+}
+
+// providerFor selects the KEK provider that can unwrap a DEK by the scheme of
+// its kekID (the part before the first ':', e.g. "software" in "software:v1").
+// The caller holds m.mu, or calls before concurrent use.
+func (m *DEKManager) providerFor(kekID string) (KeyProvider, error) {
+	scheme := kekID
+	if i := strings.IndexByte(kekID, ':'); i >= 0 {
+		scheme = kekID[:i]
+	}
+	if p, ok := m.providers[scheme]; ok {
+		return p, nil
+	}
+	return nil, fmt.Errorf("no KEK provider registered for %q", scheme)
 }
