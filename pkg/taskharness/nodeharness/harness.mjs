@@ -240,6 +240,34 @@ function stringifyPreservingBigInts(value) {
   );
 }
 
+// findNonFinite returns {path, name} for the first non-finite number under
+// value, or null. JSON.stringify writes NaN/Infinity as null, silently
+// corrupting the value, so this locates the field (e.g. result[3].score) to
+// name it in the failure. BigInts are typeof "bigint", never a number here,
+// and are always finite.
+function findNonFinite(value, path) {
+  if (typeof value === "number") {
+    if (Number.isFinite(value)) return null;
+    const name = Number.isNaN(value) ? "NaN" : value > 0 ? "Infinity" : "-Infinity";
+    return { path, name };
+  }
+  if (Array.isArray(value)) {
+    for (let idx = 0; idx < value.length; idx++) {
+      const found = findNonFinite(value[idx], `${path}[${idx}]`);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (value !== null && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) {
+      const found = findNonFinite(v, `${path}.${k}`);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  return null;
+}
+
 // writeDatasetOutput serializes rows to NDJSON in stagingDir and
 // describes them by reference.
 //
@@ -271,6 +299,13 @@ async function writeDatasetOutput(stagingDir, rows) {
         throw new TypeError(
           `task declares a dataset output but row ${i} is ${row === null ? "null" : typeof row}; every row must be an object`,
         );
+      }
+      // JSON.stringify turns NaN/Infinity into null, silently corrupting the
+      // value. Locate the offending field first so the failure names it,
+      // rather than writing a wrong number downstream.
+      const bad = findNonFinite(row, `result[${i}]`);
+      if (bad !== null) {
+        throw new TypeError(`${bad.path} is ${bad.name}, expected a finite number`);
       }
       const line = Buffer.from(stringifyPreservingBigInts(row) + "\n", "utf8");
       fs.writeSync(handle, line);

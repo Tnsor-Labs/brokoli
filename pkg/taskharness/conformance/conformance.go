@@ -74,6 +74,10 @@ type ExpectedFailure struct {
 	// undocumented expected failure is indistinguishable from a bug
 	// somebody stopped chasing.
 	Reason string
+	// MessageContains, when set, is a substring the failure message must
+	// contain -- for a case where naming the offending row/field is the
+	// point, not just the category.
+	MessageContains string
 }
 
 // Runner executes one case against a specific adapter and returns the
@@ -97,6 +101,9 @@ func Run(t *testing.T, runtimeClass string, run Runner) {
 				}
 				if res.Failure.Category != want.Category {
 					t.Errorf("failure category = %q, want %q (%s)", res.Failure.Category, want.Category, want.Reason)
+				}
+				if want.MessageContains != "" && !strings.Contains(res.Failure.Message, want.MessageContains) {
+					t.Errorf("failure message = %q, want it to contain %q", res.Failure.Message, want.MessageContains)
 				}
 				return
 			}
@@ -298,6 +305,31 @@ func Cases() []Case {
 				Python: {Category: taskharness.FailureUserCode, Reason: "the task itself failed"},
 				Node:   {Category: taskharness.FailureUserCode, Reason: "the task itself failed"},
 				JVM:    {Category: taskharness.FailureUserCode, Reason: "the task itself failed"},
+			},
+		},
+		{
+			// A non-finite float (NaN/Infinity) in a dataset row is refused at
+			// the field that holds it, naming it, rather than emitted as the
+			// JSON-invalid tokens NaN/Infinity (which Python did) or silently
+			// written as null (which Node did). The JVM already refuses it; this
+			// brings Python and Node to the same behaviour (brokoli#1048).
+			Name:       "a non-finite number in a dataset row is refused at its field",
+			OutputKind: "dataset",
+			Source: map[string]string{
+				Python: "def run():\n    return [{\"score\": float(\"nan\")}]\n",
+				Node:   "export function run() {\n  return [{ score: NaN }];\n}\n",
+			},
+			ExpectFailure: map[string]ExpectedFailure{
+				Python: {
+					Category:        taskharness.FailureContractViolation,
+					Reason:          "NaN is not a finite number and would be written as invalid JSON",
+					MessageContains: "result[0].score is NaN, expected a finite number",
+				},
+				Node: {
+					Category:        taskharness.FailureContractViolation,
+					Reason:          "NaN would be silently written as null",
+					MessageContains: "result[0].score is NaN, expected a finite number",
+				},
 			},
 		},
 	}
