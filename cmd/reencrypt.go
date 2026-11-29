@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/Tnsor-Labs/brokoli/crypto"
 	"github.com/Tnsor-Labs/brokoli/store"
 	"github.com/spf13/cobra"
 )
@@ -44,6 +45,19 @@ var (
 	reencryptDryRun bool
 )
 
+// ReencryptHook lets an enterprise build extend `brokoli reencrypt` without the
+// core knowing its tenancy model (the same injection idiom as the api package's
+// resolver funcs). Both are optional and nil in core.
+//
+//   - BeforeSweep runs after envelope encryption is enabled and before the core
+//     sweep, to install a tenant binder on cfg so the sweep re-seals per tenant.
+//   - ExtraTables runs after the core sweep, to re-seal credential tables the
+//     core does not know; its per-column stats are merged into the report.
+var ReencryptHook struct {
+	BeforeSweep func(ctx context.Context, s store.Store, cfg *crypto.Config) error
+	ExtraTables func(ctx context.Context, s store.Store, cfg *crypto.Config, dryRun bool) (map[string]*store.ReencryptStats, error)
+}
+
 func init() {
 	reencryptCmd.Flags().StringVar(&reencryptDB, "db", defaultDatabasePath(), "Database path or PostgreSQL URL")
 	reencryptCmd.Flags().BoolVar(&reencryptDryRun, "dry-run", false, "Report what would change without writing")
@@ -71,6 +85,15 @@ func runReencrypt(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("this store has no data-key support, so the envelope format is unavailable; nothing to re-encrypt")
 	}
 
+	// An enterprise build installs per-tenant selection here (a TenantBinder on
+	// cfg), so the sweep below re-seals per tenant rather than under the default
+	// tenant. No-op in core.
+	if ReencryptHook.BeforeSweep != nil {
+		if err := ReencryptHook.BeforeSweep(ctx, s, cfg); err != nil {
+			return fmt.Errorf("re-encrypt setup: %w", err)
+		}
+	}
+
 	sweeper, ok := s.(store.SecretReencryptor)
 	if !ok {
 		return fmt.Errorf("this store does not support the re-encrypt sweep")
@@ -79,13 +102,25 @@ func runReencrypt(cmd *cobra.Command, args []string) error {
 	if reencryptDryRun {
 		fmt.Println("Re-encrypt sweep (dry run) — no data will be written.")
 	} else {
-		fmt.Println("Re-encrypt sweep — rewriting legacy credentials into the envelope format.")
+		fmt.Println("Re-encrypt sweep — re-sealing credentials under their tenant.")
 	}
 	fmt.Printf("Database: %s\n\n", store.Describe(reencryptDB))
 
 	stats, err := sweeper.ReencryptSecrets(ctx, cfg, reencryptDryRun)
 	if err != nil {
 		return fmt.Errorf("re-encrypt: %w", err)
+	}
+
+	// An enterprise build sweeps its own credential tables here and merges the
+	// per-column counts into the report. No-op in core.
+	if ReencryptHook.ExtraTables != nil {
+		extra, err := ReencryptHook.ExtraTables(ctx, s, cfg, reencryptDryRun)
+		if err != nil {
+			return fmt.Errorf("re-encrypt (enterprise tables): %w", err)
+		}
+		for k, v := range extra {
+			stats[k] = v
+		}
 	}
 
 	cols := make([]string, 0, len(stats))
