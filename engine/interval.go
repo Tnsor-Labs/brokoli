@@ -77,6 +77,19 @@ func prevTick(sched cron.Schedule, t time.Time) (time.Time, bool) {
 	}
 }
 
+// ValidateSchedule reports whether a cron schedule parses the way the
+// scheduler will read it. An empty schedule is valid (the pipeline has none).
+// Save paths that do not run the full ValidatePipeline use it so a change to
+// only the schedule -- which is not part of the graph -- is still checked
+// before it is stored, rather than failing silently at registration (#1029).
+func ValidateSchedule(expr, timezone string) error {
+	if expr == "" {
+		return nil
+	}
+	_, err := scheduleFor(expr, timezone)
+	return err
+}
+
 // scheduleFor parses a pipeline's cron expression the way the scheduler
 // does -- same parser options, same timezone wrapping -- so interval
 // derivation and dispatch cannot disagree about what a schedule means.
