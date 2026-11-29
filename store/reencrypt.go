@@ -1,0 +1,288 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"fmt"
+	"strings"
+
+	"github.com/Tnsor-Labs/brokoli/crypto"
+)
+
+// Re-encrypt sweep (ADR-051, Stage 1b).
+//
+// Stage 1 made new writes use the envelope format while legacy blobs kept
+// decrypting under the master key. This sweep rewrites the legacy blobs that
+// already exist so every stored credential ends up in the envelope format and
+// the legacy read path can eventually be dropped.
+//
+// It is deliberately a separate, operator-invoked command rather than a
+// startup migration: the data rewrite should be rehearsed on a copy of the
+// database first, and it needs the crypto layer (decrypt then re-encrypt),
+// which a store migration's bare *sql.Tx does not have.
+//
+// Safety comes from two properties:
+//   - A value is rewritten only when it decrypts as a legacy blob under the
+//     current key. AES-GCM authenticates, so Decrypt fails on anything that is
+//     not genuine ciphertext; such a value is counted and left untouched, never
+//     re-encrypted into garbage.
+//   - An already-envelope value is skipped. That makes a second run a no-op, so
+//     an interrupted sweep resumes simply by being run again -- no cursor.
+
+// ReencryptStats is the outcome of the sweep for one table.column.
+type ReencryptStats struct {
+	Rewritten  int // legacy blob re-sealed in the envelope format
+	AlreadyNew int // already envelope format, left as is
+	Skipped    int // empty, masked, a non-encrypted:// reference, or not base64
+	Unreadable int // looked like a managed ciphertext but would not decrypt
+}
+
+// SecretReencryptor is implemented by the built-in stores; the reencrypt
+// command type-asserts it. A store without it cannot host the envelope format.
+type SecretReencryptor interface {
+	ReencryptSecrets(ctx context.Context, cfg *crypto.Config, dryRun bool) (map[string]*ReencryptStats, error)
+}
+
+func (s *SQLiteStore) ReencryptSecrets(ctx context.Context, cfg *crypto.Config, dryRun bool) (map[string]*ReencryptStats, error) {
+	return reencryptSecrets(ctx, s.db, false, cfg, dryRun)
+}
+
+func (s *PostgresStore) ReencryptSecrets(ctx context.Context, cfg *crypto.Config, dryRun bool) (map[string]*ReencryptStats, error) {
+	return reencryptSecrets(ctx, s.db, true, cfg, dryRun)
+}
+
+var (
+	_ SecretReencryptor = (*SQLiteStore)(nil)
+	_ SecretReencryptor = (*PostgresStore)(nil)
+)
+
+// secretTable names a table holding encrypted columns and the primary-key
+// columns used to update one of its rows. keys must be the whole primary key:
+// variables are keyed by (workspace_id, key), so a bare key would rewrite a
+// same-named secret in every workspace. filter restricts the rows (e.g. only
+// secret-typed variables). All identifiers here are constants, never input.
+type secretTable struct {
+	table  string
+	keys   []string
+	cols   []string
+	filter string
+}
+
+// secretTables is every place a stored credential lives. connections keep both
+// the bare *_enc columns (legacy read compat) and the encrypted:// *_ref
+// columns; both are swept so neither path is left on a legacy blob.
+func secretTables() []secretTable {
+	return []secretTable{
+		{"connections", []string{"id"}, []string{"password_enc", "extra_enc", "password_ref", "extra_ref"}, ""},
+		{"variables", []string{"workspace_id", "key"}, []string{"value"}, "type = 'secret'"},
+		{"secret_stores", []string{"id"}, []string{"credential_ref"}, ""},
+		{"agent_triggers", []string{"id"}, []string{"secret", "previous_secret"}, ""},
+	}
+}
+
+func reencryptSecrets(ctx context.Context, db *sql.DB, pg bool, cfg *crypto.Config, dryRun bool) (map[string]*ReencryptStats, error) {
+	out := map[string]*ReencryptStats{}
+	for _, st := range secretTables() {
+		ok, err := tableExists(ctx, db, pg, st.table)
+		if err != nil {
+			return out, fmt.Errorf("check %s: %w", st.table, err)
+		}
+		if !ok {
+			continue // created lazily, and not in this database yet
+		}
+		if err := reencryptTable(ctx, db, pg, cfg, dryRun, st, out); err != nil {
+			return out, fmt.Errorf("%s: %w", st.table, err)
+		}
+	}
+	return out, nil
+}
+
+// rowChange is one row's pending update: the new values for the columns that
+// changed, keyed by the row's full primary key.
+type rowChange struct {
+	keyVals []interface{}
+	setCol  []string
+	setVal  []interface{}
+}
+
+func reencryptTable(ctx context.Context, db *sql.DB, pg bool, cfg *crypto.Config, dryRun bool, st secretTable, out map[string]*ReencryptStats) error {
+	for _, c := range st.cols {
+		out[st.table+"."+c] = &ReencryptStats{}
+	}
+	changes, err := collectChanges(ctx, db, cfg, st, out)
+	if err != nil {
+		return err
+	}
+	if dryRun {
+		return nil
+	}
+	// UPDATE only after the SELECT cursor is closed (collectChanges closed it):
+	// SQLite will not write through an open read.
+	for _, ch := range changes {
+		if err := applyRowUpdate(ctx, db, pg, st.table, st.keys, ch.keyVals, ch.setCol, ch.setVal); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func collectChanges(ctx context.Context, db *sql.DB, cfg *crypto.Config, st secretTable, out map[string]*ReencryptStats) ([]rowChange, error) {
+	// Identifiers (table, columns, keys, filter) are constants from
+	// secretTables, never input; row values are read, not interpolated.
+	sel := fmt.Sprintf("SELECT %s, %s FROM %s", // #nosec G201 -- constant identifiers from secretTables, not input
+		strings.Join(st.keys, ", "), strings.Join(st.cols, ", "), st.table)
+	if st.filter != "" {
+		sel += " WHERE " + st.filter
+	}
+	rows, err := db.QueryContext(ctx, sel)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var changes []rowChange
+	nkeys := len(st.keys)
+	for rows.Next() {
+		cells := make([]interface{}, nkeys+len(st.cols))
+		ptrs := make([]interface{}, len(cells))
+		for i := range cells {
+			ptrs[i] = &cells[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, err
+		}
+		ch := rowChange{}
+		for i := 0; i < nkeys; i++ {
+			ch.keyVals = append(ch.keyVals, asString(cells[i]))
+		}
+		for i, col := range st.cols {
+			stat := out[st.table+"."+col]
+			newVal, action := reseal(cfg, asString(cells[nkeys+i]))
+			switch action {
+			case actionRewrote:
+				stat.Rewritten++
+				ch.setCol = append(ch.setCol, col)
+				ch.setVal = append(ch.setVal, newVal)
+			case actionAlready:
+				stat.AlreadyNew++
+			case actionUnreadable:
+				stat.Unreadable++
+			default:
+				stat.Skipped++
+			}
+		}
+		if len(ch.setCol) > 0 {
+			changes = append(changes, ch)
+		}
+	}
+	return changes, rows.Err()
+}
+
+func applyRowUpdate(ctx context.Context, db *sql.DB, pg bool, table string, keyCols []string, keyVals []interface{}, cols []string, vals []interface{}) error {
+	set := make([]string, len(cols))
+	args := make([]interface{}, 0, len(cols)+len(keyCols))
+	n := 0
+	for i, col := range cols {
+		n++
+		set[i] = fmt.Sprintf("%s = %s", col, placeholder(pg, n))
+		args = append(args, vals[i])
+	}
+	where := make([]string, len(keyCols))
+	for i, kc := range keyCols {
+		n++
+		where[i] = fmt.Sprintf("%s = %s", kc, placeholder(pg, n))
+		args = append(args, keyVals[i])
+	}
+	// Identifiers are constants from secretTables; every value is a bound arg.
+	upd := fmt.Sprintf("UPDATE %s SET %s WHERE %s", // #nosec G201 -- constant identifiers from secretTables, values are bound args
+		table, strings.Join(set, ", "), strings.Join(where, " AND "))
+	_, err := db.ExecContext(ctx, upd, args...)
+	return err
+}
+
+type resealAction int
+
+const (
+	actionSkipped resealAction = iota
+	actionRewrote
+	actionAlready
+	actionUnreadable
+)
+
+// reseal decides what to do with one stored value and, when it rewrites,
+// returns the new value preserving the original encrypted:// prefix.
+func reseal(cfg *crypto.Config, v string) (string, resealAction) {
+	cipher, prefix, managed := classifyManaged(v)
+	if !managed {
+		return "", actionSkipped
+	}
+	if _, err := base64.StdEncoding.DecodeString(cipher); err != nil {
+		return "", actionSkipped // not a blob this server wrote
+	}
+	if crypto.IsEnvelope(cipher) {
+		return "", actionAlready
+	}
+	plain, err := cfg.Decrypt(cipher)
+	if err != nil {
+		return "", actionUnreadable // authentic ciphertext only; leave as is
+	}
+	sealed, err := cfg.Encrypt(plain)
+	if err != nil {
+		// Encryption failing is systemic (no DEK), not a per-row problem;
+		// surface it as unreadable so the sweep does not claim a rewrite.
+		return "", actionUnreadable
+	}
+	return prefix + sealed, actionRewrote
+}
+
+// classifyManaged splits a stored value into the base64 ciphertext this server
+// manages and whether it is one. An encrypted:// value yields its remainder and
+// the prefix to restore; a bare base64 value (legacy *_enc, secret variable)
+// yields itself; a value carrying any other scheme (env://, vault://, k8s://),
+// the empty string, or the ******** mask is not managed and is left alone.
+func classifyManaged(v string) (cipher, prefix string, managed bool) {
+	if v == "" || v == "********" {
+		return "", "", false
+	}
+	if strings.HasPrefix(v, "encrypted://") {
+		return strings.TrimPrefix(v, "encrypted://"), "encrypted://", true
+	}
+	if strings.ContainsRune(v, ':') {
+		return "", "", false // some other reference scheme
+	}
+	return v, "", true
+}
+
+func tableExists(ctx context.Context, db *sql.DB, pg bool, name string) (bool, error) {
+	var q string
+	if pg {
+		q = `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1)`
+	} else {
+		q = `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`
+	}
+	var ok bool
+	if err := db.QueryRowContext(ctx, q, name).Scan(&ok); err != nil {
+		return false, err
+	}
+	return ok, nil
+}
+
+func placeholder(pg bool, n int) string {
+	if pg {
+		return fmt.Sprintf("$%d", n)
+	}
+	return "?"
+}
+
+// asString coerces a scanned cell (string, []byte, or nil) to a string.
+func asString(v interface{}) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case []byte:
+		return string(t)
+	default:
+		return ""
+	}
+}

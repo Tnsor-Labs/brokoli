@@ -126,11 +126,18 @@ support stays in the legacy single-key format.
 - **Foundation (this change).** Envelope format + key id, `KeyProvider` +
   software KEK, `DEKManager`, the `data_keys` table and migration, and the
   `cmd/serve` wiring. New writes are envelope format; legacy blobs still read.
-- **Re-encrypt sweep (follow-up).** A batched, resumable migration modeled on
-  `store/migrate_timestamps.go` that rewrites existing ciphertext
-  (`connections`, `variables`, `agent_triggers`, `secret_stores`) under the
-  active DEK, so the legacy columns can eventually be dropped. Split out so the
-  data rewrite is rehearsed on a database copy on its own.
+- **Re-encrypt sweep.** The `brokoli reencrypt` command rewrites existing
+  legacy ciphertext (`connections`, `variables`, `agent_triggers`,
+  `secret_stores`) into the envelope format under the active DEK, so the legacy
+  read path can eventually be dropped. It is a deliberate, operator-invoked
+  command rather than a startup migration, for two reasons: the data rewrite
+  should be rehearsed on a copy of the database first, and re-encryption needs
+  the crypto layer (decrypt then re-encrypt), which a store migration's bare
+  transaction does not have. The sweep is safe to re-run — an already-envelope
+  value is skipped, so an interrupted run resumes by being run again, with no
+  cursor — and a value that will not decrypt under the current key is counted
+  and left untouched, never rewritten. `--dry-run` reports the counts without
+  writing.
 
 ## Consequences
 

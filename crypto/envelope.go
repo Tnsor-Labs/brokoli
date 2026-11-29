@@ -3,6 +3,7 @@ package crypto
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -39,6 +40,19 @@ const (
 // (p is about 2^-32) is handled by the decrypt fallback, not here.
 func isEnvelope(raw []byte) bool {
 	return len(raw) >= headerLen+gcmNonceLen+gcmTagLen && bytes.Equal(raw[:magicLen], envelopeMagic[:])
+}
+
+// IsEnvelope reports whether a base64 ciphertext is already in the envelope
+// format rather than a legacy bare nonce|ciphertext blob. The re-encrypt sweep
+// (ADR-051) uses it to leave already-migrated values untouched, which is what
+// makes a second run a no-op and the sweep resumable. A string that is not
+// valid base64 is not an envelope blob.
+func IsEnvelope(encoded string) bool {
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return false
+	}
+	return isEnvelope(raw)
 }
 
 // sealEnvelope encrypts plaintext under dek and returns the raw blob bytes
