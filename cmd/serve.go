@@ -254,6 +254,19 @@ var serveCmd = &cobra.Command{
 			}
 		}
 
+		// A split role (api, scheduler or worker) needs a job queue shared
+		// across processes so the roles reach one another's runs. Core alone
+		// has only the in-memory, single-process queue, on which a split role
+		// accepts runs that then stay pending forever (#1028). Refuse to start
+		// rather than log "Job queue enabled" and silently execute nothing.
+		var jobQueue extensions.JobQueue
+		if Extensions != nil {
+			jobQueue = Extensions.JobQueue
+		}
+		if err := requireSharedQueueForMode(RunMode, jobQueue); err != nil {
+			return err
+		}
+
 		// Wire job queue from extensions (enterprise distributed mode)
 		distributed := Extensions != nil && Extensions.JobQueue != nil && RunMode != "all"
 
@@ -906,6 +919,24 @@ func (n *nativeCapabilitySource) advertised() []string {
 	}
 	n.mu.Unlock()
 	return manager.Advertised()
+}
+
+// requireSharedQueueForMode refuses a split role (anything but "all") whose job
+// queue is not shared across processes. Core alone has only the in-memory,
+// single-process queue, on which a split role would accept runs that never
+// execute (#1028). "all" always passes; a queue that does not mark itself
+// process-local (the enterprise shared queue) passes too.
+func requireSharedQueueForMode(mode string, jq extensions.JobQueue) error {
+	if mode == "all" {
+		return nil
+	}
+	if jq == nil {
+		return fmt.Errorf("--mode %s needs a job queue shared across processes, but none is configured; core alone supports only --mode all. Enterprise distributed mode provides the shared queue", mode)
+	}
+	if _, local := jq.(extensions.ProcessLocalJobQueue); local {
+		return fmt.Errorf("--mode %s needs a job queue shared across processes, but only the in-memory single-process queue is configured, on which runs would never execute. Use --mode all, or run enterprise distributed mode with a shared queue", mode)
+	}
+	return nil
 }
 
 // loadEncryptionKey returns the key that encrypts stored credentials, or

@@ -380,6 +380,19 @@ type JobQueue interface {
 	Close() error
 }
 
+// ProcessLocalJobQueue marks a JobQueue that lives in a single process -- the
+// in-memory default. A deployment running a split role (api, scheduler or
+// worker) needs a queue shared across processes so the roles reach one
+// another's runs; a role whose only queue is process-local accepts runs that
+// never execute. serve checks this marker (via a type assertion) to refuse that
+// configuration (#1028). A shared queue -- the enterprise Redis one, say --
+// does not implement it, so it is treated as shared.
+type ProcessLocalJobQueue interface {
+	JobQueue
+	// ProcessLocal is a marker; it is present only on a process-local queue.
+	ProcessLocal()
+}
+
 // CapabilityJobQueue is an optional JobQueue capability: claim only a job
 // whose RequiredCapabilities are all among the worker's. advertised is called
 // each time a job is considered, not once, so a worker that gains a

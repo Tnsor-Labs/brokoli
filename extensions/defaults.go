@@ -176,6 +176,13 @@ type inMemoryJobQueue struct {
 	closed     bool
 }
 
+// The in-memory queue is the single-process default, so it marks itself.
+var _ ProcessLocalJobQueue = (*inMemoryJobQueue)(nil)
+
+// ProcessLocal marks this queue as living in one process (it implements
+// ProcessLocalJobQueue), so serve can refuse a split role that has only it.
+func (q *inMemoryJobQueue) ProcessLocal() {}
+
 func newInMemoryJobQueue() *inMemoryJobQueue {
 	q := &inMemoryJobQueue{
 		known:      make(map[string]RunJob),
