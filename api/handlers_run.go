@@ -66,7 +66,7 @@ func (h *RunHandler) TriggerRun(w http.ResponseWriter, r *http.Request) {
 	// Runs only in the current workspace, whose permissions the request
 	// carries (ADR-049).
 	if !scopedStore(h.store, r).ActsOn("pipelines", pipelineID) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 
@@ -158,7 +158,7 @@ func (h *RunHandler) ListByPipeline(w http.ResponseWriter, r *http.Request) {
 	pipelineID := chi.URLParam(r, "id")
 	scoped := scopedStore(h.store, r)
 	if !scoped.Visible("pipelines", pipelineID) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 
@@ -338,7 +338,7 @@ func (h *RunHandler) GetInstances(w http.ResponseWriter, r *http.Request) {
 func (h *RunHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if !h.validateRunAccess(r, id) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 	logs, err := h.store.GetLogs(id)
@@ -358,7 +358,7 @@ func (h *RunHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 func (h *RunHandler) GetEvents(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if !h.validateRunAccess(r, id) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 	events, err := h.store.ListEventsByRun(id)
@@ -375,7 +375,7 @@ func (h *RunHandler) GetEvents(w http.ResponseWriter, r *http.Request) {
 func (h *RunHandler) ExportLogs(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if !h.validateRunAccess(r, id) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 	logs, err := h.store.GetLogs(id)
@@ -434,7 +434,7 @@ func isValidLogLevel(l models.LogLevel) bool {
 func (h *RunHandler) CancelRun(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if !h.mayChangeRun(r, id) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 	if err := h.engine.CancelRun(id); err != nil {
@@ -452,7 +452,7 @@ func (h *RunHandler) Backfill(w http.ResponseWriter, r *http.Request) {
 	// check: without it, a caller in a different org could trigger real
 	// execution against this pipeline's live connections.
 	if !scopedStore(h.store, r).ActsOn("pipelines", pipelineID) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 
@@ -534,7 +534,7 @@ func (h *RunHandler) DryRun(w http.ResponseWriter, r *http.Request) {
 func (h *RunHandler) ResumeRun(w http.ResponseWriter, r *http.Request) {
 	runID := chi.URLParam(r, "id")
 	if !h.mayChangeRun(r, runID) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 	// Optional body. With no from_node this is exactly what it has always
@@ -612,7 +612,7 @@ func (h *RunHandler) TestConnection(w http.ResponseWriter, r *http.Request) {
 func (h *RunHandler) GetNodeProfile(w http.ResponseWriter, r *http.Request) {
 	runID := chi.URLParam(r, "id")
 	if !h.validateRunAccess(r, runID) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 	nodeID := chi.URLParam(r, "nodeId")
@@ -631,7 +631,7 @@ func (h *RunHandler) GetNodeProfile(w http.ResponseWriter, r *http.Request) {
 func (h *RunHandler) GetNodePreview(w http.ResponseWriter, r *http.Request) {
 	runID := chi.URLParam(r, "id")
 	if !h.validateRunAccess(r, runID) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 	nodeID := chi.URLParam(r, "nodeId")
@@ -666,7 +666,7 @@ func (h *RunHandler) NodeStats(w http.ResponseWriter, r *http.Request) {
 
 	runs, err := scopedStore(h.store, r).RunsByPipeline(pipelineID, numRuns)
 	if errors.Is(err, store.ErrNotVisible) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 	if err != nil {

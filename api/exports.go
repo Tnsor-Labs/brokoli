@@ -110,7 +110,19 @@ func RequireFeature(feature string) func(http.Handler) http.Handler {
 
 // DenyOrgAccess writes a 404 for resources that don't belong to the user's org.
 // Uses 404 instead of 403 to avoid leaking resource existence.
-func DenyOrgAccess(w http.ResponseWriter) {
+//
+// This is the single choke point for cross-tenant denials, so the attempt is
+// audited here (for an authenticated actor) rather than at each of its many
+// callers: a signed-in actor reaching for a resource outside their tenant is
+// exactly the isolation-breach signal an auditor needs. The client still sees
+// an undifferentiated 404 — the audit entry records the reach, not the
+// existence of the target.
+func DenyOrgAccess(w http.ResponseWriter, r *http.Request) {
+	AuditAuthzDenial(r, "authz.cross_tenant_denied", "org_resource", "", map[string]interface{}{
+		"reason": "resource_outside_actor_tenant",
+		"path":   r.URL.Path,
+		"method": r.Method,
+	})
 	writeError(w, http.StatusNotFound, "not found")
 }
 

@@ -387,7 +387,7 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 					}
 				}
 				if err != nil || !pipelineActionable(r, p) {
-					DenyOrgAccess(w)
+					DenyOrgAccess(w, r)
 					return
 				}
 				// The pipeline checked above, by its own id: passing the id

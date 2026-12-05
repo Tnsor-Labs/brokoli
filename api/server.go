@@ -195,6 +195,7 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 			}
 			role, _ := (*claims)["role"].(string)
 			if role != "admin" && role != "superadmin" {
+				AuditAuthzDenial(r, "authz.admin_denied", "admin_reset_password", "", map[string]interface{}{"reason": "admin_role_required"})
 				writeError(w, http.StatusForbidden, "admin role required")
 				return
 			}
@@ -208,6 +209,7 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 			}
 			if role != "superadmin" {
 				if msg := resetPasswordRefusal(r, userStore, req.UserID); msg != "" {
+					AuditAuthzDenial(r, "authz.admin_denied", "admin_reset_password", req.UserID, map[string]interface{}{"reason": "reset_target_refused"})
 					writeError(w, http.StatusForbidden, msg)
 					return
 				}
