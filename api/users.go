@@ -557,6 +557,16 @@ func jwtKey() []byte {
 
 func loadJWTSecret() []byte {
 	if s := os.Getenv("BROKOLI_JWT_SECRET"); s != "" {
+		// The same >= 32-byte (256-bit) floor the file path below enforces.
+		// A shorter key weakens the HS256 signature, and it also silently
+		// disables data capabilities: datacap derives its key from this
+		// secret through datacap.DeriveKey, which requires >= 32 bytes (see
+		// api.DatacapIssuer). Fail fast with a clear message rather than boot
+		// on a weak key and a degraded datacap. Padding a signing key is not
+		// appropriate; the operator must set a proper secret.
+		if len(s) < 32 {
+			panic(fmt.Sprintf("brokoli: BROKOLI_JWT_SECRET must be at least 32 bytes, got %d; set a longer secret (e.g. `openssl rand -hex 32`)", len(s)))
+		}
 		return []byte(s)
 	}
 	// Try to read from file next to the binary
