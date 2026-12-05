@@ -205,6 +205,10 @@ func (us *UserStore) RecordLoginAttempt(username, ip string, success bool) {
 		// broken unnoticed.
 		log.Printf("WARNING: could not record login attempt for %q (account lockout will not count it): %v", username, err)
 	}
+	// Audit the authentication outcome (H5): login success and failure were
+	// previously unrecorded, leaving account-takeover forensics impossible.
+	// This is the single choke point every interactive login passes through.
+	AuditAuthEvent(username, ip, "auth.login", success, nil)
 }
 
 // IsLocked reports whether the account has 5+ failed attempts in the last
