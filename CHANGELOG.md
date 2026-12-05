@@ -11,6 +11,16 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Security
+
+- **`BROKOLI_JWT_SECRET` shorter than 32 bytes is now refused at startup
+  (#1072).** The env path accepted the signing secret as-is while the file path
+  required at least 32 bytes, so a short secret weakened the HS256 key and
+  silently disabled data capabilities (datacap derives its key from this secret
+  and needs 32 bytes), leaving task inputs too large to inline refused rather
+  than staged. The server now fails fast with a clear message instead. Set a
+  secret of at least 32 bytes, for example `openssl rand -hex 32`. _hc12r_
+
 ## [0.26.0] - 2026-12-05
 
 ### Behaviour changes to read before upgrading
