@@ -13,6 +13,16 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **`serve --mode api|scheduler|worker` on core alone refuses to start (#1028).**
+  Core's job queue is in-memory and per process, so a split role put runs on a
+  queue nothing else drained: a triggered run stayed `pending` forever and the
+  redispatch sweep logged `job ID already exists with different content`, while
+  the start log still said `Job queue enabled` as if the split worked. A split
+  role now refuses to start unless a queue shared across processes is configured
+  (enterprise distributed mode), naming the reason, instead of accepting runs
+  that never execute. `--mode all` is unaffected. The in-memory queue marks
+  itself process-local (a new `extensions.ProcessLocalJobQueue`) so a shared
+  queue is told apart from it. Owner: hc12r.
 - **A save that changes only the schedule is still validated (#1029).** Updating
   a non-draft pipeline when its graph is unchanged skipped validation, so a PUT
   that set only the `schedule` to an invalid cron expression was stored and then
