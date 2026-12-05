@@ -11,8 +11,28 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-05
+
+### Behaviour changes to read before upgrading
+
+- **The metadata database connection now sets `sslmode=require` by default
+  (#1070).** If your Postgres metadata database does not offer TLS, the server
+  now refuses to connect instead of silently falling back to cleartext. Set
+  `BROKOLI_DB_SSLMODE=disable` to keep the old behaviour, or, recommended,
+  configure TLS and set `verify-full`. Data-source connections are unchanged.
+  See Security below.
+
 ### Security
 
+- **The metadata database connection always names an `sslmode` (#1070).** The
+  operator Postgres URI was opened as given, and pgx's default `sslmode` is
+  `prefer`, which silently falls back to cleartext when the server does not
+  offer TLS, so traffic to the database that holds every stored credential
+  could travel unencrypted. The connection string now always names an
+  `sslmode`: an explicit value in the URI is honored, otherwise
+  `BROKOLI_DB_SSLMODE` is appended, defaulting to `require`. `verify-full` is
+  recommended for production but needs a CA bundle configured, so it is not
+  forced as the default. Data-source connections are unchanged. Owner: hc12r.
 - **Password hashing cost raised to a configurable default of 12.** bcrypt was
   pinned at `bcrypt.DefaultCost` (10); SOC 2 reviewers commonly expect >= 12, so
   the default is now 12, overridable with `BROKOLI_BCRYPT_COST` (clamped to
@@ -27,6 +47,19 @@ reconstruct from git archaeology.
   floor below which a value is refused rather than masked, to avoid corrupting
   statements. A deployment handling shorter secrets can now lower the floor to
   redact them, accepting the higher refusal rate; the default stays 8. Owner: hc12r.
+
+
+- **otel bumped to v1.47.0 for GO-2026-6974** -- @hc12r. `go.opentelemetry.io/otel/trace`
+  v1.45.0 lets an `AttributeValueLengthLimit` be bypassed with U+FFFD runes
+  (the bypass lands in `go.opentelemetry.io/otel/sdk`), and govulncheck
+  reports the affected symbol as reachable from this repo. Bumps the otel
+  core modules (`otel`, `otel/trace`, `otel/sdk`, `otel/metric`) from v1.45.0
+  to v1.47.0, the version the advisory names as fixed. No API changes.
+- **gorilla/websocket bumped for GO-2026-6278** -- @hc12r. v1.5.3 derives the
+  WebSocket mask key from a cryptographically weak PRNG, and govulncheck
+  reports the affected symbol as reachable from this repo. The fix is not in
+  a tagged release, so this pins the pseudo-version the advisory names
+  (`v1.5.4-0.20240701034025-d67f41855da4`). No API changes.
 
 ### Fixed
 
@@ -86,6 +119,23 @@ reconstruct from git archaeology.
   (`succeeded` / `failed` / `completed`), the same `matchesState` check gate mode
   already applies. A state-less rule still defaults to `succeeded`, as before.
   Owner: hc12r.
+
+
+- IR version gates that used string equality (`ir_version == "2.1"`) are now
+  ordered comparisons, so a newer IR version keeps every earlier version's
+  semantics (a 2.3 pipeline keeps 2.1 conditional routing and 2.2 task
+  interfaces) instead of silently losing them.
+
+
+- **Task harnesses refuse a non-finite result at the field that holds it
+  (#1048).** A task that returned a `NaN`, `Infinity` or `-Infinity` float in a
+  dataset row used to fail silently or opaquely: the Python harness wrote the
+  JSON-invalid tokens `NaN`/`Infinity`, so a strict reader downstream rejected
+  the row far from its cause and named no field; the Node harness let
+  `JSON.stringify` turn it into `null`, corrupting the value with no error at
+  all. Both now locate the offending value and fail at it with a message naming
+  the row and field, e.g. `result[3].score is NaN, expected a finite number`,
+  matching the JVM SDK. Owner: hc12r.
 
 ### Added
 
@@ -201,39 +251,6 @@ reconstruct from git archaeology.
   and a per-item condition shows its true/false branches inside the group.
   The visual editor shows a group as a single labelled card, since groups
   are authored in the SDKs, not the palette.
-
-### Fixed
-
-- IR version gates that used string equality (`ir_version == "2.1"`) are now
-  ordered comparisons, so a newer IR version keeps every earlier version's
-  semantics (a 2.3 pipeline keeps 2.1 conditional routing and 2.2 task
-  interfaces) instead of silently losing them.
-
-### Security
-
-- **otel bumped to v1.47.0 for GO-2026-6974** -- @hc12r. `go.opentelemetry.io/otel/trace`
-  v1.45.0 lets an `AttributeValueLengthLimit` be bypassed with U+FFFD runes
-  (the bypass lands in `go.opentelemetry.io/otel/sdk`), and govulncheck
-  reports the affected symbol as reachable from this repo. Bumps the otel
-  core modules (`otel`, `otel/trace`, `otel/sdk`, `otel/metric`) from v1.45.0
-  to v1.47.0, the version the advisory names as fixed. No API changes.
-- **gorilla/websocket bumped for GO-2026-6278** -- @hc12r. v1.5.3 derives the
-  WebSocket mask key from a cryptographically weak PRNG, and govulncheck
-  reports the affected symbol as reachable from this repo. The fix is not in
-  a tagged release, so this pins the pseudo-version the advisory names
-  (`v1.5.4-0.20240701034025-d67f41855da4`). No API changes.
-
-### Fixed
-
-- **Task harnesses refuse a non-finite result at the field that holds it
-  (#1048).** A task that returned a `NaN`, `Infinity` or `-Infinity` float in a
-  dataset row used to fail silently or opaquely: the Python harness wrote the
-  JSON-invalid tokens `NaN`/`Infinity`, so a strict reader downstream rejected
-  the row far from its cause and named no field; the Node harness let
-  `JSON.stringify` turn it into `null`, corrupting the value with no error at
-  all. Both now locate the offending value and fail at it with a message naming
-  the row and field, e.g. `result[3].score is NaN, expected a finite number`,
-  matching the JVM SDK. Owner: hc12r.
 
 ## [0.25.0] - 2026-11-14
 
