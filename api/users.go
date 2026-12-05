@@ -365,7 +365,7 @@ func (us *UserStore) ChangePassword(userID, currentPassword, newPassword string)
 	if err := validatePassword(newPassword); err != nil {
 		return err
 	}
-	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcryptCost())
 	if err != nil {
 		return err
 	}
@@ -381,7 +381,7 @@ func (us *UserStore) AdminResetPassword(userID, newPassword string) error {
 	if err := validatePassword(newPassword); err != nil {
 		return err
 	}
-	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcryptCost())
 	if err != nil {
 		return err
 	}

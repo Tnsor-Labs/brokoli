@@ -2,7 +2,10 @@ package api
 
 import (
 	"os"
+	"strconv"
 	"testing"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 // TestMain keeps every test in this package away from the developer's real
@@ -18,6 +21,12 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("BROKOLI_DRIVER_DIR", dir)
 	_ = os.Setenv("BROKOLI_DRIVER_INDEX", "")
+	// Hash passwords at bcrypt's minimum cost in tests. Production defaults to
+	// cost 12 (bcryptCost), but this package creates and re-hashes many users,
+	// and cost 12 is ~4x slower per hash than the old cost-10 default, which
+	// pushed the suite past its 18-minute CI timeout. A test that specifically
+	// exercises the cost (TestBcryptCost) overrides this with t.Setenv.
+	_ = os.Setenv("BROKOLI_BCRYPT_COST", strconv.Itoa(bcrypt.MinCost))
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
