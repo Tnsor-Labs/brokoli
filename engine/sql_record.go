@@ -2,6 +2,8 @@ package engine
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -51,8 +53,21 @@ import (
 const maxRecordedSQLBytes = 64 << 10
 
 // minMaskableSecretBytes is the shortest secret that can be masked without
-// mangling the statement. See maskRecordedSQL.
-const minMaskableSecretBytes = 8
+// mangling the statement. See maskRecordedSQL. It is a var, not a const, so a
+// deployment can lower the floor via BROKOLI_REDACTION_MIN_BYTES to redact
+// shorter secrets (accepting the higher statement-refusal rate that brings);
+// the default stays 8. Shared by run_redaction.go's run-secret masking.
+var minMaskableSecretBytes = resolveRedactionFloor()
+
+func resolveRedactionFloor() int {
+	const def = 8
+	if v := os.Getenv("BROKOLI_REDACTION_MIN_BYTES"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+			return n
+		}
+	}
+	return def
+}
 
 const recordedSecretMask = "[redacted]"
 
