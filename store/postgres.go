@@ -27,6 +27,36 @@ import (
 //go:embed migrations/001_initial_pg.sql
 var pgMigrationsFS embed.FS
 
+// ensureMetadataSSLMode guarantees the metadata-store connection string names
+// an sslmode, so the pgx default of "prefer" — which silently falls back to
+// cleartext if the server does not offer TLS — can never apply to the database
+// that holds every stored credential.
+//
+// If the URI already sets sslmode, it is honored unchanged (an operator who
+// deliberately set verify-full, or disable for a trusted local socket, keeps
+// their choice). Otherwise BROKOLI_DB_SSLMODE is appended, defaulting to
+// "require" (traffic is encrypted; this closes the silent-cleartext gap).
+// verify-full is the recommended production value but needs a CA bundle
+// configured, so it is not forced as the default. Handles both URL form
+// (postgres://…?sslmode=) and keyword/DSN form (host=… sslmode=…).
+func ensureMetadataSSLMode(uri string) string {
+	if strings.TrimSpace(uri) == "" || strings.Contains(uri, "sslmode=") {
+		return uri
+	}
+	mode := os.Getenv("BROKOLI_DB_SSLMODE")
+	if mode == "" {
+		mode = "require"
+	}
+	if strings.HasPrefix(uri, "postgres://") || strings.HasPrefix(uri, "postgresql://") {
+		sep := "?"
+		if strings.Contains(uri, "?") {
+			sep = "&"
+		}
+		return uri + sep + "sslmode=" + mode
+	}
+	return uri + " sslmode=" + mode
+}
+
 // PostgresStore implements Store using PostgreSQL.
 type PostgresStore struct {
 	db *sql.DB
@@ -34,7 +64,7 @@ type PostgresStore struct {
 
 // NewPostgresStore connects to Postgres and runs migrations.
 func NewPostgresStore(uri string) (*PostgresStore, error) {
-	db, err := sql.Open("pgx", uri)
+	db, err := sql.Open("pgx", ensureMetadataSSLMode(uri))
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}
