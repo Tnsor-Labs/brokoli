@@ -11,6 +11,23 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Security
+
+- **Password hashing cost raised to a configurable default of 12.** bcrypt was
+  pinned at `bcrypt.DefaultCost` (10); SOC 2 reviewers commonly expect >= 12, so
+  the default is now 12, overridable with `BROKOLI_BCRYPT_COST` (clamped to
+  bcrypt's valid range). Existing hashes keep verifying at their embedded cost,
+  so only newly set passwords pay the higher cost. Owner: hc12r.
+- **A `crypto/rand` failure while generating the JWT signing secret now panics
+  instead of silently producing a zero-filled, forgeable secret.** The RNG
+  error from `loadJWTSecret` was ignored; a failure there would have signed
+  every token with a predictable key. It now fails loudly. Owner: hc12r.
+- **The secret-masking floor is configurable via `BROKOLI_REDACTION_MIN_BYTES`.**
+  Both redaction paths (recorded SQL and run-secret masking) share an 8-byte
+  floor below which a value is refused rather than masked, to avoid corrupting
+  statements. A deployment handling shorter secrets can now lower the floor to
+  redact them, accepting the higher refusal rate; the default stays 8. Owner: hc12r.
+
 ### Fixed
 
 - **`serve --mode api|scheduler|worker` on core alone refuses to start (#1028).**

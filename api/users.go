@@ -271,7 +271,7 @@ func (us *UserStore) CreateUser(username, password string, role Role) (*User, er
 		// recover the human-readable reason via err.Error().
 		return nil, fmt.Errorf("%w: %s", ErrInvalidPassword, err.Error())
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost())
 	if err != nil {
 		return nil, fmt.Errorf("hash password: %w", err)
 	}
@@ -365,7 +365,7 @@ func (us *UserStore) ChangePassword(userID, currentPassword, newPassword string)
 	if err := validatePassword(newPassword); err != nil {
 		return err
 	}
-	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcryptCost())
 	if err != nil {
 		return err
 	}
@@ -381,7 +381,7 @@ func (us *UserStore) AdminResetPassword(userID, newPassword string) error {
 	if err := validatePassword(newPassword); err != nil {
 		return err
 	}
-	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcryptCost())
 	if err != nil {
 		return err
 	}
@@ -565,11 +565,38 @@ func loadJWTSecret() []byte {
 	}
 	// Generate and persist so tokens survive restarts
 	b := make([]byte, 32)
-	rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		// A crypto/rand failure is catastrophic: continuing would sign tokens
+		// with a predictable (zero-filled) secret. Fail loudly rather than
+		// silently issue forgeable tokens.
+		panic(fmt.Sprintf("brokoli: crypto/rand failed generating the JWT signing secret: %v", err))
+	}
 	if err := os.WriteFile(JWTSecretFilePath, b, 0600); err != nil {
 		log.Printf("WARNING: failed to persist JWT secret: %v", err)
 	}
 	return b
+}
+
+// bcryptCost resolves the cost factor for password hashing. SOC 2 reviewers
+// commonly expect >= 12, so the default is 12 (bcrypt.DefaultCost is only 10).
+// BROKOLI_BCRYPT_COST overrides it, clamped to bcrypt's valid [MinCost,MaxCost]
+// range. Raising the cost affects only newly set passwords:
+// CompareHashAndPassword reads the cost embedded in each stored hash, so
+// existing hashes keep verifying at whatever cost they were written with.
+func bcryptCost() int {
+	const defaultCost = 12
+	if v := os.Getenv("BROKOLI_BCRYPT_COST"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			if n < bcrypt.MinCost {
+				n = bcrypt.MinCost
+			}
+			if n > bcrypt.MaxCost {
+				n = bcrypt.MaxCost
+			}
+			return n
+		}
+	}
+	return defaultCost
 }
 
 func GenerateToken(user *User) (string, error) {
