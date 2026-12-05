@@ -107,6 +107,7 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 		r.With(loginLimiter).Post("/api/auth/login", withSessionCookie(LoginHandler(userStore), r))
 		r.Post("/api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
 			ClearSessionCookie(w, r)
+			AuditLog(r, "auth.logout", "auth", "", nil, nil)
 			writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		})
 		// Self-service signup is registered by enterprise platform provider
@@ -238,9 +239,11 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 			}
 			userID, _ := (*claims)["sub"].(string)
 			if err := userStore.ChangePassword(userID, req.CurrentPassword, req.NewPassword); err != nil {
+				AuditLog(r, "auth.password_change", "auth", userID, nil, map[string]interface{}{"success": false})
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
+			AuditLog(r, "auth.password_change", "auth", userID, nil, map[string]interface{}{"success": true})
 			writeJSON(w, http.StatusOK, map[string]string{"status": "password changed"})
 		})
 	}

@@ -13,6 +13,14 @@ reconstruct from git archaeology.
 
 ### Security
 
+- **Authentication events are now written to the audit log.** Login success
+  and failure, attempts against an already-locked account, logout, and password
+  change were previously unrecorded, which made account-takeover and
+  brute-force forensics impossible. Login outcomes are audited at the single
+  choke point every interactive login passes through, independent of whether
+  the lockout backend is configured, and chain under the global scope (a login
+  carries no authenticated org context). Further security-relevant events will
+  be audited in follow-up changes. _hc12r_
 - **`BROKOLI_JWT_SECRET` shorter than 32 bytes is now refused at startup
   (#1072).** The env path accepted the signing secret as-is while the file path
   required at least 32 bytes, so a short secret weakened the HS256 key and

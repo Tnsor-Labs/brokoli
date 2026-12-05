@@ -11,6 +11,31 @@ import (
 // Global audit logger — set by RegisterRoutes from the extensions registry.
 var auditLogger extensions.AuditLogger
 
+// AuditAuthEvent records an authentication event (login success/failure,
+// logout, password change) that happens without a usable authenticated
+// request context — at login there are no claims yet, so the normal AuditLog
+// path cannot derive the actor. The username and client IP are passed
+// explicitly; these events are not tenant-scoped (no org_id), so they chain
+// under the global scope. A no-op when audit logging is not enabled.
+func AuditAuthEvent(username, ip, action string, success bool, extra map[string]interface{}) {
+	if auditLogger == nil {
+		return
+	}
+	after := map[string]interface{}{"success": success}
+	for k, v := range extra {
+		after[k] = v
+	}
+	auditLogger.Log(extensions.AuditEntry{
+		Timestamp:  time.Now(),
+		Username:   username,
+		Action:     action,
+		Resource:   "auth",
+		ResourceID: username,
+		After:      after,
+		IP:         ip,
+	})
+}
+
 // AuditLog records an action if audit logging is enabled.
 func AuditLog(r *http.Request, action, resource, resourceID string, before, after map[string]interface{}) {
 	if auditLogger == nil {

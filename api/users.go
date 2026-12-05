@@ -195,6 +195,13 @@ func NewUserStore(db *sql.DB) (*UserStore, error) {
 
 // RecordLoginAttempt records a login attempt for lockout tracking.
 func (us *UserStore) RecordLoginAttempt(username, ip string, success bool) {
+	// Audit the authentication outcome first, before the lockout-store
+	// guard below: login success and failure were previously unrecorded,
+	// leaving account-takeover forensics impossible. This is the single choke
+	// point every interactive login passes through, and the audit must not
+	// depend on whether a lockout backend happens to be wired.
+	AuditAuthEvent(username, ip, "auth.login", success, nil)
+
 	if us.attempts == nil {
 		return // already warned at construction
 	}
@@ -691,6 +698,12 @@ func LoginHandler(us *UserStore) http.HandlerFunc {
 
 		// Check account lockout
 		if us.IsLocked(req.Username) {
+			// Audit the blocked attempt too: a login that keeps arriving
+			// against an already-locked account is the signature of an ongoing
+			// brute force, exactly what an incident responder needs to see. It
+			// does not go through RecordLoginAttempt (that counts toward the
+			// lockout, which has already tripped), so record it directly.
+			AuditAuthEvent(req.Username, r.RemoteAddr, "auth.login", false, map[string]interface{}{"reason": "account_locked"})
 			writeError(w, http.StatusTooManyRequests, "account temporarily locked — try again in 15 minutes")
 			return
 		}
