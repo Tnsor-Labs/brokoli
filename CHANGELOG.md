@@ -45,6 +45,13 @@ reconstruct from git archaeology.
   is never recorded. This covers the on-demand, operator-initiated access
   paths; auditing credential resolution during a pipeline run is a separate
   follow-up. _hc12r_
+- **Credential resolution during a pipeline run is now audited.** When a run
+  resolves (decrypts) a connection's credentials through the in-process engine,
+  it records which connection was resolved, for which run, and the actor and
+  org taken from the run - closing the follow-up left by the interactive-access
+  change above. The secret value is never recorded. Only the in-process
+  resolver is wired: a run dispatched to an enterprise worker is audited where
+  the worker is handed its credentials, so it is not recorded twice. _hc12r_
 
 ## [0.26.0] - 2026-12-05
 

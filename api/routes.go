@@ -69,6 +69,13 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 	// Wire audit logger from extensions
 	if ext != nil && ext.Audit != nil {
 		auditLogger = ext.Audit
+		// Also let the in-process engine audit run-time credential resolution.
+		// Only this (in-process) resolver is wired: a run dispatched to an
+		// enterprise worker is audited where the API hands the worker its
+		// credentials, so wiring the worker's resolver too would double-record.
+		if e != nil && e.ConnResolver != nil {
+			e.ConnResolver.SetAuditLogger(ext.Audit)
+		}
 	}
 
 	// An agent's permissions are its role's, narrowed to its owner's
