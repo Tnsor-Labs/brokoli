@@ -70,6 +70,22 @@ reconstruct from git archaeology.
   of deleting them. A node's high-water mark can also be cleared so the next
   run backfills from the start. _hc12r_
 
+### Added
+
+- **Log-based change data capture for PostgreSQL.** A migrate node can read a
+  source's logical change log from a stored position instead of re-querying
+  the table, so later runs move only what changed (inserts, updates and
+  deletes) and run in near real time. It uses Postgres logical replication
+  (the built-in `pgoutput` plugin, no source extension) via a replication slot
+  and publication: the first run captures the start position, snapshots the
+  table, and stores the position; each later run drains the log from that
+  position, applies the changes idempotently (upsert, and delete or soft-delete
+  tombstone), and advances the position. Slot and publication names are
+  deterministic per node, and a teardown helper drops them so an abandoned slot
+  does not pin WAL on the source. Enabled per node with `cdc: true` and a key
+  per table; other engines will follow on the same reader abstraction.
+  _hc12r_
+
 ### Security
 
 - **Authentication events are now written to the audit log.** Login success

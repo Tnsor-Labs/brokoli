@@ -1745,6 +1745,15 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	}
 	createTable, _ := node.Config["create_table"].(bool)
 
+	// Log-based CDC: the near-real-time capture tier. It reads the source's
+	// change log from a stored position instead of re-querying the table, and
+	// its apply handles deletes, so it is a distinct run path. The first run
+	// snapshots through the ordinary migrate below (via a snapshot node), so
+	// this branch owns every later run and the position bookkeeping.
+	if boolConfig(node.Config["cdc"]) {
+		return r.runCDCMigrate(ctx, node, sourceURI, destURI, destTable, keyColumns, softDelete, attempt)
+	}
+
 	// Cursor-incremental read: filter the source to rows past the
 	// high-water mark of the last run, and advance that mark once this run
 	// has written. The write-back happens in a defer so it runs after any
