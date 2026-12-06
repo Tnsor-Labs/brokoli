@@ -273,6 +273,12 @@ type nodeExecutionResult struct {
 func nodeRowCount(output *common.DataSet, outputRef *artifact.DatasetRef, input *common.DataSet, inputRef *artifact.DatasetRef) int {
 	switch {
 	case output != nil:
+		// A migrate node's output is a one-row SUMMARY, not the rows it
+		// moved: reporting len(Rows)=1 told the monitor a sync of 5,000 rows
+		// moved one. The summary carries the true count in migrated_rows.
+		if n, ok := migratedRowsFromSummary(output); ok {
+			return n
+		}
 		return len(output.Rows)
 	case outputRef != nil:
 		return int(outputRef.RowCount)
@@ -959,8 +965,10 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 	var outputRef *artifact.DatasetRef
 	var conditionDecision *bool
 	var lastErr error
+	attemptsRun := 0
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
+		attemptsRun = attempt + 1
 		if attempt > 0 {
 			delay := ComputeBackoff(retryCfg, attempt)
 			r.logWithTrace(node.ID, models.LogLevelWarning, "", attempt, nil,
@@ -1616,6 +1624,16 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 		r.logWithTrace(node.ID, models.LogLevelWarning, spanID, attempt,
 			map[string]string{"error": err.Error(), "duration_ms": fmt.Sprintf("%d", duration)},
 			"Attempt %d/%d failed: %v", attempt+1, maxRetries+1, err)
+		// Fail fast on a deterministic error: a missing column or table, a
+		// rejected credential or a denied grant fails the same way on every
+		// attempt, so retrying only delays the real (now plain) message. A
+		// transient error -- a dropped connection, a deadlock, a timeout --
+		// still gets its retries.
+		if attempt < maxRetries && isNonRetryableDBError(err) {
+			r.logWithTrace(node.ID, models.LogLevelWarning, spanID, attempt, nil,
+				"Not retrying: this failure will not clear on another attempt")
+			break
+		}
 		if stillRunning {
 			break
 		}
@@ -1623,10 +1641,10 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 
 	if lastErr != nil {
 		r.logWithTrace(node.ID, models.LogLevelError, "", maxRetries, nil,
-			"Node %s failed after %d attempt(s): %v", node.Name, maxRetries+1, lastErr)
+			"Node %s failed after %d attempt(s): %v", node.Name, attemptsRun, lastErr)
 		r.emit(models.Event{Type: models.EventNodeFailed, RunID: r.run.ID, NodeID: node.ID, Error: lastErr.Error()})
 		common.SLog().Error("node failed",
-			common.RunAttr(r.run.ID), common.NodeAttr(node.ID), "attempts", maxRetries+1, "error", lastErr)
+			common.RunAttr(r.run.ID), common.NodeAttr(node.ID), "attempts", attemptsRun, "error", lastErr)
 		// A node stopped by a cancel did not fail on its own, and a
 		// cancelled run calls no failure hook at all.
 		if r.ctx.Err() == nil {

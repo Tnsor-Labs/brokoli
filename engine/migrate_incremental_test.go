@@ -3,6 +3,7 @@ package engine
 import (
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,6 +84,61 @@ func TestMigrateIncrementalReadsOnlyNewRows(t *testing.T) {
 	}
 }
 
+// With cursor_null_policy=stop, a source row whose cursor is NULL (which an
+// incremental run would silently skip) stops the run before anything moves;
+// with warn, the run proceeds and only logs.
+func TestIncrementalCursorNullPolicy(t *testing.T) {
+	run := func(t *testing.T, policy string) *models.Run {
+		dir := t.TempDir()
+		srcPath := filepath.Join(dir, "src.db")
+		dstPath := filepath.Join(dir, "dst.db")
+		src := openFor(t, srcPath)
+		mustExec(t, src, `CREATE TABLE t (id INTEGER PRIMARY KEY, ts TEXT)`)
+		mustExec(t, src, `INSERT INTO t (id, ts) VALUES (1,'2026-01-01'),(2,NULL),(3,'2026-01-03')`)
+		st, err := storetest.NewSQLiteStore(filepath.Join(dir, "s.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		eng := drainEngineOnCleanup(t, NewEngine(st))
+		now := time.Now().UTC()
+		p := &models.Pipeline{
+			ID: "inc-null-" + policy, Name: "inc", Enabled: true,
+			Nodes: []models.Node{{
+				ID: "m", Type: models.NodeTypeMigrate, Name: "orders",
+				Config: map[string]interface{}{
+					"source_uri": srcPath, "source_query": "SELECT * FROM t", "source_table": "t",
+					"dest_uri": dstPath, "dest_table": "t",
+					"mode": "upsert", "key_columns": []interface{}{"id"}, "create_table": true,
+					"incremental": true, "cursor_column": "ts", "cursor_null_policy": policy,
+				},
+			}},
+			CreatedAt: now, UpdatedAt: now,
+		}
+		if err := st.CreatePipeline(p); err != nil {
+			t.Fatal(err)
+		}
+		r, _ := eng.RunPipeline(p.ID)
+		return r
+	}
+
+	t.Run("stop", func(t *testing.T) {
+		r := run(t, "stop")
+		if r.Status != models.RunStatusFailed {
+			t.Fatalf("stop policy should fail the run, got %s", r.Status)
+		}
+		if !strings.Contains(r.Error, "data check") || !strings.Contains(r.Error, "ts") {
+			t.Errorf("error should name the data check and column: %q", r.Error)
+		}
+	})
+	t.Run("warn", func(t *testing.T) {
+		r := run(t, "warn")
+		if r.Status != models.RunStatusSuccess {
+			t.Fatalf("warn policy should not fail the run: %s", r.Error)
+		}
+	})
+}
+
 func TestNodeWatermarkStoreRoundTrip(t *testing.T) {
 	st, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "s.db"))
 	if err != nil {
@@ -108,6 +164,17 @@ func TestNodeWatermarkStoreRoundTrip(t *testing.T) {
 	// A different node keeps its own mark.
 	if _, has, _ := st.GetNodeWatermark("p", "other"); has {
 		t.Error("another node should not share the mark")
+	}
+
+	// Delete forgets the mark (a backfill), and is safe to repeat.
+	if err := st.DeleteNodeWatermark("p", "n"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, has, _ := st.GetNodeWatermark("p", "n"); has {
+		t.Error("mark should be gone after delete, so the next run reads from the start")
+	}
+	if err := st.DeleteNodeWatermark("p", "n"); err != nil {
+		t.Errorf("deleting an absent mark should be a no-op, got %v", err)
 	}
 }
 

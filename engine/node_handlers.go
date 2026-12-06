@@ -23,6 +23,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 	"github.com/Tnsor-Labs/brokoli/pkg/fetchers"
 	"github.com/Tnsor-Labs/brokoli/pkg/identity"
 	"github.com/Tnsor-Labs/brokoli/pkg/loaders"
@@ -1351,6 +1352,7 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 		Table:       table,
 		Mode:        mode,
 		KeyColumns:  configStringSlice(node.Config["key_columns"]),
+		DedupPolicy: getStr(node.Config, "dedup_policy"),
 		CreateTable: configBool(node.Config["create_table"]),
 		Truncate:    configBool(node.Config["truncate"]),
 		TableEngine: tableEngine,
@@ -1705,6 +1707,25 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		dialect = dialectForURI(destURI)
 	}
 
+	// Soft delete: a full-refresh sync that, instead of dropping rows that
+	// have left the source, keeps them and stamps __brokoli_deleted_at. It
+	// loads the source as an UPSERT (so present rows merge and nothing is
+	// truncated), clears the stamp on rows that are back, and after the load
+	// marks the rows whose key is no longer in the source. It needs a key to
+	// tell rows apart, and the whole source each run to know what is gone, so
+	// it is full-refresh only; incremental (which reads only new rows) cannot
+	// see deletions and is refused.
+	softDelete := strings.EqualFold(strings.TrimSpace(getStr(node.Config, "delete_policy")), "soft_delete")
+	if softDelete {
+		if len(keyColumns) == 0 {
+			return nil, fmt.Errorf("migrate: soft delete needs key_columns to tell rows apart")
+		}
+		if boolConfig(node.Config["incremental"]) {
+			return nil, fmt.Errorf("migrate: soft delete needs the whole source each run to see deletions, so it cannot be used with an incremental cursor")
+		}
+		mode = ModeUpsert
+	}
+
 	if sourceURI == "" || sourceQuery == "" {
 		return nil, fmt.Errorf("migrate node requires source connection (source_conn_id or source_uri) and 'source_query'")
 	}
@@ -1756,24 +1777,25 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		sourceArgs = partitionArgs
 	}
 	r.recordExecutedSQL(node.ID, attempt, sourceQuery)
-	if canMigratePostgresSameServer(sourceURI, destURI, dialect, mode, createTable, sourceQuery) {
+	if !softDelete && canMigratePostgresSameServer(sourceURI, destURI, dialect, mode, createTable, sourceQuery) {
 		r.log(node.ID, models.LogLevelInfo, "Migration: staging the source query inside PostgreSQL")
 		affected, err := migratePostgresSameServer(ctx, destURI, sourceQuery, destTable, keyColumns, sourceArgs, boolConfig(node.Config["_partition_disjoint"]))
 		if err != nil {
-			return nil, fmt.Errorf("migrate: direct PostgreSQL upsert: %w", err)
+			return nil, humanizeOr(err, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, "migrate: direct PostgreSQL upsert")
 		}
 		return migrateSummary(int(affected), destTable, 1), nil
 	}
-	if !createTable && strings.EqualFold(dialect, "postgres") {
+	if !softDelete && !createTable && strings.EqualFold(dialect, "postgres") {
 		streamCfg := SQLGenConfig{
 			Dialect: dialect, Table: destTable, BatchSize: chunkSize, Mode: mode, KeyColumns: keyColumns,
 			Partitioned: boolConfig(node.Config["_partition_disjoint"]),
+			DedupPolicy: getStr(node.Config, "dedup_policy"),
 		}
 		if writer, ok := bulkWriterFor(streamCfg); ok {
 			r.log(node.ID, models.LogLevelInfo, "Migration: streaming source batches into the bulk writer")
 			affected, chunks, err := r.streamMigrateBulk(ctx, sourceURI, sourceQuery, sourceArgs, destURI, streamCfg, writer)
 			if err != nil {
-				return nil, fmt.Errorf("migrate: streaming bulk write to %s: %w", destTable, err)
+				return nil, humanizeOr(err, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, fmt.Sprintf("migrate: streaming bulk write to %s", destTable))
 			}
 			r.log(node.ID, models.LogLevelInfo, "Migration complete: %d rows migrated to %s in %d streamed chunks", affected, destTable, chunks)
 			return migrateSummary(int(affected), destTable, chunks), nil
@@ -1784,6 +1806,15 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		return nil, fmt.Errorf("source query: %w", err)
 	}
 	r.log(node.ID, models.LogLevelInfo, "Source: %d rows, %d columns", len(sourceDS.Rows), len(sourceDS.Columns))
+
+	// Soft delete: add the tombstone column to the rows being written, set to
+	// NULL, so a row that is back in the source is un-deleted when it merges.
+	// The rows that have actually left the source are found with a sentinel
+	// (markSoftDeletePending / finalizeSoftDeletes) around the load, with no
+	// key list to carry.
+	if softDelete {
+		addDeletedAtColumn(sourceDS)
+	}
 
 	if dialect == "mysql" && strings.EqualFold(mode, ModeUpsert) {
 		others, err := validateMySQLUpsertKey(ctx, destURI, destTable, keyColumns)
@@ -1814,13 +1845,30 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	typedDDL := ""
 	if createTable {
 		srcTypes, _, haveTypes := sourceColumnTypes(ctx, sourceURI, sourceQuery, sourceArgs...)
+		// The soft-delete tombstone is injected into the rows, not read from the
+		// source, so the type reader never saw it. Give it a canonical type so a
+		// typed destination DDL can create it (a nullable timestamp; the markers
+		// are written as timestamp-literal strings, valid in such a column).
+		if softDelete && haveTypes && srcTypes != nil {
+			srcTypes[deletedAtColumn] = dbdialect.ColumnType{Class: dbdialect.TypeTimestamp, Nullable: true}
+		}
 		// Reconcile an existing destination before writing: add the columns
 		// the source has gained, and make sure an upsert has a unique key to
 		// merge on. A destination that is not there yet is a no-op here and
 		// is created by the DDL below.
 		inferred := inferTypes(sourceDS.Columns, sourceDS.Rows)
-		if err := r.reconcileDestSchema(ctx, node, destURI, getDialect(dialect), destTable, sourceDS.Columns, srcTypes, inferred, mode, keyColumns); err != nil {
-			return nil, fmt.Errorf("migrate: %w", err)
+		ignoredCols, rerr := r.reconcileDestSchema(ctx, node, destURI, getDialect(dialect), destTable, sourceDS.Columns, srcTypes, inferred, mode, keyColumns)
+		if rerr != nil {
+			return nil, fmt.Errorf("migrate: %w", rerr)
+		}
+		// "ignore" drift policy: the destination keeps its shape, so drop the
+		// source columns it does not have from the rows before they are written.
+		if len(ignoredCols) > 0 {
+			dropColumnsFromDataSet(sourceDS, ignoredCols)
+			delete(srcTypes, "")
+			for _, c := range ignoredCols {
+				delete(srcTypes, c)
+			}
 		}
 		if haveTypes {
 			tableEngine, _ := node.Config["table_engine"].(string)
@@ -1842,6 +1890,16 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		}
 	}
 
+	// Soft delete, phase 1: before the load, stamp every currently-live row
+	// with the sentinel. The upsert below clears it on the rows that are in
+	// the source; whatever still carries the sentinel afterwards is a row that
+	// left the source. A no-op on the first run (the table is not there yet).
+	if softDelete {
+		if derr := r.markSoftDeletePending(ctx, destURI, getDialect(dialect), destTable); derr != nil {
+			return nil, fmt.Errorf("migrate: %w", derr)
+		}
+	}
+
 	// One config for the whole migration, so the write path is chosen once
 	// with full information rather than per chunk.
 	writeCfg := SQLGenConfig{
@@ -1851,6 +1909,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		Mode:        mode,
 		KeyColumns:  keyColumns,
 		Partitioned: boolConfig(node.Config["_partition_disjoint"]),
+		DedupPolicy: getStr(node.Config, "dedup_policy"),
 		// A rendered DDL supersedes the flag: the statement path must not
 		// emit CREATE TABLE a second time.
 		CreateTable: createTable && typedDDL == "",
@@ -1888,15 +1947,38 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 			return chunk, nil
 		}
 		affected, err := w(ctx, destURI, writeCfg, sourceDS.Columns, next)
-		if err != nil {
-			return nil, fmt.Errorf("migrate: bulk write to %s: %w", destTable, err)
+		if err == nil {
+			if writeCfg.CreateDDL != "" {
+				r.log(node.ID, models.LogLevelInfo, "Created %s from the source's column types", destTable)
+			}
+			r.log(node.ID, models.LogLevelInfo,
+				"Migration complete: %d rows migrated to %s in %d chunks (bulk)", affected, destTable, chunkNum)
+			if softDelete {
+				if derr := r.finalizeSoftDeletes(ctx, destURI, getDialect(dialect), destTable, node); derr != nil {
+					return nil, fmt.Errorf("migrate: %w", derr)
+				}
+			}
+			return migrateSummary(int(affected), destTable, chunkNum), nil
 		}
-		if writeCfg.CreateDDL != "" {
-			r.log(node.ID, models.LogLevelInfo, "Created %s from the source's column types", destTable)
+		// Bad-row routing: a managed sync re-runs a row-data failure through
+		// the row-by-row statement path below, which writes the rows the
+		// destination accepts and quarantines the ones it rejects. A failed
+		// bulk load or staged merge is transactional -- nothing committed --
+		// so the replay cannot double-write. A transient or schema error is
+		// returned as-is: it is not one row's fault.
+		//
+		// A "fail" dedup policy is a deliberate stop, not a bad row: fail the
+		// run rather than fall through to the row-by-row reject path (its
+		// message contains "key", which otherwise reads as a row-data error).
+		if errors.Is(err, errDedupPolicyFail) {
+			return nil, fmt.Errorf("migrate: %w", err)
 		}
-		r.log(node.ID, models.LogLevelInfo,
-			"Migration complete: %d rows migrated to %s in %d chunks (bulk)", affected, destTable, chunkNum)
-		return migrateSummary(int(affected), destTable, chunkNum), nil
+		if !(rejectRoutingEnabled(node) && isRowDataError(err)) {
+			return nil, humanizeOr(err, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, fmt.Sprintf("migrate: bulk write to %s", destTable))
+		}
+		r.log(node.ID, models.LogLevelWarning,
+			"the bulk write to %s was rejected by a row; re-running it row by row to keep the good rows and quarantine the bad ones", destTable)
+		// fall through to the statement path, which routes rejects
 	}
 
 	// No bulk writer for this destination: the DDL, if one was rendered,
@@ -1912,6 +1994,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 
 	// Process in chunks
 	totalMigrated := 0
+	totalRejected := 0
 	totalChunks := (len(sourceDS.Rows) + chunkSize - 1) / chunkSize
 
 	for i := 0; i < len(sourceDS.Rows); i += chunkSize {
@@ -1944,6 +2027,28 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 			CreateTable: createTable && !tableCreated,
 			Mode:        chunkMode,
 			KeyColumns:  keyColumns,
+			DedupPolicy: getStr(node.Config, "dedup_policy"),
+		}
+
+		// Bad-row routing: a managed sync keeps the rows the destination
+		// accepts and quarantines the ones it rejects, rather than failing
+		// the whole run on one poison row. Only on the failure path does
+		// this leave the batch speed of a clean chunk.
+		if rejectRoutingEnabled(node) {
+			written, rejected, werr := r.writeChunkWithRejects(ctx, node.ID, destURI, cfg, chunk, rejectsTableName(destTable))
+			if werr != nil {
+				return nil, humanizeOr(werr, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, fmt.Sprintf("execute chunk %d", chunkNum))
+			}
+			tableCreated = true
+			totalMigrated += written
+			totalRejected += rejected
+			if rejected > 0 {
+				r.log(node.ID, models.LogLevelWarning, "Chunk %d/%d: %d rows written, %d rejected to %s (%d written total)",
+					chunkNum, totalChunks, written, rejected, rejectsTableName(destTable), totalMigrated)
+			} else {
+				r.log(node.ID, models.LogLevelInfo, "Chunk %d/%d: %d rows written (%d total)", chunkNum, totalChunks, written, totalMigrated)
+			}
+			continue
 		}
 
 		sql, err := GenerateSQL(cfg, chunk)
@@ -1953,7 +2058,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 
 		affected, err := ExecuteSQLContext(ctx, destURI, sql)
 		if err != nil {
-			return nil, fmt.Errorf("execute chunk %d: %w", chunkNum, err)
+			return nil, humanizeOr(err, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, fmt.Sprintf("execute chunk %d", chunkNum))
 		}
 
 		tableCreated = true
@@ -1961,9 +2066,20 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		r.log(node.ID, models.LogLevelInfo, "Chunk %d/%d: %d rows written (%d total)", chunkNum, totalChunks, affected, totalMigrated)
 	}
 
-	r.log(node.ID, models.LogLevelInfo, "Migration complete: %d rows migrated to %s in %d chunks", totalMigrated, destTable, totalChunks)
+	if totalRejected > 0 {
+		r.log(node.ID, models.LogLevelWarning, "Migration complete: %d rows migrated to %s in %d chunks, %d rejected to %s",
+			totalMigrated, destTable, totalChunks, totalRejected, rejectsTableName(destTable))
+	} else {
+		r.log(node.ID, models.LogLevelInfo, "Migration complete: %d rows migrated to %s in %d chunks", totalMigrated, destTable, totalChunks)
+	}
 
-	return migrateSummary(totalMigrated, destTable, totalChunks), nil
+	if softDelete {
+		if derr := r.finalizeSoftDeletes(ctx, destURI, getDialect(dialect), destTable, node); derr != nil {
+			return nil, fmt.Errorf("migrate: %w", derr)
+		}
+	}
+
+	return migrateSummaryWithRejects(totalMigrated, destTable, totalChunks, totalRejected), nil
 }
 
 // totalChunksFor is how many chunks a row count divides into, for the
@@ -1986,6 +2102,38 @@ func migrateSummary(rows int, table string, chunks int) *common.DataSet {
 			"chunks":        chunks,
 		}},
 	}
+}
+
+// migrateSummaryWithRejects is migrateSummary plus the count of rows
+// quarantined to the rejects table, reported so a run that kept its good
+// rows still says how many it set aside and why a person should look.
+func migrateSummaryWithRejects(rows int, table string, chunks, rejected int) *common.DataSet {
+	ds := migrateSummary(rows, table, chunks)
+	ds.Columns = append(ds.Columns, "rejected_rows")
+	ds.Rows[0]["rejected_rows"] = rejected
+	return ds
+}
+
+// migratedRowsFromSummary reads the true count a migrate node moved from its
+// one-row summary dataset (migrateSummary / migrateSummaryWithRejects), so the
+// runner reports the rows moved rather than the summary's single row.
+func migratedRowsFromSummary(ds *common.DataSet) (int, bool) {
+	if ds == nil || len(ds.Rows) != 1 {
+		return 0, false
+	}
+	v, ok := ds.Rows[0]["migrated_rows"]
+	if !ok {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	}
+	return 0, false
 }
 
 func (r *Runner) nodeByID(id string) *models.Node {

@@ -821,6 +821,7 @@ func sinkStreamConfig(node models.Node) (string, SQLGenConfig, bool) {
 		Table:       table,
 		Mode:        mode,
 		KeyColumns:  configStringSlice(node.Config["key_columns"]),
+		DedupPolicy: getStr(node.Config, "dedup_policy"),
 		CreateTable: configBool(node.Config["create_table"]),
 		Truncate:    configBool(node.Config["truncate"]),
 		TableEngine: tableEngine,

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
 
@@ -30,37 +31,97 @@ import (
 // reconcileDestSchema is a no-op unless the destination table already
 // exists and can be read; a missing or unintrospectable table is left to
 // the create path.
+// reconcileDestSchema returns the source columns the write must drop ("ignore"
+// drift policy): columns the source gained that the destination does not have
+// and that the sync was told not to propagate. For every other policy it
+// returns no columns to drop (nil).
 func (r *Runner) reconcileDestSchema(
 	ctx context.Context, node models.Node, destURI string, d dialect, table string,
 	sourceColumns []string, srcTypes map[string]dbdialect.ColumnType, inferred map[string]string,
 	mode string, keyColumns []string,
-) error {
+) ([]string, error) {
 	destCols, ok := destTableColumns(ctx, destURI, d, table)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 
 	have := make(map[string]bool, len(destCols))
 	for _, c := range destCols {
 		have[strings.ToLower(c)] = true
 	}
+
+	// Collect the source columns the destination does not have yet. How they
+	// are handled is the node's drift policy: "add" (default) adds each one so
+	// new data lands; "fail" stops the run so a person decides; "ignore" keeps
+	// them out of the destination, so the write drops them (returned here).
+	var newCols []string
 	for _, col := range sourceColumns {
-		if have[strings.ToLower(col)] {
-			continue
+		if !have[strings.ToLower(col)] {
+			newCols = append(newCols, col)
 		}
+	}
+	policy := strings.ToLower(strings.TrimSpace(getStr(node.Config, "drift_policy")))
+	if len(newCols) > 0 {
+		switch policy {
+		case "fail":
+			return nil, fmt.Errorf(
+				"the source added column(s) %s to %q that the destination does not have, and this sync's schema-change policy is \"fail\", so the run stopped without changing the table. Add the column(s) at the destination, or set the policy to add new columns automatically",
+				strings.Join(newCols, ", "), table)
+		case "ignore":
+			// Keep the destination's shape: do not add the columns, and tell
+			// the caller to drop them from the write so the insert still fits.
+			r.log(node.ID, models.LogLevelInfo, "schema: ignoring source column(s) %s not present in %s (drift policy is \"ignore\")", strings.Join(newCols, ", "), table)
+			if strings.EqualFold(strings.TrimSpace(mode), ModeUpsert) && len(keyColumns) > 0 {
+				if err := r.ensureUpsertKey(ctx, node, destURI, d, table, keyColumns); err != nil {
+					return nil, err
+				}
+			}
+			return newCols, nil
+		}
+	}
+	for _, col := range newCols {
 		ct, hasType := srcTypes[col]
 		typ := reconcileColumnType(d, ct, hasType, inferred[col])
 		stmt := "ALTER TABLE " + d.quoteIdent(table) + " ADD COLUMN " + d.quoteIdent(col) + " " + typ + d.terminator
 		if _, err := ExecuteSQLContext(ctx, destURI, stmt); err != nil {
-			return fmt.Errorf("add column %q to %s: %w", col, table, err)
+			return nil, fmt.Errorf("add column %q to %s: %w", col, table, err)
 		}
 		r.log(node.ID, models.LogLevelInfo, "schema: added column %q to %s (the source has it and the table did not)", col, table)
 	}
 
 	if strings.EqualFold(strings.TrimSpace(mode), ModeUpsert) && len(keyColumns) > 0 {
-		return r.ensureUpsertKey(ctx, node, destURI, d, table, keyColumns)
+		return nil, r.ensureUpsertKey(ctx, node, destURI, d, table, keyColumns)
 	}
-	return nil
+	return nil, nil
+}
+
+// dropColumnsFromDataSet removes the named columns from a dataset in place,
+// both from the column list and from every row, so a write projects only the
+// columns that remain. Used by the "ignore" drift policy to keep new source
+// columns out of a destination that does not have them. Case-insensitive on
+// the column name, to match how the destination's columns are compared.
+func dropColumnsFromDataSet(ds *common.DataSet, cols []string) {
+	if ds == nil || len(cols) == 0 {
+		return
+	}
+	drop := make(map[string]bool, len(cols))
+	for _, c := range cols {
+		drop[strings.ToLower(c)] = true
+	}
+	kept := ds.Columns[:0]
+	for _, c := range ds.Columns {
+		if !drop[strings.ToLower(c)] {
+			kept = append(kept, c)
+		}
+	}
+	ds.Columns = kept
+	for _, row := range ds.Rows {
+		for k := range row {
+			if drop[strings.ToLower(k)] {
+				delete(row, k)
+			}
+		}
+	}
 }
 
 // destTableColumns reads an existing table's columns with a zero-row probe

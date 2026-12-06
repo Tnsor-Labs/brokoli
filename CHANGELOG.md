@@ -43,6 +43,33 @@ reconstruct from git archaeology.
   has just added the new columns, succeed. Validated end to end against a live
   Postgres. _hc12r_
 
+- **A migrate node now reports the number of rows it moved, not `1`.** The
+  node's output is a one-row summary, so the monitor read `len(rows) = 1` and
+  showed a sync of thousands of rows as having moved one. The row count is now
+  taken from the summary's `migrated_rows`. _hc12r_
+
+- **A deterministic database error no longer burns through its retries.** A
+  missing column or table, a rejected credential, or a denied grant fails the
+  same way on every attempt, so the node now fails fast on these instead of
+  retrying and only delaying the (now humanized) message. Transient errors (a
+  dropped connection, a deadlock, a timeout) still get their retries. Database
+  errors are also rewritten into a plain sentence that names the role (source
+  or destination), the table, and the likely cause. _hc12r_
+
+- **A bad row no longer fails the whole chunk when reject routing is on.** With
+  reject routing enabled, rows a destination rejects for a data reason (a type
+  or constraint violation) are quarantined to a `<table>_rejects` side table
+  with the error and the offending row, and the rest of the chunk still lands,
+  so one malformed record no longer sinks a batch. _hc12r_
+
+- **Schema drift is now handled by an explicit policy, and removed rows can be
+  kept.** A migrate reconciles the destination against the source columns by
+  the node's drift policy -- `add` (default) adds new source columns, `fail`
+  stops for a person to decide, `ignore` drops them from the write -- and can
+  mark rows absent from the source with a soft-delete tombstone column instead
+  of deleting them. A node's high-water mark can also be cleared so the next
+  run backfills from the start. _hc12r_
+
 ### Security
 
 - **Authentication events are now written to the audit log.** Login success

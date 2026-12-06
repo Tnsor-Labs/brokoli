@@ -2,6 +2,7 @@ package engine
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -528,5 +529,76 @@ func TestMySQLStagedUpsertRefusesABadKey(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("target has %d rows, want 1 -- the refused write leaked", n)
+	}
+}
+
+// Dedup policy on the staged path: "first" keeps the earliest row per key
+// (the default "latest" keeps the last), and "fail" refuses a batch with more
+// than one row per key, returning the errDedupPolicyFail sentinel so a managed
+// sync fails the run instead of routing the "duplicate" as a bad row.
+func TestStagedUpsertDedupPolicyFirstAndFail(t *testing.T) {
+	pg := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
+	if pg == "" {
+		t.Skip("BROKOLI_TEST_POSTGRES_URL not set")
+	}
+	db := openFor(t, pg)
+	mk := func(table string) {
+		db.Exec("DROP TABLE IF EXISTS " + table)
+		if _, err := db.Exec("CREATE TABLE " + table + " (id bigint PRIMARY KEY, city text, amount double precision, note text)"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Exec("DROP TABLE IF EXISTS " + table) })
+	}
+	dup := func() *common.DataSet {
+		return &common.DataSet{
+			Columns: []string{"id", "city", "amount", "note"},
+			Rows: []common.DataRow{
+				{"id": int64(1), "city": "first", "amount": 1.0, "note": "n"},
+				{"id": int64(2), "city": "only", "amount": 2.0, "note": "n"},
+				{"id": int64(1), "city": "second", "amount": 1.5, "note": "n"},
+			},
+		}
+	}
+
+	// "first": id=1 keeps the earliest staged row.
+	mk("updup_first")
+	cfgFirst := upsertCfg("updup_first")
+	cfgFirst.DedupPolicy = "first"
+	affected, bulk := writeUpsert(t, pg, cfgFirst, dup())
+	if !bulk {
+		t.Fatal("staged path did not engage")
+	}
+	if affected != 2 {
+		t.Errorf("affected = %d, want 2", affected)
+	}
+	var city string
+	if err := db.QueryRow("SELECT city FROM updup_first WHERE id = 1").Scan(&city); err != nil {
+		t.Fatal(err)
+	}
+	if city != "first" {
+		t.Errorf("id=1 city = %q, want %q (keep-first)", city, "first")
+	}
+
+	// "fail": the batch is refused with the sentinel, target untouched.
+	mk("updup_fail")
+	cfgFail := upsertCfg("updup_fail")
+	cfgFail.DedupPolicy = "fail"
+	w, ok := bulkWriterFor(cfgFail)
+	if !ok {
+		t.Fatal("no bulk writer for postgres upsert")
+	}
+	_, err := bulkWriteRows(w, pg, cfgFail, dup())
+	if err == nil {
+		t.Fatal("fail policy accepted a duplicate-key batch")
+	}
+	if !errors.Is(err, errDedupPolicyFail) {
+		t.Errorf("error is not errDedupPolicyFail: %v", err)
+	}
+	var n int64
+	if err := db.QueryRow("SELECT count(*) FROM updup_fail").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("fail policy left %d rows; the merge must be transactional", n)
 	}
 }

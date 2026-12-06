@@ -49,11 +49,36 @@ func (r *Runner) prepareIncrementalMigrate(ctx context.Context, node models.Node
 		return "", nil, fmt.Errorf("read watermark: %w", err)
 	}
 
+	// Data check: rows whose cursor is NULL are never read by an incremental
+	// run (they sort outside every "cursor >= mark" window), so they are
+	// silently lost. When the sync asks us to, count them and either stop the
+	// run or warn before any rows move. Off by default (empty policy).
+	if policy := strings.ToLower(strings.TrimSpace(getStr(node.Config, "cursor_null_policy"))); policy == "stop" || policy == "warn" {
+		nulls, err := r.nullCursorCount(ctx, sourceURI, baseQuery, cursorCol)
+		if err != nil {
+			return "", nil, humanizeOr(err, dbErrorHints{
+				Role: "source", Table: getStr(node.Config, "source_table"), CursorCol: cursorCol,
+			}, "check the cursor column for null values")
+		}
+		if nulls > 0 {
+			table := getStr(node.Config, "source_table")
+			if policy == "stop" {
+				return "", nil, fmt.Errorf("the data check stopped the run: %d row(s) in %q have no %s value. An incremental sync reads forward on %s, so rows without a value are not re-read after the first run and later changes to them are lost. Fix the source data or the cursor column, or set this check to warn instead of stop",
+					nulls, table, cursorCol, cursorCol)
+			}
+			r.log(node.ID, models.LogLevelWarning, "data check: %d row(s) in %q have a null %s; an incremental sync does not re-read rows without a cursor value, so later changes to them are missed", nulls, table, cursorCol)
+		}
+	}
+
 	// The new high-water mark is the source's current maximum cursor value,
 	// read before the copy and stored only after the write succeeds.
 	newHW, err := r.maxCursorValue(ctx, sourceURI, baseQuery, cursorCol)
 	if err != nil {
-		return "", nil, fmt.Errorf("read source high-water mark: %w", err)
+		return "", nil, humanizeOr(err, dbErrorHints{
+			Role:      "source",
+			Table:     getStr(node.Config, "source_table"),
+			CursorCol: cursorCol,
+		}, "read source high-water mark")
 	}
 
 	filtered := baseQuery
@@ -84,6 +109,21 @@ func (r *Runner) prepareIncrementalMigrate(ctx context.Context, node models.Node
 		r.log(node.ID, models.LogLevelInfo, "incremental: high-water mark advanced to %s", newHW)
 	}
 	return filtered, save, nil
+}
+
+// nullCursorCount counts rows of the base source query whose cursor column is
+// NULL: rows an incremental run would silently skip. The cursor column is
+// validated as a simple identifier by the caller before this runs.
+func (r *Runner) nullCursorCount(ctx context.Context, sourceURI, baseQuery, cursorCol string) (int64, error) {
+	q := fmt.Sprintf("SELECT COUNT(*) AS brk_nulls FROM (%s) AS brk_src WHERE brk_src.%s IS NULL", baseQuery, cursorCol)
+	ds, err := QueryDatabaseContext(ctx, sourceURI, q)
+	if err != nil {
+		return 0, err
+	}
+	if len(ds.Rows) == 0 || len(ds.Columns) == 0 {
+		return 0, nil
+	}
+	return asInt64(ds.Rows[0][ds.Columns[0]]), nil
 }
 
 // maxCursorValue reads MAX(cursorCol) over the base source query as a string.

@@ -437,6 +437,28 @@ func TestUpsertStageAndDedupSQL(t *testing.T) {
 	}
 }
 
+func TestUpsertDedupPolicySQL(t *testing.T) {
+	pg := getDialect("postgres")
+	// keep-latest (default/empty) deletes rows with a SMALLER seq than another.
+	for _, pol := range []string{"", "latest"} {
+		if sql := pg.upsertDedupSQLPolicy([]string{"id"}, pol); !strings.Contains(sql, "a.__brokoli_seq < b.__brokoli_seq") {
+			t.Errorf("policy %q should keep latest: %s", pol, sql)
+		}
+	}
+	// keep-first deletes rows with a LARGER seq than another.
+	if sql := pg.upsertDedupSQLPolicy([]string{"id"}, "first"); !strings.Contains(sql, "a.__brokoli_seq > b.__brokoli_seq") {
+		t.Errorf("first policy should keep first: %s", sql)
+	}
+	// the duplicate-count query (for "fail") matches rows sharing a key with a
+	// different-seq row, scoped to the key columns.
+	cnt := pg.upsertDuplicateCountSQL([]string{"id", "region"})
+	for _, want := range []string{"COUNT(*)", `a."id" = b."id"`, `a."region" = b."region"`, "a.__brokoli_seq <> b.__brokoli_seq", "EXISTS"} {
+		if !strings.Contains(cnt, want) {
+			t.Errorf("duplicate-count SQL missing %q: %s", want, cnt)
+		}
+	}
+}
+
 // #361: getDialect's switch moved into pkg/dbdialect, and this is the
 // behaviour-preservation pin -- every field of every dialect, including
 // the aliases and the default-to-generic, asserted against the values the

@@ -36,6 +36,14 @@ func (s *SQLiteStore) SetNodeWatermark(pipelineID, nodeID, value string) error {
 	return err
 }
 
+// DeleteNodeWatermark forgets a node's high-water mark, so the next
+// incremental run reads the source from the start again (a backfill). It is
+// not an error to delete a mark that is not there.
+func (s *SQLiteStore) DeleteNodeWatermark(pipelineID, nodeID string) error {
+	_, err := s.db.Exec(`DELETE FROM node_watermarks WHERE pipeline_id = ? AND node_id = ?`, pipelineID, nodeID)
+	return err
+}
+
 // GetNodeWatermark returns the stored high-water value for a node, and
 // whether one exists.
 func (s *PostgresStore) GetNodeWatermark(pipelineID, nodeID string) (string, bool, error) {
@@ -57,5 +65,13 @@ func (s *PostgresStore) SetNodeWatermark(pipelineID, nodeID, value string) error
 		 ON CONFLICT (pipeline_id, node_id) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
 		pipelineID, nodeID, value,
 	)
+	return err
+}
+
+// DeleteNodeWatermark forgets a node's high-water mark, so the next
+// incremental run reads the source from the start again (a backfill). It is
+// not an error to delete a mark that is not there.
+func (s *PostgresStore) DeleteNodeWatermark(pipelineID, nodeID string) error {
+	_, err := s.db.Exec(`DELETE FROM node_watermarks WHERE pipeline_id = $1 AND node_id = $2`, pipelineID, nodeID)
 	return err
 }
