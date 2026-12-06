@@ -425,6 +425,17 @@ var serveCmd = &cobra.Command{
 		} else {
 			log.Printf("Encryption: legacy single-key (store has no data-key support)")
 		}
+		// ADR-051: install the per-scope tenant binder for EVERY serve mode,
+		// so api, worker and scheduler pods all seal and open secrets under the
+		// same binding. RegisterRoutes installs it too (api/all), harmlessly
+		// re-setting the same binder; this hook is what reaches worker and
+		// scheduler, which build no full server.
+		if CryptoScopeHook != nil {
+			if err := CryptoScopeHook(s, cryptoCfg); err != nil {
+				return fmt.Errorf("install crypto scope binder: %w", err)
+			}
+			log.Printf("Encryption: per-scope tenant binding installed (%s)", RunMode)
+		}
 
 		// Agent triggers (ADR-047): run events delivered to agents. The
 		// dispatcher works only while the scheduler leads, so it starts
@@ -1008,6 +1019,17 @@ func buildDEKManager(s store.Store, cfg *crypto.Config) (*crypto.DEKManager, boo
 // KEK during a rotation. Nil in core, which uses the software provider under
 // the master key.
 var KeyProviderFactory func(cfg *crypto.Config) (active crypto.KeyProvider, unwrapOnly []crypto.KeyProvider, err error)
+
+// CryptoScopeHook lets a build install a per-scope tenant binding on the
+// crypto config (ADR-051) for EVERY serve mode. It runs once at startup, right
+// after the envelope key is set up and before the engine's connection resolver
+// uses it, so the same binding regime applies whether this process is
+// --mode api, worker, scheduler, or all. Without this hook the binder was
+// installed only from RegisterRoutes, i.e. only on the api/all modes, so a
+// distributed deployment decrypted the same secret differently on an api pod
+// (bound) than on a worker pod (unbound) -- a cross-pod inconsistency that
+// broke credential resolution. Nil in core, which is single-tenant.
+var CryptoScopeHook func(s store.Store, cfg *crypto.Config) error
 
 func keyProviders(cfg *crypto.Config) (crypto.KeyProvider, []crypto.KeyProvider, error) {
 	if KeyProviderFactory != nil {

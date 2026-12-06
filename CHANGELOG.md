@@ -13,6 +13,24 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **Connection secrets now decrypt the same way in every `serve` mode.** The
+  per-scope crypto binding was installed only on the code path that an `api`
+  (or `all`) process runs, so a `worker` or `scheduler` process built from the
+  same store opened the same secret under a different binding and failed the
+  authenticated-decrypt check. A new `cmd.CryptoScopeHook` extension point runs
+  once at startup for every mode, right after the envelope key is set up, so a
+  distributed deployment seals and opens secrets consistently across its pods.
+  Core itself is single-tenant and leaves the hook nil; the behaviour is
+  unchanged for the single-binary deployment. _hc12r_
+
+- **`engine` can now tell a missing connection from an unreadable one.** A new
+  `engine.ErrCredentialResolution` sentinel marks the case where a connection
+  was found in the caller's workspace but one of its stored credential values
+  could not be resolved (a decrypt, secret-store, or reference failure), so a
+  caller can word that differently from a not-found or cross-workspace
+  connection. It is matched by `errors.Is` alone and leaves the human-readable
+  error message (which run logs and tests assert on) untouched. _hc12r_
+
 - **A migrate with `create_table` no longer fails on its second run against a
   typed source.** When the source reports column types (Postgres, MySQL and
   other databases, as opposed to files), `create_table` rendered the
