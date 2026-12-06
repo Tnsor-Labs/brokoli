@@ -85,6 +85,24 @@ func sourceColumnTypes(ctx context.Context, uri, query string, args ...interface
 // rather than substituted with text. A migration that half-works is worse
 // than one that says which column it cannot carry: the first is discovered
 // in the data, the second before anything moves.
+// createTableHeadFor opens a typed CREATE TABLE that does nothing when the
+// table is already there, so a migrate re-run (or an additive-drift run,
+// where the destination exists and reconcile has just added the new columns)
+// does not fail with "already exists". It mirrors the statement generator's
+// createTableHead for the typed path (#360): IF NOT EXISTS where the backend
+// has it, the OBJECT_ID guard for SQL Server, and a plain CREATE for a
+// backend nothing is known about.
+func createTableHeadFor(d dbdialect.Dialect, table string) string {
+	q := d.QuoteQualifiedIdent(table)
+	if sw, ok := d.(dbdialect.StatementWriter); ok && sw.WriteSyntax().CreateIfNotExists {
+		return "CREATE TABLE IF NOT EXISTS " + q
+	}
+	if d.Name() == "sqlserver" {
+		return "IF OBJECT_ID(N" + d.QuoteLiteral(q) + ", N'U') IS NULL CREATE TABLE " + q
+	}
+	return "CREATE TABLE " + q
+}
+
 func createTableFromSourceTypes(
 	destDialect string,
 	tableEngine string,
@@ -103,7 +121,7 @@ func createTableFromSourceTypes(
 	}
 
 	var sb strings.Builder
-	sb.WriteString("CREATE TABLE " + d.QuoteQualifiedIdent(table) + " (\n")
+	sb.WriteString(createTableHeadFor(d, table) + " (\n")
 	for i, col := range columns {
 		ct, known := types[col]
 		if !known {
