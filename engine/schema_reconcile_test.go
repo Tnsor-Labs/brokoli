@@ -162,6 +162,82 @@ func TestReconcileAddsMissingColumn(t *testing.T) {
 	}
 }
 
+func TestReconcileFailPolicyStopsOnNewColumn(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "src.db")
+	dstPath := filepath.Join(dir, "dst.db")
+
+	src := openFor(t, srcPath)
+	mustExec(t, src, `CREATE TABLE s (id INTEGER PRIMARY KEY, name TEXT, city TEXT)`)
+	mustExec(t, src, `INSERT INTO s (id, name, city) VALUES (1,'a','lisbon')`)
+
+	dst := openFor(t, dstPath)
+	mustExec(t, dst, `CREATE TABLE dst (id INTEGER PRIMARY KEY, name TEXT)`)
+
+	eng, st := reconcileEngine(t, dir)
+	p := migratePipeline("rc-fail", "SELECT * FROM s", "dst", "overwrite", nil)
+	p.Nodes[0].Config["source_uri"] = srcPath
+	p.Nodes[0].Config["dest_uri"] = dstPath
+	p.Nodes[0].Config["drift_policy"] = "fail"
+	if err := st.CreatePipeline(p); err != nil {
+		t.Fatal(err)
+	}
+	// The run fails deliberately under the fail policy, so RunPipeline returns
+	// an error; assert on the run it still produces.
+	r, _ := eng.RunPipeline(p.ID)
+	if r == nil || r.Status != models.RunStatusFailed {
+		t.Fatalf("run = %+v, want a failed run under the fail policy", r)
+	}
+	if !strings.Contains(r.Error, "schema-change policy") || !strings.Contains(r.Error, "city") {
+		t.Errorf("error = %q, want it to name the policy and the new column", r.Error)
+	}
+	// The destination was left untouched: no "city" column added.
+	cols, _ := destTableColumns(context.Background(), dstPath, getDialect("sqlite"), "dst")
+	for _, c := range cols {
+		if strings.EqualFold(c, "city") {
+			t.Errorf("city column was added despite the fail policy")
+		}
+	}
+}
+
+func TestReconcileIgnorePolicyDropsNewColumn(t *testing.T) {
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "src.db")
+	dstPath := filepath.Join(dir, "dst.db")
+
+	src := openFor(t, srcPath)
+	mustExec(t, src, `CREATE TABLE s (id INTEGER PRIMARY KEY, name TEXT, city TEXT)`)
+	mustExec(t, src, `INSERT INTO s (id, name, city) VALUES (1,'a','lisbon')`)
+
+	dst := openFor(t, dstPath)
+	mustExec(t, dst, `CREATE TABLE dst (id INTEGER PRIMARY KEY, name TEXT)`)
+
+	eng, st := reconcileEngine(t, dir)
+	p := migratePipeline("rc-ignore", "SELECT * FROM s", "dst", "overwrite", nil)
+	p.Nodes[0].Config["source_uri"] = srcPath
+	p.Nodes[0].Config["dest_uri"] = dstPath
+	p.Nodes[0].Config["drift_policy"] = "ignore"
+	if err := st.CreatePipeline(p); err != nil {
+		t.Fatal(err)
+	}
+	// The run succeeds: the new column is dropped from the write, the rest lands.
+	r, err := eng.RunPipeline(p.ID)
+	if err != nil || r == nil || r.Status != models.RunStatusSuccess {
+		t.Fatalf("run = %+v err=%v, want success under the ignore policy", r, err)
+	}
+	// The destination did NOT gain "city".
+	cols, _ := destTableColumns(context.Background(), dstPath, getDialect("sqlite"), "dst")
+	for _, c := range cols {
+		if strings.EqualFold(c, "city") {
+			t.Errorf("city column was added despite the ignore policy")
+		}
+	}
+	// The row's kept columns still landed.
+	if v := scalar(t, dst, `SELECT name FROM dst WHERE id=1`); v != "a" {
+		t.Errorf("row not written under ignore policy: name=%q, want a", v)
+	}
+}
+
 func TestAddUniqueKeyStatementByDialect(t *testing.T) {
 	cases := map[string]struct {
 		addable bool

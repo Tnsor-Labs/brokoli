@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -17,6 +18,13 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
+
+// errDedupPolicyFail marks the deliberate stop a "fail" dedup policy makes when
+// the batch holds more than one row per key. It is NOT a bad-row failure: a
+// managed sync must fail the run on it, not fall through to the row-by-row
+// reject path (the message happens to contain "key", which otherwise reads as a
+// row-data error). node_handlers checks errors.Is for it before that fall-through.
+var errDedupPolicyFail = errors.New("the sync's duplicate-key policy is \"fail\"")
 
 // Writing rows to Postgres with COPY instead of INSERT statements.
 //
@@ -227,10 +235,22 @@ func copyBatchesToPostgres(ctx context.Context, uri string, cfg SQLGenConfig, co
 		affected = tag.RowsAffected()
 
 		if upsert {
-			// Last-write-wins: drop every staged row that shares its key
-			// with a later one, then merge what is left -- one UPDATE for
-			// the rows that exist, one anti-join INSERT for the rest.
-			if _, err := tx.Exec(ctx, d.upsertDedupSQL(cfg.KeyColumns)); err != nil {
+			// "fail" dedup policy: stop the run if the batch holds more than
+			// one row per key, instead of collapsing them, so a person decides.
+			if strings.EqualFold(strings.TrimSpace(cfg.DedupPolicy), "fail") {
+				var dups int64
+				if err := tx.QueryRow(ctx, d.upsertDuplicateCountSQL(cfg.KeyColumns)).Scan(&dups); err != nil {
+					return fmt.Errorf("check for duplicate keys in %s: %w", cfg.Table, err)
+				}
+				if dups > 0 {
+					return fmt.Errorf("the source has %d row(s) sharing a key with another in this batch for %q, and %w, so the run stopped. De-duplicate the source, or set the policy to keep the first or latest row per key", dups, cfg.Table, errDedupPolicyFail)
+				}
+			}
+			// Drop every staged row that shares its key with another, keeping
+			// the latest (default) or first per the dedup policy, then merge
+			// what is left -- one UPDATE for the rows that exist, one anti-join
+			// INSERT for the rest.
+			if _, err := tx.Exec(ctx, d.upsertDedupSQLPolicy(cfg.KeyColumns, cfg.DedupPolicy)); err != nil {
 				return fmt.Errorf("dedup upsert stage for %s: %w", cfg.Table, err)
 			}
 			merge, err := d.upsertMergeSQL(cfg.Table, columns, cfg.KeyColumns)

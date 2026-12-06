@@ -465,6 +465,9 @@ type PipelineStore interface {
 	UpdatePipeline(p *models.Pipeline) error
 	// UpdatePipelineTx runs inside an existing transaction; for atomic cascades/decouples.
 	UpdatePipelineTx(tx *sql.Tx, p *models.Pipeline) error
+	// DeleteNodeWatermark forgets an incremental node's high-water mark, so
+	// the next run reads its source from the start again (a backfill).
+	DeleteNodeWatermark(pipelineID, nodeID string) error
 	DeletePipeline(id string) error
 	// DeletePipelineTx runs inside an existing transaction; for atomic cascade deletes.
 	DeletePipelineTx(tx *sql.Tx, id string) error

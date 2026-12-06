@@ -38,6 +38,11 @@ type SQLGenConfig struct {
 	CreateTable bool     `json:"create_table"`
 	Mode        string   `json:"mode"`        // append (default), overwrite, upsert
 	KeyColumns  []string `json:"key_columns"` // conflict target for upsert
+	// DedupPolicy decides which staged row wins when several share a key in
+	// one upsert batch: "" or "latest" keeps the last (last-write-wins, the
+	// default), "first" keeps the earliest, "fail" stops the run instead of
+	// collapsing them. Only the upsert (postgres) path reads it.
+	DedupPolicy string `json:"dedup_policy,omitempty"`
 	// Partitioned marks an upsert whose ranges are proven disjoint by the
 	// migration planner. Postgres can then avoid serializing writers with a
 	// table-wide lock.
@@ -873,13 +878,40 @@ func (d dialect) upsertStageDDL(table string) []string {
 // the target's unique index does not collide such rows either, and they
 // all insert -- the same outcome the statement path had.
 func (d dialect) upsertDedupSQL(keyCols []string) string {
+	return d.upsertDedupSQLPolicy(keyCols, "")
+}
+
+// upsertDedupSQLPolicy renders the dedup delete for a dedup policy. "latest"
+// (default, empty) keeps the last-written row of a key; "first" keeps the
+// earliest. The comparison direction is the only difference: keep-latest
+// deletes any row with a smaller seq than another of its key, keep-first
+// deletes any row with a larger seq. "fail" is handled before dedup (the
+// caller counts duplicates and stops), so it renders the keep-latest form.
+func (d dialect) upsertDedupSQLPolicy(keyCols []string, policy string) string {
 	conds := make([]string, 0, len(keyCols)+1)
 	for _, k := range keyCols {
 		conds = append(conds, "a."+d.quoteIdent(k)+" = b."+d.quoteIdent(k))
 	}
-	conds = append(conds, "a.__brokoli_seq < b.__brokoli_seq")
+	if strings.EqualFold(strings.TrimSpace(policy), "first") {
+		conds = append(conds, "a.__brokoli_seq > b.__brokoli_seq")
+	} else {
+		conds = append(conds, "a.__brokoli_seq < b.__brokoli_seq")
+	}
 	stage := d.quoteIdent(upsertStageName)
 	return "DELETE FROM " + stage + " a USING " + stage + " b WHERE " + strings.Join(conds, " AND ")
+}
+
+// upsertDuplicateCountSQL counts how many staged rows share a key with another
+// (the rows a dedup would drop), for the "fail" policy: a non-zero count means
+// the batch holds duplicate keys the sync was told to reject rather than merge.
+func (d dialect) upsertDuplicateCountSQL(keyCols []string) string {
+	conds := make([]string, 0, len(keyCols)+1)
+	for _, k := range keyCols {
+		conds = append(conds, "a."+d.quoteIdent(k)+" = b."+d.quoteIdent(k))
+	}
+	conds = append(conds, "a.__brokoli_seq <> b.__brokoli_seq")
+	stage := d.quoteIdent(upsertStageName)
+	return "SELECT COUNT(*) FROM " + stage + " a WHERE EXISTS (SELECT 1 FROM " + stage + " b WHERE " + strings.Join(conds, " AND ") + ")"
 }
 
 // upsertMergeSQL renders the statements that move the staged rows into the
