@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/drivers"
 	"github.com/Tnsor-Labs/brokoli/pkg/identity"
@@ -36,6 +37,20 @@ type ConnectionResolver struct {
 	// driverManager verifies pinned native driver identities. It never loads a
 	// driver; execution remains restricted to the isolated native worker.
 	driverManager *drivers.Manager
+	// audit records that a run resolved (decrypted) a connection's
+	// credentials. Nil unless a distribution wires it (SetAuditLogger), which
+	// only the in-process execution path does: when a run is dispatched to an
+	// enterprise worker, the API that hands the worker its credentials audits
+	// that instead, so the worker's own resolver is left unwired to avoid a
+	// double record.
+	audit extensions.AuditLogger
+}
+
+// SetAuditLogger wires the sink that records run-time credential resolution.
+// nil (the default) makes auditRunResolution a no-op. Set it only on the
+// resolver used for in-process execution; see the audit field's note.
+func (cr *ConnectionResolver) SetAuditLogger(l extensions.AuditLogger) {
+	cr.audit = l
 }
 
 // SetTokenSource sets where connections authenticating by OIDC get their
@@ -360,7 +375,54 @@ func (cr *ConnectionResolver) resolveCredentials(conn *models.Connection, scope 
 			addRunExtraSecrets(scope.RunID, plain)
 		}
 	}
-	return cr.resolveExtraFieldRefs(ctx, conn, scope)
+	if err := cr.resolveExtraFieldRefs(ctx, conn, scope); err != nil {
+		return err
+	}
+	cr.auditRunResolution(conn, scope)
+	return nil
+}
+
+// auditRunResolution records that a run resolved (decrypted) a connection's
+// credentials. It fires only during a run (scope.RunID set) and only when a
+// sink is wired, so the interactive connection-test path -- audited at its
+// handler -- is never double-recorded. Secret values are never included: the
+// entry names the connection, the run and node, and the actor and org taken
+// from the run record.
+func (cr *ConnectionResolver) auditRunResolution(conn *models.Connection, scope secrets.Scope) {
+	if cr.audit == nil || scope.RunID == "" || cr.store == nil {
+		return
+	}
+	entry := extensions.AuditEntry{
+		Timestamp:  time.Now(),
+		Action:     "secret.connection_resolved",
+		Resource:   "connection",
+		ResourceID: conn.ConnID,
+		After: map[string]interface{}{
+			"run_id":  scope.RunID,
+			"node_id": scope.NodeID,
+		},
+	}
+	// The org and actor come from the run, the only identity available this
+	// deep in execution (there is no request context here). Attribution lives
+	// in its own table (run_attribution), not on the run row, so it is read
+	// separately. Any lookup failure must not fail the resolution, so the
+	// entry is still written, unattributed.
+	if run, err := cr.store.GetRun(scope.RunID); err == nil && run != nil && run.OrgID != "" {
+		entry.Metadata = map[string]interface{}{"org_id": run.OrgID}
+	}
+	if attrs, err := cr.store.GetRunAttribution([]string{scope.RunID}); err == nil {
+		if a, ok := attrs[scope.RunID]; ok {
+			entry.UserID = a.UserID
+			entry.Username = a.UserName
+			if a.TokenName != "" {
+				if entry.Metadata == nil {
+					entry.Metadata = map[string]interface{}{}
+				}
+				entry.Metadata["token_name"] = a.TokenName
+			}
+		}
+	}
+	_ = cr.audit.Log(entry)
 }
 
 // resolveExtraFieldRefs resolves secret:// references held by single string
