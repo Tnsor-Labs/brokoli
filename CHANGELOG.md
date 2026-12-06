@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-06
+
 ### Fixed
 
 - **Connection secrets now decrypt the same way in every `serve` mode.** The
