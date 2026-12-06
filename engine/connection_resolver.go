@@ -485,6 +485,23 @@ func (cr *ConnectionResolver) ResolveCredentials(conn *models.Connection) error 
 	return cr.resolveCredentials(conn, secrets.Scope{WorkspaceID: conn.WorkspaceID})
 }
 
+// ErrCredentialResolution marks an error that reached a connection (it exists
+// and is in the caller's workspace) but could not resolve one of its stored
+// credential values -- a decrypt, secret-store, or reference failure, not a
+// missing or cross-workspace connection. Callers that word a not-found and a
+// cannot-read differently use errors.Is to tell them apart. It is matched by
+// Is() alone, so wrapping leaves the human-readable message untouched.
+var ErrCredentialResolution = errors.New("credential resolution failed")
+
+// credResolveError carries ErrCredentialResolution for errors.Is while keeping
+// its wrapped error's exact message, so the readable text (which the run log
+// and tests assert on) is unchanged.
+type credResolveError struct{ err error }
+
+func (e *credResolveError) Error() string        { return e.err.Error() }
+func (e *credResolveError) Unwrap() error        { return e.err }
+func (e *credResolveError) Is(target error) bool { return target == ErrCredentialResolution }
+
 // credentialError names the connection, the field, where its value was
 // to come from, and why it could not be read. Never the value, and never
 // an encrypted:// reference's ciphertext: that is described, not quoted.
@@ -493,7 +510,7 @@ func credentialError(connID, field, ref string, err error) error {
 	if strings.HasPrefix(ref, "encrypted://") {
 		source = "its stored encrypted value"
 	}
-	return fmt.Errorf("connection %q: %s: could not resolve %s: %w", connID, field, source, err)
+	return &credResolveError{fmt.Errorf("connection %q: %s: could not resolve %s: %w", connID, field, source, err)}
 }
 
 // ResolveConnection returns a connection with its credentials resolved.
