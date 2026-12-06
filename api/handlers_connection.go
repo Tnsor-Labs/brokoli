@@ -430,6 +430,11 @@ func (h *ConnectionHandler) Test(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "connection not found")
 		return
 	}
+	// Audit the credential access: testing a stored connection decrypts and
+	// uses its secret (ResolveCredentials below, or the native driver path),
+	// so a signed-in actor reaching a stored credential leaves a record. Only
+	// the fact of access is recorded; the secret value never is.
+	AuditLog(r, "secret.connection_accessed", "connection", connID, nil, map[string]interface{}{"reason": "connection_test"})
 	// A connection read through a native driver is tested through one: the
 	// isolated worker loads the pinned build and runs a trivial query, as
 	// a run would. Testing it through database/sql would test a different

@@ -38,6 +38,13 @@ reconstruct from git archaeology.
   caller flood the append-only audit log. Cross-tenant denials are recorded at
   their single choke point, so the client still sees a 404 that does not leak
   whether the target exists. _hc12r_
+- **Interactive access to stored secrets is now audited.** Testing a stored
+  connection (which decrypts and uses its credential) and reading a value from
+  a secret store now leave an audit entry naming the actor, the connection or
+  store, and, for a store read, the path and outcome. The secret value itself
+  is never recorded. This covers the on-demand, operator-initiated access
+  paths; auditing credential resolution during a pipeline run is a separate
+  follow-up. _hc12r_
 
 ## [0.26.0] - 2026-12-05
 
