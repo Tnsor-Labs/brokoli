@@ -520,7 +520,7 @@ func (h *changeRequestsAPI) pipeline(w http.ResponseWriter, r *http.Request) (*m
 		return nil, false
 	}
 	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return nil, false
 	}
 	return p, true
@@ -536,7 +536,7 @@ func (h *changeRequestsAPI) pipelineToChange(w http.ResponseWriter, r *http.Requ
 		return nil, false
 	}
 	if !pipelineActionable(r, p) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return nil, false
 	}
 	return p, true

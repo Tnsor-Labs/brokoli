@@ -36,6 +36,42 @@ func AuditAuthEvent(username, ip, action string, success bool, extra map[string]
 	})
 }
 
+// hasAuthenticatedActor reports whether the request carries usable
+// authentication claims with a subject. It is the guard that keeps denial
+// auditing to real actors.
+func hasAuthenticatedActor(r *http.Request) bool {
+	claims, ok := r.Context().Value("claims").(*jwt.MapClaims)
+	if !ok || claims == nil {
+		return false
+	}
+	sub, err := claims.GetSubject()
+	return err == nil && sub != ""
+}
+
+// AuditAuthzDenial records an authorization denial made against an
+// authenticated actor: an RBAC permission check, a workspace/tenant-scope
+// check, an admin-role gate, or a cross-tenant visibility failure.
+//
+// Anonymous requests (no usable claims) are deliberately NOT recorded. A
+// denial to an unauthenticated caller is login noise already covered by the
+// auth events, and recording it would let an unauthenticated scanner flood
+// the append-only audit log with one chained row per blocked request. The
+// signal here is a known actor probing or being denied something they cannot
+// reach, which is the insider-access and privilege-escalation case an
+// incident responder needs.
+//
+// resource/resourceID name what was denied; detail carries the reason and,
+// where relevant, the required permission. A no-op when audit logging is off.
+func AuditAuthzDenial(r *http.Request, action, resource, resourceID string, detail map[string]interface{}) {
+	if auditLogger == nil {
+		return
+	}
+	if !hasAuthenticatedActor(r) {
+		return
+	}
+	AuditLog(r, action, resource, resourceID, nil, detail)
+}
+
 // AuditLog records an action if audit logging is enabled.
 func AuditLog(r *http.Request, action, resource, resourceID string, before, after map[string]interface{}) {
 	if auditLogger == nil {

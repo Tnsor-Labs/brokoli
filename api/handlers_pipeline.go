@@ -179,7 +179,7 @@ func (h *PipelineHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !pipelineVisible(r, pipeline) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 	writeJSON(w, http.StatusOK, pipeline)
@@ -351,7 +351,7 @@ func (h *PipelineHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !pipelineActionable(r, existing) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 
@@ -470,7 +470,7 @@ func (h *PipelineHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !pipelineActionable(r, existing) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 
@@ -775,7 +775,7 @@ func (h *PipelineHandler) ListVersions(w http.ResponseWriter, r *http.Request) {
 	// check used to run only when the read succeeded.
 	p, err := h.store.GetPipeline(id)
 	if err != nil || !pipelineVisible(r, p) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 	versions, err := h.store.ListPipelineVersions(id)
@@ -794,7 +794,7 @@ func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 	existing, err := h.store.GetPipeline(id)
 	if err == nil {
 		if !pipelineActionable(r, existing) {
-			DenyOrgAccess(w)
+			DenyOrgAccess(w, r)
 			return
 		}
 	} else {
@@ -871,7 +871,7 @@ func (h *PipelineHandler) Validate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 
@@ -918,7 +918,7 @@ func (h *PipelineHandler) Plan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 	plan, err := engine.PlanPipeline(p)
@@ -1024,7 +1024,7 @@ func (h *PipelineHandler) Clone(w http.ResponseWriter, r *http.Request) {
 
 	// Validate org access
 	if !pipelineVisible(r, orig) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 
@@ -1146,7 +1146,7 @@ func (h *PipelineHandler) ValidateNodes(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 
@@ -1167,7 +1167,7 @@ func (h *PipelineHandler) Export(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return
 	}
 

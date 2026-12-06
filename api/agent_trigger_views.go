@@ -78,7 +78,7 @@ func (h *triggersAPI) visiblePipeline(w http.ResponseWriter, r *http.Request, id
 		return nil, false
 	}
 	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w)
+		DenyOrgAccess(w, r)
 		return nil, false
 	}
 	return p, true

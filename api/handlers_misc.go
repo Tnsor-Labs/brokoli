@@ -33,6 +33,7 @@ func dlqListHandler(s store.Store) http.HandlerFunc {
 		}
 		entries, err := scopedStore(s, r).PipelineDLQ(chi.URLParam(r, "id"), includeResolved, limit)
 		if errors.Is(err, store.ErrNotVisible) {
+			AuditAuthzDenial(r, "authz.cross_tenant_denied", "pipeline", chi.URLParam(r, "id"), map[string]interface{}{"reason": "resource_outside_actor_tenant", "path": r.URL.Path, "method": r.Method})
 			writeError(w, http.StatusNotFound, "pipeline not found")
 			return
 		}
@@ -57,6 +58,7 @@ func dlqResolveHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		err := scopedStore(s, r).ResolveDLQ(chi.URLParam(r, "id"), chi.URLParam(r, "dlqId"), maxListLimit)
 		if errors.Is(err, store.ErrNotVisible) {
+			AuditAuthzDenial(r, "authz.cross_tenant_denied", "dlq_entry", chi.URLParam(r, "dlqId"), map[string]interface{}{"reason": "resource_outside_actor_tenant", "path": r.URL.Path, "method": r.Method})
 			writeError(w, http.StatusNotFound, "dead-letter entry not found")
 			return
 		}
@@ -125,17 +127,17 @@ func webhookTriggerHandler(s store.Store, e *engine.Engine) http.HandlerFunc {
 			// Same 404 body as the other pre-auth failures so callers cannot
 			// tell missing pipelines apart from unconfigured or bad-token ones.
 			log.Printf("webhook %q: pipeline not found", id)
-			DenyOrgAccess(w)
+			DenyOrgAccess(w, r)
 			return
 		}
 		if p.WebhookToken == "" {
 			log.Printf("webhook %q: webhook not configured", id)
-			DenyOrgAccess(w)
+			DenyOrgAccess(w, r)
 			return
 		}
 		if !engine.ValidateWebhookToken(token, p.WebhookToken) {
 			log.Printf("webhook %q: invalid webhook token", id)
-			DenyOrgAccess(w)
+			DenyOrgAccess(w, r)
 			return
 		}
 
@@ -210,7 +212,7 @@ func pipelineDepsHandler(s store.Store) http.HandlerFunc {
 			return
 		}
 		if !pipelineVisible(r, p) {
-			DenyOrgAccess(w)
+			DenyOrgAccess(w, r)
 			return
 		}
 		satisfied, statuses, reason := engine.CheckDependencies(s, p, time.Now().UTC())
@@ -294,7 +296,7 @@ func pipelineDependentsHandler(s store.Store) http.HandlerFunc {
 			return
 		}
 		if !pipelineVisible(r, p) {
-			DenyOrgAccess(w)
+			DenyOrgAccess(w, r)
 			return
 		}
 		summaries, err := s.ListPipelineDepsByOrg(depsScope(r, p.OrgID))

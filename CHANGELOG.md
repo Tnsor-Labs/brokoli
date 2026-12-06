@@ -28,6 +28,16 @@ reconstruct from git archaeology.
   and needs 32 bytes), leaving task inputs too large to inline refused rather
   than staged. The server now fails fast with a clear message instead. Set a
   secret of at least 32 bytes, for example `openssl rand -hex 32`. _hc12r_
+- **Authorization denials against an authenticated actor are now audited.** A
+  signed-in user or agent that is refused by an RBAC permission check, a
+  workspace/tenant-scope check, or the admin-role gate, or that reaches for a
+  resource outside its tenant (an undifferentiated 404), now leaves an audit
+  entry naming the actor, what was denied, and the reason. Anonymous requests
+  are deliberately not recorded: those are login noise already covered by the
+  authentication events, and recording them would let an unauthenticated
+  caller flood the append-only audit log. Cross-tenant denials are recorded at
+  their single choke point, so the client still sees a 404 that does not leak
+  whether the target exists. _hc12r_
 
 ## [0.26.0] - 2026-12-05
 

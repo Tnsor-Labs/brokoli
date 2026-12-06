@@ -58,12 +58,14 @@ func WorkspaceMiddleware(next http.Handler) http.Handler {
 			// belongs to.
 			if bound := tokenWorkspace(r); bound != "" {
 				if !slices.Contains(userWorkspaces, bound) || (wsID != models.DefaultWorkspaceID && wsID != bound) {
+					AuditAuthzDenial(r, "authz.workspace_denied", "workspace", wsID, map[string]interface{}{"reason": "token_bound_workspace_mismatch"})
 					writeJSON(w, http.StatusForbidden, map[string]string{"error": "workspace access denied"})
 					return
 				}
 				userWorkspaces = []string{bound}
 			}
 			if len(userWorkspaces) == 0 {
+				AuditAuthzDenial(r, "authz.workspace_denied", "workspace", wsID, map[string]interface{}{"reason": "no_workspace_membership"})
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "no workspace access"})
 				return
 			}
@@ -75,6 +77,7 @@ func WorkspaceMiddleware(next http.Handler) http.Handler {
 					owned = owned || uw == wsID
 				}
 				if !owned {
+					AuditAuthzDenial(r, "authz.workspace_denied", "workspace", wsID, map[string]interface{}{"reason": "workspace_not_owned"})
 					writeJSON(w, http.StatusForbidden, map[string]string{"error": "workspace access denied"})
 					return
 				}
