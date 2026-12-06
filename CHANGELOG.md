@@ -11,6 +11,20 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A migrate with `create_table` no longer fails on its second run against a
+  typed source.** When the source reports column types (Postgres, MySQL and
+  other databases, as opposed to files), `create_table` rendered the
+  destination with a plain `CREATE TABLE`, so the first run created the table
+  and every later run failed with "relation already exists" -- the exact
+  regression the value-inferred path had already fixed with `IF NOT EXISTS`.
+  The typed path is now idempotent the same way (`IF NOT EXISTS` where the
+  backend has it, the `OBJECT_ID` guard for SQL Server), so a re-run, and an
+  additive-schema-drift run where the destination already exists and reconcile
+  has just added the new columns, succeed. Validated end to end against a live
+  Postgres. _hc12r_
+
 ### Security
 
 - **Authentication events are now written to the audit log.** Login success

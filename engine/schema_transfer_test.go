@@ -401,3 +401,27 @@ func BenchmarkSchemaDiscovery(b *testing.B) {
 		}
 	})
 }
+
+// A typed CREATE TABLE must not fail a migrate's second run. The head is
+// idempotent per dialect: IF NOT EXISTS where the backend has it, the
+// OBJECT_ID guard for SQL Server, a plain CREATE for an unknown backend.
+// (The bug this guards: createTableFromSourceTypes emitted a plain CREATE
+// for every dialect, so a typed-source upsert sync failed on re-run with
+// "relation already exists".)
+func TestCreateTableHeadForIsIdempotent(t *testing.T) {
+	for _, name := range []string{"postgres", "mysql", "sqlite", "clickhouse", "snowflake"} {
+		d, ok := dbdialect.For(name)
+		if !ok {
+			t.Fatalf("no dialect %q", name)
+		}
+		head := createTableHeadFor(d, "t")
+		if !strings.Contains(head, "IF NOT EXISTS") {
+			t.Errorf("%s head = %q, want IF NOT EXISTS", name, head)
+		}
+	}
+	if d, ok := dbdialect.For("sqlserver"); ok {
+		if head := createTableHeadFor(d, "t"); !strings.HasPrefix(head, "IF OBJECT_ID(") {
+			t.Errorf("sqlserver head = %q, want OBJECT_ID guard", head)
+		}
+	}
+}
