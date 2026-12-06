@@ -306,6 +306,10 @@ func (h *SecretStoreHandler) Test(w http.ResponseWriter, r *http.Request) {
 		"note": "tested from this server, with its identity; a worker resolves with its own, which may differ",
 	}
 	secret, err := h.resolver.Fetch(ctx, secrets.Scope{WorkspaceID: s.WorkspaceID}, s, req.Path, req.Version)
+	// Audit the secret read, success or failure: a signed-in actor pulled a
+	// value from a secret store. The path identifies what was read; the value
+	// itself (secret.Fields) is never logged.
+	AuditLog(r, "secret.store_read", "secret_store", s.ID, nil, map[string]interface{}{"path": req.Path, "success": err == nil})
 	if err != nil {
 		out["success"], out["error"] = false, err.Error()
 		writeJSON(w, http.StatusOK, out)
