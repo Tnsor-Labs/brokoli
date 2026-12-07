@@ -11,6 +11,21 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-07
+
+### Fixed
+
+- **A value sealed before a scope had a tenant binding is still readable once
+  a binding is installed.** `DecryptInScope`, when the binder resolves a
+  non-nil binding and the authenticated-decrypt fails, now retries once under
+  the default tenant (no binding). This makes turning a tenant binder on an
+  upgrade-safe change: a process that previously read a secret under the
+  default tenant keeps reading it, with no re-encrypt migration and no window
+  where the secret is unreadable. It only widens what a reader accepts;
+  `EncryptInScope` still seals new values bound, so nothing is written less
+  protected, and a blob bound to another tenant is still refused (the fallback
+  retries only the default tenant, never another binding). _hc12r_
+
 ## [0.27.0] - 2026-12-06
 
 ### Fixed

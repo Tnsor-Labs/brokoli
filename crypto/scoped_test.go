@@ -42,6 +42,41 @@ func TestEncryptScopedCrossTenantFailsClosed(t *testing.T) {
 	}
 }
 
+// A value sealed before tenant binding existed (default tenant, no binding)
+// must stay readable by a reader that now resolves a non-nil org binding, so
+// an upgrade that turns the binder on does not strand existing secrets. The
+// fallback accepts only a default-tenant blob: a blob bound to another org is
+// still refused, so isolation is unchanged.
+func TestDecryptInScopeFallsBackToDefaultTenant(t *testing.T) {
+	cfg, _ := newEnvelopeConfig(t)
+	ctx := context.Background()
+
+	// Sealed under the default tenant (no binder installed yet).
+	enc, err := cfg.EncryptInScope(ctx, "ws1", "legacy-secret")
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+
+	// The upgrade: a binder now maps ws1 -> orgA (a non-nil binding).
+	cfg.UseTenantBinder(orgBinder(map[string]string{"ws1": "orgA", "ws2": "orgB"}))
+
+	// The now-bound reader still reads the default-tenant blob, via fallback.
+	if got, err := cfg.DecryptInScope(ctx, "ws1", enc); err != nil || got != "legacy-secret" {
+		t.Fatalf("fallback read of default-tenant blob: got %q err %v", got, err)
+	}
+
+	// The fallback must not weaken isolation: a blob bound to orgB is not
+	// readable under ws1's (orgA) scope, since the fallback only retries the
+	// default tenant, not another org's binding.
+	encB, err := cfg.EncryptInScope(ctx, "ws2", "b-secret")
+	if err != nil {
+		t.Fatalf("seal b: %v", err)
+	}
+	if _, err := cfg.DecryptInScope(ctx, "ws1", encB); err == nil {
+		t.Fatalf("fallback let ws1 read orgB's bound blob")
+	}
+}
+
 func TestEncryptInScopeUsesBinder(t *testing.T) {
 	cfg, st := newEnvelopeConfig(t)
 	cfg.UseTenantBinder(orgBinder(map[string]string{"ws1": "orgA", "ws2": "orgB"}))

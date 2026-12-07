@@ -132,7 +132,22 @@ func (c *Config) DecryptInScope(ctx context.Context, scopeKey, encoded string) (
 	if err != nil {
 		return "", err
 	}
-	return c.DecryptScoped(ctx, binding, encoded)
+	plain, err := c.DecryptScoped(ctx, binding, encoded)
+	if err != nil && binding != nil {
+		// Backward compatibility across the introduction of tenant binding:
+		// a value sealed before this scope had a binding was sealed under the
+		// default tenant with no binding, and a now-bound reader must still be
+		// able to read it. Retry once under the default tenant (no binding).
+		// This only widens what an upgraded reader ACCEPTS; EncryptInScope
+		// still seals new values bound, so nothing is written less protected,
+		// and a re-encrypt sweep migrates the old blobs to the bound tenant.
+		// The DEK is identified from the blob itself, so this does not reach
+		// across tenants any further than a default-tenant blob already did.
+		if plain2, err2 := c.DecryptScoped(ctx, nil, encoded); err2 == nil {
+			return plain2, nil
+		}
+	}
+	return plain, err
 }
 
 func (c *Config) resolveScope(ctx context.Context, scopeKey string) (tenant string, binding []byte, err error) {
