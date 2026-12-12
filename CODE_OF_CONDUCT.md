@@ -60,11 +60,11 @@ appointed representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement at
-**info@orkestri.site**.
+**brokoli@orkestri.site**.
 
 ### How to report
 
-1. Email **info@orkestri.site** with a subject line such as "Code of conduct
+1. Email **brokoli@orkestri.site** with a subject line such as "Code of conduct
    report". Include who was involved, what happened, when and where it
    happened, and any links, screenshots, or other evidence you have. Reports
    may be made anonymously, though a way to follow up helps us investigate.
