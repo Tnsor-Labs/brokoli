@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -336,6 +337,53 @@ func runPackage(stagingDir, out string, verify bool) error {
 	return nil
 }
 
+var (
+	pluginsSpecRuntime    string
+	pluginsSpecEntrypoint string
+	pluginsSpecArgs       []string
+	pluginsSpecRequires   []string
+)
+
+var pluginsSpecCmd = &cobra.Command{
+	Use:   "spec <payload-dir>",
+	Short: "Run an uninstalled payload's spec and print its JSON",
+	Long: `Run the 'spec' command of a built payload directory and print the
+plugin's raw spec output (name, version, node types, config schema).
+
+This runs the plugin itself, so the community build CI can derive a
+manifest's node types from the plugin rather than a hand-written list
+(ADR-016: the manifest must agree with spec). The payload's runtime must
+be available on this host; for a native payload, the host must match the
+build platform.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runSpec(cmd.Context(), args[0])
+	},
+}
+
+func runSpec(ctx context.Context, payloadDir string) error {
+	if pluginsSpecRuntime == "" || pluginsSpecEntrypoint == "" {
+		return fmt.Errorf("--runtime and --entrypoint are required")
+	}
+	requires := make(map[string]string, len(pluginsSpecRequires))
+	for _, kv := range pluginsSpecRequires {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return fmt.Errorf("--requires %q must be key=value", kv)
+		}
+		requires[k] = v
+	}
+	out, err := plugins.RunPayloadSpec(ctx, payloadDir, pluginsSpecRuntime, pluginsSpecEntrypoint, pluginsSpecArgs, requires)
+	if err != nil {
+		return err
+	}
+	os.Stdout.Write(out)
+	if len(out) == 0 || out[len(out)-1] != '\n' {
+		fmt.Println()
+	}
+	return nil
+}
+
 func init() {
 	pluginsInstallCmd.Flags().StringVar(&pluginsInstallFrom, "from", "", `install from a registry instead of a local path (only "community" is supported)`)
 	pluginsInstallCmd.Flags().StringVar(&pluginsInstallIndexURL, "index-url", "", "community catalog index URL (default: $"+plugins.IndexEnvVar+", else the built-in default)")
@@ -343,9 +391,15 @@ func init() {
 	pluginsPackageCmd.Flags().StringVarP(&pluginsPackageOut, "out", "o", "", "output .bkg path (default: <name>-<version>.bkg)")
 	pluginsPackageCmd.Flags().BoolVar(&pluginsPackageVerify, "verify", false, "install the built package into a throwaway dir and run its spec as a smoke test")
 
+	pluginsSpecCmd.Flags().StringVar(&pluginsSpecRuntime, "runtime", "", "runtime class: native|python|node|jvm (required)")
+	pluginsSpecCmd.Flags().StringVar(&pluginsSpecEntrypoint, "entrypoint", "", "entrypoint file relative to the payload dir (required)")
+	pluginsSpecCmd.Flags().StringArrayVar(&pluginsSpecArgs, "arg", nil, "fixed arg passed before the protocol command (repeatable)")
+	pluginsSpecCmd.Flags().StringArrayVar(&pluginsSpecRequires, "requires", nil, "runtime version constraint, e.g. python=>=3.9 (repeatable)")
+
 	pluginsCmd.AddCommand(pluginsListCmd)
 	pluginsCmd.AddCommand(pluginsInstallCmd)
 	pluginsCmd.AddCommand(pluginsPackageCmd)
+	pluginsCmd.AddCommand(pluginsSpecCmd)
 	pluginsCmd.AddCommand(pluginsRemoveCmd)
 	pluginsCmd.AddCommand(pluginsInspectCmd)
 	pluginsCmd.AddCommand(pluginsTestCmd)
