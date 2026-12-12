@@ -293,6 +293,7 @@ migration 2 rewrote its timestamps and has no Postgres counterpart.
 
 ## Code of conduct and licence
 
-Be straightforward and civil; argue about the work, not the person.
-Contributions are made under the [Apache 2.0 licence](./LICENSE) that
-covers the project.
+Be straightforward and civil; argue about the work, not the person. The
+full standard of behaviour, and how to raise a concern about it, lives in
+the [Code of Conduct](./CODE_OF_CONDUCT.md). Contributions are made under
+the [Apache 2.0 licence](./LICENSE) that covers the project.
