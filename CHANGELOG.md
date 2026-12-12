@@ -11,6 +11,19 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Security
+
+- **Build with Go 1.26.12 and upgrade `github.com/pkg/sftp` to v1.13.13 and
+  `golang.org/x/net` to v0.64.0**, clearing the advisories the `govulncheck` gate
+  reported as called by this repo: five in the standard library (GO-2026-7037,
+  GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052, covering excessive
+  allocation and CPU in `net/http`, `net/http/httputil` and `mime/multipart`), the
+  `golang.org/x/net` vector of GO-2026-7051 and GO-2026-7052 (the same IDNA and
+  trailer-forwarding paths, which surface from `x/net` once the stdlib copy is
+  patched), and one in `pkg/sftp` (GO-2026-7077, a data race on `Request.Method`
+  that lets a pipelined OPEN with READ/WRITE crash the server). The toolchain
+  directive and the CI Go version move to 1.26.12 together. _hc12r_
+
 ## [0.27.1] - 2026-12-07
 
 ### Fixed
