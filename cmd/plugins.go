@@ -377,7 +377,9 @@ func runSpec(ctx context.Context, payloadDir string) error {
 	if err != nil {
 		return err
 	}
-	os.Stdout.Write(out)
+	if _, err := os.Stdout.Write(out); err != nil {
+		return err
+	}
 	if len(out) == 0 || out[len(out)-1] != '\n' {
 		fmt.Println()
 	}
