@@ -11,6 +11,18 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **`brokoli plugins install <name> --from community`** resolves a plugin name
+  against the community catalog index (ADR-016 §5) to a built `.bkg`, verifies
+  the download against the digest the index published, and installs it through
+  the existing package path (tree-hash check plus the plugin's own spec drift
+  check) — the browse-and-install guarantee the API already offered, now on the
+  CLI. `--index-url` overrides the index location, otherwise
+  `BROKOLI_PLUGIN_INDEX` or the built-in default is used. Unknown name, digest
+  mismatch, and spec disagreement each fail with a specific message; signature
+  and trust policy are layered on top and out of scope here. _hc12r_
+
 ### Security
 
 - **Build with Go 1.26.12 and upgrade `github.com/pkg/sftp` to v1.13.13 and
