@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-12
+
 ### Added
 
 - **`brokoli plugins package <staging-dir>`** builds a distributable `.bkg`
