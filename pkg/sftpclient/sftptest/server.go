@@ -4,8 +4,6 @@
 package sftptest
 
 import (
-	//lint:ignore SA1019 a deliberately weak key, to prove it is refused
-	"crypto/dsa"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -35,8 +33,6 @@ type Options struct {
 	NoSFTP bool
 	// KeyExchanges limits the key exchanges the server offers.
 	KeyExchanges []string
-	// DSAHostKey gives the server a 1024-bit DSA host key and nothing else.
-	DSAHostKey bool
 	// SecondHostKey gives the server an ECDSA P-256 host key as well as
 	// its ed25519 one.
 	SecondHostKey bool
@@ -78,7 +74,7 @@ func Start(t testing.TB, opts Options) *Server {
 		opts.Root = t.TempDir()
 	}
 
-	signer := hostSigner(t, opts.DSAHostKey)
+	signer := hostSigner(t)
 
 	cfg := &ssh.ServerConfig{
 		PasswordCallback: func(c ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
@@ -169,26 +165,13 @@ func (s *Server) Accepted() int {
 	return s.accepted
 }
 
-func hostSigner(t testing.TB, useDSA bool) ssh.Signer {
+func hostSigner(t testing.TB) ssh.Signer {
 	t.Helper()
-	var key interface{}
-	if useDSA {
-		var k dsa.PrivateKey
-		if err := dsa.GenerateParameters(&k.Parameters, rand.Reader, dsa.L1024N160); err != nil {
-			t.Fatal(err)
-		}
-		if err := dsa.GenerateKey(&k, rand.Reader); err != nil {
-			t.Fatal(err)
-		}
-		key = &k
-	} else {
-		_, priv, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		key = priv
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
-	signer, err := ssh.NewSignerFromKey(key)
+	signer, err := ssh.NewSignerFromKey(priv)
 	if err != nil {
 		t.Fatal(err)
 	}

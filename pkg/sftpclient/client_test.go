@@ -406,11 +406,13 @@ func TestTheHandshakeIsBounded(t *testing.T) {
 }
 
 // A server offering only what x/crypto classifies as insecure is refused,
-// even with the right host key configured.
+// even with the right host key configured. DSA host keys were a second
+// case here until golang.org/x/crypto/ssh dropped DSA entirely (v0.60.0):
+// such a server can no longer be stood up, and the client can no longer
+// negotiate DSA, so the scenario is gone rather than merely refused.
 func TestInsecureAlgorithmsAreRefused(t *testing.T) {
 	for name, opts := range map[string]sftptest.Options{
 		"sha1 key exchange": {KeyExchanges: []string{ssh.InsecureKeyExchangeDH14SHA1}},
-		"dsa host key":      {DSAHostKey: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := sftptest.Start(t, opts)
