@@ -275,12 +275,77 @@ func runCommunityInstall(ctx context.Context, from, name string) error {
 	return nil
 }
 
+var (
+	pluginsPackageOut    string
+	pluginsPackageVerify bool
+)
+
+var pluginsPackageCmd = &cobra.Command{
+	Use:   "package <staging-dir>",
+	Short: "Build a distributable .bkg package from a staging directory (ADR-016)",
+	Long: `Build a .bkg package from a staging directory.
+
+The staging directory holds a manifest.json describing the plugin and one
+directory per payload (the files that payload ships), referenced by each
+payload's "path". This computes every payload's canonical tree hash, fills
+it into the manifest, validates the result, and writes a gzipped tar —
+manifest.json at the root, each payload tree under its path — that
+'brokoli plugins install' accepts.
+
+The output is reproducible: the same staging bytes produce a byte-identical
+archive. The command prints the archive's SHA-256, which is the digest a
+catalog index publishes for the package.
+
+With --verify, the freshly built package is installed into a throwaway
+directory, which re-checks the payload tree hash and runs the plugin's own
+'spec' against the manifest (the ADR-016 drift check) — a publish-time smoke
+test. --verify needs the payload's runtime available on this host.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runPackage(args[0], pluginsPackageOut, pluginsPackageVerify)
+	},
+}
+
+// runPackage builds a .bkg from stagingDir and, when verify is set, installs
+// it into a temporary directory as a smoke test.
+func runPackage(stagingDir, out string, verify bool) error {
+	m, outPath, archiveSHA, err := plugins.PackageDir(stagingDir, out)
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("Built %s\n", outPath)
+	fmt.Printf("  Plugin:  %s %s\n", m.Name, m.Version)
+	fmt.Printf("  SHA-256: %s\n", archiveSHA)
+	fmt.Printf("  Payloads:\n")
+	for _, p := range m.Payloads {
+		fmt.Printf("    - %s %s/%s  (tree %s)\n", p.Runtime, p.OS, p.Arch, p.SHA256[:12])
+	}
+
+	if verify {
+		tmp, err := os.MkdirTemp("", "brokoli-pkg-verify-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+		if _, err := plugins.InstallArchive(outPath, tmp); err != nil {
+			return fmt.Errorf("verify: %w", err)
+		}
+		fmt.Printf("  Verified: installed and spec agrees with the manifest\n")
+	}
+	return nil
+}
+
 func init() {
 	pluginsInstallCmd.Flags().StringVar(&pluginsInstallFrom, "from", "", `install from a registry instead of a local path (only "community" is supported)`)
 	pluginsInstallCmd.Flags().StringVar(&pluginsInstallIndexURL, "index-url", "", "community catalog index URL (default: $"+plugins.IndexEnvVar+", else the built-in default)")
 
+	pluginsPackageCmd.Flags().StringVarP(&pluginsPackageOut, "out", "o", "", "output .bkg path (default: <name>-<version>.bkg)")
+	pluginsPackageCmd.Flags().BoolVar(&pluginsPackageVerify, "verify", false, "install the built package into a throwaway dir and run its spec as a smoke test")
+
 	pluginsCmd.AddCommand(pluginsListCmd)
 	pluginsCmd.AddCommand(pluginsInstallCmd)
+	pluginsCmd.AddCommand(pluginsPackageCmd)
 	pluginsCmd.AddCommand(pluginsRemoveCmd)
 	pluginsCmd.AddCommand(pluginsInspectCmd)
 	pluginsCmd.AddCommand(pluginsTestCmd)
