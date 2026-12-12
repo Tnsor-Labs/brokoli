@@ -59,12 +59,17 @@ var pluginsListCmd = &cobra.Command{
 	},
 }
 
+var (
+	pluginsInstallFrom     string
+	pluginsInstallIndexURL string
+)
+
 var pluginsInstallCmd = &cobra.Command{
 	Use:   "install <source>",
-	Short: "Install a plugin from a package archive (.bkg) or local directory",
+	Short: "Install a plugin from the community catalog, a package archive (.bkg), or a local directory",
 	Long: `Install a plugin into the Brokoli plugin directory.
 
-Two source shapes are supported:
+Without --from, <source> is a local path and two shapes are supported:
   - a package archive (.bkg — see ADR-016): a gzipped tar carrying a
     manifest with per-platform/runtime payloads. Installation selects
     the first payload feasible on this host (native os/arch match, or an
@@ -73,10 +78,20 @@ Two source shapes are supported:
     all before anything lands in the plugin directory.
   - a local plugin directory (manifest.json + executable), copied as-is.
 
-Future releases will add installation from a hosted plugin index and
-GitHub releases (see issue #110).`,
+With --from community, <source> is a plugin NAME resolved against the
+community catalog index (ADR-016 §5): a static JSON catalog of names,
+versions, archive URLs, and SHA-256 digests. The named entry's archive
+is downloaded and its bytes verified against the digest the index
+published — no bytes reach the installer on a mismatch — then installed
+through the same package path above (tree-hash check plus the plugin's
+own spec drift check). The index URL comes from --index-url, else the
+` + plugins.IndexEnvVar + ` environment variable, else the built-in
+default.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if pluginsInstallFrom != "" {
+			return runCommunityInstall(cmd.Context(), pluginsInstallFrom, args[0])
+		}
 		src := args[0]
 		srcInfo, err := os.Stat(src)
 		if err != nil {
@@ -214,7 +229,56 @@ provides.`,
 	},
 }
 
+// maxCommunityArchiveBytes bounds a community-catalog download, mirroring the
+// server-side install-by-name ceiling.
+const maxCommunityArchiveBytes = 256 << 20 // 256 MiB
+
+// runCommunityInstall resolves a plugin name against the community catalog
+// index, downloads the digest-verified archive, and installs it through the
+// normal archive path (which re-verifies the payload tree hash and runs the
+// plugin's spec). It mirrors the server-side InstallByName handler.
+func runCommunityInstall(ctx context.Context, from, name string) error {
+	if from != "community" {
+		return fmt.Errorf("unknown --from %q: only \"community\" is supported", from)
+	}
+	indexURL := pluginsInstallIndexURL
+	if indexURL == "" {
+		indexURL = plugins.IndexURL()
+	}
+
+	idx, err := plugins.FetchIndex(ctx, indexURL)
+	if err != nil {
+		return err
+	}
+	entry := idx.FindEntry(name)
+	if entry == nil {
+		return fmt.Errorf("no plugin named %q in the community catalog at %s", name, indexURL)
+	}
+
+	tmp, err := os.CreateTemp("", "brokoli-community-*.bkg")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	defer func() { _ = os.Remove(tmpPath) }()
+
+	if err := plugins.DownloadArchive(ctx, entry.ArchiveURL, entry.SHA256, tmpPath, maxCommunityArchiveBytes); err != nil {
+		return err
+	}
+
+	installed, err := plugins.InstallArchive(tmpPath, plugins.DefaultDir())
+	if err != nil {
+		return err
+	}
+	printInstalled(installed)
+	return nil
+}
+
 func init() {
+	pluginsInstallCmd.Flags().StringVar(&pluginsInstallFrom, "from", "", `install from a registry instead of a local path (only "community" is supported)`)
+	pluginsInstallCmd.Flags().StringVar(&pluginsInstallIndexURL, "index-url", "", "community catalog index URL (default: $"+plugins.IndexEnvVar+", else the built-in default)")
+
 	pluginsCmd.AddCommand(pluginsListCmd)
 	pluginsCmd.AddCommand(pluginsInstallCmd)
 	pluginsCmd.AddCommand(pluginsRemoveCmd)
