@@ -134,6 +134,8 @@ binary then starts with no UI and says so on its first page.
 
 **Webhook triggers.** Per-pipeline tokens — integrate with GitHub Actions, dbt, Kafka, or any HTTP source.
 
+**Community plugins.** Add new source and sink node types as separate executables, installed by name from a reviewed, build-from-source catalog with integrity-checked packages. See [Community plugins](docs/community-plugins.md).
+
 ---
 
 ## Brokoli Cloud

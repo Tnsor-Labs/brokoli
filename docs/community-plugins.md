@@ -1,0 +1,317 @@
+# Community plugins
+
+A plugin adds node types to Brokoli, for example a new source or sink, as a
+separate executable the server runs as a short-lived subprocess (ADR-002,
+ADR-003). The **community catalog** lets you install one by name:
+
+```bash
+brokoli plugins install <name> --from community
+```
+
+You never download or trust a binary from a stranger. Authors submit a
+_descriptor_, not a build: a small file that pins their public source
+repository at an exact commit. The catalog's CI builds that source the same way
+every time into a `.bkg` package (ADR-016), records its hash, and publishes it.
+Installation verifies the download against that hash, re-hashes the unpacked
+payload, and runs the plugin's own `spec` before anything is registered.
+
+- [How it works](#how-it-works)
+- [Installing a plugin](#installing-a-plugin)
+  - [What install verifies](#what-install-verifies)
+  - [Pinning the catalog and updating](#pinning-the-catalog-and-updating)
+  - [Removing a plugin](#removing-a-plugin)
+- [Publishing a plugin](#publishing-a-plugin)
+  - [1. Write the plugin](#1-write-the-plugin)
+  - [2. Submit a descriptor](#2-submit-a-descriptor)
+  - [What review checks](#what-review-checks)
+  - [What the build produces](#what-the-build-produces)
+- [Worked example: a Python source](#worked-example-a-python-source)
+- [Security](#security)
+- [References](#references)
+
+## How it works
+
+```
+author repo @ commit            brokoli-community-plugins            your Brokoli
+---------------------           -------------------------            ------------
+plugin source (pinned)  --PR-->  plugins/<name>/descriptor.yml
+                                        |  (on merge)
+                                        v
+                                 build CI (ci-tools):
+                                   checkout @ commit
+                                   derive manifest from `spec`
+                                   package .bkg + tree hash
+                                   verify, sign, publish
+                                        |
+                                        v
+                                 Release asset: <name>-<ver>.bkg
+                                 index.json: name -> url + sha256  <--install--  brokoli plugins
+                                                                                  install <name>
+                                                                                  --from community
+```
+
+Three repositories play a part:
+
+| Repository | Holds |
+| --- | --- |
+| the author's own repo | the plugin source, pinned at a commit by the descriptor |
+| [`brokoli-community-plugins`](https://github.com/Tnsor-Labs/brokoli-community-plugins) | one `descriptor.yml` per plugin, and the published `index.json` |
+| [`brokoli-plugin-ci-tools`](https://github.com/Tnsor-Labs/brokoli-plugin-ci-tools) | the reusable workflow that builds and packages a descriptor |
+
+The author holds no signing key and uploads no binary. What review sees (a
+commit) is exactly what gets built and published.
+
+## Installing a plugin
+
+```bash
+brokoli plugins install hello-py --from community
+```
+
+The resolver fetches the catalog index, finds the named entry, downloads its
+`.bkg`, and installs it into the plugin directory (`$BROKOLI_PLUGIN_DIR`, else
+`$XDG_DATA_HOME/brokoli/plugins`, else `~/.brokoli/plugins`). List and inspect
+what is installed:
+
+```bash
+brokoli plugins list
+brokoli plugins inspect hello-py
+```
+
+### What install verifies
+
+No plugin bytes execute, and nothing lands in the plugin directory, unless every
+check below passes:
+
+1. **Download digest.** The catalog index publishes the package's SHA-256. The
+   download is streamed and hashed, and a mismatch is refused before the archive
+   is ever opened (`ErrDigestMismatch`).
+2. **Payload tree hash.** The package manifest records a canonical hash of each
+   payload's file tree (ADR-016). Install re-hashes the unpacked payload and
+   refuses it on any difference, so a package whose manifest and content
+   disagree never installs.
+3. **Spec agreement.** The plugin's own `spec` command is run and checked against
+   the manifest (name and version). A plugin that does not describe itself the
+   way its manifest claims is refused.
+
+Each failure names which check failed (unknown name, digest mismatch, tree-hash
+mismatch, or spec disagreement).
+
+### Pinning the catalog and updating
+
+`--from community` resolves against a configured index URL. In order of
+precedence:
+
+| Source | Notes |
+| --- | --- |
+| `--index-url <url>` | per-command override, useful for a mirror or a private catalog |
+| `BROKOLI_PLUGIN_INDEX` | environment default |
+| built-in default | the public community index |
+
+The catalog serves one entry per plugin name (its current version). To update a
+plugin to the catalog's current version, remove it and install again:
+
+```bash
+brokoli plugins remove hello-py
+brokoli plugins install hello-py --from community
+```
+
+To install from a local `.bkg` or a mirror without the catalog, point
+`--index-url` at that index, or install the package directly:
+
+```bash
+brokoli plugins install ./hello-py-0.1.0.bkg
+```
+
+### Removing a plugin
+
+```bash
+brokoli plugins remove hello-py
+```
+
+## Publishing a plugin
+
+### 1. Write the plugin
+
+A plugin is an executable that speaks the Brokoli subprocess protocol (ADR-002,
+ADR-003): five subcommands over stdin/stdout as newline-delimited JSON (JSONL).
+
+| Subcommand | Purpose |
+| --- | --- |
+| `spec` | Print a single JSON object describing the plugin: `protocol_version`, `name`, `version`, and the `node_types` it implements. |
+| `check` | Validate a config (passed as one JSON line on stdin) and report `{"type":"status","status":"ok"}` or an error. |
+| `discover` | For a source, list the streams a config exposes. |
+| `read` | For a source, stream `record` lines out, then a final `state` line. |
+| `write` | For a sink, consume `record` lines on stdin and report status. |
+
+Records and control messages are typed JSON objects, one per line:
+`{"type":"record","data":{...}}`, `{"type":"state","value":{...}}`,
+`{"type":"status","status":"ok"}`, `{"type":"stream","stream":{...}}`,
+`{"type":"error","message":"..."}`.
+
+A plugin can be written in any language. Its `runtime` class is one of
+`python`, `node`, `jvm`, or `native` (a compiled binary). Interpreted runtimes
+ship their source; `native` ships a compiled binary per platform.
+
+### 2. Submit a descriptor
+
+Open a pull request to
+[`brokoli-community-plugins`](https://github.com/Tnsor-Labs/brokoli-community-plugins)
+adding `plugins/<name>/descriptor.yml`. The descriptor pins your source and tells
+the build how to run it; it does **not** list node types (the build derives those
+from your plugin's `spec`, so the manifest cannot drift from the code):
+
+```yaml
+schema_version: 1
+name: hello-py
+version: 0.1.0
+description: A hello-world source
+license: Apache-2.0
+homepage: https://github.com/your-org/brokoli-plugin-hello
+maintainers:
+  - your-github-username
+source:
+  # Pin the public repo and a full 40-character commit SHA. Quote the commit so
+  # YAML keeps it a string (an unquoted all-digit SHA would be read as a number).
+  repo: https://github.com/your-org/brokoli-plugin-hello
+  commit: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4"
+  subdir: .
+runtime: python          # python | node | jvm | native
+build:
+  entrypoint: main.py     # file to run, relative to the payload root
+  # For runtime: native, also list the platforms to build for:
+  # platforms:
+  #   - { os: linux,  arch: amd64 }
+  #   - { os: darwin, arch: arm64 }
+```
+
+The repository's `scripts/validate.py` and its CI check the descriptor against
+`schema/descriptor.schema.json` on every PR.
+
+### What review checks
+
+- The descriptor validates against the schema, and `name` matches the directory.
+- `source.commit` is a full 40-character SHA, so the build is reproducible and a
+  reviewer sees exactly what will be built.
+- The pinned source is public and available at that commit.
+- A free plugin name and a declared license.
+
+### What the build produces
+
+On merge, the catalog calls the reusable build workflow
+([`brokoli-plugin-ci-tools`](https://github.com/Tnsor-Labs/brokoli-plugin-ci-tools)),
+which:
+
+1. checks out your source at the pinned commit,
+2. builds the payload (a source copy for interpreted runtimes; your
+   `build_command` for `native`),
+3. runs the plugin's `spec` to derive the manifest's node types, then packages a
+   `.bkg` and **self-verifies** it (tree hash plus spec agreement),
+4. signs the `.bkg` with the project key (authors never hold it),
+5. publishes the `.bkg` as a GitHub Release asset and upserts the catalog
+   `index.json` with its URL and SHA-256.
+
+From then on, `brokoli plugins install <name> --from community` resolves and
+installs it.
+
+## Worked example: a Python source
+
+A complete, minimal source plugin. The author repo holds just these two files.
+
+`main.py`:
+
+```python
+#!/usr/bin/env python3
+"""A minimal Brokoli source plugin: speaks the JSONL protocol."""
+import json
+import sys
+
+SPEC = {
+    "protocol_version": 1,
+    "name": "hello-py",
+    "version": "0.1.0",
+    "description": "A hello-world source",
+    "node_types": [
+        {"type": "source_hello_py", "kind": "source", "display_name": "Hello Py Source"}
+    ],
+}
+
+
+def main():
+    cmd = sys.argv[-1] if len(sys.argv) > 1 else ""
+    if cmd == "spec":
+        print(json.dumps(SPEC))
+    elif cmd == "check":
+        print(json.dumps({"type": "status", "status": "ok"}))
+    elif cmd == "discover":
+        print(json.dumps({"type": "stream", "stream": {"name": "greetings", "mode": "full"}}))
+    elif cmd == "read":
+        for i, name in enumerate(["alice", "bob"]):
+            print(json.dumps({"type": "record", "data": {"id": i, "message": f"hello, {name}"}}))
+        print(json.dumps({"type": "state", "value": {"cursor": 2}}))
+    else:
+        print(json.dumps({"type": "error", "message": f"unknown command {cmd!r}"}))
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+`descriptor.yml` (submitted to the catalog as `plugins/hello-py/descriptor.yml`):
+
+```yaml
+schema_version: 1
+name: hello-py
+version: 0.1.0
+description: A hello-world source
+license: Apache-2.0
+homepage: https://github.com/your-org/brokoli-plugin-hello
+maintainers:
+  - your-github-username
+source:
+  repo: https://github.com/your-org/brokoli-plugin-hello
+  commit: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4"
+  subdir: .
+runtime: python
+build:
+  entrypoint: main.py
+```
+
+Try it locally before submitting. From a checkout of your plugin source, build
+and self-verify a package with a `brokoli` that has the build commands, then
+install it:
+
+```bash
+# Stage the payload and build a .bkg (the build CI does this for you on merge).
+mkdir -p staging/payloads/py && cp main.py staging/payloads/py/
+cat > staging/manifest.json <<'JSON'
+{ "protocol_version": 1, "name": "hello-py", "version": "0.1.0",
+  "packaging_version": 1,
+  "node_types": [{"type":"source_hello_py","kind":"source"}],
+  "payloads": [{"runtime":"python","os":"any","arch":"any",
+                "path":"payloads/py","entrypoint":"main.py"}] }
+JSON
+brokoli plugins package staging --out hello-py-0.1.0.bkg --verify
+brokoli plugins install ./hello-py-0.1.0.bkg
+brokoli plugins list
+```
+
+`--verify` installs the package into a throwaway directory and runs its `spec`
+against the manifest, the same drift check install performs.
+
+## Security
+
+- **No unverified bytes run.** Install refuses on a digest, tree-hash, or spec
+  mismatch before registering anything (see
+  [What install verifies](#what-install-verifies)).
+- **Build from pinned source.** The catalog builds from a commit a reviewer
+  approved; authors upload no binaries and hold no signing key.
+- **Process isolation.** A plugin runs as a short-lived subprocess, one per
+  invocation, with a minimal environment. A faulty or slow plugin can fail its
+  node but is terminated with the run; it is not loaded into the server.
+
+## References
+
+- [`brokoli-community-plugins`](https://github.com/Tnsor-Labs/brokoli-community-plugins) — the catalog and descriptor schema.
+- [`brokoli-plugin-ci-tools`](https://github.com/Tnsor-Labs/brokoli-plugin-ci-tools) — the reusable build workflow.
+- ADR-002 (plugin protocol), ADR-003 (hybrid model), ADR-004 (runtime in OSS), ADR-016 (`.bkg` packaging and distribution), in [`docs/adr`](./adr).
