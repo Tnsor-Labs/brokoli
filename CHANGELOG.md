@@ -22,7 +22,10 @@ reconstruct from git archaeology.
   trailer-forwarding paths, which surface from `x/net` once the stdlib copy is
   patched), and one in `pkg/sftp` (GO-2026-7077, a data race on `Request.Method`
   that lets a pipelined OPEN with READ/WRITE crash the server). The toolchain
-  directive and the CI Go version move to 1.26.12 together. _hc12r_
+  directive and the CI Go version move to 1.26.12 together. The `x/net` bump pulls
+  `golang.org/x/crypto` to v0.60.0, which drops DSA from `x/crypto/ssh`; a test SSH
+  server that presented a DSA host key is removed, since such a server can no longer
+  be constructed and the client can no longer negotiate DSA. _hc12r_
 
 ## [0.27.1] - 2026-12-07
 
