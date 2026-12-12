@@ -11,6 +11,14 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`plugins install <name> --from community` now defaults to the live catalog
+  index.** `DefaultIndexURL` pointed at a `brokoli-plugins` repository that was
+  never created; it now points at the published
+  `brokoli-community-plugins/main/index.json`, so the community install works
+  without `--index-url` or `BROKOLI_PLUGIN_INDEX`. _hc12r_
+
 ## [0.28.0] - 2026-12-12
 
 ### Added

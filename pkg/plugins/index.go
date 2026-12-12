@@ -22,10 +22,10 @@ import (
 // resolved at install time against the archive's own payloads, with a
 // named reason (SelectPayload), so the index stays a thin catalog.
 
-// DefaultIndexURL is the curated community index, backed by the
-// brokoli-plugins repository. BROKOLI_PLUGIN_INDEX overrides it for
-// mirrors and private indexes.
-const DefaultIndexURL = "https://raw.githubusercontent.com/Tnsor-Labs/brokoli-plugins/main/index.json"
+// DefaultIndexURL is the curated community index, published by the
+// brokoli-community-plugins repository. BROKOLI_PLUGIN_INDEX overrides it
+// for mirrors and private indexes.
+const DefaultIndexURL = "https://raw.githubusercontent.com/Tnsor-Labs/brokoli-community-plugins/main/index.json"
 
 // IndexEnvVar is the environment override for the index URL.
 const IndexEnvVar = "BROKOLI_PLUGIN_INDEX"
