@@ -13,6 +13,26 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **`brokoli plugins package <staging-dir>`** builds a distributable `.bkg`
+  (ADR-016) from a staging directory of a `manifest.json` and one tree per
+  payload. It computes each payload's canonical tree hash, validates the
+  manifest, and writes `manifest.json` plus the payload trees as a gzipped tar
+  that `plugins install` accepts. The output is reproducible (fixed entry order,
+  zeroed archive metadata), and the command prints the archive's SHA-256 — the
+  digest a catalog index publishes. `--verify` installs the fresh package into a
+  throwaway directory, re-checking the tree hash and running the plugin's `spec`
+  against the manifest as a publish-time smoke test. This is the producer half
+  of the format whose consumer is `InstallArchive`, and the primitive the
+  community build CI calls so authors never hand-build or sign a package. _hc12r_
+
+- **`brokoli plugins spec <payload-dir>`** runs an uninstalled payload's `spec`
+  and prints its JSON (name, version, node types, config schema), resolving the
+  interpreter (or native entrypoint) exactly as installation would. The
+  community build CI uses it to derive a manifest's node types from the plugin
+  itself rather than a hand-written list, so the manifest agrees with `spec` by
+  construction (ADR-016). The payload's runtime must be available on the host;
+  for native, the host must match the build platform. _hc12r_
+
 - **`brokoli plugins install <name> --from community`** resolves a plugin name
   against the community catalog index (ADR-016 §5) to a built `.bkg`, verifies
   the download against the digest the index published, and installs it through
