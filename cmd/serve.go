@@ -129,9 +129,11 @@ var serveCmd = &cobra.Command{
 		// picks up alongside built-in types, without any special casing.
 		// A missing plugin dir is not an error — fresh installs have zero
 		// plugins until the user runs `brokoli plugins install`.
-		if pluginMgr, err := plugins.NewManager(plugins.DefaultDir()); err != nil {
+		var pluginMgr *plugins.Manager
+		if mgr, err := plugins.NewManager(plugins.DefaultDir()); err != nil {
 			log.Printf("plugins: %v (continuing without plugin support)", err)
 		} else {
+			pluginMgr = mgr
 			// Always register the manager, even with zero plugins at boot:
 			// a zero-type executor never matches CanHandle, and keeping the
 			// same instance wired means a plugin installed later via the
@@ -161,6 +163,18 @@ var serveCmd = &cobra.Command{
 		defer s.Close()
 		log.Printf("Database: %s", store.Describe(dbPath))
 		warnIfSQLiteMultiInstanceRisk(dbPath, RunMode)
+
+		// Let plugin source nodes resume incremental reads across runs by
+		// persisting the cursor they return. Both built-in stores satisfy
+		// the interface; a store that does not leaves StateStore nil and
+		// the manager keeps its store-less behaviour (read from the start,
+		// warn once). See Tnsor-Labs/brokoli#993.
+		if pluginMgr != nil {
+			if css, ok := s.(plugins.ConnectorStateStore); ok {
+				pluginMgr.StateStore = css
+				log.Printf("plugins: incremental connector state persists across runs")
+			}
+		}
 
 		// Keep the server's own state out of reach of pipeline file
 		// nodes, whatever BROKOLI_DATA_DIRS allows: the metadata database,
