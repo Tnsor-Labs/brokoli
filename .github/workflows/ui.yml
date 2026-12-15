@@ -11,15 +11,33 @@ on:
       - ".github/workflows/ui.yml"
   pull_request:
     branches: [main]
-    paths:
-      - "ui/**"
-      - ".github/workflows/ui.yml"
 
 jobs:
+  # Did anything under ui/ (or this workflow) change. The UI job runs only
+  # then, so a backend-only PR skips it, while every PR still reports the
+  # UI Passed gate.
+  changes:
+    name: Detect UI changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ui: ${{ steps.filter.outputs.ui }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            ui:
+              - 'ui/**'
+              - '.github/workflows/ui.yml'
+
   gate:
     # Typecheck, unit tests, colour tokens, community build, and the
     # community/edition boundary check. No Playwright: the tests are vitest.
     name: UI
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -37,3 +55,24 @@ jobs:
         run: |
           npm ci
           npm run check
+
+  # Single required status for branch protection: reports on every PR and
+  # fails if the UI job failed or was cancelled. A backend-only PR skips the
+  # UI job, which counts as success.
+  ui-passed:
+    name: UI Passed
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - changes
+      - gate
+    steps:
+      - name: Fail if the UI job failed or was cancelled
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          if [ "$FAILED" = "true" ]; then
+            echo "The UI job did not pass."
+            exit 1
+          fi
+          echo "UI job passed or was correctly skipped."
