@@ -11,6 +11,18 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Changed
+
+- **A plugin source node now warns when it drops a returned incremental-sync
+  cursor.** A connector can emit a `state` cursor for incremental reads, but the
+  host does not persist or replay it yet: every source read runs with no prior
+  state and the returned cursor is discarded, so an incremental connector
+  silently does a full read on every run. The source node now logs a warning
+  once per run when it drops a cursor, naming the plugin and stream, so the gap
+  is visible instead of looking like working incremental sync. The `MsgState`
+  protocol documentation is corrected to say the host does not keep state yet.
+  Persisting and replaying the cursor is tracked in #993. _hc12r_
+
 ### Fixed
 
 - **`plugins install <name> --from community` now defaults to the live catalog

@@ -305,6 +305,21 @@ func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.Executio
 		if err != nil {
 			return &extensions.ExecutionResult{Logs: logs}, err
 		}
+		// A plugin may return an incremental-sync cursor (MsgState), but
+		// this host neither persists it nor passes it back on the next
+		// run (Read is always called with nil state above, and res.State
+		// is dropped here). A connector written to read incrementally
+		// therefore does a full read every run, silently. Surface that
+		// once per run so the degradation is visible rather than mistaken
+		// for working incremental sync. When Tnsor-Labs/brokoli#993 step 2
+		// lands (store and replay state), this warning goes away.
+		if len(res.State) > 0 {
+			appendLog(fmt.Sprintf(
+				"[warn] plugin %s returned incremental state for stream %q, "+
+					"but this host does not persist or replay it yet, so the "+
+					"next run reads from the start (Tnsor-Labs/brokoli#993)",
+				man.Name, stream))
+		}
 		ds := recordsToDataSet(res.Records)
 		return &extensions.ExecutionResult{
 			OutputData: ds,
