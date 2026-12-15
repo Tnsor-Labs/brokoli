@@ -212,6 +212,7 @@ func (s *PostgresStore) migrations() []migration {
 		{version: 4, name: "pipeline max_instances", apply: addPipelineMaxInstancesPostgres},
 		{version: 5, name: "call parent linkage", apply: addRunParentLinkagePostgres},
 		{version: 6, name: "data keys", apply: addDataKeysPostgres},
+		{version: 7, name: "plugin connector state", apply: addPluginConnectorStatePostgres},
 	}
 }
 

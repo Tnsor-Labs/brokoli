@@ -239,6 +239,180 @@ func TestManager_Execute_Source_DroppedStateWarning(t *testing.T) {
 	}
 }
 
+// fakeStateStore is an in-memory ConnectorStateStore for tests.
+type fakeStateStore struct {
+	state map[string]string // "pipeline|node|stream" -> state JSON
+	hash  map[string]string // same key -> config hash
+}
+
+func newFakeStateStore() *fakeStateStore {
+	return &fakeStateStore{state: map[string]string{}, hash: map[string]string{}}
+}
+
+func (f *fakeStateStore) key(p, n, s string) string { return p + "|" + n + "|" + s }
+
+func (f *fakeStateStore) GetConnectorState(p, n, s string) (string, string, bool, error) {
+	k := f.key(p, n, s)
+	v, ok := f.state[k]
+	if !ok {
+		return "", "", false, nil
+	}
+	return v, f.hash[k], true, nil
+}
+
+func (f *fakeStateStore) SetConnectorState(p, n, s, state, configHash string) error {
+	k := f.key(p, n, s)
+	f.state[k] = state
+	f.hash[k] = configHash
+	return nil
+}
+
+// TestManager_Execute_Source_StatePersistedAndReplayed proves #993 step 2:
+// with a state store wired, the cursor a source returns on one run is stored
+// and handed back to the plugin on the next run of the same (pipeline, node,
+// stream), so an incremental connector resumes instead of starting over. No
+// store-less warning is logged, because the gap is closed.
+func TestManager_Execute_Source_StatePersistedAndReplayed(t *testing.T) {
+	dir := setupTestPluginDir(t)
+	mgr, err := NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	fs := newFakeStateStore()
+	mgr.StateStore = fs
+
+	ctx := extensions.ExecutionContext{
+		NodeType:   "source_hello",
+		NodeName:   "Test Hello Source",
+		PipelineID: "p1",
+		NodeID:     "n1",
+		Config:     map[string]interface{}{"stream": "greetings"},
+	}
+
+	// First run: nothing stored yet, so no resume and no store-less warning,
+	// and the cursor the plugin returned is persisted.
+	r1, err := mgr.Execute(ctx)
+	if err != nil {
+		t.Fatalf("Execute run 1: %v", err)
+	}
+	for _, line := range r1.Logs {
+		if contains(line, "resuming from state") {
+			t.Errorf("run 1 should not resume (nothing stored); got %q", line)
+		}
+		if contains(line, "does not persist or replay") {
+			t.Errorf("run 1 should not log the store-less warning when a store is wired; got %q", line)
+		}
+	}
+	stored, _, ok, err := fs.GetConnectorState("p1", "n1", "greetings")
+	if err != nil || !ok {
+		t.Fatalf("expected state stored after run 1 (ok=%v err=%v)", ok, err)
+	}
+	if !contains(stored, `"last_id":3`) {
+		t.Errorf("stored cursor should be the plugin's state; got %q", stored)
+	}
+
+	// Second run: the stored cursor is handed back, and the plugin echoes it.
+	r2, err := mgr.Execute(ctx)
+	if err != nil {
+		t.Fatalf("Execute run 2: %v", err)
+	}
+	var resumed bool
+	for _, line := range r2.Logs {
+		if contains(line, "resuming from state") && contains(line, `"last_id":3`) {
+			resumed = true
+		}
+	}
+	if !resumed {
+		t.Errorf("run 2 should have replayed the stored cursor; logs=%v", r2.Logs)
+	}
+}
+
+// TestManager_Execute_Source_FailedRunKeepsState proves a failed run does not
+// advance (or clear) the stored cursor: the next run retries from the same
+// point.
+func TestManager_Execute_Source_FailedRunKeepsState(t *testing.T) {
+	dir := setupTestPluginDir(t)
+	mgr, err := NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	fs := newFakeStateStore()
+	mgr.StateStore = fs
+	// Seed a cursor from an earlier successful run.
+	if err := fs.SetConnectorState("p1", "n1", "greetings", `{"last_id":99}`, "seed-hash"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	_, err = mgr.Execute(extensions.ExecutionContext{
+		NodeType:   "source_hello",
+		PipelineID: "p1",
+		NodeID:     "n1",
+		Config:     map[string]interface{}{"stream": "greetings", "fail": true},
+	})
+	if err == nil {
+		t.Fatalf("expected the forced-failure run to return an error")
+	}
+
+	stored, _, ok, err := fs.GetConnectorState("p1", "n1", "greetings")
+	if err != nil || !ok {
+		t.Fatalf("seeded state should survive a failed run (ok=%v err=%v)", ok, err)
+	}
+	if !contains(stored, `"last_id":99`) {
+		t.Errorf("failed run must not change the stored cursor; got %q", stored)
+	}
+}
+
+// TestManager_Execute_Source_ConfigChangeResetsState proves a cursor stored
+// under one config is not replayed after the config changes: the run reads
+// from the start and says so, so a stale cursor is never resumed against a
+// changed node.
+func TestManager_Execute_Source_ConfigChangeResetsState(t *testing.T) {
+	dir := setupTestPluginDir(t)
+	mgr, err := NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	fs := newFakeStateStore()
+	mgr.StateStore = fs
+
+	// Seed a cursor under the hash of the ORIGINAL config.
+	orig := map[string]interface{}{"stream": "greetings"}
+	h, err := configFingerprint(orig)
+	if err != nil {
+		t.Fatalf("fingerprint: %v", err)
+	}
+	if err := fs.SetConnectorState("p1", "n1", "greetings", `{"last_id":7}`, h); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	// Run with a changed config (an added field): the hash differs, so the
+	// cursor must not be replayed.
+	res, err := mgr.Execute(extensions.ExecutionContext{
+		NodeType:   "source_hello",
+		PipelineID: "p1",
+		NodeID:     "n1",
+		Config:     map[string]interface{}{"stream": "greetings", "since": "2026-01-01"},
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	var sawReset, resumed bool
+	for _, line := range res.Logs {
+		if contains(line, "config changed") && contains(line, "reads from the start") {
+			sawReset = true
+		}
+		if contains(line, "resuming from state") {
+			resumed = true
+		}
+	}
+	if !sawReset {
+		t.Errorf("expected a config-changed reset log; got %v", res.Logs)
+	}
+	if resumed {
+		t.Errorf("a changed config must not replay the old cursor; got %v", res.Logs)
+	}
+}
+
 // TestManager_Execute_Sink_EndToEnd verifies the inverse path:
 // records stream into the plugin's stdin, plugin counts them and
 // reports via a status message, manager treats success as an ok

@@ -41,6 +41,25 @@ EOF
         ;;
     read)
         read -r params
+        # Test hook: a config carrying "fail":true makes read report an
+        # error and exit non-zero, so a test can drive the host's failed-run
+        # path (the stored cursor must not advance). Real plugins never see
+        # this; nothing in the protocol defines it.
+        case "$params" in
+            *'"fail":true'*)
+                printf '{"type":"error","message":"forced failure for tests"}\n'
+                exit 1
+                ;;
+        esac
+        # If the host persisted an incremental cursor from a prior run it
+        # comes back as "state":{...} in the params. Echo it as a log line
+        # so a test can prove the host replayed the cursor it stored
+        # (Tnsor-Labs/brokoli#993). last_id has no nested braces, so a
+        # single {...} capture is enough for the test cursor.
+        state=$(printf '%s' "$params" | sed -n 's/.*"state":\({[^}]*}\).*/\1/p')
+        if [ -n "$state" ]; then
+            printf '{"type":"log","level":"info","message":"resuming from state %s"}\n' "$state"
+        fi
         # If the host called ReadUnit, the params line carries a trailing
         # "unit":{"offset":N} (Unit is ReadParams's last field, so it's
         # last in the marshaled JSON whenever it's set). Surface it as a
