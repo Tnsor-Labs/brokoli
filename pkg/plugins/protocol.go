@@ -90,8 +90,14 @@ const (
 	// MsgRecord is a single data row produced by a source.
 	MsgRecord MessageType = "record"
 
-	// MsgState is an incremental-sync cursor that the host persists
-	// and passes back on the next run of the same stream.
+	// MsgState is an incremental-sync cursor. The protocol reserves it
+	// for a host that persists the cursor and passes it back on the next
+	// run of the same stream. The OSS host does not do that yet: it runs
+	// every source read with no prior state and drops the state a plugin
+	// returns (it logs a warning when a plugin returns state). A connector
+	// must not assume it will receive its previous cursor, and must still
+	// produce a correct result from a full read. Tracking the work to
+	// persist and replay state: Tnsor-Labs/brokoli#993.
 	MsgState MessageType = "state"
 
 	// MsgStream is a stream declaration emitted by `discover`.

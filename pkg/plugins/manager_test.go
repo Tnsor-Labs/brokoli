@@ -197,6 +197,48 @@ func TestManager_Execute_Source_EndToEnd(t *testing.T) {
 	}
 }
 
+// TestManager_Execute_Source_DroppedStateWarning proves the host makes
+// the dropped-incremental-state gap visible (Tnsor-Labs/brokoli#993): the
+// hello plugin's `read` emits a state line, the host does not persist or
+// replay it, so Execute logs a warning once that names the plugin and the
+// stream. This test must change (or move) when #993 step 2 lands and the
+// host starts keeping state.
+func TestManager_Execute_Source_DroppedStateWarning(t *testing.T) {
+	dir := setupTestPluginDir(t)
+	mgr, err := NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+
+	result, err := mgr.Execute(extensions.ExecutionContext{
+		NodeType: "source_hello",
+		NodeName: "Test Hello Source",
+		Config:   map[string]interface{}{"stream": "greetings"},
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+
+	var warnings int
+	var warning string
+	for _, line := range result.Logs {
+		if contains(line, "does not persist or replay") {
+			warnings++
+			warning = line
+		}
+	}
+	if warnings != 1 {
+		t.Fatalf("expected exactly one dropped-state warning, got %d (%v)", warnings, result.Logs)
+	}
+	// The warning must name the plugin and the stream so an operator can
+	// tell which connector is affected, and cite the tracking issue.
+	for _, want := range []string{"hello", `"greetings"`, "#993"} {
+		if !contains(warning, want) {
+			t.Errorf("dropped-state warning missing %q; got %q", want, warning)
+		}
+	}
+}
+
 // TestManager_Execute_Sink_EndToEnd verifies the inverse path:
 // records stream into the plugin's stdin, plugin counts them and
 // reports via a status message, manager treats success as an ok
