@@ -28,13 +28,6 @@ on:
       - "ui/**"
   pull_request:
     branches: [main]
-    paths-ignore:
-      # Keep in sync with ci.yml: prose docs skip the pipeline;
-      # docs/schema/** deliberately still runs it. ui/** has no Go.
-      - "**.md"
-      - "docs/adr/**"
-      - "docs/rfcs/**"
-      - "ui/**"
   # Manually runnable. Needed twice already: after a merge that skipped
   # the gate, the only way to get a real verdict was to run gosec by hand
   # on a laptop and paste the numbers into a PR. A verdict nobody else
@@ -44,8 +37,41 @@ on:
     - cron: "0 0 * * 0" # Weekly on Sunday
 
 jobs:
+  # Which parts of the tree changed. The scan jobs run when a non-doc,
+  # non-UI file changed (reproducing the old paths-ignore), and always on
+  # the scheduled and manual runs, while every PR still reports the
+  # Security Passed gate below.
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.decide.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        with:
+          filters: |
+            go:
+              - '**'
+              - '!**.md'
+              - '!docs/adr/**'
+              - '!docs/rfcs/**'
+              - '!ui/**'
+      - id: decide
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.event_name }}" = "push" ]; then
+            echo "go=${{ steps.filter.outputs.go }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
   code-scan:
     name: Code Security
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -133,6 +159,8 @@ jobs:
 
   license-compliance:
     name: License Compliance
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -176,3 +204,25 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
           cat /tmp/licenses.txt >> $GITHUB_STEP_SUMMARY 2>/dev/null || echo "scan did not run" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
+
+  # Single required status for branch protection: reports on every PR and
+  # fails if a scan job failed or was cancelled. A job skipped because
+  # nothing relevant changed counts as success.
+  security-passed:
+    name: Security Passed
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - changes
+      - code-scan
+      - license-compliance
+    steps:
+      - name: Fail if any security job failed or was cancelled
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          if [ "$FAILED" = "true" ]; then
+            echo "A required security job did not pass."
+            exit 1
+          fi
+          echo "All required security jobs passed or were correctly skipped."
