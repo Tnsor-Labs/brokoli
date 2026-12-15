@@ -18,15 +18,34 @@ on:
       - "ui/**"
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "docs/adr/**"
-      - "docs/rfcs/**"
-      - "ui/**"
 
 jobs:
+  # Which parts of the tree changed. The heavy jobs below run only when a
+  # non-doc, non-UI file changed, which reproduces the old workflow-level
+  # paths-ignore while still letting every PR report the CI Passed gate.
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            go:
+              - '**'
+              - '!**.md'
+              - '!docs/adr/**'
+              - '!docs/rfcs/**'
+              - '!ui/**'
+
   lint:
     name: Lint & Format
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -53,6 +72,8 @@ jobs:
 
   static-analysis:
     name: Static analysis
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -75,6 +96,8 @@ jobs:
 
   test:
     name: Test
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     # The race run, which also collects coverage, takes about 16 minutes.
     # It used to be followed by a second full pass for coverage, and the
@@ -278,6 +301,8 @@ jobs:
   # of why it now fits comfortably.
   test-engine:
     name: Test (engine)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -433,6 +458,8 @@ jobs:
 
   test-s3-minio:
     name: Test (S3 / MinIO)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -462,6 +489,8 @@ jobs:
 
   test-azure-blob-azurite:
     name: Test (Azure Blob / Azurite)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -496,6 +525,8 @@ jobs:
   # waits on it.
   test-oracle:
     name: Test (Oracle / oracle-free)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -535,6 +566,8 @@ jobs:
   # themselves.
   test-vault-openbao:
     name: Test (Vault / OpenBao)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -575,6 +608,8 @@ jobs:
   # job-wide outbound setting loosens anything else.
   test-bigquery-emulator:
     name: Test (BigQuery / emulator)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -616,6 +651,8 @@ jobs:
   # emulator only ever sees a bearer token.
   test-gcs-fake-gcs-server:
     name: Test (GCS / fake-gcs-server)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -652,6 +689,8 @@ jobs:
   # job would pass on nothing: the step fails when none ran.
   test-secret-store-aws:
     name: Test (secret stores / LocalStack)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -694,6 +733,8 @@ jobs:
   # fails the job, so the cgroup path is really exercised.
   test-bash-memory-cgroup:
     name: Test (bash memory / cgroup)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -723,7 +764,8 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
-    needs: [test]
+    needs: [changes, test]
+    if: needs.changes.outputs.go == 'true'
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -762,3 +804,37 @@ jobs:
 
       - name: Smoke test
         run: ./brokoli --help
+
+  # Single required status for branch protection. It always runs, so every
+  # PR reports it, and fails if any CI job failed or was cancelled. A job
+  # skipped because nothing relevant changed counts as success, so a
+  # docs-only or UI-only PR passes the gate without running the Go pipeline.
+  ci-passed:
+    name: CI Passed
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - changes
+      - lint
+      - static-analysis
+      - test
+      - test-engine
+      - test-s3-minio
+      - test-azure-blob-azurite
+      - test-oracle
+      - test-vault-openbao
+      - test-bigquery-emulator
+      - test-gcs-fake-gcs-server
+      - test-secret-store-aws
+      - test-bash-memory-cgroup
+      - build
+    steps:
+      - name: Fail if any CI job failed or was cancelled
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          if [ "$FAILED" = "true" ]; then
+            echo "A required CI job did not pass."
+            exit 1
+          fi
+          echo "All required CI jobs passed or were correctly skipped."
