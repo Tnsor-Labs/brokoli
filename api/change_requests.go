@@ -790,7 +790,7 @@ func (h *changeRequestsAPI) apply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	message := "change request: " + cr.Title
-	saved, status, msg := h.ph.saveUpdate(r, p, cr.Proposed, message)
+	saved, status, msg := h.ph.saveUpdate(r, p, cr.Proposed, message, false)
 	if status != http.StatusOK {
 		writeError(w, status, "the proposed pipeline cannot be saved: "+msg)
 		return

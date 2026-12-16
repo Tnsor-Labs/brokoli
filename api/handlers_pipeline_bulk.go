@@ -119,7 +119,7 @@ func (h *PipelineHandler) bulkSetEnabled(r *http.Request, id string, enabled boo
 	}
 	updated := *existing
 	updated.Enabled = enabled
-	if _, status, msg := h.saveUpdate(r, existing, &updated, ""); status != http.StatusOK {
+	if _, status, msg := h.saveUpdate(r, existing, &updated, "", false); status != http.StatusOK {
 		return msg
 	}
 	return ""
