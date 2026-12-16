@@ -26,6 +26,17 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **Webhook tokens are now minted and preserved on deploy.** A pipeline could
+  ask the server to arm a webhook by sending `webhook_token` present and empty
+  (the SDK's `Pipeline(webhook=True)`), but `GenerateWebhookToken` had no caller,
+  so the request was a silent no-op; and every redeploy, whose IR carries no
+  secret, overwrote a configured token with `""`, silently disarming the
+  webhook. Create now mints a token when one is requested, and both Create and
+  Update preserve an existing stored token (and an explicit one the caller
+  sends), so a redeploy no longer wipes it. Clearing a webhook is now a
+  deliberate action rather than an accident of saving.
+  (Tnsor-Labs/brokoli-sdk#128) _hc12r_
+
 - **`plugins install <name> --from community` now defaults to the live catalog
   index.** `DefaultIndexURL` pointed at a `brokoli-plugins` repository that was
   never created; it now points at the published
