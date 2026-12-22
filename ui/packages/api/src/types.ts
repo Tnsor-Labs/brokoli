@@ -34,6 +34,8 @@ export interface AuthClaims {
 export interface AuthMethods {
   password: boolean
   oauth: string[]
+  /** The version the server runs; older servers do not send it. */
+  version?: string
 }
 
 export interface Workspace {

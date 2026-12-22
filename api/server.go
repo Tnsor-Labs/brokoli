@@ -602,7 +602,8 @@ func userAdminRefusal(r *http.Request, users *UserStore, targetID string) string
 // authMethodsHandler handles GET /api/auth/methods: which ways of signing in
 // this server accepts, for the login screen. "password" follows the same
 // check the login handler applies, so the screen never offers a password
-// form the server will refuse (#594).
+// form the server will refuse (#594). "version" is here because this is the
+// one thing that screen can read before anyone has signed in, or exists.
 func authMethodsHandler(w http.ResponseWriter, r *http.Request) {
 	oauth := []string{}
 	if AuthMethodsFunc != nil {
@@ -611,6 +612,7 @@ func authMethodsHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"password": passwordLoginEnabled(),
 		"oauth":    oauth,
+		"version":  buildVersion,
 	})
 }
 
