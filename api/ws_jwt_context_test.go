@@ -61,12 +61,13 @@ func TestJWTAuthWebSocket_PropagatesClaimsToContext(t *testing.T) {
 	us := newTestUserStore(t)
 
 	// Create at least one user so JWTAuth doesn't fall into open-mode bypass.
-	if _, err := us.CreateUser("alice", "TestPass123", RoleAdmin); err != nil {
+	alice, err := us.CreateUser("alice", "TestPass123", RoleAdmin)
+	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
 	// Mint a token with an explicit org_id (simulates a multi-tenant claim).
-	token := signTestToken(t, "user-alice", "alice", "admin", "acme-corp")
+	token := signTestToken(t, alice.ID, "alice", "admin", "acme-corp")
 
 	// Downstream handler captures the request context for assertion.
 	var capturedClaims *jwt.MapClaims
@@ -104,8 +105,8 @@ func TestJWTAuthWebSocket_PropagatesClaimsToContext(t *testing.T) {
 	if capturedClaims == nil {
 		t.Error("downstream handler should see claims on the request context — got nil")
 	} else {
-		if sub, _ := (*capturedClaims)["sub"].(string); sub != "user-alice" {
-			t.Errorf("claims.sub: got %q, want user-alice", sub)
+		if sub, _ := (*capturedClaims)["sub"].(string); sub != alice.ID {
+			t.Errorf("claims.sub: got %q, want %q", sub, alice.ID)
 		}
 		if org, _ := (*capturedClaims)["org_id"].(string); org != "acme-corp" {
 			t.Errorf("claims.org_id: got %q, want acme-corp", org)
@@ -144,10 +145,11 @@ func TestJWTAuthWebSocket_RejectsMissingToken(t *testing.T) {
 
 func TestJWTAuthWebSocket_AcceptsSessionCookie(t *testing.T) {
 	us := newTestUserStore(t)
-	if _, err := us.CreateUser("carol", "TestPass123", RoleAdmin); err != nil {
+	carol, err := us.CreateUser("carol", "TestPass123", RoleAdmin)
+	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
-	token := signTestToken(t, "user-carol", "carol", "admin", "acme-corp")
+	token := signTestToken(t, carol.ID, "carol", "admin", "acme-corp")
 
 	reached := false
 	handler := JWTAuth(us)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

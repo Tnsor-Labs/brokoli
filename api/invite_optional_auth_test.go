@@ -48,7 +48,11 @@ func inviteAuthStore(t *testing.T) *UserStore {
 // sawClaims reports what the middleware handed the next handler.
 func sawClaims(t *testing.T, req *http.Request) (*jwt.MapClaims, int) {
 	t.Helper()
-	us := inviteAuthStore(t)
+	return sawClaimsIn(t, inviteAuthStore(t), req)
+}
+
+func sawClaimsIn(t *testing.T, us *UserStore, req *http.Request) (*jwt.MapClaims, int) {
+	t.Helper()
 	var got *jwt.MapClaims
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c, ok := r.Context().Value("claims").(*jwt.MapClaims); ok {
@@ -62,36 +66,46 @@ func sawClaims(t *testing.T, req *http.Request) (*jwt.MapClaims, int) {
 }
 
 func TestInviteAcceptSeesASignedInUser(t *testing.T) {
-	token, err := GenerateToken(&User{ID: "u-1", Username: "invitee", Role: RoleViewer})
+	us := inviteAuthStore(t)
+	user, err := us.CreateUser("invitee", "Passw0rd-test", RoleViewer)
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	token, err := GenerateToken(user)
 	if err != nil {
 		t.Fatalf("GenerateToken: %v", err)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/invites/tok-123/accept", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	claims, status := sawClaims(t, req)
+	claims, status := sawClaimsIn(t, us, req)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	if claims == nil {
 		t.Fatal("the handler saw no claims, so it cannot tell who is accepting")
 	}
-	if sub, _ := (*claims)["sub"].(string); sub != "u-1" {
+	if sub, _ := (*claims)["sub"].(string); sub != user.ID {
 		t.Errorf("sub = %q, want the signed-in user", sub)
 	}
 }
 
 // A session cookie must work too: that is how a browser arrives.
 func TestInviteAcceptSeesACookieSession(t *testing.T) {
-	token, _ := GenerateToken(&User{ID: "u-2", Username: "cookie-user", Role: RoleViewer})
+	us := inviteAuthStore(t)
+	user, err := us.CreateUser("cookie-user", "Passw0rd-test", RoleViewer)
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	token, _ := GenerateToken(user)
 	req := httptest.NewRequest(http.MethodPost, "/api/invites/tok-123/accept", nil)
 	req.AddCookie(&http.Cookie{Name: "brokoli_session", Value: token})
 
-	claims, status := sawClaims(t, req)
+	claims, status := sawClaimsIn(t, us, req)
 	if status != http.StatusOK || claims == nil {
 		t.Fatalf("cookie session did not reach the handler (status %d)", status)
 	}
-	if sub, _ := (*claims)["sub"].(string); sub != "u-2" {
+	if sub, _ := (*claims)["sub"].(string); sub != user.ID {
 		t.Errorf("sub = %q", sub)
 	}
 }

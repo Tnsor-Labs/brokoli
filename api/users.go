@@ -168,7 +168,10 @@ func NewUserStore(db *sql.DB) (*UserStore, error) {
 			return err
 		}
 		// OAuth for MCP clients (ADR-046 phase 5).
-		return us.migrateOAuth()
+		if err := us.migrateOAuth(); err != nil {
+			return err
+		}
+		return us.migrateSessions()
 	}
 	// Every process creates this table at startup; on Postgres they take
 	// turns under the store's migration lock rather than racing on the
@@ -361,29 +364,16 @@ func (us *UserStore) ChangePassword(userID, currentPassword, newPassword string)
 	var hash string
 	err := us.db.QueryRow(us.q(`SELECT password_hash FROM users WHERE id = ?`), userID).Scan(&hash)
 	if err != nil {
-		err = us.db.QueryRow(`SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&hash)
-	}
-	if err != nil {
 		return fmt.Errorf("user not found")
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(currentPassword)); err != nil {
 		return fmt.Errorf("current password is incorrect")
 	}
-	if err := validatePassword(newPassword); err != nil {
-		return err
-	}
-	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcryptCost())
-	if err != nil {
-		return err
-	}
-	_, err = us.db.Exec(us.q(`UPDATE users SET password_hash = ? WHERE id = ?`), string(newHash), userID)
-	if err != nil {
-		_, err = us.db.Exec(`UPDATE users SET password_hash = $1 WHERE id = $2`, string(newHash), userID)
-	}
-	return err
+	return us.AdminResetPassword(userID, newPassword)
 }
 
-// AdminResetPassword allows an admin to set a new password for any user.
+// AdminResetPassword sets a new password for any user. It also ends their
+// sessions: whoever knew the old password may have signed in with it.
 func (us *UserStore) AdminResetPassword(userID, newPassword string) error {
 	if err := validatePassword(newPassword); err != nil {
 		return err
@@ -392,15 +382,12 @@ func (us *UserStore) AdminResetPassword(userID, newPassword string) error {
 	if err != nil {
 		return err
 	}
-	result, err := us.db.Exec(us.q(`UPDATE users SET password_hash = ? WHERE id = ?`), string(newHash), userID)
-	if err != nil {
-		result, err = us.db.Exec(`UPDATE users SET password_hash = $1 WHERE id = $2`, string(newHash), userID)
-	}
+	result, err := us.db.Exec(us.q(`UPDATE users SET password_hash = ?, sessions_valid_from = ? WHERE id = ?`),
+		string(newHash), nextMilli(), userID)
 	if err != nil {
 		return err
 	}
-	n, _ := result.RowsAffected()
-	if n == 0 {
+	if n, err := result.RowsAffected(); err == nil && n == 0 {
 		return fmt.Errorf("user not found")
 	}
 	return nil
@@ -531,12 +518,12 @@ var (
 	jwtSecret   []byte
 )
 
-// InitJWTSecret loads the signing secret if it is not loaded yet: from
 // JWTSecretFilePath is where the JWT signing secret is read from and
 // persisted to when BROKOLI_JWT_SECRET is not set: a file in the working
 // directory. Exported so the server can keep file nodes away from it.
 const JWTSecretFilePath = ".brokoli-jwt-secret"
 
+// InitJWTSecret loads the signing secret if it is not loaded yet: from
 // BROKOLI_JWT_SECRET, else from .brokoli-jwt-secret, else a new random one
 // persisted there so tokens survive restarts.
 func InitJWTSecret() {
@@ -639,17 +626,20 @@ func GenerateToken(user *User) (string, error) {
 			claims["org_id"] = orgID
 		}
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(jwtKey())
+	return SignToken(claims)
 }
 
-// SignToken signs arbitrary JWT claims with the server's secret.
+// SignToken signs arbitrary JWT claims with the server's secret, adding the
+// id and issue time that let the session be ended (sessions.go).
 // Used by enterprise handlers (e.g. Impersonate) that build custom tokens.
 func SignToken(claims jwt.MapClaims) (string, error) {
+	stampSession(claims)
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(jwtKey())
 }
 
+// ParseToken checks a token's signature and expiry. It cannot tell whether
+// the session was ended; authenticating a request does (parseSession).
 func ParseToken(tokenStr string) (*jwt.MapClaims, error) {
 	jwtSecretMu.RLock()
 	key := jwtSecret
@@ -1034,7 +1024,7 @@ func JWTAuth(us *UserStore) func(http.Handler) http.Handler {
 			// the anonymous read must keep working for someone whose
 			// old session happens to have expired in another tab.
 			if strings.HasPrefix(r.URL.Path, "/api/invites/") {
-				next.ServeHTTP(w, r.WithContext(contextWithOptionalClaims(r)))
+				next.ServeHTTP(w, r.WithContext(us.contextWithOptionalClaims(r)))
 				return
 			}
 
@@ -1081,7 +1071,7 @@ func JWTAuth(us *UserStore) func(http.Handler) http.Handler {
 					}
 				}
 				if token != "" {
-					claims, parseErr := ParseToken(token)
+					claims, parseErr := us.parseSession(token)
 					if strings.HasPrefix(token, AgentTokenPrefix) {
 						if agentClaims, ok := us.ResolveAgentToken(token); ok {
 							claims, parseErr = agentClaims, nil
@@ -1165,12 +1155,17 @@ func JWTAuth(us *UserStore) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
-			claims, err := ParseToken(bearer)
+			claims, err := us.parseSession(bearer)
 			if err != nil {
 				if BearerTokenResolverFunc != nil {
 					if resolved, ok := BearerTokenResolverFunc(bearer); ok && resolved != nil {
 						claims, err = resolved, nil
 					}
+				}
+				if errors.Is(err, errSessionUnavailable) {
+					log.Printf("auth: refusing request: %v", err)
+					writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "authentication is temporarily unavailable"})
+					return
 				}
 				if err != nil {
 					oauthAuthenticate(w, r)
@@ -1277,7 +1272,7 @@ func (c *claimsContext) Value(key any) any {
 // when the token does not parse. A caller that needs a verified identity
 // checks for claims and decides; a caller that does not simply ignores
 // them.
-func contextWithOptionalClaims(r *http.Request) context.Context {
+func (us *UserStore) contextWithOptionalClaims(r *http.Request) context.Context {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if token == "" {
 		if cookie, err := r.Cookie("brokoli_session"); err == nil {
@@ -1288,7 +1283,7 @@ func contextWithOptionalClaims(r *http.Request) context.Context {
 		return r.Context()
 	}
 
-	claims, parseErr := ParseToken(token)
+	claims, parseErr := us.parseSession(token)
 	if parseErr != nil && BearerTokenResolverFunc != nil {
 		if resolved, ok := BearerTokenResolverFunc(token); ok && resolved != nil {
 			claims, parseErr = resolved, nil

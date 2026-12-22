@@ -105,11 +105,8 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 	if userStore != nil {
 		loginLimiter := RateLimiter(3) // 3 req/s for auth — prevents brute force
 		r.With(loginLimiter).Post("/api/auth/login", withSessionCookie(LoginHandler(userStore), r))
-		r.Post("/api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
-			ClearSessionCookie(w, r)
-			AuditLog(r, "auth.logout", "auth", "", nil, nil)
-			writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-		})
+		r.Post("/api/auth/logout", logoutHandler(userStore))
+		r.Post("/api/auth/users/{id}/end-sessions", endUserSessionsHandler(userStore))
 		// Self-service signup is registered by enterprise platform provider
 		r.Get("/api/auth/me", MeHandler(s))
 		// OAuth for MCP clients (ADR-046 phase 5): discovery and the
@@ -187,18 +184,6 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 		})
 		r.Get("/api/auth/methods", authMethodsHandler)
 		r.Post("/api/auth/admin-reset-password", func(w http.ResponseWriter, r *http.Request) {
-			claimsRaw := r.Context().Value("claims")
-			claims, _ := claimsRaw.(*jwt.MapClaims)
-			if claims == nil {
-				writeError(w, http.StatusUnauthorized, "authentication required")
-				return
-			}
-			role, _ := (*claims)["role"].(string)
-			if role != "admin" && role != "superadmin" {
-				AuditAuthzDenial(r, "authz.admin_denied", "admin_reset_password", "", map[string]interface{}{"reason": "admin_role_required"})
-				writeError(w, http.StatusForbidden, "admin role required")
-				return
-			}
 			var req struct {
 				UserID      string `json:"user_id"`
 				NewPassword string `json:"new_password"`
@@ -207,12 +192,8 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 				writeError(w, http.StatusBadRequest, "invalid JSON")
 				return
 			}
-			if role != "superadmin" {
-				if msg := resetPasswordRefusal(r, userStore, req.UserID); msg != "" {
-					AuditAuthzDenial(r, "authz.admin_denied", "admin_reset_password", req.UserID, map[string]interface{}{"reason": "reset_target_refused"})
-					writeError(w, http.StatusForbidden, msg)
-					return
-				}
+			if !mayAdministerUser(w, r, userStore, "admin_reset_password", req.UserID) {
+				return
 			}
 			if err := userStore.AdminResetPassword(req.UserID, req.NewPassword); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
@@ -246,7 +227,11 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 				return
 			}
 			AuditLog(r, "auth.password_change", "auth", userID, nil, map[string]interface{}{"success": true})
-			writeJSON(w, http.StatusOK, map[string]string{"status": "password changed"})
+			// That ended the caller's session too. They are still here, so
+			// they get a new one.
+			answer := map[string]string{"status": "password changed"}
+			addRenewedSession(w, r, userID, answer)
+			writeJSON(w, http.StatusOK, answer)
 		})
 	}
 
@@ -573,18 +558,18 @@ func (w *cookieResponseWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// resetPasswordRefusal says why an admin (not a superadmin) may not reset
-// targetID's password, or "" when it may. Setting someone's password is
-// taking over their account, everywhere it reaches, so the admin has to
-// hold authority over all of it.
-func resetPasswordRefusal(r *http.Request, users *UserStore, targetID string) string {
+// userAdminRefusal says why an admin (not a superadmin) may not reset
+// targetID's password or end their sessions, or "" when it may. Setting
+// someone's password is taking over their account, everywhere it reaches,
+// so the admin has to hold authority over all of it.
+func userAdminRefusal(r *http.Request, users *UserStore, targetID string) string {
 	target, err := users.GetUserByID(targetID)
 	if err != nil {
-		return "cannot reset password for users outside your organization"
+		return "cannot administer users outside your organization"
 	}
 	// No admin outranks a superadmin, whatever organization it is in.
 	if target.Role == RoleSuperAdmin {
-		return "only a superadmin can reset a superadmin's password"
+		return "only a superadmin can administer a superadmin"
 	}
 	if OrgResolverFunc == nil {
 		return ""
@@ -598,17 +583,17 @@ func resetPasswordRefusal(r *http.Request, users *UserStore, targetID string) st
 	}
 	if UserOrganizationsFunc == nil {
 		if callerOrg == "" || OrgResolverFunc(targetID) != callerOrg {
-			return "cannot reset password for users outside your organization"
+			return "cannot administer users outside your organization"
 		}
 		return ""
 	}
 	orgs, err := UserOrganizationsFunc(targetID)
 	if err != nil || len(orgs) == 0 {
-		return "cannot reset password for users outside your organization"
+		return "cannot administer users outside your organization"
 	}
 	for _, org := range orgs {
 		if org != callerOrg {
-			return "cannot reset password for a user who also belongs to another organization"
+			return "cannot administer a user who also belongs to another organization"
 		}
 	}
 	return ""

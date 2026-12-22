@@ -69,7 +69,11 @@ func TestCreateUser_DuplicateUsernameReturnsConflict(t *testing.T) {
 
 	// Second create with the same username — needs admin auth now since
 	// UserCount > 0. Mint a token and pass it via the request context.
-	token := signTestToken(t, "bob-id", "bob", "admin", "")
+	var bob User
+	if err := json.Unmarshal(rec.Body.Bytes(), &bob); err != nil {
+		t.Fatal(err)
+	}
+	token := signTestToken(t, bob.ID, "bob", "admin", "")
 	body2, _ := json.Marshal(map[string]string{
 		"username": "bob",
 		"password": "AnotherPass456",

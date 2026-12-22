@@ -5,6 +5,7 @@ import {
   request,
   setToken,
   setWorkspace,
+  storedToken,
   storedWorkspace,
   type RequestOptions,
 } from './client'
@@ -405,6 +406,11 @@ export const driverApi = {
     }).then((response) => response.markdown),
 }
 
+/** Ending all of your own sessions ends this one too; the answer carries its replacement. */
+function adoptRenewedSession({ token }: { token?: string }) {
+  if (token) setToken(token, storedToken() !== null)
+}
+
 export const userApi = {
   list: () => request<User[] | null>('/auth/users').then((d) => d ?? []),
   create: (username: string, password: string, role: string) =>
@@ -413,10 +419,20 @@ export const userApi = {
     request<{ status: string }>('/auth/admin-reset-password', {
       json: { user_id: userId, new_password: newPassword },
     }),
-  changePassword: (currentPassword: string, newPassword: string) =>
-    request<{ status: string }>('/auth/change-password', {
-      json: { current_password: currentPassword, new_password: newPassword },
-    }),
+  /** Also signs you out everywhere else. */
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    adoptRenewedSession(
+      await request('/auth/change-password', {
+        json: { current_password: currentPassword, new_password: newPassword },
+      }),
+    )
+  },
+  /** Sign someone out everywhere. On your own account, everywhere but here. */
+  endSessions: async (userId: string) => {
+    adoptRenewedSession(
+      await request(`/auth/users/${enc(userId)}/end-sessions`, { method: 'POST' }),
+    )
+  },
   /** Edit your own display name and email (core #605). Fields omitted are left unchanged; the change reaches the session on your next sign-in. */
   updateProfile: (body: { display_name?: string; email?: string }) =>
     request<User>('/auth/me/profile', { method: 'PUT', json: body }),

@@ -35,10 +35,14 @@ func TestCreateUserRoleCeiling(t *testing.T) {
 		{"admin", "viewer", http.StatusCreated},
 		{"superadmin", "superadmin", http.StatusCreated},
 	} {
+		caller, err := us.CreateUser("caller-for-"+tc.callerRole+"-"+tc.requested, "ValidPass123", Role(tc.callerRole))
+		if err != nil {
+			t.Fatal(err)
+		}
 		username := tc.callerRole + "-makes-" + tc.requested
 		body, _ := json.Marshal(map[string]string{"username": username, "password": "ValidPass123", "role": tc.requested})
 		req := httptest.NewRequest("POST", "/api/auth/users", bytes.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+signTestToken(t, "caller-"+tc.callerRole, "caller", tc.callerRole, ""))
+		req.Header.Set("Authorization", "Bearer "+signTestToken(t, caller.ID, caller.Username, tc.callerRole, ""))
 		rec := httptest.NewRecorder()
 		create.ServeHTTP(rec, req)
 		if rec.Code != tc.wantStatus {
