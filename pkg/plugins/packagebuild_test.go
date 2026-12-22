@@ -21,7 +21,7 @@ func stageHelloPy(t *testing.T, mutate func(m *Manifest)) string {
 	t.Helper()
 	staging := t.TempDir()
 	payloadDst := filepath.Join(staging, "payloads", "py")
-	if err := copyTreeInternal(filepath.Join("testdata", "hello-py", "payload"), payloadDst); err != nil {
+	if err := copyTree(filepath.Join("testdata", "hello-py", "payload"), payloadDst); err != nil {
 		t.Fatalf("stage payload: %v", err)
 	}
 	m := Manifest{

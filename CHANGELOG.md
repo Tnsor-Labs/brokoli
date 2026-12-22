@@ -27,6 +27,13 @@ reconstruct from git archaeology.
   first version and an audit entry on creation, as created ones did. Closes #616.
   _hc12r_
 
+- **Upgrade a plugin, and roll it back.** Installing a plugin that is already
+  installed now upgrades it, from the command line, the Plugins page and the API,
+  instead of being refused. The old version stays active until the new one is
+  verified, and a node that is running finishes on the version it started with.
+  `brokoli plugins rollback <name>` and `POST /api/plugins/{name}/rollback` return to
+  the version before. ADR-016 records the design. Closes #511. _hc12r_
+
 - **Plugin source nodes resume incremental reads across runs.** A connector can
   emit a `state` cursor (the `MsgState` protocol message); the server now
   persists it per (pipeline, node, stream) after a successful run and passes it

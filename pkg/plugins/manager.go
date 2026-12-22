@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +53,7 @@ type Manager struct {
 
 	mu        sync.RWMutex
 	manifests map[string]*Manifest // plugin name -> manifest
+	previous  map[string]*Manifest // plugin name -> the version before it
 	nodeTypes map[string]*Manifest // node type -> owning manifest
 }
 
@@ -107,8 +110,6 @@ func NewManager(dir string) (*Manager, error) {
 	m := &Manager{
 		dir:            dir,
 		DefaultTimeout: 5 * time.Minute,
-		manifests:      make(map[string]*Manifest),
-		nodeTypes:      make(map[string]*Manifest),
 	}
 	if err := m.LoadAll(); err != nil {
 		return m, err
@@ -122,62 +123,37 @@ func NewManager(dir string) (*Manager, error) {
 // logged but do not abort the whole scan; one bad plugin shouldn't
 // take the whole host down.
 func (m *Manager) LoadAll() error {
-	info, err := os.Stat(m.dir)
+	installs, err := scan(m.dir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			// Fresh install: no plugins, no problem.
-			m.mu.Lock()
-			m.manifests = make(map[string]*Manifest)
-			m.nodeTypes = make(map[string]*Manifest)
-			m.mu.Unlock()
-			return nil
-		}
-		return fmt.Errorf("stat plugin dir %s: %w", m.dir, err)
+		return err
 	}
-	if !info.IsDir() {
-		return fmt.Errorf("plugin dir %s is not a directory", m.dir)
-	}
-
-	entries, err := os.ReadDir(m.dir)
-	if err != nil {
-		return fmt.Errorf("read plugin dir %s: %w", m.dir, err)
-	}
-
-	newManifests := make(map[string]*Manifest)
-	newNodeTypes := make(map[string]*Manifest)
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
+	manifests := make(map[string]*Manifest, len(installs))
+	previous := make(map[string]*Manifest)
+	nodeTypes := make(map[string]*Manifest)
+	for _, name := range slices.Sorted(maps.Keys(installs)) {
+		man := installs[name][0]
+		manifests[name] = man
+		if len(installs[name]) > 1 {
+			previous[name] = installs[name][1]
 		}
-		pluginDir := filepath.Join(m.dir, e.Name())
-		man, err := LoadManifest(pluginDir)
-		if err != nil {
-			log.Printf("plugins: skipping %s: %v", e.Name(), err)
-			continue
-		}
-		if existing := newManifests[man.Name]; existing != nil {
-			log.Printf("plugins: duplicate plugin name %q (dirs %s and %s) — skipping second",
-				man.Name, existing.Dir(), pluginDir)
-			continue
-		}
-		newManifests[man.Name] = man
 		for _, nt := range man.NodeTypes {
-			if owner := newNodeTypes[nt.Type]; owner != nil {
+			if owner := nodeTypes[nt.Type]; owner != nil {
 				log.Printf("plugins: node type %q already owned by plugin %q (skipping declaration in %q)",
-					nt.Type, owner.Name, man.Name)
+					nt.Type, owner.Name, name)
 				continue
 			}
-			newNodeTypes[nt.Type] = man
+			nodeTypes[nt.Type] = man
 		}
 	}
 
 	m.mu.Lock()
-	m.manifests = newManifests
-	m.nodeTypes = newNodeTypes
+	m.manifests, m.previous, m.nodeTypes = manifests, previous, nodeTypes
 	m.mu.Unlock()
 
-	log.Printf("plugins: loaded %d plugin(s) registering %d node type(s) from %s",
-		len(newManifests), len(newNodeTypes), m.dir)
+	if len(manifests) > 0 {
+		log.Printf("plugins: loaded %d plugin(s) registering %d node type(s) from %s",
+			len(manifests), len(nodeTypes), m.dir)
+	}
 	return nil
 }
 
@@ -214,6 +190,20 @@ func (m *Manager) Resolve(nodeType string) *Manifest {
 	return m.nodeTypes[nodeType]
 }
 
+// resolveOnDisk is Resolve for a caller about to run the plugin. The command
+// line, or another server on a shared volume, may have upgraded it more than
+// once since the last LoadAll and deleted the version this manager knows.
+func (m *Manager) resolveOnDisk(nodeType string) *Manifest {
+	man := m.Resolve(nodeType)
+	if man == nil || exists(man.Dir()) {
+		return man
+	}
+	if err := m.LoadAll(); err != nil {
+		log.Printf("plugins: reload: %v", err)
+	}
+	return m.Resolve(nodeType)
+}
+
 // NodeTypes returns the full list of plugin-registered node types
 // (names only). Used by the CLI and UI to enumerate available nodes.
 func (m *Manager) NodeTypes() []string {
@@ -226,17 +216,39 @@ func (m *Manager) NodeTypes() []string {
 	return out
 }
 
-// Remove deletes a plugin directory from disk and drops it from the
+// Previous returns the version of a plugin that Rollback would return to, or
+// nil.
+func (m *Manager) Previous(name string) *Manifest {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.previous[name]
+}
+
+// Rollback returns a plugin to its previous version and reloads.
+func (m *Manager) Rollback(name string) (*Manifest, error) {
+	man, err := Rollback(m.dir, name)
+	if err != nil {
+		return nil, err
+	}
+	return man, m.LoadAll()
+}
+
+// Remove deletes every version of a plugin from disk and drops it from the
 // in-memory registry. Errors if the plugin isn't installed.
 func (m *Manager) Remove(name string) error {
-	m.mu.Lock()
-	man := m.manifests[name]
-	m.mu.Unlock()
-	if man == nil {
+	all, err := scan(m.dir)
+	if err != nil {
+		return err
+	}
+	if len(all[name]) == 0 {
 		return fmt.Errorf("plugin %q is not installed", name)
 	}
-	if err := os.RemoveAll(man.Dir()); err != nil {
-		return fmt.Errorf("remove plugin %s: %w", name, err)
+	// The active version last: a removal that fails partway leaves it
+	// installed, rather than an older one in its place.
+	for _, man := range slices.Backward(all[name]) {
+		if err := os.RemoveAll(man.Dir()); err != nil {
+			return fmt.Errorf("remove plugin %s: %w", name, err)
+		}
 	}
 	return m.LoadAll()
 }
@@ -270,7 +282,7 @@ func (m *Manager) CanHandle(nodeType string) bool {
 // declared Kind determines whether it's a source (read records),
 // a sink (write records), or a transform (read + write).
 func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.ExecutionResult, error) {
-	man := m.Resolve(ctx.NodeType)
+	man := m.resolveOnDisk(ctx.NodeType)
 	if man == nil {
 		// Shouldn't happen — the engine only calls Execute after
 		// CanHandle returned true — but defensive.

@@ -275,3 +275,32 @@ upgrade semantics describe intent, not behaviour.
 The UI page named in the update above moved with the React migration in
 v0.11.27 and is now `ui/packages/workspace/src/plugins/PluginsPage.tsx`.
 
+## Update - 2026-12-23: upgrades ship, in place, with a directory per version
+
+This settles #511. The choice there was an in-place swap or versioned installs
+that a pipeline can pin. It is the in-place swap this ADR decided: one active
+version for the server, and one-step rollback. A pipeline still cannot pin a
+version.
+
+What differs from the Decision is how files are swapped. Moving a new tree over
+the old one has two faults: an interpreted plugin that is running can load a
+file from the new tree, and between the two renames there is no plugin at all.
+So each install gets its own directory, `<name>`, then `<name>@1`, `<name>@2`
+and so on, and the highest number is the active one (`pkg/plugins/versions.go`).
+
+- **Activation is one rename** of a directory that is already complete, its hash
+  verified and its `spec` checked. A failure or a crash before it leaves the old
+  version active. A version that no longer loads is skipped, which leaves the
+  one before it active.
+- **A running plugin keeps its files.** The node finishes on the version it
+  started with; the next node uses the new one. A run can therefore use both.
+- **Rollback installs the previous version again** under the next number, so it
+  has the same guarantees, and rolling back twice returns to the upgrade.
+- **Three versions stay on disk**: the active one, the one a rollback returns to,
+  and one more for processes started before an upgrade that was rolled back.
+- The command line, the upload endpoint and the index endpoint use the same code.
+  Installing the archive that is already active changes nothing.
+
+Pinning a version per pipeline would need the version in the pipeline document
+and rules for deleting versions that pipelines still name. Nobody has asked for it.
+The layout does not stand in its way.

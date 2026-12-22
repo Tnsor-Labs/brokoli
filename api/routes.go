@@ -172,6 +172,7 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 		r.With(requireStrictPerm(models.PermPluginsManage)).Post("/plugins/index/{name}", plugh.InstallByName)
 		r.With(requireStrictPerm(models.PermPluginsManage)).Post("/plugins", plugh.Install)
 		r.With(requireStrictPerm(models.PermPluginsManage)).Delete("/plugins/{name}", plugh.Remove)
+		r.With(requireStrictPerm(models.PermPluginsManage)).Post("/plugins/{name}/rollback", plugh.Rollback)
 		r.Get("/plugins/{name}/archive", plugh.Archive)
 		r.With(requirePerm(models.PermPipelinesCreate)).Post("/pipelines/import", ph.Import)
 

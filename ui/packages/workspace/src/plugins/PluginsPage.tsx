@@ -1,7 +1,7 @@
 import { useRef, useState, type ChangeEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, Package, PackagePlus, RefreshCw, Trash2 } from 'lucide-react'
-import { ApiError, pluginApi, type Plugin, type PluginInstallResult } from '@brokoli/api'
+import { Download, Package, PackagePlus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
+import { ApiError, pluginApi, type Plugin } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { Badge, Button, Callout, ConfirmDialog, EmptyState, IconButton, Page, PageHeader, Skeleton, errorMessage, useToast } from '@brokoli/ui'
 import '../workspace.css'
@@ -22,15 +22,17 @@ export function PluginsPage() {
   const [uploading, setUploading] = useState(false)
   const [installing, setInstalling] = useState<Set<string>>(new Set())
   const [removing, setRemoving] = useState<Plugin | null>(null)
+  const [rollingBack, setRollingBack] = useState<Plugin | null>(null)
   const file = useRef<HTMLInputElement>(null)
   const canManage = session.can('plugins.manage')
   const unavailable = disabled(installed.error)
   const byName = new Map((installed.data ?? []).map((p) => [p.name, p]))
 
-  const report = (r: PluginInstallResult) => {
-    if (r.warning)
-      toast.warning(`${r.plugin.name} ${r.plugin.version} is installed but not loaded`, `${r.warning} Its node types become available after the server reloads plugins.`)
-    else toast.success(`Installed ${r.plugin.name} ${r.plugin.version}`)
+  const report = (p: Plugin) => {
+    const before = byName.get(p.name)
+    if (!before) toast.success(`Installed ${p.name} ${p.version}`)
+    else if (before.version !== p.version) toast.success(`${p.name} is now ${p.version}`, `It was ${before.version}. You can roll back to it.`)
+    else toast.success(`${p.name} ${p.version} is installed`)
     void queryClient.invalidateQueries({ queryKey: ['plugins'] })
   }
 
@@ -148,6 +150,11 @@ export function PluginsPage() {
                     <td>
                       {canManage && (
                         <div className="ws-actions">
+                          {p.previous_version && (
+                            <IconButton size="sm" label={`Roll back ${p.name} to ${p.previous_version}`} onClick={() => setRollingBack(p)}>
+                              <Undo2 size={15} aria-hidden="true" />
+                            </IconButton>
+                          )}
                           <IconButton size="sm" variant="danger" label={`Remove ${p.name}`} onClick={() => setRemoving(p)}>
                             <Trash2 size={15} aria-hidden="true" />
                           </IconButton>
@@ -211,16 +218,11 @@ export function PluginsPage() {
                         <td className="bk-mono">{entry.version}</td>
                         <td>
                           <div className="ws-actions">
-                            {have ? (
-                              <Badge tone={have.version === entry.version ? 'success' : 'warning'}>
-                                {have.version === entry.version ? 'Installed' : `Installed ${have.version}; remove it to install ${entry.version}`}
-                              </Badge>
-                            ) : (
-                              canManage && (
-                                <Button size="sm" loading={installing.has(entry.name)} onClick={() => void installByName(entry.name)}>
-                                  Install
-                                </Button>
-                              )
+                            {have && <Badge tone={have.version === entry.version ? 'success' : 'warning'}>{have.version === entry.version ? 'Installed' : `Installed ${have.version}`}</Badge>}
+                            {canManage && have?.version !== entry.version && (
+                              <Button size="sm" loading={installing.has(entry.name)} onClick={() => void installByName(entry.name)}>
+                                {have ? `Install ${entry.version}` : 'Install'}
+                              </Button>
                             )}
                           </div>
                         </td>
@@ -232,6 +234,24 @@ export function PluginsPage() {
             </div>
           )}
         </section>
+      )}
+
+      {rollingBack && (
+        <ConfirmDialog
+          title={`Roll back ${rollingBack.name}?`}
+          confirmLabel={`Roll back to ${rollingBack.previous_version}`}
+          onCancel={() => setRollingBack(null)}
+          onConfirm={async () => {
+            const p = await pluginApi.rollback(rollingBack.name)
+            await queryClient.invalidateQueries({ queryKey: ['plugins'] })
+            toast.success(`${p.name} is now ${p.version}`)
+            setRollingBack(null)
+          }}
+        >
+          <p>
+            Nodes that start from now on use {rollingBack.previous_version} instead of {rollingBack.version}. Those already running finish on the version they started with.
+          </p>
+        </ConfirmDialog>
       )}
 
       {removing && (

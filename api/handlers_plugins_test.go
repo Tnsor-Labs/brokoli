@@ -30,7 +30,11 @@ func pythonAvailable() bool {
 }
 
 // helloPyArchive builds a .bkg from the plugins package testdata sample.
-func helloPyArchive(t *testing.T) []byte {
+func helloPyArchive(t *testing.T) []byte { return helloPyArchiveDescribed(t, "") }
+
+// helloPyArchiveDescribed is the same plugin repackaged with a description,
+// so its archive has a digest of its own.
+func helloPyArchiveDescribed(t *testing.T, description string) []byte {
 	t.Helper()
 	payloadSrc := filepath.Join("..", "pkg", "plugins", "testdata", "hello-py", "payload")
 	hash, err := plugins.HashPayloadTree(payloadSrc)
@@ -41,6 +45,7 @@ func helloPyArchive(t *testing.T) []byte {
 		ProtocolVersion:  1,
 		Name:             "hello-py",
 		Version:          "0.1.0",
+		Description:      description,
 		PackagingVersion: 1,
 		NodeTypes:        []plugins.NodeTypeDecl{{Type: "source_hello_py", Kind: plugins.KindSource}},
 		Payloads: []plugins.Payload{{
@@ -146,6 +151,51 @@ func TestPluginInstallListRemoveLifecycle(t *testing.T) {
 	}
 	if mgr.CanHandle("source_hello_py") {
 		t.Fatal("node type still resolvable after remove")
+	}
+}
+
+// Installing over a plugin upgrades it in the running server, from either
+// install route, and rolling back returns to the version before.
+func TestPluginUpgradeAndRollback(t *testing.T) {
+	if !pythonAvailable() {
+		t.Skip("python3 not on PATH")
+	}
+	h, mgr := newPluginHandler(t)
+	call := func(handler http.HandlerFunc, name string, body []byte, want int) (out pluginDTO) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler(rec, withURLParam(httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)), "name", name))
+		if rec.Code != want {
+			t.Fatalf("answered %d, want %d: %s", rec.Code, want, rec.Body.String())
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	const name = "hello-py"
+	call(h.Rollback, name, nil, http.StatusNotFound)
+	if first := call(h.Install, "", helloPyArchive(t), http.StatusCreated); first.PreviousVersion != "" {
+		t.Errorf("a new plugin has a previous version %q", first.PreviousVersion)
+	}
+	call(h.Rollback, name, nil, http.StatusConflict)
+
+	if got := call(h.Install, "", helloPyArchiveDescribed(t, "second"), http.StatusOK); got.Descr != "second" || got.PreviousVersion != "0.1.0" || !got.Packaged {
+		t.Errorf("upgraded to %+v", got)
+	}
+	third := helloPyArchiveDescribed(t, "third")
+	digest := sha256.Sum256(third)
+	serveIndexAndArchive(t, name, third, hex.EncodeToString(digest[:]))
+	call(h.InstallByName, name, nil, http.StatusOK)
+	if got := mgr.Get(name).Description; got != "third" {
+		t.Errorf("the server runs %q, want third", got)
+	}
+	call(h.Rollback, name, nil, http.StatusOK)
+	if got := mgr.Get(name).Description; got != "second" {
+		t.Errorf("rolled back to %q, want second", got)
+	}
+
+	call(h.Install, "", []byte("not an archive"), http.StatusBadRequest)
+	if got := mgr.Get(name).Description; got != "second" || !mgr.CanHandle("source_hello_py") {
+		t.Errorf("after a failed upgrade the server runs %q", got)
 	}
 }
 

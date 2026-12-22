@@ -107,13 +107,7 @@ precedence:
 | `BROKOLI_PLUGIN_INDEX` | environment default |
 | built-in default | the public community index |
 
-The catalog serves one entry per plugin name (its current version). To update a
-plugin to the catalog's current version, remove it and install again:
-
-```bash
-brokoli plugins remove hello-py
-brokoli plugins install hello-py --from community
-```
+The catalog serves one entry per plugin name (its current version).
 
 To install from a local `.bkg` or a mirror without the catalog, point
 `--index-url` at that index, or install the package directly:
@@ -122,7 +116,36 @@ To install from a local `.bkg` or a mirror without the catalog, point
 brokoli plugins install ./hello-py-0.1.0.bkg
 ```
 
+### Upgrading and rolling back
+
+Install a plugin again to upgrade it. The command, the Plugins page and
+`POST /api/plugins` all do the same: they replace the installed plugin with
+what you install, whether its version is newer or older.
+
+```bash
+brokoli plugins install hello-py --from community
+# Upgraded plugin hello-py from 0.1.0 to 0.2.0
+#   To undo: brokoli plugins rollback hello-py
+```
+
+- The new version is checked in full, as above, before it becomes active. If a
+  check fails, the installed version stays as it was.
+- A node that is running when you upgrade finishes on the version it started
+  with. Nodes that start later use the new one, so one run can use both.
+- `brokoli plugins rollback hello-py`, the Plugins page or
+  `POST /api/plugins/hello-py/rollback` returns to the version before the last
+  upgrade. Rolling back again returns to the upgrade.
+- Upgrade a running server through its Plugins page or API. The commands change
+  the files only, and a server reads them when it starts.
+
+In the plugin directory each version has a directory of its own: `hello-py` for
+the first, then `hello-py@1`, `hello-py@2` and so on. The highest number is
+the active one, and the last three are kept. That number counts installs; the
+plugin's version is in its `manifest.json`.
+
 ### Removing a plugin
+
+This removes every version of it.
 
 ```bash
 brokoli plugins remove hello-py

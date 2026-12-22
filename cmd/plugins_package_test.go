@@ -19,7 +19,7 @@ func stageHelloPy(t *testing.T) string {
 	t.Helper()
 	staging := t.TempDir()
 	src := filepath.Join("..", "pkg", "plugins", "testdata", "hello-py", "payload")
-	if err := copyTree(src, filepath.Join(staging, "payloads", "py")); err != nil {
+	if err := os.CopyFS(filepath.Join(staging, "payloads", "py"), os.DirFS(src)); err != nil {
 		t.Fatalf("stage payload: %v", err)
 	}
 	m := plugins.Manifest{

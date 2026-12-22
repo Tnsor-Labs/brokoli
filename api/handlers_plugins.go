@@ -60,6 +60,9 @@ type pluginDTO struct {
 	NodeTypes  []pluginNodeTypeDTO `json:"node_types"`
 	Packaged   bool                `json:"packaged"` // installed from a .bkg (has a re-servable archive)
 	ArchiveSHA string              `json:"archive_sha256,omitempty"`
+	// PreviousVersion is what a rollback returns to; absent when the
+	// plugin was not upgraded.
+	PreviousVersion string `json:"previous_version,omitempty"`
 
 	// Payloads carries the manifest's per-platform/runtime alternatives
 	// (brokoli#110 M3: "per-worker availability"). None of these fields
@@ -71,7 +74,7 @@ type pluginDTO struct {
 	Payloads []plugins.Payload `json:"payloads,omitempty"`
 }
 
-func toPluginDTO(m *plugins.Manifest) pluginDTO {
+func (h *PluginHandler) toDTO(m *plugins.Manifest) pluginDTO {
 	nts := make([]pluginNodeTypeDTO, 0, len(m.NodeTypes))
 	for _, nt := range m.NodeTypes {
 		nts = append(nts, pluginNodeTypeDTO{Type: nt.Type, Kind: string(nt.Kind), DisplayName: nt.DisplayName})
@@ -80,6 +83,9 @@ func toPluginDTO(m *plugins.Manifest) pluginDTO {
 	if _, sha, ok := plugins.SourceArchivePath(m.Dir()); ok {
 		dto.Packaged = true
 		dto.ArchiveSHA = sha
+	}
+	if prev := h.mgr.Previous(m.Name); prev != nil {
+		dto.PreviousVersion = prev.Version
 	}
 	return dto
 }
@@ -100,13 +106,14 @@ func (h *PluginHandler) List(w http.ResponseWriter, r *http.Request) {
 	installed := h.mgr.List()
 	out := make([]pluginDTO, 0, len(installed))
 	for _, m := range installed {
-		out = append(out, toPluginDTO(m))
+		out = append(out, h.toDTO(m))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 // Install accepts a .bkg archive as the raw request body (or a
-// multipart "file" field) and installs it, then hot-reloads the manager.
+// multipart "file" field) and installs it, or upgrades the plugin of that
+// name, then hot-reloads the manager.
 func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 	if h.unavailable(w) {
 		return
@@ -141,9 +148,9 @@ func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 	h.installFromPath(w, tmpPath)
 }
 
-// installFromPath installs the .bkg at tmpPath (already read/verified),
-// stashes it for worker fetch, hot-reloads the manager, and writes the
-// response. Shared by upload Install and index InstallByName.
+// installFromPath installs the .bkg at tmpPath (already read/verified), hot-
+// reloads the manager and answers the request: 201 for a new plugin, 200 for
+// an upgrade. Shared by upload Install and index InstallByName.
 func (h *PluginHandler) installFromPath(w http.ResponseWriter, tmpPath string) {
 	installed, err := plugins.InstallArchive(tmpPath, h.mgr.Dir())
 	if err != nil {
@@ -152,14 +159,9 @@ func (h *PluginHandler) installFromPath(w http.ResponseWriter, tmpPath string) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := plugins.StashSourceArchive(installed.Dir(), tmpPath); err != nil {
-		// Non-fatal: the plugin is installed and usable; only the
-		// re-serve-for-workers path is affected. Log-shaped response.
-		writeJSON(w, http.StatusCreated, map[string]interface{}{
-			"plugin":  toPluginDTO(installed),
-			"warning": "installed, but the source archive could not be stashed for worker fetch: " + err.Error(),
-		})
-		return
+	status := http.StatusCreated
+	if h.mgr.Get(installed.Name) != nil {
+		status = http.StatusOK
 	}
 	// Hot reload so the freshly installed node types resolve without a
 	// restart. LoadAll is concurrency-safe.
@@ -167,7 +169,29 @@ func (h *PluginHandler) installFromPath(w http.ResponseWriter, tmpPath string) {
 		writeError(w, http.StatusInternalServerError, "installed but reload failed: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, toPluginDTO(installed))
+	writeJSON(w, status, h.toDTO(installed))
+}
+
+// Rollback returns a plugin to the version it had before its last upgrade.
+func (h *PluginHandler) Rollback(w http.ResponseWriter, r *http.Request) {
+	if h.unavailable(w) {
+		return
+	}
+	name := chi.URLParam(r, "name")
+	if h.mgr.Get(name) == nil {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("plugin %q is not installed", name))
+		return
+	}
+	man, err := h.mgr.Rollback(name)
+	if errors.Is(err, plugins.ErrNoPreviousVersion) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, h.toDTO(man))
 }
 
 // InstallByName installs a plugin from the curated index by name: look up
@@ -217,7 +241,6 @@ func (h *PluginHandler) InstallByName(w http.ResponseWriter, r *http.Request) {
 	h.installFromPath(w, tmpPath)
 }
 
-// Remove uninstalls a plugin and hot-reloads.
 // Index fetches the curated static plugin index (ADR-016 §5) and returns
 // it for browsing. The URL is DefaultIndexURL unless BROKOLI_PLUGIN_INDEX
 // overrides it. Feasibility is deliberately not resolved here — that's an
@@ -238,6 +261,7 @@ func (h *PluginHandler) Index(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, idx)
 }
 
+// Remove uninstalls a plugin, every version of it, and hot-reloads.
 func (h *PluginHandler) Remove(w http.ResponseWriter, r *http.Request) {
 	if h.unavailable(w) {
 		return
