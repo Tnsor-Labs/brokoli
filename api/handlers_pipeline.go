@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,30 +29,22 @@ type PipelineHandler struct {
 	executors []extensions.NodeExecutor
 }
 
-// requirePipelineOrg returns the caller's org_id for a pipeline create/clone/
-// import flow, or writes a 400 and returns ok=false if multi-tenant mode is
-// active and the caller has none.
+// errNoOrg refuses a pipeline whose creator belongs to no organization.
+var errNoOrg = errors.New("cannot create pipeline: user has no organization membership")
+
+// pipelineOrg is the organization a new pipeline belongs to. It fails when
+// the server has organizations and the caller is in none: the pipeline would
+// be stored with org_id "", which every list leaves out, so nobody could see
+// it.
 //
-// Without this check, users without an org membership could write pipelines
-// with org_id="" — which are then invisible to every list/dashboard handler
-// (those reject empty-org rows to prevent cross-tenant leaks). The result is
-// a pipeline that exists in the database but cannot be seen by anyone: a
-// silent data-loss bug. This helper makes the failure loud.
-//
-// In non-multi-tenant mode (community / self-hosted OSS with no
-// OrgResolverFunc set), an empty org_id is legitimate and we let it through
-// so the pipeline ends up scoped by workspace instead.
-func requirePipelineOrg(w http.ResponseWriter, r *http.Request) (string, bool) {
+// On a server with no organizations (community, no OrgResolverFunc) "" is
+// right, and the pipeline is scoped by its workspace.
+func pipelineOrg(r *http.Request) (string, error) {
 	orgID := GetOrgIDFromRequest(r)
-	if orgID != "" {
-		return orgID, true
+	if orgID == "" && OrgResolverFunc != nil {
+		return "", errNoOrg
 	}
-	if OrgResolverFunc != nil {
-		writeError(w, http.StatusBadRequest,
-			"cannot create pipeline: user has no organization membership")
-		return "", false
-	}
-	return "", true
+	return orgID, nil
 }
 
 // PipelineSummary is a lean DTO for the pipeline list — no nodes/edges/hooks.
@@ -174,111 +167,195 @@ func (h *PipelineHandler) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *PipelineHandler) Create(w http.ResponseWriter, r *http.Request) {
+	p, webhook, ok := readPipeline(w, r)
+	if !ok {
+		return
+	}
+	if status, msg := h.saveNew(r, p, webhook); status != http.StatusCreated {
+		writeError(w, status, msg)
+		return
+	}
+	writeJSON(w, http.StatusCreated, p)
+}
+
+// Upsert answers PUT /api/pipelines/by-pipeline-id/{pipeline_id}: it creates
+// the pipeline with that pipeline_id in the current workspace (201), or
+// replaces the one there is (200). A client that deploys by pipeline_id
+// needs no lookup of its own, and two deploys at once cannot both create.
+//
+// What it needs permission for depends on which of the two it does, so it
+// asks gate (the route table's requirePerm) once it knows, as Bulk does.
+func (h *PipelineHandler) Upsert(gate func(models.Permission) func(http.Handler) http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pipelineID, err := pathParam(r, "pipeline_id")
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid pipeline_id in the path")
+			return
+		}
+		p, webhook, ok := readPipeline(w, r)
+		if !ok {
+			return
+		}
+		if p.PipelineID != "" && p.PipelineID != pipelineID {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("the body's pipeline_id %q is not the path's %q", p.PipelineID, pipelineID))
+			return
+		}
+		p.PipelineID = pipelineID
+
+		update := func(existing *models.Pipeline) {
+			gate(models.PermPipelinesEdit)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h.replace(w, r, existing, p, webhook)
+			})).ServeHTTP(w, r)
+		}
+		scoped := scopedStore(h.store, r)
+		existing, err := scoped.PipelineInWorkspace(pipelineID)
+		if err == nil {
+			update(existing)
+			return
+		}
+		if !errors.Is(err, store.ErrNotVisible) {
+			writePipelineError(w, r, pipelineID, err)
+			return
+		}
+		gate(models.PermPipelinesCreate)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			created := *p
+			status, msg := h.saveNew(r, &created, webhook)
+			if status == http.StatusConflict {
+				// Another request created it since the lookup.
+				if existing, err := scoped.PipelineInWorkspace(pipelineID); err == nil {
+					update(existing)
+					return
+				}
+			}
+			if status != http.StatusCreated {
+				writeError(w, status, msg)
+				return
+			}
+			writeJSON(w, http.StatusCreated, created)
+		})).ServeHTTP(w, r)
+	}
+}
+
+// pathParam is a path parameter as the client meant it. chi matches against
+// the escaped path when the request has one, and then answers the parameter
+// still escaped.
+func pathParam(r *http.Request, name string) (string, error) {
+	v := chi.URLParam(r, name)
+	if r.URL.RawPath == "" {
+		return v, nil
+	}
+	return url.PathUnescape(v)
+}
+
+// readPipeline reads a request's pipeline, and whether it asks for a webhook
+// token. When it cannot, it has answered the request and ok is false.
+func readPipeline(w http.ResponseWriter, r *http.Request) (p *models.Pipeline, webhook, ok bool) {
 	limitBody(w, r)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		// Surface the reader's own message: an oversized body reports
 		// "request body too large", which callers (and tests) key on.
 		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, false, false
 	}
-	decoded, err := decodePipelineStrict(bytes.NewReader(body))
+	p, err = decodePipelineStrict(bytes.NewReader(body))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return nil, false, false
 	}
-	p := *decoded
+	return p, webhookRequested(body), true
+}
+
+// saveNew stores p as a new pipeline of the request's organization and
+// workspace, and does what follows (afterCreate). It answers 201, or another
+// status and why: 409 when the workspace has a pipeline with its pipeline_id.
+func (h *PipelineHandler) saveNew(r *http.Request, p *models.Pipeline, webhook bool) (int, string) {
 	// A pipeline built from code arrives without a layout.
-	engine.ArrangeStacked(&p)
-
-	if err := p.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	// Set org/workspace before cycle detection so traversal is org-scoped.
-	p.WorkspaceID = GetWorkspaceID(r)
-	orgID, ok := requirePipelineOrg(w, r)
-	if !ok {
-		return
-	}
-	p.OrgID = orgID
-
-	if err := validateDependencyOrgScope(h.store, r, &p, nil); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	if err := engine.DetectDependencyCycle(h.store, &p); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	p.ID = common.NewID()
-	now := time.Now().UTC()
-	p.CreatedAt = now
-	p.UpdatedAt = now
+	engine.ArrangeStacked(p)
 	if p.Nodes == nil {
 		p.Nodes = []models.Node{}
 	}
 	if p.Edges == nil {
 		p.Edges = []models.Edge{}
 	}
-
-	// Auto-generate pipeline_id from name if not provided
-	if p.PipelineID == "" && p.Name != "" {
-		pid := strings.ToLower(p.Name)
-		pid = strings.ReplaceAll(pid, " ", "-")
-		pid = regexp.MustCompile(`[^a-z0-9-]`).ReplaceAllString(pid, "")
-		pid = regexp.MustCompile(`-+`).ReplaceAllString(pid, "-")
-		pid = strings.Trim(pid, "-")
-		p.PipelineID = pid
+	if p.PipelineID == "" {
+		p.PipelineID = slugFromName(p.Name)
 	}
 	// UI-created pipelines are always source "ui"
 	if p.Source == "" {
 		p.Source = models.PipelineSourceUI
 	}
-	// A draft is work in progress, so it is persisted without executable
-	// validation. That is the whole point: #106 made persistence
-	// fail-closed, which left no way to start a pipeline from scratch or
-	// leave one half-built. A draft cannot run by any route, so nothing
-	// unvalidated ever executes (#107).
-	if !p.Draft {
-		if ve := engine.ValidatePipeline(&p, h.executors...); ve.HasErrors() {
-			writeError(w, http.StatusBadRequest, ve.Error())
-			return
-		}
+	if status, msg := h.checkNew(r, p); status != http.StatusOK {
+		return status, msg
 	}
 
 	// A client arms a webhook by sending webhook_token present and empty
 	// ("mint me a secret"); the SDK's Pipeline(webhook=True) sends exactly
-	// that. GenerateWebhookToken was dead code before (#128), so the flag
-	// was a silent no-op. A non-empty token is kept as sent, and an absent
-	// field means no webhook.
-	tok, err := resolveWebhookToken(p.WebhookToken, "", webhookRequested(body))
+	// that (#128). A non-empty token is kept as sent, and an absent field
+	// means no webhook.
+	tok, err := resolveWebhookToken(p.WebhookToken, "", webhook)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not generate webhook token")
-		return
+		return http.StatusInternalServerError, "could not generate webhook token"
 	}
 	p.WebhookToken = tok
 
-	if err := scopedStore(h.store, r).CreatePipeline(&p); err != nil {
-		// A pipeline_id collision is the caller asking for something that
-		// already exists, not a server fault. It used to surface as a 500
-		// with the driver's own text in it, which told a client nothing
-		// it could act on and made an ordinary re-run of a deploy script
-		// look like an outage. #212 tracks the upsert that would let a
-		// caller avoid the collision entirely.
+	p.ID = common.NewID()
+	p.CreatedAt = time.Now().UTC()
+	p.UpdatedAt = p.CreatedAt
+	if err := scopedStore(h.store, r).CreatePipeline(p); err != nil {
+		// A pipeline_id that is taken is something the caller can act on,
+		// not a server fault.
 		if errors.Is(err, store.ErrDuplicatePipelineID) {
-			writeError(w, http.StatusConflict, err.Error())
-			return
+			return http.StatusConflict, err.Error()
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+		return http.StatusInternalServerError, err.Error()
 	}
+	h.afterCreate(r, p, "initial version")
+	return http.StatusCreated, ""
+}
 
-	h.afterCreate(r, &p, "initial version")
-	writeJSON(w, http.StatusCreated, p)
+// checkNew gives a pipeline about to be stored for the first time its
+// owners, which come from the request and never from the document, and checks
+// it. It answers 200, or another status and why.
+func (h *PipelineHandler) checkNew(r *http.Request, p *models.Pipeline) (int, string) {
+	if err := p.Validate(); err != nil {
+		return http.StatusBadRequest, err.Error()
+	}
+	orgID, err := pipelineOrg(r)
+	if err != nil {
+		return http.StatusBadRequest, err.Error()
+	}
+	// Set before cycle detection, so its traversal is org-scoped.
+	p.OrgID = orgID
+	p.WorkspaceID = GetWorkspaceID(r)
+	if err := validateDependencyOrgScope(h.store, r, p, nil); err != nil {
+		return http.StatusBadRequest, err.Error()
+	}
+	if err := engine.DetectDependencyCycle(h.store, p); err != nil {
+		return http.StatusBadRequest, err.Error()
+	}
+	// A draft is work in progress, so it is persisted without executable
+	// validation: that is how a pipeline is started from scratch or left
+	// half-built. A draft cannot run by any route, so nothing unvalidated
+	// ever executes (#107).
+	if !p.Draft {
+		if ve := engine.ValidatePipeline(p, h.executors...); ve.HasErrors() {
+			return http.StatusBadRequest, ve.Error()
+		}
+	}
+	return http.StatusOK, ""
+}
+
+var (
+	notSlug = regexp.MustCompile(`[^a-z0-9-]`)
+	hyphens = regexp.MustCompile(`-+`)
+)
+
+// slugFromName is the pipeline_id of a pipeline sent without one.
+func slugFromName(name string) string {
+	slug := strings.ReplaceAll(strings.ToLower(name), " ", "-")
+	slug = hyphens.ReplaceAllString(notSlug.ReplaceAllString(slug, ""), "-")
+	return strings.Trim(slug, "-")
 }
 
 // PipelinePostCreateHook is called after a person or agent creates a
@@ -419,24 +496,20 @@ func (h *PipelineHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Reject UI updates for git-managed pipelines
+	p, webhook, ok := readPipeline(w, r)
+	if !ok {
+		return
+	}
+	h.replace(w, r, existing, p, webhook)
+}
+
+// replace answers a request that saves decoded over existing.
+func (h *PipelineHandler) replace(w http.ResponseWriter, r *http.Request, existing, decoded *models.Pipeline, webhook bool) {
 	if existing.Source == models.PipelineSourceGit {
 		writeError(w, http.StatusForbidden, "This pipeline is managed by Git. Push changes to your repository.")
 		return
 	}
-
-	limitBody(w, r)
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	decoded, err := decodePipelineStrict(bytes.NewReader(body))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	p, status, msg := h.saveUpdate(r, existing, decoded, "", webhookRequested(body))
+	p, status, msg := h.saveUpdate(r, existing, decoded, "", webhook)
 	if status != http.StatusOK {
 		writeError(w, status, msg)
 		return
@@ -1023,39 +1096,16 @@ func (h *PipelineHandler) Import(w http.ResponseWriter, r *http.Request) {
 	}
 	p.UpdatedAt = now
 
-	// Set org/workspace ownership. Import is a create-flow, so it gets
-	// the same empty-org gate as Create — an imported YAML with no org
-	// context would produce an invisible pipeline.
-	orgID, ok := requirePipelineOrg(w, r)
-	if !ok {
-		return
-	}
-	p.OrgID = orgID
-	// The workspace comes from the request context, never from the body.
-	// This used to keep a body-supplied workspace_id, so an import could
-	// place a pipeline into a workspace the caller does not work in --
-	// invisible to them afterwards, and visible to people who never
-	// imported it. Create, a few hundred lines above, has always
-	// overwritten it unconditionally; this is the same rule.
-	p.WorkspaceID = GetWorkspaceID(r)
-	if err := p.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := validateDependencyOrgScope(h.store, r, p, nil); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := engine.DetectDependencyCycle(h.store, p); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if ve := engine.ValidatePipeline(p, h.executors...); ve.HasErrors() {
-		writeError(w, http.StatusBadRequest, ve.Error())
+	if status, msg := h.checkNew(r, p); status != http.StatusOK {
+		writeError(w, status, msg)
 		return
 	}
 
 	if err := scopedStore(h.store, r).CreatePipeline(p); err != nil {
+		if errors.Is(err, store.ErrDuplicatePipelineID) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		// The store's text names constraints and other rows; it is for
 		// the log, not for the caller.
 		log.Printf("import pipeline: %v", err)
@@ -1119,30 +1169,8 @@ func (h *PipelineHandler) Clone(w http.ResponseWriter, r *http.Request) {
 	}
 	clone.Edges = newEdges
 
-	// Ensure clone belongs to current user's org/workspace. Clone is a
-	// create-flow, so it gets the same empty-org gate as Create.
-	orgID, ok := requirePipelineOrg(w, r)
-	if !ok {
-		return
-	}
-	clone.OrgID = orgID
-	if wsID := GetWorkspaceID(r); wsID != "" {
-		clone.WorkspaceID = wsID
-	}
-	if err := clone.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := validateDependencyOrgScope(h.store, r, &clone, nil); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := engine.DetectDependencyCycle(h.store, &clone); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if ve := engine.ValidatePipeline(&clone, h.executors...); ve.HasErrors() {
-		writeError(w, http.StatusBadRequest, ve.Error())
+	if status, msg := h.checkNew(r, &clone); status != http.StatusOK {
+		writeError(w, status, msg)
 		return
 	}
 

@@ -135,6 +135,7 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 		r.With(requirePerm(models.PermPipelinesCreate)).Post("/pipelines", ph.Create)
 		r.Get("/pipelines/{id}", ph.Get)
 		r.With(requirePerm(models.PermPipelinesEdit)).Put("/pipelines/{id}", ph.Update)
+		r.Put("/pipelines/by-pipeline-id/{pipeline_id}", ph.Upsert(requirePerm))
 		r.With(requirePerm(models.PermPipelinesDelete)).Delete("/pipelines/{id}", ph.Delete)
 		r.With(requirePerm(models.PermPipelinesExport)).Get("/pipelines/{id}/export", ph.Export)
 		r.Get("/pipelines/{id}/validate", ph.Validate)

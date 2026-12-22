@@ -133,7 +133,7 @@ func TestCreateRun_PersistsOrgID(t *testing.T) {
 
 // TestCreateRun_EmptyOrgIDPersistsAsEmpty covers the community/single-tenant
 // case: a pipeline with no org (OrgID == "", the convention this codebase
-// already uses elsewhere for "no org" — see requirePipelineOrg in
+// already uses elsewhere for "no org" — see pipelineOrg in
 // api/handlers_pipeline.go) must produce a run with org_id == "", not the
 // schema's 'default' placeholder. Community-edition purge
 // (systemPurge/PurgeRunsOlderThan) never filters by org_id at all, so this

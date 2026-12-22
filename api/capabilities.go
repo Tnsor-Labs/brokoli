@@ -122,6 +122,9 @@ func CapabilitiesHandler(w http.ResponseWriter, r *http.Request) {
 		// Node types a `map` block may be put on (ADR-050). An SDK checks
 		// a mapped node's type against it, beside the node-map feature.
 		"map_node_types": engine.MappableNodeTypes(),
+		// PUT /api/pipelines/by-pipeline-id/{pipeline_id} exists, so a
+		// client deploys with one request and no lookup of its own (#212).
+		"pipeline_upsert": true,
 	}
 	// The wrapper contract is embedded even when Node is unavailable; this
 	// version identifies what the binary would run if the runtime resolves.

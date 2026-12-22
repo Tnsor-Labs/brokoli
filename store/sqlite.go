@@ -481,7 +481,7 @@ func (s *SQLiteStore) migrateBaseline() error {
 	// unless its pipeline's own org_id happens to be the literal string
 	// 'default', which no pipeline-creation path in this codebase ever
 	// sets (pipelines.org_id's own convention is '' for "no org", not
-	// 'default' — see requirePipelineOrg's doc comment). Orphaned runs
+	// 'default' — see pipelineOrg's doc comment). Orphaned runs
 	// (pipeline since deleted) keep their existing value: the subquery
 	// returns NULL and COALESCE falls back rather than clobbering them
 	// with a guess.
