@@ -58,7 +58,7 @@ func TestWorkerEnvPassThroughEscapeHatch(t *testing.T) {
 // every tenant's credentials (the encryption key), can mint any session
 // (the signing secret) and reach every row (the database URL).
 func TestAllowlistedEnvNeverPassesTheServersOwnSecrets(t *testing.T) {
-	denied := []string{"BROKOLI_ENCRYPTION_KEY", "BROKOLI_JWT_SECRET", "BROKOLI_DB_URL", "BROKOLI_LICENSE_SIGNING_SECRET"}
+	denied := []string{"BROKOLI_ENCRYPTION_KEY", "BROKOLI_JWT_SECRET", "BROKOLI_JWT_SECRET_ACCEPTED", "BROKOLI_DB_URL", "BROKOLI_LICENSE_SIGNING_SECRET"}
 	for _, name := range denied {
 		t.Setenv(name, "secret-"+name)
 	}

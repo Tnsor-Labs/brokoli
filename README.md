@@ -157,7 +157,8 @@ Brokoli Cloud builds on the open-source core with team and governance features â
 | Environment variable | Description |
 |---|---|
 | `BROKOLI_APP_URL` | Base URL for Slack deep links |
-| `BROKOLI_JWT_SECRET` | Persistent JWT signing secret |
+| `BROKOLI_JWT_SECRET` | Persistent JWT signing secret, at least 32 bytes |
+| `BROKOLI_JWT_SECRET_ACCEPTED` | A second secret whose sessions are accepted, for [replacing the signing secret](docs/sessions.md#replacing-the-signing-secret) |
 | `BROKOLI_CORS_ORIGINS` | Allowed CORS origins (comma-separated) |
 | `BROKOLI_MAX_CONCURRENT_RUNS` | Max parallel pipeline runs (default: 4) |
 

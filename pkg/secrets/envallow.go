@@ -32,6 +32,7 @@ func AlwaysDeniedEnvName(name string) bool {
 	switch strings.ToUpper(strings.TrimSpace(name)) {
 	case "BROKOLI_ENCRYPTION_KEY",
 		"BROKOLI_JWT_SECRET",
+		"BROKOLI_JWT_SECRET_ACCEPTED",
 		"BROKOLI_DB_URL",
 		"BROKOLI_LICENSE_SIGNING_SECRET":
 		return true

@@ -40,6 +40,12 @@ reconstruct from git archaeology.
   refused at once. Sessions from before the upgrade keep working until they
   expire or are ended. _hc12r_
 
+- **The signing secret can be replaced without signing everyone out.**
+  `BROKOLI_JWT_SECRET_ACCEPTED` names a second secret whose sessions and data
+  capabilities are accepted but which never signs. `docs/sessions.md` describes
+  sessions, how to end them, and the steps for one server and for several.
+  _hc12r_
+
 ### Changed
 
 - **The database-write refusal is one exported rule.** Validation restated parts
