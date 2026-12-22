@@ -244,11 +244,11 @@ func TestSnowflakeMinicoreIsDisabled(t *testing.T) {
 func TestSnowflakeWritesAreRefused(t *testing.T) {
 	uri := "snowflake://svc:pw@acme/db/sch"
 	for _, mode := range []string{"", ModeAppend, ModeOverwrite, ModeUpsert, "replace"} {
-		if err := refuseUnearnedWrite(uri, mode); !errors.Is(err, errSnowflakeWrite) {
+		if err := RefuseUnearnedWrite(uri, mode); !errors.Is(err, errSnowflakeWrite) {
 			t.Errorf("mode %q: err = %v", mode, err)
 		}
 	}
-	if err := refuseUnearnedWrite("postgres://u:p@h/db", ModeAppend); err != nil {
+	if err := RefuseUnearnedWrite("postgres://u:p@h/db", ModeAppend); err != nil {
 		t.Errorf("postgres append refused: %v", err)
 	}
 

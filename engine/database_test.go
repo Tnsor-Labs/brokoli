@@ -135,13 +135,13 @@ func TestDecodeOracleNumber(t *testing.T) {
 // any statement is generated.
 func TestOracleWritesAreRefused(t *testing.T) {
 	for _, mode := range []string{"", ModeAppend, ModeOverwrite, "replace", ModeUpsert, "create_table"} {
-		err := refuseUnearnedWrite("oracle://u:p@h:1521/svc", mode)
+		err := RefuseUnearnedWrite("oracle://u:p@h:1521/svc", mode)
 		if err == nil || !strings.Contains(err.Error(), "Oracle connections are read-only") {
 			t.Errorf("mode %q: err = %v, want the read-only refusal", mode, err)
 		}
 	}
 	// The control: the refusal is Oracle's, not every backend's.
-	if err := refuseUnearnedWrite("postgres://u:p@h/db", ModeAppend); err != nil {
+	if err := RefuseUnearnedWrite("postgres://u:p@h/db", ModeAppend); err != nil {
 		t.Errorf("postgres append refused: %v", err)
 	}
 }

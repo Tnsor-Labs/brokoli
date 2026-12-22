@@ -56,7 +56,7 @@ func bulkWriterFor(cfg SQLGenConfig) (bulkBatchWriter, bool) {
 	case "clickhouse":
 		// Append and overwrite (ADR-027 phases 2 and 3). Upsert is
 		// refused by name for good -- ClickHouse has no synchronous
-		// merge -- and is stopped earlier by refuseUnearnedWrite; the
+		// merge -- and is stopped earlier by RefuseUnearnedWrite; the
 		// mode check here keeps this function's answer honest for
 		// callers that ask it directly.
 		switch strings.ToLower(strings.TrimSpace(cfg.Mode)) {

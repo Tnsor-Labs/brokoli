@@ -186,7 +186,7 @@ func TestBulkWriterScope(t *testing.T) {
 		{Dialect: "postgres", Mode: ModeUpsert},
 		{Dialect: "mysql", Mode: ModeUpsert},
 		// ClickHouse upsert is refused for good -- stopped earlier by
-		// refuseUnearnedWrite and at validation time; this pins that this
+		// RefuseUnearnedWrite and at validation time; this pins that this
 		// function's own answer agrees.
 		{Dialect: "clickhouse", Mode: ModeUpsert, KeyColumns: []string{"id"}},
 		{Dialect: "postgres", Mode: ModeAppend, CreateTable: true}, // DDL moves via bulkCreateReady, not here

@@ -146,7 +146,7 @@ func snowflakeFileTransfer(query string) bool {
 }
 
 // errSnowflakeWrite refuses every sink_db and migrate write to Snowflake
-// (refuseUnearnedWrite). None has been run against a real Snowflake
+// (RefuseUnearnedWrite). None has been run against a real Snowflake
 // account: the generated statements quote identifiers, which Snowflake
 // treats as case-sensitive, so a column "id" would not match the ID an
 // unquoted CREATE TABLE made; overwrite's TRUNCATE commits on its own

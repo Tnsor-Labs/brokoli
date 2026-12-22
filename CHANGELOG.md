@@ -24,6 +24,16 @@ reconstruct from git archaeology.
   (the CLI, which has no run database) cannot keep the cursor and logs a warning
   when a plugin returns one, naming the plugin and stream. Closes #993. _hc12r_
 
+### Changed
+
+- **The database-write refusal is one exported rule.** Validation restated parts
+  of the rule the run applies, with its own wording for Oracle and ClickHouse,
+  so the two could drift apart. `engine.RefuseUnearnedWrite` is now the only
+  statement of it, validation reports the run's own message, and the error is a
+  `*engine.WriteRefusal` naming the database, so an SDK that mirrors the rule can
+  check its copy. What is refused on save and what is left to the run is
+  unchanged. Closes #1084. _hc12r_
+
 ### Fixed
 
 - **A code node's staged input is private to the server.** When a large input was
