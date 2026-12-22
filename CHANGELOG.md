@@ -13,6 +13,12 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **A hook for new pipelines.** `api.PipelinePostCreateHook` runs after a pipeline
+  is created, imported or cloned, with the pipeline and the request, so a build on
+  top of core can record who made it. Imported and cloned pipelines also get their
+  first version and an audit entry on creation, as created ones did. Closes #616.
+  _hc12r_
+
 - **Plugin source nodes resume incremental reads across runs.** A connector can
   emit a `state` cursor (the `MsgState` protocol message); the server now
   persists it per (pipeline, node, stream) after a successful run and passes it

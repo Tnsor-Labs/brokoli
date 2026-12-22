@@ -277,24 +277,50 @@ func (h *PipelineHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Save the initial version snapshot (version 1) at creation time, same
-	// as Update does on every subsequent edit. Without this, a pipeline
-	// that is run before it is ever edited has zero rows in
-	// pipeline_versions — engine.Engine falls back to auto-snapshotting on
-	// first run in that case (see resolveRunPipelineVersion), but doing it
-	// here up front means the pipeline's version history starts at
-	// creation, as a user browsing version history would expect.
-	snapshot, _ := json.Marshal(p)
-	h.store.SavePipelineVersion(p.ID, string(snapshot), "initial version")
-
-	AuditLog(r, "create", "pipeline", p.ID, nil, map[string]interface{}{"name": p.Name, "nodes": len(p.Nodes)})
-
-	// Sync scheduler if created with a schedule
-	if h.sched != nil && p.Schedule != "" && p.Enabled {
-		h.sched.SyncPipeline(p.ID, p.Name, p.Schedule, p.Enabled, p.ScheduleTimezone)
-	}
-
+	h.afterCreate(r, &p, "initial version")
 	writeJSON(w, http.StatusCreated, p)
+}
+
+// PipelinePostCreateHook is called after a person or agent creates a
+// pipeline: from scratch, by import, or by cloning one, where the pipeline
+// passed is the clone. The hook receives the stored pipeline, which it must
+// not change, and the request, so it can read the caller's claims.
+//
+// Unlike UserPostCreateHook, an error does not fail the creation: it is
+// logged. A user with no organization cannot use the server, but a pipeline
+// about which something could not be recorded still runs.
+//
+// The "brokoli import" command does not call it, having no caller to report.
+var PipelinePostCreateHook func(p *models.Pipeline, r *http.Request) error
+
+// afterCreate does what follows storing any new pipeline, however it was
+// made: its first version, the audit entry, the hook and the schedule.
+func (h *PipelineHandler) afterCreate(r *http.Request, p *models.Pipeline, version string) {
+	// A pipeline run before it is ever edited would otherwise have no
+	// version, and its history would start at its first run (see
+	// resolveRunPipelineVersion) instead of here.
+	snapshot, err := json.Marshal(p)
+	if err == nil {
+		_, err = h.store.SavePipelineVersion(p.ID, string(snapshot), version)
+	}
+	if err != nil {
+		log.Printf("save the first version of pipeline %q: %q", p.ID, err) // #nosec G706 -- quoted with %q, so it cannot forge a line
+	}
+	AuditLog(r, "create", "pipeline", p.ID, nil, map[string]interface{}{"name": p.Name, "nodes": len(p.Nodes)})
+	if hook := PipelinePostCreateHook; hook != nil {
+		if err := hook(p, r); err != nil {
+			log.Printf("pipeline %q was created, but its post-create hook failed: %q", p.ID, err) // #nosec G706 -- as above
+		}
+	}
+	h.syncSchedule(p)
+}
+
+// syncSchedule brings the scheduler in line with a pipeline just saved. A
+// draft never runs, so it is not scheduled.
+func (h *PipelineHandler) syncSchedule(p *models.Pipeline) {
+	if h.sched != nil {
+		h.sched.SyncPipeline(p.ID, p.Name, p.Schedule, p.Enabled && !p.Draft, p.ScheduleTimezone)
+	}
 }
 
 // decodePipelineStrict decodes a pipeline payload refusing unknown
@@ -506,10 +532,7 @@ func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.
 	snapshot, _ := json.Marshal(p)
 	h.store.SavePipelineVersion(p.ID, string(snapshot), message)
 
-	// Sync scheduler
-	if h.sched != nil {
-		h.sched.SyncPipeline(p.ID, p.Name, p.Schedule, p.Enabled, p.ScheduleTimezone)
-	}
+	h.syncSchedule(&p)
 
 	AuditLog(r, "update", "pipeline", p.ID, map[string]interface{}{"name": existing.Name}, map[string]interface{}{"name": p.Name, "nodes": len(p.Nodes)})
 	return &p, http.StatusOK, ""
@@ -1039,6 +1062,7 @@ func (h *PipelineHandler) Import(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not save the imported pipeline")
 		return
 	}
+	h.afterCreate(r, p, "imported")
 	writeJSON(w, http.StatusCreated, p)
 }
 
@@ -1140,6 +1164,7 @@ func (h *PipelineHandler) Clone(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.afterCreate(r, &clone, "cloned from "+orig.Name)
 	writeJSON(w, http.StatusCreated, clone)
 }
 
