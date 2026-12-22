@@ -22,7 +22,7 @@ package api
 // Permissioning: uploads are pipelines.create (authorship of artifacts
 // is authorship of pipelines); fetches are auth-only, matching the
 // plugin archive endpoint. Both are org-scoped by the same
-// requirePipelineOrg semantics as pipeline authorship, and the store is
+// pipelineOrg semantics as pipeline authorship, and the store is
 // keyed by (org_id, digest), so one tenant can never read or collide
 // with another tenant's bundle even when both reference the same digest.
 

@@ -267,6 +267,20 @@ func (x ScopedStore) PipelineToChangeNamed(ref string) (*models.Pipeline, error)
 	return p, nil
 }
 
+// PipelineInWorkspace finds the current workspace's pipeline with this
+// pipeline_id. Unlike PipelineToChangeNamed it looks nowhere else, so its
+// ErrNotVisible means that a pipeline with that pipeline_id can be created.
+func (x ScopedStore) PipelineInWorkspace(pipelineID string) (*models.Pipeline, error) {
+	if !x.scope.Valid() || pipelineID == "" {
+		return nil, ErrNotVisible
+	}
+	p, err := x.st.GetPipelineByPipelineIDInWorkspace(x.scope.OrgID, x.scope.Workspace, pipelineID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotVisible
+	}
+	return p, err
+}
+
 // pipelineIf loads pipeline id when the rule allows it. The row carries its
 // own organization and workspace, so one read answers both questions.
 func (x ScopedStore) pipelineIf(id string, allowed func(orgID, ws string) bool) (*models.Pipeline, error) {

@@ -13,6 +13,14 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **Deploy a pipeline with one request.** `PUT /api/pipelines/by-pipeline-id/{pipeline_id}`
+  creates the pipeline (201) or replaces the one the workspace has (200), so a client
+  needs no lookup first and two deploys at once cannot collide. It asks for the create
+  or the edit permission, whichever applies. `GET /api/capabilities` answers
+  `pipeline_upsert: true`. Importing a document whose `pipeline_id` is taken now
+  answers 409 instead of 500, and a draft can be cloned, as a draft. Closes #212.
+  _hc12r_
+
 - **A hook for new pipelines.** `api.PipelinePostCreateHook` runs after a pipeline
   is created, imported or cloned, with the pipeline and the request, so a build on
   top of core can record who made it. Imported and cloned pipelines also get their

@@ -30,12 +30,12 @@ func newOrgCheckStore(t *testing.T) store.Store {
 // prevent cross-tenant leaks). The user saw "pipeline created" but then
 // "0 pipelines" in the list — classic surprise.
 //
-// The fix is requirePipelineOrg() in handlers_pipeline.go, which refuses
+// The fix is pipelineOrg() in handlers_pipeline.go, which refuses
 // the create with 400 when multi-tenant mode is active and the caller
 // has no org.
 func TestPipelineCreate_RejectsEmptyOrgInMultiTenant(t *testing.T) {
 	// Simulate enterprise mode by installing a non-nil OrgResolverFunc.
-	// The resolver body doesn't matter — requirePipelineOrg only checks
+	// The resolver body doesn't matter — pipelineOrg only checks
 	// that the function is set, not what it returns. Restore on exit so
 	// other tests aren't affected.
 	orig := OrgResolverFunc
