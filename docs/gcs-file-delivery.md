@@ -254,7 +254,7 @@ compose file runs:
 
 ```sh
 docker compose -f docker-compose.test.yml up -d gcs
-BROKOLI_TEST_GCS_ENDPOINT=http://127.0.0.1:55543 \
+BROKOLI_TEST_GCS_ENDPOINT=http://127.0.0.1:25543 \
   go test ./engine -run '^TestGCS' -v
 ```
 

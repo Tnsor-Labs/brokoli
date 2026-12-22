@@ -22,7 +22,7 @@ import (
 // The AWS providers against LocalStack (docker-compose.test.yml):
 //
 //	docker compose -f docker-compose.test.yml up -d --wait localstack
-//	BROKOLI_TEST_AWS_ENDPOINT=http://127.0.0.1:55545 go test ./pkg/secretstore -run AWS
+//	BROKOLI_TEST_AWS_ENDPOINT=http://127.0.0.1:25545 go test ./pkg/secretstore -run AWS
 
 const awsTestRegion = "eu-west-1"
 

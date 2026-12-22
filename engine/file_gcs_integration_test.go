@@ -24,7 +24,7 @@ import (
  * The gcs transport against fake-gcs-server:
  *
  *   docker compose -f docker-compose.test.yml up -d gcs
- *   BROKOLI_TEST_GCS_ENDPOINT=http://127.0.0.1:55543 go test ./engine -run 'TestGCS'
+ *   BROKOLI_TEST_GCS_ENDPOINT=http://127.0.0.1:25543 go test ./engine -run 'TestGCS'
  *
  * Every request goes through the real credential path: an oidc connection,
  * exchanged against the fake Google STS in bigquery_credentials_test.go, so

@@ -206,9 +206,9 @@ test compose file runs:
 
 ```sh
 docker compose -f docker-compose.test.yml up -d --wait azurite
-BROKOLI_TEST_AZURE_BLOB_ENDPOINT=http://127.0.0.1:55537/devstoreaccount1 \
+BROKOLI_TEST_AZURE_BLOB_ENDPOINT=http://127.0.0.1:25537/devstoreaccount1 \
   go test ./engine -run 'TestAzureBlob' -v
-BROKOLI_TEST_AZURE_BLOB_ENDPOINT=http://127.0.0.1:55537/devstoreaccount1 \
+BROKOLI_TEST_AZURE_BLOB_ENDPOINT=http://127.0.0.1:25537/devstoreaccount1 \
   go test ./api -run 'TestAzureBlobConnectionTest' -v
 ```
 

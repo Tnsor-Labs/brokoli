@@ -24,7 +24,7 @@ import (
 // service "openbao"), which speaks Vault's HTTP API:
 //
 //	docker compose -f docker-compose.test.yml up -d openbao
-//	BROKOLI_TEST_VAULT_ADDR=http://127.0.0.1:55547 go test ./pkg/secretstore -run Vault
+//	BROKOLI_TEST_VAULT_ADDR=http://127.0.0.1:25547 go test ./pkg/secretstore -run Vault
 //
 // They skip when BROKOLI_TEST_VAULT_ADDR is unset. Every test works under
 // its own random prefix and auth mount, so they can run again against the

@@ -63,7 +63,7 @@ Sink writes are load jobs:
 
 The local emulator is opt-in. Start it with `docker compose -f
 docker-compose.test.yml up -d bigquery`, set
-`BROKOLI_BIGQUERY_ENDPOINT=http://localhost:55538` and
+`BROKOLI_BIGQUERY_ENDPOINT=http://localhost:25538` and
 `BROKOLI_OUTBOUND_ALLOW_LOOPBACK=true`, then run the BigQuery integration test.
 The emulator cannot prove `WRITE_TRUNCATE_DATA`, `maximum_bytes_billed`, or
 atomic failure behavior; those require an opt-in live Google Cloud test.
