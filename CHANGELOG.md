@@ -70,6 +70,10 @@ reconstruct from git archaeology.
   hand. They now go through the scoped store (ADR-049), and a pipeline that is
   missing, in another workspace or unreadable gets the same "pipeline not found".
   Part of #994. _hc12r_
+- **The dashboard reports a failed pipeline read.** It ignored the error and
+  answered with an empty dashboard. The dependency routes also use the scoped
+  store now, and listing a pipeline's dependents no longer runs a query for every
+  pipeline in the organization. Part of #994. _hc12r_
 
 ## [0.28.0] - 2026-12-12
 

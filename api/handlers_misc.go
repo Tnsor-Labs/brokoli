@@ -206,13 +206,8 @@ func webhookTriggerHandler(s store.Store, e *engine.Engine) http.HandlerFunc {
 func pipelineDepsHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
-		p, err := s.GetPipeline(id)
-		if err != nil {
-			writeError(w, http.StatusNotFound, "pipeline not found")
-			return
-		}
-		if !pipelineVisible(r, p) {
-			DenyOrgAccess(w, r)
+		p, ok := pipelineToRead(w, r, s, id)
+		if !ok {
 			return
 		}
 		satisfied, statuses, reason := engine.CheckDependencies(s, p, time.Now().UTC())
@@ -290,38 +285,20 @@ func pipelineDepsHandler(s store.Store) http.HandlerFunc {
 func pipelineDependentsHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
-		p, err := s.GetPipeline(id)
-		if err != nil {
-			writeError(w, http.StatusNotFound, "pipeline not found")
+		p, ok := pipelineToRead(w, r, s, id)
+		if !ok {
 			return
 		}
-		if !pipelineVisible(r, p) {
-			DenyOrgAccess(w, r)
-			return
-		}
-		summaries, err := s.ListPipelineDepsByOrg(depsScope(r, p.OrgID))
+		deps, err := dependentsOf(s, r, p)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		out := make([]map[string]interface{}, 0)
-		scoped := scopedStore(s, r)
-		for _, sum := range summaries {
-			// A dependent in a workspace the caller does not belong to is
-			// not named to them (ADR-049); the list read the organization.
-			if !scoped.Visible("pipelines", sum.ID) {
-				continue
-			}
-			for _, rule := range sum.EffectiveDependencies() {
-				if rule.PipelineID != id {
-					continue
-				}
-				out = append(out, map[string]interface{}{
-					"id":   sum.ID,
-					"name": sum.Name,
-				})
-				break
-			}
+		// A dependent in a workspace the caller does not belong to is not
+		// named to them (ADR-049).
+		out := make([]map[string]interface{}, 0, len(deps.visible))
+		for _, d := range deps.visible {
+			out = append(out, map[string]interface{}{"id": d.ID, "name": d.Name})
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
@@ -517,20 +494,13 @@ const dashboardRunningIDsCap = 5000
 // counter.
 func dashboardHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		orgID := GetOrgIDFromRequest(r)
-		var pipelines []models.Pipeline
-		if orgID != "" {
-			// Every counter below is derived from this list, so scoping it
-			// by org alone reported the whole organization's activity under
-			// each workspace.
-			if wsID, ok := effectiveWorkspace(r); ok {
-				pipelines, _ = s.ListPipelinesByOrgAndWorkspace(orgID, wsID)
-			}
-		} else if OrgResolverFunc != nil {
-			pipelines = []models.Pipeline{}
-		} else {
-			wsID := GetWorkspaceID(r)
-			pipelines, _ = s.ListPipelinesByWorkspace(wsID)
+		pipelines, err := listPipelinesForRequest(s, r)
+		if err != nil {
+			// An empty dashboard would present a failed read as a server
+			// with no pipelines.
+			log.Printf("dashboard: list pipelines: %v", err)
+			writeError(w, http.StatusInternalServerError, "pipelines unavailable")
+			return
 		}
 		type runEntry struct {
 			PipelineID   string `json:"pipeline_id"`
