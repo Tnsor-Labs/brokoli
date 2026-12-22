@@ -1,6 +1,8 @@
 package api
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"sync"
@@ -36,6 +38,43 @@ func RequestScope(r *http.Request) tenancy.Scope {
 // scopedStore is s as this request may use it.
 func scopedStore(s store.Store, r *http.Request) store.ScopedStore {
 	return store.Scoped(s, RequestScope(r))
+}
+
+// pipelineToRead is the pipeline id names when this request may read it.
+// Otherwise it has written the answer, and ok is false.
+func pipelineToRead(w http.ResponseWriter, r *http.Request, s store.Store, id string) (p *models.Pipeline, ok bool) {
+	p, err := scopedStore(s, r).Pipeline(id)
+	if err != nil {
+		writePipelineError(w, r, id, err)
+	}
+	return p, err == nil
+}
+
+// pipelineToChange is pipelineToRead for a request that will change it.
+func pipelineToChange(w http.ResponseWriter, r *http.Request, s store.Store, id string) (p *models.Pipeline, ok bool) {
+	p, err := scopedStore(s, r).PipelineToChange(id)
+	if err != nil {
+		writePipelineError(w, r, id, err)
+	}
+	return p, err == nil
+}
+
+// writePipelineError answers a scoped read of pipeline id that failed. A
+// pipeline that is missing, outside the scope or unreadable gets the same
+// answer, which so does not say which ids exist elsewhere. The difference
+// goes to the audit trail and the log.
+func writePipelineError(w http.ResponseWriter, r *http.Request, id string, err error) {
+	switch {
+	case !errors.Is(err, store.ErrNotVisible):
+		log.Printf("load pipeline: %v", err)
+	case errors.Is(err, store.ErrOutsideScope):
+		AuditAuthzDenial(r, "authz.cross_tenant_denied", "pipeline", id, map[string]interface{}{
+			"reason": "resource_outside_actor_tenant",
+			"path":   r.URL.Path,
+			"method": r.Method,
+		})
+	}
+	writeError(w, http.StatusNotFound, "pipeline not found")
 }
 
 func scopeFor(orgID, workspace string, member []string, actor tenancy.Actor) tenancy.Scope {

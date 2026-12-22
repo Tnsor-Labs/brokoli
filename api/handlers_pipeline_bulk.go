@@ -100,11 +100,8 @@ func (h *PipelineHandler) bulk(w http.ResponseWriter, r *http.Request, req bulkR
 // One outside the current workspace is answered like a missing one, so a
 // bulk request cannot tell which ids exist elsewhere.
 func (h *PipelineHandler) actionable(r *http.Request, id string) (*models.Pipeline, bool) {
-	p, err := scopedStore(h.store, r).Pipeline(id)
-	if err != nil || !pipelineActionable(r, p) {
-		return nil, false
-	}
-	return p, true
+	p, err := scopedStore(h.store, r).PipelineToChange(id)
+	return p, err == nil
 }
 
 // bulkSetEnabled enables or disables one pipeline as an edit does, and

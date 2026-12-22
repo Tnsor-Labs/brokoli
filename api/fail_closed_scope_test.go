@@ -48,6 +48,15 @@ func TestPipelineScopedRoutesAnswerAlikeForMissingAndForeign(t *testing.T) {
 		{http.MethodGet, "/api/pipelines/%s/runs"},
 		{http.MethodGet, "/api/pipelines/%s/node-stats"},
 		{http.MethodGet, "/api/pipelines/%s/versions"},
+		{http.MethodGet, "/api/pipelines/%s"},
+		{http.MethodPut, "/api/pipelines/%s"},
+		{http.MethodDelete, "/api/pipelines/%s"},
+		{http.MethodPost, "/api/pipelines/%s/rollback"},
+		{http.MethodPost, "/api/pipelines/%s/clone"},
+		{http.MethodGet, "/api/pipelines/%s/validate"},
+		{http.MethodPost, "/api/pipelines/%s/validate-nodes"},
+		{http.MethodGet, "/api/pipelines/%s/plan"},
+		{http.MethodGet, "/api/pipelines/%s/export"},
 	} {
 		var answers []string
 		for _, id := range []string{"foreign", "does-not-exist"} {

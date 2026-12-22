@@ -137,3 +137,29 @@ func TestRequirePermissionAuditsDenial(t *testing.T) {
 		t.Fatalf("unexpected entry: %+v", e)
 	}
 }
+
+// A read of another organization's pipeline is audited with the pipeline's
+// id; a missing one is an ordinary 404, not a denial. The caller is
+// answered the same for both.
+func TestPipelineDenialIsAuditedOnlyForAnotherTenants(t *testing.T) {
+	entries := installAuthzCapture(t)
+	s := newOrgCheckStore(t)
+	if err := s.CreatePipeline(&models.Pipeline{ID: "foreign", PipelineID: "foreign", Name: "foreign", OrgID: "org-other",
+		Nodes: []models.Node{}, Edges: []models.Edge{}}); err != nil {
+		t.Fatal(err)
+	}
+	answers := map[string]string{}
+	for _, id := range []string{"does-not-exist", "foreign"} {
+		rec := httptest.NewRecorder()
+		if _, ok := pipelineToRead(rec, orgRequest(http.MethodGet, "/api/pipelines/"+id, "org-mine"), s, id); ok {
+			t.Fatalf("%s was readable", id)
+		}
+		answers[id] = rec.Result().Status + rec.Body.String()
+	}
+	if answers["foreign"] != answers["does-not-exist"] {
+		t.Errorf("foreign answered %q, missing answered %q", answers["foreign"], answers["does-not-exist"])
+	}
+	if len(entries.entries) != 1 || entries.entries[0].ResourceID != "foreign" || entries.entries[0].Action != "authz.cross_tenant_denied" {
+		t.Errorf("audited %+v, want one denial, for the foreign pipeline", entries.entries)
+	}
+}

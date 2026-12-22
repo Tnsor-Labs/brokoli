@@ -56,6 +56,18 @@ var rawTenantCallAllowlist = map[string]int{
 	// through the scope again would double the reads.
 	"handlers_run_started_by.go: ListStartedBy: GetRun": 1,
 
+	// A pipeline's dependents may be in workspaces the caller does not
+	// belong to. The dependency lookups read the organization's, to refuse
+	// a delete or a dependency without naming what the caller may not see.
+	// Deleting with resolve=decouple then edits those dependents, and the
+	// whole delete is one transaction. Delete has already checked the
+	// pipeline, and that every pipeline a cascade deletes may be changed.
+	"handlers_pipeline.go: commitDelete: DeletePipelineTx":                    2,
+	"handlers_pipeline.go: commitDelete: GetPipeline":                         1,
+	"handlers_pipeline.go: commitDelete: UpdatePipelineTx":                    1,
+	"handlers_pipeline.go: dependentsOf: ListPipelineDepsByOrg":               1,
+	"handlers_pipeline.go: validateDependencyOrgScope: ListPipelineDepsByOrg": 1,
+
 	// Still to move onto the scoped store. Each one checks the scope
 	// by hand today, before or after the raw call.
 	"agent_messages_handlers.go: mayRead: GetPipeline":                        1,
@@ -76,28 +88,6 @@ var rawTenantCallAllowlist = map[string]int{
 	"handlers_misc.go: pipelineDependentsHandler: ListPipelineDepsByOrg":      1,
 	"handlers_misc.go: pipelineDepsHandler: GetPipeline":                      1,
 	"handlers_misc.go: pipelineSummaryHandler: ListRunsByPipeline":            1,
-	"handlers_pipeline.go: Clone: CreatePipeline":                             1,
-	"handlers_pipeline.go: Clone: GetPipeline":                                1,
-	"handlers_pipeline.go: Create: CreatePipeline":                            1,
-	"handlers_pipeline.go: Delete: GetPipeline":                               1,
-	"handlers_pipeline.go: commitDelete: DeletePipelineTx":                    2,
-	"handlers_pipeline.go: commitDelete: GetPipeline":                         1,
-	"handlers_pipeline.go: commitDelete: UpdatePipelineTx":                    1,
-	"handlers_pipeline.go: dependentsOf: ListPipelineDepsByOrg":               1,
-	"handlers_pipeline.go: Export: GetPipeline":                               1,
-	"handlers_pipeline.go: Get: GetPipeline":                                  1,
-	"handlers_pipeline.go: Import: CreatePipeline":                            1,
-	"handlers_pipeline.go: List: ListPipelinesByOrgAndWorkspaceCursor":        1,
-	"handlers_pipeline.go: List: ListPipelinesByWorkspace":                    1,
-	"handlers_pipeline.go: ListVersions: GetPipeline":                         1,
-	"handlers_pipeline.go: Plan: GetPipeline":                                 1,
-	"handlers_pipeline.go: Rollback: GetPipeline":                             1,
-	"handlers_pipeline.go: Rollback: UpdatePipeline":                          1,
-	"handlers_pipeline.go: Update: GetPipeline":                               1,
-	"handlers_pipeline.go: Validate: GetPipeline":                             1,
-	"handlers_pipeline.go: ValidateNodes: GetPipeline":                        1,
-	"handlers_pipeline.go: saveUpdate: UpdatePipeline":                        1,
-	"handlers_pipeline.go: validateDependencyOrgScope: ListPipelineDepsByOrg": 1,
 	"routes.go: RegisterRoutes: GetPipeline":                                  1,
 	"routes.go: RegisterRoutes: GetPipelineByPipelineIDInOrg":                 1,
 	"routes.go: RegisterRoutes: GetPipelineByPipelineIDInWorkspace":           1,
