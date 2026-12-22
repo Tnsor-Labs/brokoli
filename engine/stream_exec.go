@@ -990,7 +990,7 @@ func (r *Runner) runSinkDBStreamed(ctx context.Context, node models.Node, inputR
 	if err := refuseNativeDatabase(uri, "streaming writes"); err != nil {
 		return nodeExecutionResult{}, fmt.Errorf("sink_db: %w", err)
 	}
-	if err := refuseUnearnedWrite(uri, cfg.Mode); err != nil {
+	if err := RefuseUnearnedWrite(uri, cfg.Mode); err != nil {
 		return nodeExecutionResult{}, fmt.Errorf("sink_db: %w", err)
 	}
 	w, ok := bulkWriterFor(cfg)

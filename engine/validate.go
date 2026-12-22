@@ -582,40 +582,11 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 		if getStr(n.Config, "uri") == "" && getStr(n.Config, "conn_id") == "" {
 			ve.Add(fmt.Sprintf("Node %q: 'uri' or 'conn_id' is required for sink_db", n.Name))
 		}
-		// ADR-027 phase 3: the upsert refusal moves to validation time,
-		// where the editor shows it, rather than waiting for a run to
-		// fail. Only the explicit-uri form is checkable statically; a
-		// conn_id resolves at run time and the same refusal catches it
-		// there (refuseUnearnedWrite).
-		if strings.HasPrefix(getStr(n.Config, "uri"), "clickhouse://") &&
-			strings.EqualFold(strings.TrimSpace(getStr(n.Config, "mode")), ModeUpsert) {
-			ve.Add(fmt.Sprintf(
-				"Node %q: ClickHouse has no upsert -- there is no synchronous merge to map mode: upsert "+
-					"onto. ReplacingMergeTree deduplicates eventually, at merge time, which is a different "+
-					"promise; append into a ReplacingMergeTree table you create if eventual dedup is what "+
-					"you want", n.Name))
-		}
-		// The same rule for Snowflake, which has no write mode at all yet.
-		if strings.HasPrefix(getStr(n.Config, "uri"), "snowflake://") {
-			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, errSnowflakeWrite))
-		}
-		// Oracle writes are refused whatever the mode; the same reasoning
-		// as above for where the check can run.
-		if strings.HasPrefix(getStr(n.Config, "uri"), "oracle://") {
-			ve.Add(fmt.Sprintf("Node %q: Oracle connections are read-only in this build; "+
-				"sink_db cannot write to Oracle yet", n.Name))
-		}
-		if err := refuseDatabricksWrite(getStr(n.Config, "uri")); err != nil {
-			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
-		}
-		if err := refuseRedshiftWrite(getStr(n.Config, "uri")); err != nil {
+		if err := earlyWriteRefusal(n); err != nil {
 			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
 		}
 	case models.NodeTypeMigrate:
-		if strings.HasPrefix(getStr(n.Config, "dest_uri"), "snowflake://") {
-			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, errSnowflakeWrite))
-		}
-		if err := refuseRedshiftWrite(getStr(n.Config, "dest_uri")); err != nil {
+		if err := earlyWriteRefusal(n); err != nil {
 			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
 		}
 		for _, msg := range sqlParamPositionErrors(getStr(n.Config, "source_query")) {

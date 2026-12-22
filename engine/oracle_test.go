@@ -13,7 +13,7 @@ import (
 
 // The Oracle write refusal at validation time, where the editor shows it,
 // for a sink with an explicit uri. A conn_id resolves at run time, and
-// refuseUnearnedWrite catches it there (the test below).
+// RefuseUnearnedWrite catches it there (the test below).
 func TestOracleSinkRefusedAtValidation(t *testing.T) {
 	pipeline := func(sinkURI string) *models.Pipeline {
 		return &models.Pipeline{

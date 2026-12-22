@@ -1307,7 +1307,7 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 	if err := refuseNativeDatabase(uri, "writes"); err != nil {
 		return nil, fmt.Errorf("sink_db: %w", err)
 	}
-	if err := refuseUnearnedWrite(uri, sinkMode(node)); err != nil {
+	if err := RefuseUnearnedWrite(uri, sinkMode(node)); err != nil {
 		return nil, fmt.Errorf("sink_db: %w", err)
 	}
 	// ADR-027's resume carve-out, surfaced in the run at risk rather than
@@ -1732,7 +1732,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	if destURI == "" || destTable == "" {
 		return nil, fmt.Errorf("migrate node requires dest connection (dest_conn_id or dest_uri) and 'dest_table'")
 	}
-	if err := refuseUnearnedWrite(destURI, mode); err != nil {
+	if err := RefuseUnearnedWrite(destURI, mode); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	if dialect == "" {

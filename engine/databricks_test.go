@@ -166,7 +166,7 @@ func TestDatabricksGoesThroughTheNetworkPolicy(t *testing.T) {
 func TestDatabricksWritesAreRefusedByName(t *testing.T) {
 	uri := databricksTestURI("workspace.cloud.databricks.com", 0, "/sql/1.0/warehouses/wh")
 	for _, mode := range []string{"", ModeAppend, ModeOverwrite, ModeUpsert, "replace"} {
-		if err := refuseUnearnedWrite(uri, mode); err == nil || !strings.Contains(err.Error(), "read-only") {
+		if err := RefuseUnearnedWrite(uri, mode); err == nil || !strings.Contains(err.Error(), "read-only") {
 			t.Errorf("mode %q: err = %v, want the read-only refusal", mode, err)
 		}
 	}

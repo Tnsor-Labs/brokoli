@@ -21,13 +21,13 @@ func TestRefuseRedshiftWrite(t *testing.T) {
 func TestRefuseUnearnedWrite_Redshift(t *testing.T) {
 	// Every write mode to Redshift is refused, the same as Oracle/Databricks.
 	for _, mode := range []string{ModeAppend, ModeOverwrite, ModeUpsert, ""} {
-		if err := refuseUnearnedWrite("redshift://u:p@host:5439/db", mode); !errors.Is(err, errRedshiftWrite) {
+		if err := RefuseUnearnedWrite("redshift://u:p@host:5439/db", mode); !errors.Is(err, errRedshiftWrite) {
 			t.Fatalf("mode %q: redshift write not refused: %v", mode, err)
 		}
 	}
 	// The scheme matters, not the dialect: redshift's dialect is "postgres",
 	// so a real postgres:// write must still be allowed.
-	if err := refuseUnearnedWrite("postgres://u:p@host/db", ModeAppend); err != nil {
+	if err := RefuseUnearnedWrite("postgres://u:p@host/db", ModeAppend); err != nil {
 		t.Fatalf("postgres append refused: %v", err)
 	}
 }
