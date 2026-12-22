@@ -364,6 +364,47 @@ func TestChangesAreMadeInTheCurrentWorkspace(t *testing.T) {
 	}
 }
 
+// Every pipeline handler that takes an id, for another workspace's pipeline:
+// "not found" for someone who is not a member, and for a member of both,
+// readable by id but not changed from the workspace they are not in.
+func TestPipelineHandlersKeepToTheCallersWorkspaces(t *testing.T) {
+	multiTenant(t, map[string][]string{"alice": {wsAlpha}, "carol": {wsAlpha, wsBeta}})
+	s := newWorkspaceAccessStore(t)
+	seedPipeline(t, s, "beta-pipe", wsBeta)
+	h := NewPipelineHandler(s, nil)
+	for _, c := range []struct {
+		name    string
+		handler http.HandlerFunc
+		changes bool
+	}{
+		{"get", h.Get, false},
+		{"versions", h.ListVersions, false},
+		{"validate", h.Validate, false},
+		{"validate nodes", h.ValidateNodes, false},
+		{"plan", h.Plan, false},
+		{"export", h.Export, false},
+		{"clone", h.Clone, false},
+		{"update", h.Update, true},
+		{"rollback", h.Rollback, true},
+		{"delete", h.Delete, true},
+	} {
+		call := func(user string) *httptest.ResponseRecorder {
+			rec := httptest.NewRecorder()
+			c.handler(rec, request("POST", "/api/pipelines/beta-pipe", "beta-pipe", user, wsAlpha, pipelineBody("renamed")))
+			return rec
+		}
+		if rec := call("alice"); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "pipeline not found") {
+			t.Errorf("alice (alpha only) %s: %d %s, want 404", c.name, rec.Code, rec.Body.String())
+		}
+		if rec := call("carol"); c.changes != (rec.Code == http.StatusNotFound) {
+			t.Errorf("carol (both) %s from alpha: %d %s", c.name, rec.Code, rec.Body.String())
+		}
+	}
+	if p, err := s.GetPipeline("beta-pipe"); err != nil || p.Name != "beta-pipe" {
+		t.Errorf("beta's pipeline was changed from alpha: %+v, %v", p, err)
+	}
+}
+
 // withParam adds a route parameter to a request built by request().
 func withParam(r *http.Request, name, value string) *http.Request {
 	chi.RouteContext(r.Context()).URLParams.Add(name, value)

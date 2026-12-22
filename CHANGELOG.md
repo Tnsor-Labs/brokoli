@@ -63,6 +63,14 @@ reconstruct from git archaeology.
   `brokoli-community-plugins/main/index.json`, so the community install works
   without `--index-url` or `BROKOLI_PLUGIN_INDEX`. _hc12r_
 
+### Changed
+
+- **Pipeline handlers read and write through the request's scope.** The routes
+  that take a pipeline id loaded it from the raw store and checked access by
+  hand. They now go through the scoped store (ADR-049), and a pipeline that is
+  missing, in another workspace or unreadable gets the same "pipeline not found".
+  Part of #994. _hc12r_
+
 ## [0.28.0] - 2026-12-12
 
 ### Added

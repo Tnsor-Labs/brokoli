@@ -74,6 +74,11 @@ func (s *PostgresStore) ListDLQIn(scope tenancy.Scope, includeResolved bool, lim
 // answer, so a caller cannot learn that an id exists elsewhere.
 var ErrNotVisible = errors.New("not found")
 
+// ErrOutsideScope is the ErrNotVisible of a row that does exist. It reads
+// the same, so it tells the caller nothing, but lets the server audit an
+// attempt on another tenant's data without auditing every stale link.
+var ErrOutsideScope = fmt.Errorf("%w", ErrNotVisible)
+
 // bindFilter numbers a tenancy filter's ? placeholders with ph, so it can
 // join a query that numbers its own (Postgres $n).
 func bindFilter(clause string, ph func() string) string {
@@ -228,10 +233,51 @@ func (x ScopedStore) ActsOn(resource, id string) bool {
 // Pipeline is GetPipeline, answering ErrNotVisible for a pipeline the scope
 // does not see.
 func (x ScopedStore) Pipeline(id string) (*models.Pipeline, error) {
-	if !x.Visible("pipelines", id) {
+	return x.pipelineIf(id, x.scope.Sees)
+}
+
+// PipelineToChange is Pipeline for a request that will change it: it must
+// be in the current workspace (tenancy.Scope.Acts), not only a visible one.
+func (x ScopedStore) PipelineToChange(id string) (*models.Pipeline, error) {
+	return x.pipelineIf(id, x.scope.Acts)
+}
+
+// pipelineIf loads pipeline id when the rule allows it. The row carries its
+// own organization and workspace, so one read answers both questions.
+func (x ScopedStore) pipelineIf(id string, allowed func(orgID, ws string) bool) (*models.Pipeline, error) {
+	if !x.scope.Valid() || id == "" {
 		return nil, ErrNotVisible
 	}
-	return x.st.GetPipeline(id)
+	p, err := x.st.GetPipeline(id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotVisible
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !allowed(p.OrgID, p.WorkspaceID) {
+		return nil, ErrOutsideScope
+	}
+	return p, nil
+}
+
+// CreatePipeline stores a new pipeline, which must be in the current
+// workspace.
+func (x ScopedStore) CreatePipeline(p *models.Pipeline) error {
+	if !x.scope.Acts(p.OrgID, p.WorkspaceID) {
+		return ErrOutsideScope
+	}
+	return x.st.CreatePipeline(p)
+}
+
+// UpdatePipeline stores p over the pipeline with its id. The stored one must
+// be in the current workspace, and so must p: an update writes the
+// organization and workspace too, and may not move a pipeline out.
+func (x ScopedStore) UpdatePipeline(p *models.Pipeline) error {
+	if !x.scope.Acts(p.OrgID, p.WorkspaceID) || !x.ActsOn("pipelines", p.ID) {
+		return ErrOutsideScope
+	}
+	return x.st.UpdatePipeline(p)
 }
 
 // Run is GetRun, answering ErrNotVisible for a run the scope does not see.
@@ -253,6 +299,16 @@ func (x ScopedStore) ListPipelines() ([]models.Pipeline, error) {
 		return x.st.ListPipelinesByOrgAndWorkspace(x.scope.OrgID, x.scope.Workspace)
 	}
 	return x.st.ListPipelinesByWorkspace(x.scope.Workspace)
+}
+
+// PipelinesAfter is one page of the current workspace's pipelines in an
+// organization, starting after the pipeline afterID, and whether there are
+// more.
+func (x ScopedStore) PipelinesAfter(afterID string, limit int) ([]models.Pipeline, bool, error) {
+	if !x.scope.Tenanted() {
+		return []models.Pipeline{}, false, nil
+	}
+	return x.st.ListPipelinesByOrgAndWorkspaceCursor(x.scope.OrgID, x.scope.Workspace, afterID, limit)
 }
 
 // DLQ lists the current workspace's dead-letter entries.

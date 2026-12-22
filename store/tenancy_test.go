@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -188,3 +189,68 @@ func TestScopedListMethods(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+// Pipelines read, changed and listed through the scope (ADR-049): a member
+// of both workspaces, working in wsA, reads wsB's pipeline but changes only
+// wsA's, and no write moves a pipeline out of the workspace.
+func TestScopedPipelines(t *testing.T) {
+	w := newWorld(t)
+	inA := Scoped(w.st, tenancy.New("org1", "wsA", []string{"wsA", "wsB"}, tenancy.ActorPerson))
+	for _, c := range []struct {
+		name, id     string
+		read, change error
+	}{
+		{"wsA's", w.pipeA, nil, nil},
+		{"wsB's", w.pipeB, nil, ErrOutsideScope},
+		{"the other organization's", w.pipe2, ErrOutsideScope, ErrOutsideScope},
+		{"a missing", "no-such-id", ErrNotVisible, ErrNotVisible},
+	} {
+		if _, err := inA.Pipeline(c.id); err != c.read {
+			t.Errorf("read %s pipeline: %v, want %v", c.name, err, c.read)
+		}
+		if _, err := inA.PipelineToChange(c.id); err != c.change {
+			t.Errorf("read %s pipeline to change it: %v, want %v", c.name, err, c.change)
+		}
+	}
+	if !errors.Is(ErrOutsideScope, ErrNotVisible) || ErrOutsideScope.Error() != ErrNotVisible.Error() {
+		t.Error("ErrOutsideScope must be an ErrNotVisible and read the same")
+	}
+	if _, err := Scoped(w.st, tenancy.Scope{}).Pipeline(w.pipeA); err != ErrNotVisible {
+		t.Errorf("read with no scope: %v, want ErrNotVisible", err)
+	}
+
+	page, more, err := inA.PipelinesAfter("", 10)
+	if err != nil || more || len(page) != 1 || page[0].ID != w.pipeA {
+		t.Errorf("list in wsA: %d pipelines, more %v, %v; want wsA's only", len(page), more, err)
+	}
+
+	mine, err := w.st.GetPipeline(w.pipeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := w.st.GetPipeline(w.pipeB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, claimed := *mine, *theirs
+	moved.WorkspaceID = "wsB"   // wsA's pipeline, sent to wsB
+	claimed.WorkspaceID = "wsA" // wsB's pipeline, passed off as wsA's
+	for name, p := range map[string]*models.Pipeline{"moving a pipeline out": &moved, "claiming another's": &claimed, "editing another's": theirs} {
+		if err := inA.UpdatePipeline(p); err != ErrOutsideScope {
+			t.Errorf("%s: %v, want ErrOutsideScope", name, err)
+		}
+	}
+	mine.Name = "renamed"
+	if err := inA.UpdatePipeline(mine); err != nil {
+		t.Errorf("update of wsA's pipeline: %v", err)
+	}
+
+	created := &models.Pipeline{ID: common.NewID(), Name: "new", OrgID: "org1", WorkspaceID: "wsB", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := inA.CreatePipeline(created); err != ErrOutsideScope {
+		t.Errorf("create in wsB: %v, want ErrOutsideScope", err)
+	}
+	created.WorkspaceID = "wsA"
+	if err := inA.CreatePipeline(created); err != nil {
+		t.Errorf("create in wsA: %v", err)
+	}
+}

@@ -126,14 +126,7 @@ func (h *PipelineHandler) List(w http.ResponseWriter, r *http.Request) {
 		// Scoped to the workspace as well as the org. Listing by org alone
 		// showed every pipeline in the organization under every workspace,
 		// so switching workspaces changed nothing on this page.
-		wsID, ok := effectiveWorkspace(r)
-		if !ok {
-			writeJSON(w, http.StatusOK, store.CursorResult{
-				Items: []PipelineSummary{}, HasNext: false, Limit: limit,
-			})
-			return
-		}
-		pipelines, hasNext, err := h.store.ListPipelinesByOrgAndWorkspaceCursor(orgID, wsID, after, limit)
+		pipelines, hasNext, err := scopedStore(h.store, r).PipelinesAfter(after, limit)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -158,7 +151,7 @@ func (h *PipelineHandler) List(w http.ResponseWriter, r *http.Request) {
 	if OrgResolverFunc != nil {
 		pipelines = []models.Pipeline{}
 	} else {
-		pipelines, err = h.store.ListPipelinesByWorkspace(GetWorkspaceID(r))
+		pipelines, err = scopedStore(h.store, r).ListPipelines()
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -173,13 +166,8 @@ func (h *PipelineHandler) List(w http.ResponseWriter, r *http.Request) {
 
 func (h *PipelineHandler) Get(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	pipeline, err := h.store.GetPipeline(id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
-		return
-	}
-	if !pipelineVisible(r, pipeline) {
-		DenyOrgAccess(w, r)
+	pipeline, ok := pipelineToRead(w, r, h.store, id)
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, pipeline)
@@ -274,7 +262,7 @@ func (h *PipelineHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	p.WebhookToken = tok
 
-	if err := h.store.CreatePipeline(&p); err != nil {
+	if err := scopedStore(h.store, r).CreatePipeline(&p); err != nil {
 		// A pipeline_id collision is the caller asking for something that
 		// already exists, not a server fault. It used to surface as a 500
 		// with the driver's own text in it, which told a client nothing
@@ -400,13 +388,8 @@ func graphUnchanged(existing, updated *models.Pipeline) bool {
 func (h *PipelineHandler) Update(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
-	existing, err := h.store.GetPipeline(id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
-		return
-	}
-	if !pipelineActionable(r, existing) {
-		DenyOrgAccess(w, r)
+	existing, ok := pipelineToChange(w, r, h.store, id)
+	if !ok {
 		return
 	}
 
@@ -515,7 +498,7 @@ func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.
 		return nil, http.StatusBadRequest, "a published pipeline cannot be returned to draft; disable it instead"
 	}
 
-	if err := h.store.UpdatePipeline(&p); err != nil {
+	if err := scopedStore(h.store, r).UpdatePipeline(&p); err != nil {
 		return nil, http.StatusInternalServerError, err.Error()
 	}
 
@@ -534,13 +517,8 @@ func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.
 
 func (h *PipelineHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	existing, err := h.store.GetPipeline(id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
-		return
-	}
-	if !pipelineActionable(r, existing) {
-		DenyOrgAccess(w, r)
+	existing, ok := pipelineToChange(w, r, h.store, id)
+	if !ok {
 		return
 	}
 
@@ -841,11 +819,7 @@ func depsScope(r *http.Request, pipelineOrg string) string {
 
 func (h *PipelineHandler) ListVersions(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	// A failed read is refused like another organization's pipeline: the
-	// check used to run only when the read succeeded.
-	p, err := h.store.GetPipeline(id)
-	if err != nil || !pipelineVisible(r, p) {
-		DenyOrgAccess(w, r)
+	if _, ok := pipelineToRead(w, r, h.store, id); !ok {
 		return
 	}
 	versions, err := h.store.ListPipelineVersions(id)
@@ -861,14 +835,8 @@ func (h *PipelineHandler) ListVersions(w http.ResponseWriter, r *http.Request) {
 
 func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	existing, err := h.store.GetPipeline(id)
-	if err == nil {
-		if !pipelineActionable(r, existing) {
-			DenyOrgAccess(w, r)
-			return
-		}
-	} else {
-		writeError(w, http.StatusNotFound, "pipeline not found")
+	existing, ok := pipelineToChange(w, r, h.store, id)
+	if !ok {
 		return
 	}
 	// A git-managed pipeline's definition is its repository's. Rolling it
@@ -923,7 +891,7 @@ func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.store.UpdatePipeline(&p); err != nil {
+	if err := scopedStore(h.store, r).UpdatePipeline(&p); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -935,13 +903,8 @@ func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 
 func (h *PipelineHandler) Validate(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	p, err := h.store.GetPipeline(id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
-		return
-	}
-	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w, r)
+	p, ok := pipelineToRead(w, r, h.store, id)
+	if !ok {
 		return
 	}
 
@@ -982,13 +945,8 @@ func (h *PipelineHandler) ValidateDocument(w http.ResponseWriter, r *http.Reques
 // (pagination, dynamic expansion) without running anything.
 func (h *PipelineHandler) Plan(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	p, err := h.store.GetPipeline(id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
-		return
-	}
-	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w, r)
+	p, ok := pipelineToRead(w, r, h.store, id)
+	if !ok {
 		return
 	}
 	plan, err := engine.PlanPipeline(p)
@@ -1074,7 +1032,7 @@ func (h *PipelineHandler) Import(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.store.CreatePipeline(p); err != nil {
+	if err := scopedStore(h.store, r).CreatePipeline(p); err != nil {
 		// The store's text names constraints and other rows; it is for
 		// the log, not for the caller.
 		log.Printf("import pipeline: %v", err)
@@ -1086,15 +1044,8 @@ func (h *PipelineHandler) Import(w http.ResponseWriter, r *http.Request) {
 
 func (h *PipelineHandler) Clone(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	orig, err := h.store.GetPipeline(id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
-		return
-	}
-
-	// Validate org access
-	if !pipelineVisible(r, orig) {
-		DenyOrgAccess(w, r)
+	orig, ok := pipelineToRead(w, r, h.store, id)
+	if !ok {
 		return
 	}
 
@@ -1173,9 +1124,11 @@ func (h *PipelineHandler) Clone(w http.ResponseWriter, r *http.Request) {
 
 	// Retried on the store's own uniqueness check rather than looked up
 	// first, so two clones at once cannot take the same slug.
+	scoped := scopedStore(h.store, r)
+	var err error
 	for _, slug := range cloneSlugs(orig.PipelineID) {
 		clone.PipelineID = slug
-		if err = h.store.CreatePipeline(&clone); !errors.Is(err, store.ErrDuplicatePipelineID) {
+		if err = scoped.CreatePipeline(&clone); !errors.Is(err, store.ErrDuplicatePipelineID) {
 			break
 		}
 	}
@@ -1210,13 +1163,8 @@ func cloneSlugs(base string) []string {
 
 func (h *PipelineHandler) ValidateNodes(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	p, err := h.store.GetPipeline(id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
-		return
-	}
-	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w, r)
+	p, ok := pipelineToRead(w, r, h.store, id)
+	if !ok {
 		return
 	}
 
@@ -1231,13 +1179,8 @@ func (h *PipelineHandler) ValidateNodes(w http.ResponseWriter, r *http.Request) 
 
 func (h *PipelineHandler) Export(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	p, err := h.store.GetPipeline(id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
-		return
-	}
-	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w, r)
+	p, ok := pipelineToRead(w, r, h.store, id)
+	if !ok {
 		return
 	}
 
