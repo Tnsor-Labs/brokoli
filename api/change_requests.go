@@ -200,28 +200,7 @@ func (cs *ChangeRequestStore) get(pipelineID, id string) (*ChangeRequest, error)
 }
 
 func (cs *ChangeRequestStore) list(pipelineID, status string, limit int) ([]ChangeRequest, error) {
-	query := `SELECT ` + changeColumns + ` FROM change_requests WHERE pipeline_id = ?`
-	args := []any{pipelineID}
-	if status != "" {
-		query += ` AND status = ?`
-		args = append(args, status)
-	}
-	query += ` ORDER BY created_at DESC, id DESC LIMIT ?`
-	args = append(args, limit)
-	rows, err := cs.db.Query(cs.q(query), args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []ChangeRequest{}
-	for rows.Next() {
-		cr, err := scanChange(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *cr)
-	}
-	return out, rows.Err()
+	return cs.newest(`pipeline_id = ?`, []any{pipelineID}, status, limit)
 }
 
 // listRecent is the newest requests across the pipelines scope lists, with
@@ -232,6 +211,12 @@ func (cs *ChangeRequestStore) listRecent(scope tenancy.Scope, status string, lim
 	if err != nil {
 		return nil, err
 	}
+	return cs.newest(filter, args, status, limit)
+}
+
+// newest is the newest requests filter selects, with a status if given.
+// filter is SQL text, never input: its values are in args.
+func (cs *ChangeRequestStore) newest(filter string, args []any, status string, limit int) ([]ChangeRequest, error) {
 	query := `SELECT ` + changeColumns + ` FROM change_requests WHERE ` + filter
 	if status != "" {
 		query += ` AND status = ?`
@@ -239,7 +224,7 @@ func (cs *ChangeRequestStore) listRecent(scope tenancy.Scope, status string, lim
 	}
 	query += ` ORDER BY created_at DESC, id DESC LIMIT ?`
 	args = append(args, limit)
-	rows, err := cs.db.Query(cs.q(query), args...)
+	rows, err := cs.db.Query(cs.q(query), args...) // #nosec G701 -- fixed SQL text; every value is a bound argument
 	if err != nil {
 		return nil, err
 	}
