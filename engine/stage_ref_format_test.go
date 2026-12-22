@@ -90,6 +90,16 @@ func TestStageRefToNDJSONFileConvertsArrow(t *testing.T) {
 	}
 	defer func() { _ = os.Remove(path) }()
 
+	// The rows sit in the shared temp directory until the script's folder
+	// takes them, so no other user may read them there.
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("staged input has mode %o, want 600", perm)
+	}
+
 	rows := stagedRows(t, path)
 	if len(rows) != len(ds.Rows) {
 		t.Fatalf("staged %d rows, want %d -- the wrapper would see this many", len(rows), len(ds.Rows))

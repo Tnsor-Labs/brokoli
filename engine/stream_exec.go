@@ -448,11 +448,13 @@ func stageRefToNDJSONFile(outputs *nodeOutputs, ref *artifact.DatasetRef) (strin
 		return "", fmt.Errorf("open input blob: %w", err)
 	}
 	defer rc.Close()
-	path := filepath.Join(os.TempDir(), fmt.Sprintf("brokoli_in_%d.ndjson", time.Now().UnixNano()))
-	f, err := os.Create(path) // #nosec G304 -- os.TempDir joined with a process-generated nanosecond name.
+	// CreateTemp, not a name built here: the temp directory is shared, and this
+	// holds pipeline rows, so the file must be new and readable only by us.
+	f, err := os.CreateTemp("", "brokoli_in_*.ndjson")
 	if err != nil {
 		return "", fmt.Errorf("create staged input: %w", err)
 	}
+	path := f.Name()
 	if err := writeRefAsNDJSON(outputs, ref, rc, f); err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)

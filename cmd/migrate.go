@@ -130,6 +130,7 @@ func runMigrate(cmd *cobra.Command, args []string) error {
 	log.Println("")
 	log.Println("Clearing target tables...")
 	for i := len(tables) - 1; i >= 0; i-- {
+		// #nosec G201 -- table and column names come from the fixed list in this file
 		dstDB.Exec(fmt.Sprintf("DELETE FROM %s", tables[i].name))
 	}
 
@@ -191,12 +192,14 @@ func runMigrate(cmd *cobra.Command, args []string) error {
 
 func tableCount(db *sql.DB, table string) int {
 	var count int
+	// #nosec G201 -- table and column names come from the fixed list in this file
 	db.QueryRow(fmt.Sprintf("SELECT COUNT(*) FROM %s", table)).Scan(&count)
 	return count
 }
 
 func migrateTable(src, dst *sql.DB, table, columns string, destIsPG bool) (int, error) {
 	cols := strings.Split(columns, ", ")
+	// #nosec G201 -- table and column names come from the fixed list in this file
 	selectSQL := fmt.Sprintf("SELECT %s FROM %s", columns, table)
 
 	rows, err := src.Query(selectSQL)
@@ -214,6 +217,7 @@ func migrateTable(src, dst *sql.DB, table, columns string, destIsPG bool) (int, 
 			placeholders[i] = "?"
 		}
 	}
+	// #nosec G201 -- table and column names come from the fixed list in this file
 	insertSQL := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)",
 		table, columns, strings.Join(placeholders, ", "))
 

@@ -26,6 +26,11 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A code node's staged input is private to the server.** When a large input was
+  handed to a script, its rows were first written to the shared temp directory
+  under a predictable name, readable by other users of the machine. The file is
+  now created new, with a random name and mode 600. _hc12r_
+
 - **Webhook tokens are now minted and preserved on deploy.** A pipeline could
   ask the server to arm a webhook by sending `webhook_token` present and empty
   (the SDK's `Pipeline(webhook=True)`), but `GenerateWebhookToken` had no caller,

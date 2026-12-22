@@ -862,7 +862,8 @@ func ConnectionTypes(w http.ResponseWriter, r *http.Request) {
 			"fields":      []string{"host", "port", "schema", "login", "password", "extra"},
 			"hints": map[string]string{
 				"schema": "/upload (empty: the login directory)",
-				"extra":  `{"host_key": "SHA256:...", "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----...", "passphrase": "..."}`,
+				// #nosec G101 -- a placeholder shown in the form, not a key
+				"extra": `{"host_key": "SHA256:...", "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----...", "passphrase": "..."}`,
 			}},
 		{"type": "generic", "label": "Generic", "category": "other", "icon": "connGeneric",
 			"description": "Any other system — bring your own settings",

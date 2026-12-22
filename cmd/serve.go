@@ -246,6 +246,7 @@ var serveCmd = &cobra.Command{
 			days, convErr := strconv.Atoi(v)
 			switch {
 			case convErr != nil || days < 0:
+				// #nosec G706 -- the operator's own environment, quoted with %q
 				log.Printf("WARNING: invalid BROKOLI_RUN_RETENTION_DAYS %q — retention disabled", v)
 			case days > 0:
 				eng.StartRunRetentionSweep(days, engine.DefaultRetentionSweepInterval)
@@ -1243,6 +1244,7 @@ func defaultWorkerDrainTimeout() time.Duration {
 		if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
 			return time.Duration(secs) * time.Second
 		}
+		// #nosec G706 -- the operator's own environment, quoted with %q
 		log.Printf("WARNING: ignoring BROKOLI_WORKER_DRAIN_TIMEOUT=%q: expected a duration like 5m or a number of seconds", v)
 	}
 	return 25 * time.Second
