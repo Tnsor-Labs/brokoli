@@ -119,7 +119,8 @@ func (h *messagesAPI) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws := workspaceOf(r)
-	if why := h.resolveLinks(a, ws, m.Links); why != "" {
+	linked, why := h.resolveLinks(r, a, ws, m.Links)
+	if why != "" {
 		writeError(w, http.StatusBadRequest, why)
 		return
 	}
@@ -154,7 +155,7 @@ func (h *messagesAPI) send(w http.ResponseWriter, r *http.Request) {
 	// named is refused; the workspace's readers who cannot are left out.
 	readers := people[:0:0]
 	for _, p := range people {
-		if why := h.mayRead(p.ID, ws, m.Links); why != "" {
+		if why := h.mayRead(p.ID, ws, linked); why != "" {
 			if audience == "person" {
 				writeError(w, http.StatusBadRequest, fmt.Sprintf("%s may not see what this message links to: %s", p.Username, why))
 				return
@@ -249,58 +250,58 @@ func (h *messagesAPI) compose(in sendInput) (*Message, string) {
 	return &Message{Level: level, Topic: topic, Text: text, Links: links}, ""
 }
 
-// resolveLinks fills in each link's pipeline and label, and checks the
-// agent may see each one.
-func (h *messagesAPI) resolveLinks(a *Agent, ws string, links []MessageLink) string {
+// resolveLinks fills in each link's pipeline and label, checks the agent
+// may see each one, and answers the pipelines linked, each once. A link the
+// agent may not see is refused like one that does not exist: it is not the
+// agent's to learn about.
+func (h *messagesAPI) resolveLinks(r *http.Request, a *Agent, ws string, links []MessageLink) ([]*models.Pipeline, string) {
+	scoped := scopedStore(h.pc.store, r)
+	linked := make(map[string]*models.Pipeline, len(links))
+	out := make([]*models.Pipeline, 0, len(links))
 	for i := range links {
 		l := &links[i]
+		missing := fmt.Sprintf("no %s %s", strings.ReplaceAll(l.Kind, "_", " "), l.ID)
 		pipelineID := l.ID
 		switch l.Kind {
 		case LinkRun:
-			run, err := h.pc.store.GetRun(l.ID)
+			run, err := scoped.Run(l.ID)
 			if err != nil {
-				return fmt.Sprintf("no run %s", l.ID)
+				return nil, missing
 			}
 			pipelineID = run.PipelineID
 		case LinkChangeRequest:
 			if changeRequests == nil {
-				return "change requests are not available on this server"
+				return nil, "change requests are not available on this server"
 			}
 			cr, err := changeRequests.byID(l.ID)
 			if err != nil {
-				return fmt.Sprintf("no change request %s", l.ID)
+				return nil, missing
 			}
 			pipelineID, l.Label = cr.PipelineID, cr.Title
 		}
-		p, err := h.pc.store.GetPipeline(pipelineID)
-		if err != nil || p == nil {
-			return fmt.Sprintf("no pipeline %s", pipelineID)
-		}
-		if ok, _ := h.users.agentMaySeePipeline(h.pc, a.ID, ws, p); !ok {
-			// The same answer as a link that does not exist: what the
-			// agent may not see is not its to learn about.
-			return fmt.Sprintf("no %s %s", strings.ReplaceAll(l.Kind, "_", " "), l.ID)
+		p := linked[pipelineID]
+		if p == nil {
+			var err error
+			if p, err = scoped.Pipeline(pipelineID); err != nil {
+				return nil, missing
+			}
+			if ok, _ := h.users.agentMaySeePipeline(h.pc, a.ID, ws, p); !ok {
+				return nil, missing
+			}
+			linked[pipelineID] = p
+			out = append(out, p)
 		}
 		l.PipelineID = p.ID
 		if l.Kind == LinkPipeline {
 			l.Label = p.Name
 		}
 	}
-	return ""
+	return out, ""
 }
 
-// mayRead is why person may not see every linked pipeline, or "".
-func (h *messagesAPI) mayRead(personID, ws string, links []MessageLink) string {
-	seen := map[string]bool{}
-	for _, l := range links {
-		if seen[l.PipelineID] {
-			continue
-		}
-		seen[l.PipelineID] = true
-		p, err := h.pc.store.GetPipeline(l.PipelineID)
-		if err != nil || p == nil {
-			return "a linked pipeline is gone"
-		}
+// mayRead is why person may not see every one of the linked pipelines, or "".
+func (h *messagesAPI) mayRead(personID, ws string, linked []*models.Pipeline) string {
+	for _, p := range linked {
 		if ok, why := h.users.personMaySeePipeline(h.pc, personID, ws, p); !ok {
 			return why
 		}

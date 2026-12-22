@@ -21,9 +21,9 @@ import (
 //
 // This walks package api and fails on a call to a tenant-data method of
 // the raw store (the interfaces below) from a function not on the
-// allowlist. The allowlist is today's remaining call sites, each with how
-// many calls it makes; it may only shrink. A stale entry fails too, so a
-// migrated site is taken off the list in the same change.
+// allowlist. Each entry has how many calls it makes and why they stay on
+// the raw store. A stale entry fails too, so a site that no longer needs
+// one is taken off the list in the same change.
 
 // tenantInterfaces are the store interfaces whose rows belong to a
 // workspace. A method declared on one of them is tenant data.
@@ -35,8 +35,8 @@ var tenantInterfaces = map[string]bool{
 }
 
 // rawTenantCallAllowlist is "file: function: Method" -> number of calls.
-// Every entry is a site still to move onto the scoped store, or a system
-// caller with no request scope; the reason is in the comment.
+// Every entry is a system caller with no request scope, or a handler that
+// has to read past its own; the reason is in the comment.
 var rawTenantCallAllowlist = map[string]int{
 	// System callers, with no request scope to use.
 	// Trigger dispatch runs from the event bus, not a request; it checks
@@ -52,9 +52,14 @@ var rawTenantCallAllowlist = map[string]int{
 	// A webhook is authenticated by the pipeline's own token, not a
 	// person, so there is no request scope.
 	"handlers_misc.go: webhookTriggerHandler: GetPipeline": 1,
-	// The ids come from the scoped list just before; fetching each
+	// The ids come from a scoped list just before; fetching each
 	// through the scope again would double the reads.
-	"handlers_run_started_by.go: ListStartedBy: GetRun": 1,
+	"handlers_run_started_by.go: ListStartedBy: GetRun":            1,
+	"handlers_misc.go: dashboardHandler: ListRunsByPipeline":       1,
+	"handlers_misc.go: pipelineSummaryHandler: ListRunsByPipeline": 1,
+	// The graph reads the organization's dependencies, then keeps those of
+	// the pipelines the scoped list returns.
+	"handlers_misc.go: pipelineDependencyGraphHandler: ListPipelineDepsByOrg": 1,
 
 	// A pipeline's dependents may be in workspaces the caller does not
 	// belong to. The dependency lookups read the organization's, to refuse
@@ -67,30 +72,6 @@ var rawTenantCallAllowlist = map[string]int{
 	"handlers_pipeline.go: commitDelete: UpdatePipelineTx":                    1,
 	"handlers_pipeline.go: dependentsOf: ListPipelineDepsByOrg":               1,
 	"handlers_pipeline.go: validateDependencyOrgScope: ListPipelineDepsByOrg": 1,
-
-	// Still to move onto the scoped store. Each one checks the scope
-	// by hand today, before or after the raw call.
-	"agent_messages_handlers.go: mayRead: GetPipeline":                        1,
-	"agent_messages_handlers.go: resolveLinks: GetPipeline":                   1,
-	"agent_messages_handlers.go: resolveLinks: GetRun":                        1,
-	"agent_trigger_views.go: runNotices: GetRun":                              1,
-	"agent_trigger_views.go: visiblePipeline: GetPipeline":                    1,
-	"agent_triggers_handlers.go: check: GetPipeline":                          1,
-	"agent_triggers_handlers.go: testPipeline: GetPipeline":                   1,
-	"agent_triggers_handlers.go: testPipeline: ListPipelines":                 1,
-	"change_requests.go: listWorkspace: GetPipeline":                          1,
-	"change_requests.go: pipeline: GetPipeline":                               1,
-	"handlers_misc.go: dashboardHandler: ListPipelinesByOrgAndWorkspace":      1,
-	"handlers_misc.go: dashboardHandler: ListPipelinesByWorkspace":            1,
-	"handlers_misc.go: dashboardHandler: ListRunsByPipeline":                  1,
-	"handlers_misc.go: pipelineDependencyGraphHandler: ListPipelineDepsByOrg": 1,
-	"handlers_misc.go: pipelineDependentsHandler: GetPipeline":                1,
-	"handlers_misc.go: pipelineDependentsHandler: ListPipelineDepsByOrg":      1,
-	"handlers_misc.go: pipelineDepsHandler: GetPipeline":                      1,
-	"handlers_misc.go: pipelineSummaryHandler: ListRunsByPipeline":            1,
-	"routes.go: RegisterRoutes: GetPipeline":                                  1,
-	"routes.go: RegisterRoutes: GetPipelineByPipelineIDInOrg":                 1,
-	"routes.go: RegisterRoutes: GetPipelineByPipelineIDInWorkspace":           1,
 }
 
 func TestHandlersReachTenantDataThroughTheScope(t *testing.T) {

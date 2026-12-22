@@ -312,6 +312,45 @@ func TestAPersonMaySeeOnlyTheirWorkspacesPipelines(t *testing.T) {
 	}
 }
 
+// Links are checked for the agent that sends them and for each person who
+// would read them: every linked pipeline, not only the first, and one the
+// agent may not see is answered like one that does not exist.
+func TestMessageLinksKeepToTheWorkspace(t *testing.T) {
+	b := newMessageBed(t)
+	multiTenant(t, map[string][]string{b.ids["vic"]: {wsAlpha}, b.ids["ada"]: {wsAlpha, wsBeta}, b.ids["eve"]: {wsAlpha}, b.agentID: {wsAlpha}})
+	alpha, beta := seedPipeline(t, b.s, "alpha-p", wsAlpha), seedPipeline(t, b.s, "beta-p", wsBeta)
+	if err := b.s.CreateRun(&models.Run{ID: "beta-run", PipelineID: beta.ID, OrgID: wsOrg, Status: models.RunStatusFailed}); err != nil {
+		t.Fatal(err)
+	}
+	h := &messagesAPI{users: b.users, pc: NewPermissionChecker(b.s)}
+	a, err := b.users.GetAgent(b.agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := request(http.MethodPost, "/api/agents/me/messages", "", b.agentID, wsAlpha, nil)
+
+	link := MessageLink{Kind: LinkPipeline, ID: alpha.ID}
+	linked, why := h.resolveLinks(r, a, wsAlpha, []MessageLink{link, link})
+	if why != "" || len(linked) != 1 || linked[0].ID != alpha.ID {
+		t.Errorf("the agent's own pipeline, linked twice: %d pipelines, %q", len(linked), why)
+	}
+	for _, c := range []MessageLink{
+		{Kind: LinkPipeline, ID: beta.ID}, {Kind: LinkPipeline, ID: "nope"},
+		{Kind: LinkRun, ID: "beta-run"}, {Kind: LinkRun, ID: "nope"},
+	} {
+		if _, why := h.resolveLinks(r, a, wsAlpha, []MessageLink{link, c}); why != "no "+c.Kind+" "+c.ID {
+			t.Errorf("link to %s %s: %q", c.Kind, c.ID, why)
+		}
+	}
+
+	if why := h.mayRead(b.ids["vic"], wsAlpha, []*models.Pipeline{alpha}); why != "" {
+		t.Errorf("vic, own workspace's pipeline: %s", why)
+	}
+	if why := h.mayRead(b.ids["vic"], wsAlpha, []*models.Pipeline{alpha, beta}); why == "" {
+		t.Error("vic may read a message that also links another workspace's pipeline")
+	}
+}
+
 func TestOldMessagesArePruned(t *testing.T) {
 	b := newMessageBed(t)
 	ms, err := NewMessageStore(b.users.db)

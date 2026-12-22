@@ -242,6 +242,31 @@ func (x ScopedStore) PipelineToChange(id string) (*models.Pipeline, error) {
 	return x.pipelineIf(id, x.scope.Acts)
 }
 
+// PipelineToChangeNamed is PipelineToChange for a pipeline named by its id
+// or by its pipeline_id. A pipeline_id is unique within a workspace: the
+// current one is looked in first, then the organization, which answers only
+// when exactly one workspace has it.
+func (x ScopedStore) PipelineToChangeNamed(ref string) (*models.Pipeline, error) {
+	p, err := x.PipelineToChange(ref)
+	if err != ErrNotVisible || !x.scope.Valid() || ref == "" {
+		return p, err // found, unreadable, or an id outside the scope
+	}
+	p, err = x.st.GetPipelineByPipelineIDInWorkspace(x.scope.OrgID, x.scope.Workspace, ref)
+	if errors.Is(err, sql.ErrNoRows) {
+		p, err = x.st.GetPipelineByPipelineIDInOrg(x.scope.OrgID, ref)
+	}
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, ErrAmbiguousPipelineID) {
+		return nil, ErrNotVisible
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !x.scope.Acts(p.OrgID, p.WorkspaceID) {
+		return nil, ErrOutsideScope
+	}
+	return p, nil
+}
+
 // pipelineIf loads pipeline id when the rule allows it. The row carries its
 // own organization and workspace, so one read answers both questions.
 func (x ScopedStore) pipelineIf(id string, allowed func(orgID, ws string) bool) (*models.Pipeline, error) {

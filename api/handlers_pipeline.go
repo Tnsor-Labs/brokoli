@@ -531,7 +531,7 @@ func (h *PipelineHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	deps, err := h.dependentsOf(r, existing)
+	deps, err := dependentsOf(h.store, r, existing)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "load dependents: "+err.Error())
 		return
@@ -598,13 +598,13 @@ type pipelineDependents struct {
 
 // dependentsOf loads the organization's dependency adjacency once and
 // finds existing's direct dependents in it.
-func (h *PipelineHandler) dependentsOf(r *http.Request, existing *models.Pipeline) (pipelineDependents, error) {
-	summaries, err := h.store.ListPipelineDepsByOrg(depsScope(r, existing.OrgID))
+func dependentsOf(s store.Store, r *http.Request, existing *models.Pipeline) (pipelineDependents, error) {
+	summaries, err := s.ListPipelineDepsByOrg(depsScope(r, existing.OrgID))
 	if err != nil {
 		return pipelineDependents{}, err
 	}
 	out := pipelineDependents{summaries: summaries, direct: directDependents(summaries, existing.ID)}
-	scoped := scopedStore(h.store, r)
+	scoped := scopedStore(s, r)
 	for _, d := range out.direct {
 		if scoped.Visible("pipelines", d.ID) {
 			out.visible = append(out.visible, d)

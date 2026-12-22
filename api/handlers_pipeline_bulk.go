@@ -175,7 +175,7 @@ func (h *PipelineHandler) bulkDeleteOne(r *http.Request, id string) (string, boo
 	if !ok {
 		return "not found", false
 	}
-	deps, err := h.dependentsOf(r, existing)
+	deps, err := dependentsOf(h.store, r, existing)
 	if err != nil {
 		return "load dependents: " + err.Error(), false
 	}

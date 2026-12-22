@@ -57,6 +57,8 @@ func TestPipelineScopedRoutesAnswerAlikeForMissingAndForeign(t *testing.T) {
 		{http.MethodPost, "/api/pipelines/%s/validate-nodes"},
 		{http.MethodGet, "/api/pipelines/%s/plan"},
 		{http.MethodGet, "/api/pipelines/%s/export"},
+		{http.MethodGet, "/api/pipelines/%s/deps"},
+		{http.MethodGet, "/api/pipelines/%s/dependents"},
 	} {
 		var answers []string
 		for _, id := range []string{"foreign", "does-not-exist"} {
@@ -85,6 +87,23 @@ func (f failingPipelineReads) GetPipeline(id string) (*models.Pipeline, error) {
 		return nil, errors.New("database is unavailable")
 	}
 	return f.Store.GetPipeline(id)
+}
+
+// failingPipelineLists is a store that cannot list pipelines.
+type failingPipelineLists struct{ store.Store }
+
+func (failingPipelineLists) ListPipelinesByOrgAndWorkspace(_, _ string) ([]models.Pipeline, error) {
+	return nil, errors.New("database is unavailable")
+}
+
+// The dashboard says so when its pipelines cannot be read. The error was
+// dropped, and a server with every pipeline unreadable looked empty.
+func TestDashboardReportsAFailedPipelineRead(t *testing.T) {
+	rec := httptest.NewRecorder()
+	dashboardHandler(failingPipelineLists{newOrgCheckStore(t)})(rec, orgRequest(http.MethodGet, "/api/dashboard", "org-mine"))
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "database is unavailable") {
+		t.Errorf("status %d %s, want a 500 without the store's own text", rec.Code, rec.Body.String())
+	}
 }
 
 // A run whose pipeline cannot be read is not shown: the check used to be
