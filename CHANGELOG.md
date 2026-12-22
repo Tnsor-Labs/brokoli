@@ -30,6 +30,11 @@ reconstruct from git archaeology.
   handed to a script, its rows were first written to the shared temp directory
   under a predictable name, readable by other users of the machine. The file is
   now created new, with a random name and mode 600. _hc12r_
+- **A plugin timeout says whose deadline it was.** The plugin manager copied the
+  node's deadline into the runner, so two equal deadlines raced and the error
+  could not say which one ended the plugin. The node's attempt now owns the
+  deadline, the plugin default (5 minutes) applies only when there is none, and
+  the two are reported differently. Closes #235. _hc12r_
 
 - **Webhook tokens are now minted and preserved on deploy.** A pipeline could
   ask the server to arm a webhook by sending `webhook_token` present and empty

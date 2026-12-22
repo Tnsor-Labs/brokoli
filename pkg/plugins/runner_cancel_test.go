@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Tnsor-Labs/brokoli/extensions"
 )
 
 // The whole file is Unix-only: the fixture is a POSIX shell script and
@@ -231,8 +233,58 @@ func TestRunner_Timeout_StillReportsTimeout(t *testing.T) {
 	if err == nil {
 		t.Fatal("read past the runner timeout returned a nil error")
 	}
-	if !strings.Contains(err.Error(), "timed out") {
-		t.Errorf("error %q does not report the timeout", err)
+	if !strings.Contains(err.Error(), "timed out after 400ms") || !errors.Is(err, ErrInvocationTimeout) {
+		t.Errorf("error %q does not report the runner's own timeout", err)
+	}
+}
+
+// Whichever deadline is sooner is the one reported, whether or not the
+// runner has a timeout of its own (#235).
+func TestRunner_ReportsTheCallersDeadline(t *testing.T) {
+	for _, timeout := range []time.Duration{0, 30 * time.Second} {
+		runner := NewRunner(slowPlugin(t), timeout)
+		runner.terminationGrace = 300 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+
+		_, err := runner.Read(ctx, Config{}, "blocking", nil)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrInvocationTimeout) {
+			t.Errorf("runner timeout %s: error %v does not report the caller's deadline", timeout, err)
+		}
+	}
+}
+
+// The attempt owns the deadline when it has one. DefaultTimeout applies only
+// to a caller that set none, and must not cut a longer attempt short.
+func TestManager_AttemptOwnsTheDeadline(t *testing.T) {
+	mgr, err := NewManager("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.DefaultTimeout = 300 * time.Millisecond
+	run := func(ctx context.Context) error {
+		_, err := mgr.Execute(extensions.ExecutionContext{Context: ctx, NodeType: "source_slow",
+			Config: map[string]interface{}{"stream": "blocking"}})
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := run(ctx); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrInvocationTimeout) {
+		t.Errorf("attempt with a deadline: error %v, want the attempt's own", err)
+	}
+	if took := time.Since(start); took < 800*time.Millisecond {
+		t.Errorf("the plugin was stopped after %s, before the attempt's 900ms deadline", took)
+	}
+	if err := run(nil); !errors.Is(err, ErrInvocationTimeout) {
+		t.Errorf("attempt with no deadline: error %v, want DefaultTimeout's", err)
+	}
+
+	cancelled, stop := context.WithCancel(context.Background())
+	stop()
+	if err := run(cancelled); !errors.Is(err, context.Canceled) {
+		t.Errorf("attempt already cancelled: error %v, want context.Canceled", err)
 	}
 }
 

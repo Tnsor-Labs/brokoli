@@ -63,15 +63,29 @@ type Runner struct {
 	ProgressHandler func(Progress)
 }
 
+// ErrInvocationTimeout is why an invocation ended when the runner's own
+// timeout fired, as opposed to a deadline on the caller's context.
+var ErrInvocationTimeout = errors.New("plugin invocation timeout")
+
 // NewRunner constructs a Runner for the given manifest. Timeout is
 // an overall wall-clock cap on the plugin invocation; the runner sends
-// SIGTERM on timeout and SIGKILL after a short grace period.
+// SIGTERM on timeout and SIGKILL after a short grace period. Zero means the
+// runner sets no cap, for a caller whose context already carries the deadline.
 func NewRunner(m *Manifest, timeout time.Duration) *Runner {
 	return &Runner{
 		manifest:         m,
 		timeout:          timeout,
 		terminationGrace: pluginTerminationGrace,
 	}
+}
+
+// invocationContext applies the runner's own timeout, if it has one, and
+// records it as the cause, so the end of the context says whose deadline it was.
+func (r *Runner) invocationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if r.timeout <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeoutCause(ctx, r.timeout, ErrInvocationTimeout)
 }
 
 // RunResult is what a plugin invocation produces. Records is the
@@ -152,7 +166,7 @@ func (r *Runner) Run(ctx context.Context, cmd Command, stdinJSON []byte, extraSt
 		return nil, errors.New("runner: nil manifest")
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	ctx, cancel := r.invocationContext(ctx)
 	defer cancel()
 
 	args := append([]string{}, r.manifest.Args...)
@@ -348,9 +362,13 @@ func (r *Runner) Run(ctx context.Context, cmd Command, stdinJSON []byte, extraSt
 	// context was cancelled returns its result instead of being
 	// relabelled a cancellation.
 	if ctxErr := ctx.Err(); ctxErr != nil && (waitErr != nil || decodeErr != nil) {
+		if errors.Is(context.Cause(ctx), ErrInvocationTimeout) {
+			return result, fmt.Errorf("plugin %s %s: timed out after %s: %w",
+				r.manifest.Name, cmd, r.timeout, ErrInvocationTimeout)
+		}
 		if errors.Is(ctxErr, context.DeadlineExceeded) {
-			return result, fmt.Errorf("plugin %s %s: timed out after %s",
-				r.manifest.Name, cmd, r.timeout)
+			return result, fmt.Errorf("plugin %s %s: timed out at the caller's deadline: %w",
+				r.manifest.Name, cmd, ctxErr)
 		}
 		return result, fmt.Errorf("plugin %s %s: cancelled", r.manifest.Name, cmd)
 	}
@@ -488,7 +506,7 @@ func (r *Runner) Write(ctx context.Context, cfg Config, stream string, records [
 func (r *Runner) Spec(ctx context.Context) ([]byte, error) {
 	// Bypass the JSONL decoder — `spec` emits a single JSON object, not
 	// a line-delimited stream. Run exec directly.
-	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	ctx, cancel := r.invocationContext(ctx)
 	defer cancel()
 	args := append([]string{}, r.manifest.Args...)
 	args = append(args, string(CmdSpec))

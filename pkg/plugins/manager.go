@@ -287,16 +287,25 @@ func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.Executio
 	cfg := Config(ctx.Config)
 	stream, _ := ctx.Config["stream"].(string)
 
-	// Plugin-invocation timeout: prefer the parent context's deadline
-	// if it has one, otherwise fall back to DefaultTimeout.
-	timeout := m.DefaultTimeout
-	if dl, ok := deadline(ctx); ok {
-		timeout = time.Until(dl)
-		if timeout <= 0 {
-			return nil, fmt.Errorf("plugin %s: context already cancelled", man.Name)
-		}
+	// Use the real run/attempt context now threaded through ExecutionContext
+	// so a plugin invocation is cancelled along
+	// with the pipeline run or the node's own timeout, instead of running
+	// on an unrelated background context that never observes either.
+	bgCtx := ctx.Context
+	if bgCtx == nil {
+		bgCtx = context.Background()
+	}
+	if bgCtx.Err() != nil {
+		return nil, fmt.Errorf("plugin %s: not started: %w", man.Name, context.Cause(bgCtx))
 	}
 
+	// One owner for the deadline (#235). An attempt that has one keeps it,
+	// and the runner adds none of its own; DefaultTimeout is only for a
+	// caller that set no limit.
+	timeout := m.DefaultTimeout
+	if _, ok := bgCtx.Deadline(); ok {
+		timeout = 0
+	}
 	runner := NewRunner(man, timeout)
 
 	// Runner invokes LogHandler from two goroutines - the stderr drain
@@ -325,14 +334,6 @@ func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.Executio
 	}
 
 	start := time.Now()
-	// Use the real run/attempt context now threaded through ExecutionContext
-	// so a plugin invocation is cancelled along
-	// with the pipeline run or the node's own timeout, instead of running
-	// on an unrelated background context that never observes either.
-	bgCtx := ctx.Context
-	if bgCtx == nil {
-		bgCtx = context.Background()
-	}
 	switch kind {
 	case KindSource:
 		if stream == "" {
@@ -569,18 +570,6 @@ func dataSetToRecords(ds *common.DataSet) []map[string]interface{} {
 		out = append(out, rec)
 	}
 	return out
-}
-
-// deadline extracts a deadline from an ExecutionContext's real
-// context.Context, so a
-// plugin invocation's timeout tracks the attempt's actual deadline
-// (pipeline cancellation or the node's configured timeout, whichever is
-// sooner) instead of only ever falling back to DefaultTimeout.
-func deadline(ctx extensions.ExecutionContext) (time.Time, bool) {
-	if ctx.Context == nil {
-		return time.Time{}, false
-	}
-	return ctx.Context.Deadline()
 }
 
 // sortManifestsByName sorts in place.
