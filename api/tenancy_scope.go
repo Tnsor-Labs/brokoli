@@ -144,14 +144,6 @@ func pipelineVisible(r *http.Request, p *models.Pipeline) bool {
 	return p != nil && RequestScope(r).Sees(p.OrgID, p.WorkspaceID)
 }
 
-// pipelineActionable reports whether the request may change p: run, edit,
-// delete it. That is the current workspace, whose permissions the request
-// carries (tenancy.Scope.Acts); another workspace the caller belongs to is
-// readable by id but changed from there.
-func pipelineActionable(r *http.Request, p *models.Pipeline) bool {
-	return p != nil && RequestScope(r).Acts(p.OrgID, p.WorkspaceID)
-}
-
 // The resources whose tables this package owns (ADR-049). Change requests
 // belong to their pipeline's workspace; triggers and conversations carry
 // their workspace directly.

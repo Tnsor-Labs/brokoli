@@ -69,28 +69,13 @@ func (h *triggersAPI) eventTypes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, TriggerEventTypes())
 }
 
-// visiblePipeline is the pipeline when the caller may see it; otherwise an
-// answer is written.
-func (h *triggersAPI) visiblePipeline(w http.ResponseWriter, r *http.Request, id string) (*models.Pipeline, bool) {
-	p, err := h.agents.pc.store.GetPipeline(id)
-	if err != nil || p == nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
-		return nil, false
-	}
-	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w, r)
-		return nil, false
-	}
-	return p, true
-}
-
 func (h *triggersAPI) runNotices(w http.ResponseWriter, r *http.Request) {
-	run, err := h.agents.pc.store.GetRun(chi.URLParam(r, "id"))
+	run, err := scopedStore(h.agents.pc.store, r).Run(chi.URLParam(r, "id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "run not found")
 		return
 	}
-	p, ok := h.visiblePipeline(w, r, run.PipelineID)
+	p, ok := pipelineToRead(w, r, h.agents.pc.store, run.PipelineID)
 	if !ok {
 		return
 	}
@@ -129,7 +114,7 @@ func (h *triggersAPI) runNotices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *triggersAPI) pipelineTriggers(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.visiblePipeline(w, r, chi.URLParam(r, "id"))
+	p, ok := pipelineToRead(w, r, h.agents.pc.store, chi.URLParam(r, "id"))
 	if !ok {
 		return
 	}

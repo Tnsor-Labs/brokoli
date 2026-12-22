@@ -131,7 +131,7 @@ func (h *triggersAPI) test(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, why := h.testPipeline(t)
+	p, why := h.testPipeline(r, t)
 	if p == nil {
 		writeError(w, http.StatusConflict, why)
 		return
@@ -157,13 +157,14 @@ func (h *triggersAPI) test(w http.ResponseWriter, r *http.Request) {
 }
 
 // testPipeline is the pipeline a test event is about, or why there is none.
-func (h *triggersAPI) testPipeline(t *AgentTrigger) (*models.Pipeline, string) {
+func (h *triggersAPI) testPipeline(r *http.Request, t *AgentTrigger) (*models.Pipeline, string) {
+	scoped := scopedStore(h.agents.pc.store, r)
 	candidates := []models.Pipeline{}
 	if t.PipelineID != "" {
-		if p, err := h.agents.pc.store.GetPipeline(t.PipelineID); err == nil {
+		if p, err := scoped.Pipeline(t.PipelineID); err == nil {
 			candidates = append(candidates, *p)
 		}
-	} else if all, err := h.agents.pc.store.ListPipelines(); err == nil {
+	} else if all, err := scoped.ListPipelines(); err == nil {
 		candidates = all
 	}
 	for i := range candidates {
@@ -418,9 +419,8 @@ func (h *triggersAPI) check(r *http.Request, a *Agent, t *AgentTrigger) string {
 	// is refused now rather than skipped at every delivery.
 	p := &models.Pipeline{WorkspaceID: t.WorkspaceID}
 	if t.PipelineID != "" {
-		found, err := h.agents.pc.store.GetPipeline(t.PipelineID)
-		if err != nil || !sameWorkspace(found.WorkspaceID, t.WorkspaceID) ||
-			!pipelineVisible(r, found) {
+		found, err := scopedStore(h.agents.pc.store, r).Pipeline(t.PipelineID)
+		if err != nil || !sameWorkspace(found.WorkspaceID, t.WorkspaceID) {
 			return "no pipeline " + t.PipelineID + " in this workspace"
 		}
 		p = found

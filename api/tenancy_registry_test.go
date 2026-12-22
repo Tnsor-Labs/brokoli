@@ -144,3 +144,33 @@ func TestEveryRegisteredResourceIsIsolatedInTheAPI(t *testing.T) {
 		})
 	}
 }
+
+// The limit on a workspace's change requests counts the workspace's own.
+// It counted the server's, so enough newer requests elsewhere emptied the
+// list.
+func TestRecentChangeRequestsAreLimitedWithinTheScope(t *testing.T) {
+	w := newRegWorld(t)
+	cs, err := NewChangeRequestStore(w.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := regSeeders["change_requests"](t, w, w.pipeA, "org1", "wsA")
+	for range 3 {
+		regSeeders["change_requests"](t, w, w.pipeB, "org1", "wsB")
+		regSeeders["change_requests"](t, w, w.pipe2, "org2", "wsX")
+	}
+	// Newer than the caller's own.
+	if _, err := w.db.Exec(`UPDATE change_requests SET created_at = '2020-01-01T00:00:00Z' WHERE id = ?`, mine); err != nil {
+		t.Fatal(err)
+	}
+	got, err := cs.listRecent(tenancy.New("org1", "wsA", []string{"wsA", "wsB"}, tenancy.ActorPerson), "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != mine {
+		t.Errorf("wsA's recent change requests: %d, want its one, %s", len(got), mine)
+	}
+	if all, err := cs.listRecent(tenancy.Unrestricted(""), "", 100); err != nil || len(all) != 7 {
+		t.Errorf("with no tenancy: %d requests (%v), want all 7", len(all), err)
+	}
+}

@@ -74,6 +74,11 @@ reconstruct from git archaeology.
   answered with an empty dashboard. The dependency routes also use the scoped
   store now, and listing a pipeline's dependents no longer runs a query for every
   pipeline in the organization. Part of #994. _hc12r_
+- **A workspace's change requests are no longer crowded out by others'.** The list
+  took the newest 500 on the server and then kept the workspace's, so a quiet
+  workspace on a busy server could see none. Change requests, agent messages,
+  agent triggers and the Git push route now use the scoped store, which completes
+  the move for every handler. Closes #994. _hc12r_
 
 ## [0.28.0] - 2026-12-12
 

@@ -33,6 +33,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
 	"github.com/Tnsor-Labs/brokoli/store"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
@@ -223,13 +224,17 @@ func (cs *ChangeRequestStore) list(pipelineID, status string, limit int) ([]Chan
 	return out, rows.Err()
 }
 
-// listRecent is the newest requests across pipelines, with a status if
-// given. The caller keeps those it may see.
-func (cs *ChangeRequestStore) listRecent(status string, limit int) ([]ChangeRequest, error) {
-	query := `SELECT ` + changeColumns + ` FROM change_requests`
-	args := []any{}
+// listRecent is the newest requests across the pipelines scope lists, with
+// a status if given. The limit applies within the scope: applied to the
+// whole table, other workspaces' newer requests pushed the caller's out.
+func (cs *ChangeRequestStore) listRecent(scope tenancy.Scope, status string, limit int) ([]ChangeRequest, error) {
+	filter, args, err := scope.ListFilter("change_requests", "")
+	if err != nil {
+		return nil, err
+	}
+	query := `SELECT ` + changeColumns + ` FROM change_requests WHERE ` + filter
 	if status != "" {
-		query += ` WHERE status = ?`
+		query += ` AND status = ?`
 		args = append(args, status)
 	}
 	query += ` ORDER BY created_at DESC, id DESC LIMIT ?`
@@ -514,32 +519,13 @@ func registerChangeRequestRoutes(r chi.Router, ph *PipelineHandler, e *engine.En
 
 // pipeline is the pipeline in the path when the caller may reach it.
 func (h *changeRequestsAPI) pipeline(w http.ResponseWriter, r *http.Request) (*models.Pipeline, bool) {
-	p, err := h.ph.store.GetPipeline(chi.URLParam(r, "id"))
-	if err != nil || p == nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
-		return nil, false
-	}
-	if !pipelineVisible(r, p) {
-		DenyOrgAccess(w, r)
-		return nil, false
-	}
-	return p, true
+	return pipelineToRead(w, r, h.ph.store, chi.URLParam(r, "id"))
 }
 
 // pipelineToChange is pipeline for a route that changes something:
-// proposing, applying, declining or testing a change. The pipeline must be
-// in the current workspace, whose permissions the request carries
-// (ADR-049); another workspace's is answered as missing.
+// proposing, applying, declining or testing a change.
 func (h *changeRequestsAPI) pipelineToChange(w http.ResponseWriter, r *http.Request) (*models.Pipeline, bool) {
-	p, ok := h.pipeline(w, r)
-	if !ok {
-		return nil, false
-	}
-	if !pipelineActionable(r, p) {
-		DenyOrgAccess(w, r)
-		return nil, false
-	}
-	return p, true
+	return pipelineToChange(w, r, h.ph.store, chi.URLParam(r, "id"))
 }
 
 // currentVersion is the pipeline's latest saved version.
@@ -711,7 +697,8 @@ func (h *changeRequestsAPI) listWorkspace(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "status is open, applied or declined")
 		return
 	}
-	recent, err := h.cs.listRecent(status, 500)
+	scoped := scopedStore(h.ph.store, r)
+	recent, err := h.cs.listRecent(scoped.Scope(), status, 500)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not list change requests")
 		return
@@ -729,8 +716,7 @@ func (h *changeRequestsAPI) listWorkspace(w http.ResponseWriter, r *http.Request
 		s := pipelines[cr.PipelineID]
 		if s == nil {
 			s = &seen{}
-			if p, err := h.ph.store.GetPipeline(cr.PipelineID); err == nil && p != nil &&
-				p.WorkspaceID == ws && pipelineVisible(r, p) {
+			if p, err := scoped.Pipeline(cr.PipelineID); err == nil && p.WorkspaceID == ws {
 				s.p, s.ok, s.current = p, true, h.currentVersion(p.ID)
 			}
 			pipelines[cr.PipelineID] = s

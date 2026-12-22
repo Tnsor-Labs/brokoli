@@ -254,3 +254,48 @@ func TestScopedPipelines(t *testing.T) {
 		t.Errorf("create in wsA: %v", err)
 	}
 }
+
+// A pipeline to change may be named by its pipeline_id: the current
+// workspace's wins over the same name elsewhere, and one that only another
+// workspace or organization has is not found.
+func TestScopedPipelineToChangeByName(t *testing.T) {
+	w := newWorld(t)
+	slug := func(id, name string) {
+		t.Helper()
+		p, err := w.st.GetPipeline(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.PipelineID = name
+		if err := w.st.UpdatePipeline(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slug(w.pipeA, "daily")
+	slug(w.pipeB, "daily")
+	slug(w.pipe2, "theirs")
+	member := []string{"wsA", "wsB"}
+	for _, c := range []struct {
+		ws, ref, want string
+		err           error
+	}{
+		{"wsA", w.pipeA, w.pipeA, nil},
+		{"wsA", "daily", w.pipeA, nil},
+		{"wsB", "daily", w.pipeB, nil},
+		{"wsA", w.pipeB, "", ErrOutsideScope},
+		{"wsC", "daily", "", ErrNotVisible}, // two workspaces have it
+		{"wsA", "theirs", "", ErrNotVisible},
+		{"wsA", "", "", ErrNotVisible},
+	} {
+		p, err := Scoped(w.st, tenancy.New("org1", c.ws, append(member, "wsC"), tenancy.ActorPerson)).PipelineToChangeNamed(c.ref)
+		if err != c.err || (p != nil) != (c.want != "") || (p != nil && p.ID != c.want) {
+			t.Errorf("%q from %s: %+v, %v; want %q, %v", c.ref, c.ws, p, err, c.want, c.err)
+		}
+	}
+	// A name only another of the caller's workspaces has is found, and not
+	// theirs to change from here.
+	slug(w.pipeB, "weekly")
+	if _, err := Scoped(w.st, tenancy.New("org1", "wsA", member, tenancy.ActorPerson)).PipelineToChangeNamed("weekly"); err != ErrOutsideScope {
+		t.Errorf("wsB's pipeline by name from wsA: %v, want ErrOutsideScope", err)
+	}
+}

@@ -382,19 +382,10 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 				// took the id as given, so a caller could commit another
 				// organization's pipeline definition. The push names a
 				// pipeline by id or by pipeline_id; either must be one the
-				// caller's organization can see.
-				p, err := s.GetPipeline(id)
-				if err != nil || p == nil {
-					// pipeline_id is unique within a workspace: look in the
-					// caller's first, then organization-wide, which answers
-					// only when exactly one workspace has it.
-					p, err = s.GetPipelineByPipelineIDInWorkspace(GetOrgIDFromRequest(r), GetWorkspaceID(r), id)
-					if err != nil || p == nil {
-						p, err = s.GetPipelineByPipelineIDInOrg(GetOrgIDFromRequest(r), id)
-					}
-				}
-				if err != nil || !pipelineActionable(r, p) {
-					DenyOrgAccess(w, r)
+				// caller may change.
+				p, err := scopedStore(s, r).PipelineToChangeNamed(id)
+				if err != nil {
+					writePipelineError(w, r, id, err)
 					return
 				}
 				// The pipeline checked above, by its own id: passing the id
