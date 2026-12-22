@@ -9,7 +9,7 @@ import (
 
 // TestTransformRule_UITemplateShapes locks in the JSON shape for
 // every rule type the UI templates produce. The bug that motivated
-// this test: a transform template in ui/src/pages/Pipelines.svelte
+// this test: a transform template, then hardcoded in the UI,
 // shipped a rename rule as
 //
 //	{ type: "rename", old_name: "hire_date", new_name: "start_date" }
