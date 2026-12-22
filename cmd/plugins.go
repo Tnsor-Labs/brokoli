@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -54,7 +52,7 @@ var pluginsListCmd = &cobra.Command{
 			for _, nt := range p.NodeTypes {
 				types = append(types, nt.Type)
 			}
-			fmt.Printf("%-20s %-12s %s\n", p.Name, p.Version, join(types, ", "))
+			fmt.Printf("%-20s %-12s %s\n", p.Name, p.Version, strings.Join(types, ", "))
 		}
 		return nil
 	},
@@ -68,7 +66,13 @@ var (
 var pluginsInstallCmd = &cobra.Command{
 	Use:   "install <source>",
 	Short: "Install a plugin from the community catalog, a package archive (.bkg), or a local directory",
-	Long: `Install a plugin into the Brokoli plugin directory.
+	Long: `Install a plugin into the Brokoli plugin directory, or upgrade it.
+
+Installing a plugin that is already installed replaces it, whether the
+version is newer or older. The version there was stays active until the new
+one is complete and verified, and 'brokoli plugins rollback <name>' returns
+to it. A running server uses the new version after its next restart; install
+through its Plugins page or API to upgrade it while it runs.
 
 Without --from, <source> is a local path and two shapes are supported:
   - a package archive (.bkg — see ADR-016): a gzipped tar carrying a
@@ -98,46 +102,47 @@ default.`,
 		if err != nil {
 			return fmt.Errorf("source %q: %w", src, err)
 		}
-		if !srcInfo.IsDir() {
-			dir := plugins.DefaultDir()
-			installed, err := plugins.InstallArchive(src, dir)
-			if err != nil {
-				return err
-			}
-			printInstalled(installed)
-			return nil
+		install := plugins.InstallArchive
+		if srcInfo.IsDir() {
+			install = plugins.InstallDirectory
 		}
-		// Load the source's manifest to learn the plugin name, then
-		// copy the directory into ~/.brokoli/plugins/<name>.
-		man, err := plugins.LoadManifest(src)
+		return installPlugin(install, src)
+	},
+}
+
+// installPlugin installs src into the default plugin directory and says what
+// changed.
+func installPlugin(install func(src, root string) (*plugins.Manifest, error), src string) error {
+	mgr, err := plugins.NewManager(plugins.DefaultDir())
+	if err != nil {
+		return err
+	}
+	installed, err := install(src, mgr.Dir())
+	if err != nil {
+		return err
+	}
+	switch before := mgr.Get(installed.Name); {
+	case before == nil:
+		printInstalled(installed)
+	case before.Dir() == installed.Dir():
+		fmt.Printf("Plugin %s %s is already installed from this package\n", installed.Name, installed.Version)
+	default:
+		fmt.Printf("Upgraded plugin %s from %s to %s\n", installed.Name, before.Version, installed.Version)
+		fmt.Printf("  To undo: brokoli plugins rollback %s\n", installed.Name)
+	}
+	return nil
+}
+
+var pluginsRollbackCmd = &cobra.Command{
+	Use:   "rollback <name>",
+	Short: "Return a plugin to the version before its last upgrade",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		man, err := plugins.Rollback(plugins.DefaultDir(), args[0])
 		if err != nil {
-			return fmt.Errorf("source %q is not a valid plugin: %w", src, err)
-		}
-		dir := plugins.DefaultDir()
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("create plugin dir %s: %w", dir, err)
-		}
-		dst := filepath.Join(dir, man.Name)
-		if _, err := os.Stat(dst); err == nil {
-			return fmt.Errorf("plugin %q is already installed at %s — remove it first with 'brokoli plugins remove %s'",
-				man.Name, dst, man.Name)
-		}
-		if err := copyTree(src, dst); err != nil {
-			return fmt.Errorf("copy plugin: %w", err)
-		}
-		// Verify the freshly-copied manifest loads cleanly, and that the
-		// plugin's own spec agrees with it (the drift check package
-		// installs get; directory installs deserve it too).
-		copied, err := plugins.LoadManifest(dst)
-		if err != nil {
-			_ = os.RemoveAll(dst)
-			return fmt.Errorf("installed plugin failed to load: %w", err)
-		}
-		if err := plugins.VerifySpec(copied); err != nil {
-			_ = os.RemoveAll(dst)
 			return err
 		}
-		printInstalled(copied)
+		fmt.Printf("Rolled back plugin %s to %s\n", man.Name, man.Version)
 		return nil
 	},
 }
@@ -268,12 +273,7 @@ func runCommunityInstall(ctx context.Context, from, name string) error {
 		return err
 	}
 
-	installed, err := plugins.InstallArchive(tmpPath, plugins.DefaultDir())
-	if err != nil {
-		return err
-	}
-	printInstalled(installed)
-	return nil
+	return installPlugin(plugins.InstallArchive, tmpPath)
 }
 
 var (
@@ -402,65 +402,9 @@ func init() {
 	pluginsCmd.AddCommand(pluginsInstallCmd)
 	pluginsCmd.AddCommand(pluginsPackageCmd)
 	pluginsCmd.AddCommand(pluginsSpecCmd)
+	pluginsCmd.AddCommand(pluginsRollbackCmd)
 	pluginsCmd.AddCommand(pluginsRemoveCmd)
 	pluginsCmd.AddCommand(pluginsInspectCmd)
 	pluginsCmd.AddCommand(pluginsTestCmd)
 	rootCmd.AddCommand(pluginsCmd)
-}
-
-// ─── helpers ──────────────────────────────────────────────────────
-
-// copyTree recursively copies a directory. Used at install time;
-// intentionally simple — no symlinks, no permission preservation
-// beyond the executable bit on files that were executable in src.
-func copyTree(src, dst string) error {
-	if err := os.MkdirAll(dst, 0o755); err != nil {
-		return err
-	}
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		srcPath := filepath.Join(src, e.Name())
-		dstPath := filepath.Join(dst, e.Name())
-		if e.IsDir() {
-			if err := copyTree(srcPath, dstPath); err != nil {
-				return err
-			}
-			continue
-		}
-		info, err := os.Stat(srcPath)
-		if err != nil {
-			return err
-		}
-		in, err := os.Open(srcPath)
-		if err != nil {
-			return err
-		}
-		out, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
-		if err != nil {
-			in.Close()
-			return err
-		}
-		if _, err := io.Copy(out, in); err != nil {
-			in.Close()
-			out.Close()
-			return err
-		}
-		in.Close()
-		out.Close()
-	}
-	return nil
-}
-
-func join(s []string, sep string) string {
-	out := ""
-	for i, v := range s {
-		if i > 0 {
-			out += sep
-		}
-		out += v
-	}
-	return out
 }

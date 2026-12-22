@@ -53,7 +53,6 @@ import type {
   PipelineVersion,
   Plugin,
   PluginIndex,
-  PluginInstallResult,
   Run,
   RunEvent,
   RunPage,
@@ -353,26 +352,18 @@ export const variableApi = {
     request<ConnectionUsage[] | null>(`/variables/${enc(key)}/used-by`).then((d) => d ?? []),
 }
 
-function installResult(data: Plugin | { plugin: Plugin; warning?: string }): PluginInstallResult {
-  return 'plugin' in data ? { plugin: data.plugin, warning: data.warning } : { plugin: data }
-}
-
 export const pluginApi = {
   list: () => request<Plugin[] | null>('/plugins').then((d) => d ?? []),
   /** Fetched by the server from the configured index; 502 when it cannot reach or parse it. */
   index: () => request<PluginIndex>('/plugins/index', { retries: 0, timeout: 25_000 }),
-  install: (file: File) =>
-    request<Plugin | { plugin: Plugin; warning?: string }>('/plugins', {
-      method: 'POST',
-      body: file,
-      timeout: 0,
-    }).then(installResult),
+  /** Installs the package, or upgrades the plugin of that name. */
+  install: (file: File) => request<Plugin>('/plugins', { method: 'POST', body: file, timeout: 0 }),
   /** The server allows 90 seconds for download and verification; no client timeout, and POSTs are never retried. */
   installByName: (name: string) =>
-    request<Plugin | { plugin: Plugin; warning?: string }>(`/plugins/index/${enc(name)}`, {
-      method: 'POST',
-      timeout: 0,
-    }).then(installResult),
+    request<Plugin>(`/plugins/index/${enc(name)}`, { method: 'POST', timeout: 0 }),
+  /** Returns the plugin to its previous_version. */
+  rollback: (name: string) =>
+    request<Plugin>(`/plugins/${enc(name)}/rollback`, { method: 'POST', timeout: 0 }),
   remove: (name: string) => request<void>(`/plugins/${enc(name)}`, { method: 'DELETE' }),
 }
 

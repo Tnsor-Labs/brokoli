@@ -374,12 +374,13 @@ func resolvePythonRuntime(constraint string) (path string, reason string) {
 	return "", fmt.Sprintf("host python is %d.%d, payload requires %s", major, minor, constraint)
 }
 
-// InstallArchive installs a .bkg package into destRoot/<name>:
-// extract to a scratch dir, validate the package manifest, select a
-// feasible payload, verify its tree hash, resolve Binary/Args, run the
-// plugin's own `spec` and require agreement with the manifest, then —
-// and only then — move the staged directory into place. Any failure
-// leaves destRoot untouched.
+// InstallArchive installs a .bkg package into destRoot, or upgrades the
+// plugin of that name there is (see versions.go): extract to a scratch dir,
+// validate the package manifest, select a feasible payload, verify its tree
+// hash, resolve Binary/Args, run the plugin's own `spec` and require
+// agreement with the manifest, and only then activate it. Any failure leaves
+// the installed version as it was. Installing the archive that is already
+// active changes nothing.
 func InstallArchive(archivePath, destRoot string) (*Manifest, error) {
 	scratch, err := os.MkdirTemp("", "brokoli-plugin-pkg-*")
 	if err != nil {
@@ -421,15 +422,22 @@ func InstallArchive(archivePath, destRoot string) (*Manifest, error) {
 		)
 	}
 
+	if active, err := activeFromArchive(archivePath, destRoot, m.Name); err != nil || active != nil {
+		return active, err
+	}
+
 	// Stage: payload tree becomes the plugin directory content, with the
-	// resolved manifest written alongside.
-	stage, err := os.MkdirTemp(filepath.Dir(destRoot), ".stage-"+m.Name+"-*")
+	// resolved manifest and the archive itself written alongside.
+	stage, err := newStage(destRoot, m.Name)
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(stage)
-	if err := copyTreeInternal(payloadDir, stage); err != nil {
+	if err := copyTree(payloadDir, stage); err != nil {
 		return nil, fmt.Errorf("stage payload: %w", err)
+	}
+	if err := copyFile(archivePath, filepath.Join(stage, packageArchiveName), 0o600); err != nil {
+		return nil, fmt.Errorf("keep the package archive: %w", err)
 	}
 	installed := m // shallow copy; rewrite launch fields
 	installed.Binary = resolved.Binary
@@ -456,65 +464,56 @@ func InstallArchive(archivePath, destRoot string) (*Manifest, error) {
 		return nil, err
 	}
 
-	dst := filepath.Join(destRoot, m.Name)
-	if _, err := os.Stat(dst); err == nil {
-		return nil, fmt.Errorf("plugin %q is already installed at %s -- remove it first with 'brokoli plugins remove %s'", m.Name, dst, m.Name)
-	}
-	if err := os.MkdirAll(destRoot, 0o750); err != nil {
-		return nil, err
-	}
-	if err := os.Rename(stage, dst); err != nil {
-		// Cross-device fallback.
-		if err := copyTreeInternal(stage, dst); err != nil {
-			return nil, fmt.Errorf("install plugin: %w", err)
-		}
-	}
-	return LoadManifest(dst)
+	return activate(stage, destRoot, m.Name)
 }
 
-// packageArchiveName is the file an API/upload install stashes inside the
-// plugin directory so the archive can be re-served (worker fetch-by-
-// digest, #110 M2). It sits at the plugin-dir root, outside every
+// activeFromArchive returns the active install of name when this very
+// archive installed it, or nil.
+func activeFromArchive(archivePath, root, name string) (*Manifest, error) {
+	all, err := scan(root)
+	if err != nil || len(all[name]) == 0 {
+		return nil, err
+	}
+	active := all[name][0]
+	_, activeSHA, ok := SourceArchivePath(active.Dir())
+	if !ok {
+		return nil, nil
+	}
+	sha, err := fileSHA256(archivePath)
+	if err != nil || sha != activeSHA {
+		return nil, err
+	}
+	return active, nil
+}
+
+// packageArchiveName is the archive a plugin was installed from, kept in
+// its directory so it can be re-served (worker fetch-by-digest, #110 M2). It sits at the plugin-dir root, outside every
 // payload subtree, so it never affects payload hashing.
 const packageArchiveName = ".package.bkg"
 
-// StashSourceArchive records the installing archive's bytes alongside an
-// installed plugin so ServeArchivePath can hand them back. Best-effort:
-// a plugin installed from a directory (no archive) simply has none, and
-// the archive endpoint reports that.
-func StashSourceArchive(pluginDir, archivePath string) error {
-	src, err := os.Open(archivePath) // #nosec G304 -- the operator-supplied archive just installed
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	// #nosec G304 -- pluginDir is manager-owned, filename is a fixed constant
-	dst, err := os.OpenFile(filepath.Join(pluginDir, packageArchiveName), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(dst, src)
-	if closeErr := dst.Close(); closeErr != nil && copyErr == nil {
-		copyErr = closeErr
-	}
-	return copyErr
-}
-
-// SourceArchivePath returns the stashed archive path and its sha256 for
+// SourceArchivePath returns the kept archive's path and its sha256 for
 // an installed plugin, or ok=false when the plugin wasn't installed from
 // an archive.
 func SourceArchivePath(pluginDir string) (path, sha string, ok bool) {
 	p := filepath.Join(pluginDir, packageArchiveName)
-	f, err := os.Open(p) // #nosec G304 -- fixed name inside a plugin dir we own
+	sha, err := fileSHA256(p)
 	if err != nil {
 		return "", "", false
+	}
+	return p, sha, true
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path) // #nosec G304 -- an archive being installed, or the one kept in a plugin dir
+	if err != nil {
+		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return "", "", false
+		return "", err
 	}
-	return p, hex.EncodeToString(h.Sum(nil)), true
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // VerifySpec runs the plugin's own `spec` command and requires it to
@@ -541,42 +540,6 @@ func VerifySpec(m *Manifest) error {
 		)
 	}
 	return nil
-}
-
-// copyTreeInternal is a minimal recursive copy (no symlinks — extraction
-// already refused them).
-func copyTreeInternal(src, dst string) error {
-	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if info.IsDir() {
-			return os.MkdirAll(target, 0o750)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("unsupported file type at %s", path)
-		}
-		in, err := os.Open(path) // #nosec G304,G122 -- walking our own staged tree, not attacker-controlled paths
-		if err != nil {
-			return err
-		}
-		defer in.Close()
-		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
-			return err
-		}
-		out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- target derived from checked rel path
-		if err != nil {
-			return err
-		}
-		defer out.Close()
-		_, err = io.Copy(out, in)
-		return err
-	})
 }
 
 // ResolvePython exposes the ADR-016/026 python resolution to other

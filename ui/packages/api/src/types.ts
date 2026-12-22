@@ -636,6 +636,8 @@ export interface Plugin {
   node_types: PluginNodeType[] | null
   packaged: boolean
   archive_sha256?: string
+  /** What a rollback returns to; absent when the plugin was not upgraded. */
+  previous_version?: string
   payloads?: {
     runtime: string
     os?: string
@@ -654,8 +656,6 @@ export interface PluginIndex {
 }
 
 /** Install responses: the plugin, or the plugin plus a warning when the server could not finish the install. */
-export type PluginInstallResult = { plugin: Plugin; warning?: string }
-
 export interface ConnectionUsage {
   pipeline_id: string
   pipeline_name: string
