@@ -15,6 +15,21 @@ export function AccountTab() {
   const mismatch = Boolean(confirm) && confirm !== next
   const ready = Boolean(current) && passwordOk(next) && confirm === next
 
+  const [ending, setEnding] = useState(false)
+
+  const endOthers = async () => {
+    if (!session.user || ending) return
+    setEnding(true)
+    try {
+      await userApi.endSessions(session.user.id)
+      toast.success('Signed out everywhere else')
+    } catch (err) {
+      toast.error('Could not sign you out elsewhere', errorMessage(err))
+    } finally {
+      setEnding(false)
+    }
+  }
+
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!ready || busy) return
@@ -66,7 +81,7 @@ export function AccountTab() {
           <Field label="Repeat the new password" error={mismatch ? 'The passwords do not match' : undefined}>
             <Input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
           </Field>
-          <p className="ws-muted ws-small">Other places where you are signed in stay signed in until their session expires, up to 24 hours.</p>
+          <p className="ws-muted ws-small">This signs you out everywhere else you are signed in.</p>
           {error && <Callout tone="danger" title="Password not changed">{error}</Callout>}
           <div>
             <Button type="submit" variant="primary" loading={busy} disabled={!ready}>
@@ -74,6 +89,15 @@ export function AccountTab() {
             </Button>
           </div>
         </form>
+      </section>
+      <section className="ws-card">
+        <h3>Your sessions</h3>
+        <p className="ws-muted ws-small">If you lost a device or left yourself signed in somewhere, end every session except this one.</p>
+        <div>
+          <Button onClick={() => void endOthers()} loading={ending}>
+            Sign out everywhere else
+          </Button>
+        </div>
       </section>
     </div>
   )

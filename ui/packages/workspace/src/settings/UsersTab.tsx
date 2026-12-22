@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, UserPlus } from 'lucide-react'
+import { KeyRound, LogOut, UserPlus } from 'lucide-react'
 import { userApi, type User } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { Badge, Button, Callout, Field, Input, Modal, Select, Skeleton, errorMessage, formatDateTime, useToast } from '@brokoli/ui'
@@ -33,7 +33,7 @@ function ResetPassword({ user, onClose }: { user: User; onClose: () => void }) {
   return (
     <Modal
       title={`Reset the password for ${user.username}`}
-      description="Sessions they already have stay signed in until they expire, up to 24 hours."
+      description="This signs them out everywhere."
       size="sm"
       onClose={onClose}
       dismissible={!busy}
@@ -68,6 +68,7 @@ export function UsersTab() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [resetting, setResetting] = useState<User | null>(null)
+  const [signingOut, setSigningOut] = useState<string | null>(null)
   const name = username.trim()
 
   if (!canManage)
@@ -78,6 +79,18 @@ export function UsersTab() {
         </Callout>
       </div>
     )
+
+  const signOut = async (user: User) => {
+    setSigningOut(user.id)
+    try {
+      await userApi.endSessions(user.id)
+      toast.success(`Signed ${user.username} out everywhere`, 'They can sign in again.')
+    } catch (err) {
+      toast.error(`Could not sign ${user.username} out`, errorMessage(err))
+    } finally {
+      setSigningOut(null)
+    }
+  }
 
   const create = async (e: FormEvent) => {
     e.preventDefault()
@@ -142,9 +155,20 @@ export function UsersTab() {
                       <td>
                         <div className="ws-actions">
                           {!self && (
-                            <Button size="sm" icon={<KeyRound size={14} aria-hidden="true" />} onClick={() => setResetting(u)}>
-                              Reset password
-                            </Button>
+                            <>
+                              <Button
+                                size="sm"
+                                icon={<LogOut size={14} aria-hidden="true" />}
+                                loading={signingOut === u.id}
+                                disabled={signingOut !== null}
+                                onClick={() => void signOut(u)}
+                              >
+                                Sign out everywhere
+                              </Button>
+                              <Button size="sm" icon={<KeyRound size={14} aria-hidden="true" />} onClick={() => setResetting(u)}>
+                                Reset password
+                              </Button>
+                            </>
                           )}
                         </div>
                       </td>

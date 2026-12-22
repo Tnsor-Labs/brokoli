@@ -30,6 +30,16 @@ reconstruct from git archaeology.
   (the CLI, which has no run database) cannot keep the cursor and logs a warning
   when a plugin returns one, naming the plugin and stream. Closes #993. _hc12r_
 
+- **Sessions can be ended.** Signing out now ends the session on the server;
+  before, it only cleared the browser's cookie, and a copy of the token worked
+  until it expired. Changing or resetting a password ends every session of that
+  person (the one who changes their own keeps the session they are using).
+  Settings has "Sign out everywhere else" on your account, and "Sign out
+  everywhere" for administrators on the Users tab, both served by
+  `POST /api/auth/users/{id}/end-sessions`. A token of a deleted account is
+  refused at once. Sessions from before the upgrade keep working until they
+  expire or are ended. _hc12r_
+
 ### Changed
 
 - **The database-write refusal is one exported rule.** Validation restated parts

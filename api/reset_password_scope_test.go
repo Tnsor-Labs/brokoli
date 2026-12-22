@@ -61,7 +61,7 @@ func TestResetPasswordRefusal(t *testing.T) {
 			{elsewhere, false}, // not in org-a at all
 			{"no-such-user", false},
 		} {
-			got := resetPasswordRefusal(asAdminOfA(), us, tc.target)
+			got := userAdminRefusal(asAdminOfA(), us, tc.target)
 			if (got == "") != tc.allowed {
 				t.Errorf("target %s: refusal %q, want allowed=%v", tc.target, got, tc.allowed)
 			}
@@ -70,30 +70,30 @@ func TestResetPasswordRefusal(t *testing.T) {
 
 	t.Run("membership lookup failing refuses", func(t *testing.T) {
 		UserOrganizationsFunc = func(string) ([]string, error) { return nil, errors.New("store down") }
-		if got := resetPasswordRefusal(asAdminOfA(), us, solo); got == "" {
+		if got := userAdminRefusal(asAdminOfA(), us, solo); got == "" {
 			t.Error("a failed membership lookup allowed the reset")
 		}
 	})
 
 	t.Run("without membership lists, primary organizations decide", func(t *testing.T) {
 		UserOrganizationsFunc = nil
-		if got := resetPasswordRefusal(asAdminOfA(), us, solo); got != "" {
+		if got := userAdminRefusal(asAdminOfA(), us, solo); got != "" {
 			t.Errorf("same primary organization refused: %q", got)
 		}
-		if got := resetPasswordRefusal(asAdminOfA(), us, elsewhere); got == "" {
+		if got := userAdminRefusal(asAdminOfA(), us, elsewhere); got == "" {
 			t.Error("another primary organization allowed")
 		}
-		if got := resetPasswordRefusal(asAdminOfA(), us, su); got == "" {
+		if got := userAdminRefusal(asAdminOfA(), us, su); got == "" {
 			t.Error("a superadmin target allowed")
 		}
 	})
 
 	t.Run("single-tenant: any non-superadmin target", func(t *testing.T) {
 		OrgResolverFunc, UserOrganizationsFunc = nil, nil
-		if got := resetPasswordRefusal(asAdminOfA(), us, elsewhere); got != "" {
+		if got := userAdminRefusal(asAdminOfA(), us, elsewhere); got != "" {
 			t.Errorf("single-tenant reset refused: %q", got)
 		}
-		if got := resetPasswordRefusal(asAdminOfA(), us, su); got == "" {
+		if got := userAdminRefusal(asAdminOfA(), us, su); got == "" {
 			t.Error("single-tenant: a superadmin target allowed")
 		}
 	})
