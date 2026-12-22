@@ -516,6 +516,10 @@ func (us *UserStore) UserCount() int {
 var (
 	jwtSecretMu sync.RWMutex
 	jwtSecret   []byte
+	// jwtAccepted verifies but never signs, or is nil. With it an operator
+	// replaces the signing secret, by restarting, without ending the
+	// sessions and data capabilities already out (docs/sessions.md).
+	jwtAccepted []byte
 )
 
 // JWTSecretFilePath is where the JWT signing secret is read from and
@@ -533,6 +537,7 @@ func InitJWTSecret() {
 		return
 	}
 	jwtSecret = loadJWTSecret()
+	jwtAccepted = envSecret("BROKOLI_JWT_SECRET_ACCEPTED")
 }
 
 // jwtKey returns the signing secret, loading it on first use.
@@ -549,19 +554,29 @@ func jwtKey() []byte {
 	return jwtSecret
 }
 
+// envSecret is the signing secret in environment variable name, or nil when
+// it is not set.
+func envSecret(name string) []byte {
+	s := os.Getenv(name)
+	if s == "" {
+		return nil
+	}
+	// The same >= 32-byte (256-bit) floor loadJWTSecret puts on the file.
+	// A shorter key weakens the HS256 signature, and it also silently
+	// disables data capabilities: datacap derives its key from this
+	// secret through datacap.DeriveKey, which requires >= 32 bytes (see
+	// api.DatacapIssuer). Fail fast with a clear message rather than boot
+	// on a weak key and a degraded datacap. Padding a signing key is not
+	// appropriate; the operator must set a proper secret.
+	if len(s) < 32 {
+		panic(fmt.Sprintf("brokoli: %s must be at least 32 bytes, got %d; set a longer secret (e.g. `openssl rand -hex 32`)", name, len(s)))
+	}
+	return []byte(s)
+}
+
 func loadJWTSecret() []byte {
-	if s := os.Getenv("BROKOLI_JWT_SECRET"); s != "" {
-		// The same >= 32-byte (256-bit) floor the file path below enforces.
-		// A shorter key weakens the HS256 signature, and it also silently
-		// disables data capabilities: datacap derives its key from this
-		// secret through datacap.DeriveKey, which requires >= 32 bytes (see
-		// api.DatacapIssuer). Fail fast with a clear message rather than boot
-		// on a weak key and a degraded datacap. Padding a signing key is not
-		// appropriate; the operator must set a proper secret.
-		if len(s) < 32 {
-			panic(fmt.Sprintf("brokoli: BROKOLI_JWT_SECRET must be at least 32 bytes, got %d; set a longer secret (e.g. `openssl rand -hex 32`)", len(s)))
-		}
-		return []byte(s)
+	if s := envSecret("BROKOLI_JWT_SECRET"); s != nil {
+		return s
 	}
 	// Try to read from file next to the binary
 	if data, err := os.ReadFile(JWTSecretFilePath); err == nil && len(data) >= 32 {
@@ -642,15 +657,19 @@ func SignToken(claims jwt.MapClaims) (string, error) {
 // the session was ended; authenticating a request does (parseSession).
 func ParseToken(tokenStr string) (*jwt.MapClaims, error) {
 	jwtSecretMu.RLock()
-	key := jwtSecret
+	keys := jwt.VerificationKeySet{Keys: []jwt.VerificationKey{jwtSecret}}
+	if jwtAccepted != nil {
+		keys.Keys = append(keys.Keys, jwtAccepted)
+	}
+	initialized := jwtSecret != nil
 	jwtSecretMu.RUnlock()
-	if key == nil {
+	if !initialized {
 		return nil, fmt.Errorf("JWT not initialized")
 	}
 	// Only HS256: the key is a shared secret, and a token naming another
 	// algorithm is not one this server signed.
 	token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
-		return key, nil
+		return keys, nil
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
 	if err != nil || !token.Valid {
 		return nil, fmt.Errorf("invalid token")

@@ -13,7 +13,7 @@ import (
 
 func TestEnvRefCannotReadTheControlPlanesSecrets(t *testing.T) {
 	for _, secret := range []string{
-		"BROKOLI_ENCRYPTION_KEY", "BROKOLI_JWT_SECRET",
+		"BROKOLI_ENCRYPTION_KEY", "BROKOLI_JWT_SECRET", "BROKOLI_JWT_SECRET_ACCEPTED",
 		"BROKOLI_DB_URL", "BROKOLI_LICENSE_SIGNING_SECRET",
 	} {
 		t.Run(secret, func(t *testing.T) {

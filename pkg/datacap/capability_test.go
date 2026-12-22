@@ -197,6 +197,44 @@ func TestAnotherKeyDoesNotVerify(t *testing.T) {
 	}
 }
 
+// While one key takes over from another, capabilities signed with either
+// verify, and nothing else about them is relaxed.
+func TestAnAcceptedKeyVerifiesButDoesNotSign(t *testing.T) {
+	old := newTestIssuer(t)
+	token, err := old.Issue(validCapability())
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := NewIssuer([]byte("ffffffffffffffffffffffffffffffff"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Accept(testKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := next.Verify(token, validRequest()); err != nil {
+		t.Errorf("a capability under the accepted key: %v", err)
+	}
+	other := validRequest()
+	other.OrgID = "org-2"
+	if _, err := next.Verify(token, other); !errors.Is(err, ErrMismatch) {
+		t.Errorf("another tenant's request under the accepted key: %v, want ErrMismatch", err)
+	}
+	fresh, err := next.Issue(validCapability())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := next.Verify(fresh, validRequest()); err != nil {
+		t.Errorf("a new capability: %v", err)
+	}
+	if _, err := old.Verify(fresh, validRequest()); !errors.Is(err, ErrSignature) {
+		t.Errorf("a new capability was signed with the accepted key: %v", err)
+	}
+	if err := next.Accept([]byte("short")); err == nil {
+		t.Error("a short key was accepted")
+	}
+}
+
 func TestMalformedTokens(t *testing.T) {
 	i := newTestIssuer(t)
 	for _, token := range []string{

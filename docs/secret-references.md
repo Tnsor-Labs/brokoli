@@ -41,7 +41,8 @@ BROKOLI_SECRET_ENV_ALLOW=WAREHOUSE_PASSWORD,PARTNER_API_TOKEN
 
 Comma-separated exact variable names. These are never readable, whatever
 the list says, because a slip there is unrecoverable:
-`BROKOLI_ENCRYPTION_KEY`, `BROKOLI_JWT_SECRET`, `BROKOLI_DB_URL`,
+`BROKOLI_ENCRYPTION_KEY`, `BROKOLI_JWT_SECRET`,
+`BROKOLI_JWT_SECRET_ACCEPTED`, `BROKOLI_DB_URL`,
 `BROKOLI_LICENSE_SIGNING_SECRET`.
 
 This list is separate from the one that governs `${env.*}` in pipeline

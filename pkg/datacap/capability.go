@@ -25,6 +25,7 @@
 package datacap
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -186,7 +187,10 @@ type Request struct {
 // workers only ever hold tokens.
 type Issuer struct {
 	key []byte
-	now func() time.Time
+	// accepted is a key whose capabilities verify although this issuer does
+	// not sign with it, or nil.
+	accepted []byte
+	now      func() time.Time
 }
 
 // NewIssuer returns an Issuer signing with key.
@@ -195,12 +199,28 @@ type Issuer struct {
 // standing between a worker and another tenant's data, so a short key is
 // refused outright rather than accepted with a warning nobody reads.
 func NewIssuer(key []byte) (*Issuer, error) {
-	if len(key) < 32 {
-		return nil, fmt.Errorf("datacap: signing key must be at least 32 bytes, got %d", len(key))
+	if err := checkKey(key); err != nil {
+		return nil, err
 	}
-	dup := make([]byte, len(key))
-	copy(dup, key)
-	return &Issuer{key: dup, now: time.Now}, nil
+	return &Issuer{key: bytes.Clone(key), now: time.Now}, nil
+}
+
+func checkKey(key []byte) error {
+	if len(key) < 32 {
+		return fmt.Errorf("datacap: signing key must be at least 32 bytes, got %d", len(key))
+	}
+	return nil
+}
+
+// Accept makes the issuer also verify capabilities signed with key, while
+// one signing key takes over from another. Call it before the issuer is
+// shared between goroutines.
+func (i *Issuer) Accept(key []byte) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	i.accepted = bytes.Clone(key)
+	return nil
 }
 
 // Issue signs cap and returns the opaque token a bearer presents.
@@ -255,7 +275,7 @@ func (i *Issuer) Issue(cap Capability) (string, error) {
 		return "", fmt.Errorf("datacap: encode capability: %w", err)
 	}
 	body := base64.RawURLEncoding.EncodeToString(payload)
-	return tokenVersion + "." + body + "." + i.sign(body), nil
+	return tokenVersion + "." + body + "." + sign(i.key, body), nil
 }
 
 // Verify checks a token against what the bearer is actually asking to
@@ -277,7 +297,7 @@ func (i *Issuer) Verify(token string, req Request) (*Capability, error) {
 	// Constant time, and before any decoding: an unverified token's
 	// contents are attacker-controlled bytes, so nothing is parsed out of
 	// one until the signature says it came from us.
-	if subtle.ConstantTimeCompare([]byte(mac), []byte(i.sign(body))) != 1 {
+	if !signedWith(i.key, body, mac) && (i.accepted == nil || !signedWith(i.accepted, body, mac)) {
 		return nil, ErrSignature
 	}
 
@@ -325,8 +345,12 @@ func (i *Issuer) Verify(token string, req Request) (*Capability, error) {
 	return &cap, nil
 }
 
-func (i *Issuer) sign(body string) string {
-	mac := hmac.New(sha256.New, i.key)
+func signedWith(key []byte, body, mac string) bool {
+	return subtle.ConstantTimeCompare([]byte(mac), []byte(sign(key, body))) == 1
+}
+
+func sign(key []byte, body string) string {
+	mac := hmac.New(sha256.New, key)
 	// The version is signed along with the body so a token cannot be
 	// replayed under a future format whose rules differ.
 	mac.Write([]byte(tokenVersion))

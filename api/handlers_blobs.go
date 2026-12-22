@@ -68,14 +68,30 @@ var (
 // both. Operators still configure exactly one secret.
 func DatacapIssuer() (*datacap.Issuer, error) {
 	datacapIssuerOnce.Do(func() {
-		key, err := datacap.DeriveKey(jwtKey())
-		if err != nil {
-			datacapIssuerErr = err
-			return
-		}
-		datacapIssuer, datacapIssuerErr = datacap.NewIssuer(key)
+		signing := jwtKey() // loads both secrets
+		jwtSecretMu.RLock()
+		accepted := jwtAccepted
+		jwtSecretMu.RUnlock()
+		datacapIssuer, datacapIssuerErr = newDatacapIssuer(signing, accepted)
 	})
 	return datacapIssuer, datacapIssuerErr
+}
+
+// newDatacapIssuer returns an issuer keyed from the signing secret, which
+// also honours capabilities issued under accepted, unless that is nil.
+func newDatacapIssuer(signing, accepted []byte) (*datacap.Issuer, error) {
+	key, err := datacap.DeriveKey(signing)
+	if err != nil {
+		return nil, err
+	}
+	issuer, err := datacap.NewIssuer(key)
+	if err != nil || accepted == nil {
+		return issuer, err
+	}
+	if key, err = datacap.DeriveKey(accepted); err != nil {
+		return nil, err
+	}
+	return issuer, issuer.Accept(key)
 }
 
 // NewBlobHandler wires the handler to the engine's artifact store.

@@ -1413,6 +1413,7 @@ func AnnounceWorkerTrustAssumptions() {
 	held := []struct{ env, grants string }{
 		{"BROKOLI_DB_URL", "direct read/write access to every tenant's data"},
 		{"BROKOLI_JWT_SECRET", "the ability to mint any session, including an administrative one"},
+		{"BROKOLI_JWT_SECRET_ACCEPTED", "the ability to mint any session, including an administrative one"},
 		{"BROKOLI_ENCRYPTION_KEY", "the ability to decrypt stored connection credentials"},
 	}
 	var found []struct{ env, grants string }
