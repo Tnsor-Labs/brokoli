@@ -272,13 +272,13 @@ if [ -z "${BROKOLI_TEST_POSTGRES_URL:-}" ] || [ -z "${BROKOLI_TEST_MYSQL_URL:-}"
       [ "$healthy" -ge 3 ] && break
       sleep 3
     done
-    : "${BROKOLI_TEST_POSTGRES_URL:=postgres://brokoli:brokoli@localhost:55532/brokoli_test?sslmode=disable}"
-    : "${BROKOLI_TEST_MYSQL_URL:=mysql://brokoli:br@k:li/pw#1@tcp(localhost:55533)/brokoli_test}"
-    : "${BROKOLI_TEST_MYSQL_ROOT_URL:=mysql://root:rootpw@tcp(localhost:55533)/brokoli_test}"
-    : "${BROKOLI_TEST_CLICKHOUSE_URL:=clickhouse://brokoli:brokoli@localhost:55534/brokoli_test}"
+    : "${BROKOLI_TEST_POSTGRES_URL:=postgres://brokoli:brokoli@localhost:25532/brokoli_test?sslmode=disable}"
+    : "${BROKOLI_TEST_MYSQL_URL:=mysql://brokoli:br@k:li/pw#1@tcp(localhost:25533)/brokoli_test}"
+    : "${BROKOLI_TEST_MYSQL_ROOT_URL:=mysql://root:rootpw@tcp(localhost:25533)/brokoli_test}"
+    : "${BROKOLI_TEST_CLICKHOUSE_URL:=clickhouse://brokoli:brokoli@localhost:25534/brokoli_test}"
     # The azure_blob tests opt into loopback per test, so unlike the S3
     # ones they need no process-wide policy override and can run here too.
-    : "${BROKOLI_TEST_AZURE_BLOB_ENDPOINT:=http://127.0.0.1:55537/devstoreaccount1}"
+    : "${BROKOLI_TEST_AZURE_BLOB_ENDPOINT:=http://127.0.0.1:25537/devstoreaccount1}"
     export BROKOLI_TEST_POSTGRES_URL BROKOLI_TEST_MYSQL_URL BROKOLI_TEST_MYSQL_ROOT_URL BROKOLI_TEST_CLICKHOUSE_URL BROKOLI_TEST_AZURE_BLOB_ENDPOINT
   else
     say "WARNING: no docker compose — live-database tests will SKIP, and they are"

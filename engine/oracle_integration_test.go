@@ -21,7 +21,7 @@ import (
 // service and the "Test (Oracle / oracle-free)" CI job provide:
 //
 //	docker compose -f docker-compose.test.yml up -d oracle
-//	BROKOLI_TEST_ORACLE_URL='oracle://brokoli:p%40ss%2Fw%3Ard%231@127.0.0.1:55544/FREEPDB1' \
+//	BROKOLI_TEST_ORACLE_URL='oracle://brokoli:p%40ss%2Fw%3Ard%231@127.0.0.1:25544/FREEPDB1' \
 //	  go test ./engine -run '^TestOracle' -v
 //
 // The password carries @, /, : and # on purpose: the connection record's

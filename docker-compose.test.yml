@@ -7,21 +7,24 @@
 # a long time, that they only ever ran on one developer's machine.
 #
 #   docker compose -f docker-compose.test.yml up -d
-#   export BROKOLI_TEST_POSTGRES_URL='postgres://brokoli:brokoli@localhost:55532/brokoli_test?sslmode=disable'
-#   export BROKOLI_TEST_MYSQL_URL='mysql://brokoli:br@k:li/pw#1@tcp(localhost:55533)/brokoli_test'
-#   export BROKOLI_TEST_MYSQL_ROOT_URL='mysql://root:rootpw@tcp(localhost:55533)/brokoli_test'
-#   export BROKOLI_TEST_CLICKHOUSE_URL='clickhouse://brokoli:brokoli@localhost:55534/brokoli_test'
-#   export BROKOLI_TEST_SQLSERVER_URL='sqlserver://sa:Brokoli%2112345@localhost:55535?database=master&encrypt=disable'
-#   export BROKOLI_TEST_S3_ENDPOINT='http://localhost:55536'
+#   export BROKOLI_TEST_POSTGRES_URL='postgres://brokoli:brokoli@localhost:25532/brokoli_test?sslmode=disable'
+#   export BROKOLI_TEST_MYSQL_URL='mysql://brokoli:br@k:li/pw#1@tcp(localhost:25533)/brokoli_test'
+#   export BROKOLI_TEST_MYSQL_ROOT_URL='mysql://root:rootpw@tcp(localhost:25533)/brokoli_test'
+#   export BROKOLI_TEST_CLICKHOUSE_URL='clickhouse://brokoli:brokoli@localhost:25534/brokoli_test'
+#   export BROKOLI_TEST_SQLSERVER_URL='sqlserver://sa:Brokoli%2112345@localhost:25535?database=master&encrypt=disable'
+#   export BROKOLI_TEST_S3_ENDPOINT='http://localhost:25536'
 #   export BROKOLI_TEST_S3_ACCESS_KEY='brokoli-test'
 #   export BROKOLI_TEST_S3_SECRET_KEY='brokoli-test-secret'
-#   export BROKOLI_BIGQUERY_ENDPOINT='http://localhost:55538'
+#   export BROKOLI_BIGQUERY_ENDPOINT='http://localhost:25538'
 #   export BROKOLI_OUTBOUND_ALLOW_LOOPBACK='true' # MinIO is bound to localhost
 #   go test ./...
 #
 # Ports are in an unusual range so this does not collide with a database
 # someone already has running — 5543x is taken on at least one machine here,
-# which is how that lesson was learned. The data is tmpfs — these are scratch
+# which is how that lesson was learned. They are also below 32768, where
+# Linux starts handing out ports to outgoing connections: a published port
+# above it fails to bind whenever a connection already holds it, which failed
+# CI at random. The data is tmpfs — these are scratch
 # servers, and a test that depends on state surviving a restart is a test
 # that will fail mysteriously in CI.
 services:
@@ -31,9 +34,9 @@ services:
     # them the emulator hands back a session URL on storage.googleapis.com.
     image: fsouza/fake-gcs-server:1.56.1
     command: ["-scheme", "http", "-port", "4443", "-backend", "memory",
-              "-public-host", "127.0.0.1:55543", "-external-url", "http://127.0.0.1:55543"]
+              "-public-host", "127.0.0.1:25543", "-external-url", "http://127.0.0.1:25543"]
     ports:
-      - "55543:4443"
+      - "25543:4443"
 
   openbao:
     # OpenBao (MPL-2.0) speaks Vault's HTTP API, so the vault secret-store
@@ -44,7 +47,7 @@ services:
     command: ["server", "-dev", "-dev-root-token-id=brokoli-test-root", "-dev-listen-address=0.0.0.0:8200"]
     cap_add: ["IPC_LOCK"]
     ports:
-      - "55547:8200"
+      - "25547:8200"
 
   bigquery:
     # Pinned, like every other service here. goccy/bigquery-emulator is a
@@ -52,7 +55,7 @@ services:
     image: ghcr.io/goccy/bigquery-emulator:0.8.1
     command: ["--project=test", "--dataset=brokoli_test"]
     ports:
-      - "55538:9050"
+      - "25538:9050"
 
   postgres:
     image: postgres:16-alpine
@@ -61,7 +64,7 @@ services:
       POSTGRES_PASSWORD: brokoli
       POSTGRES_DB: brokoli_test
     ports:
-      - "55532:5432"
+      - "25532:5432"
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:
@@ -78,7 +81,7 @@ services:
       MYSQL_PASSWORD: br@k:li/pw#1
       MYSQL_DATABASE: brokoli_test
     ports:
-      - "55533:3306"
+      - "25533:3306"
     tmpfs:
       - /var/lib/mysql
     command:
@@ -110,7 +113,7 @@ services:
       # round-trip test needs. Scratch server, tmpfs data.
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
     ports:
-      - "55534:9000"
+      - "25534:9000"
     tmpfs:
       - /var/lib/clickhouse
     ulimits:
@@ -133,7 +136,7 @@ services:
   # a plain `up -d` does not pull it; naming it starts it:
   #
   #   docker compose -f docker-compose.test.yml up -d --wait oracle
-  #   export BROKOLI_TEST_ORACLE_URL='oracle://brokoli:p%40ss%2Fw%3Ard%231@127.0.0.1:55544/FREEPDB1'
+  #   export BROKOLI_TEST_ORACLE_URL='oracle://brokoli:p%40ss%2Fw%3Ard%231@127.0.0.1:25544/FREEPDB1'
   #
   # The application user's password carries @, /, : and # on purpose, so
   # the tests prove a connection's URI survives URL syntax in a credential.
@@ -145,7 +148,7 @@ services:
       APP_USER: brokoli
       APP_USER_PASSWORD: "p@ss/w:rd#1"
     ports:
-      - "55544:1521"
+      - "25544:1521"
     tmpfs:
       - /opt/oracle/oradata
     healthcheck:
@@ -163,7 +166,7 @@ services:
       MSSQL_SA_PASSWORD: "Brokoli!12345"
       MSSQL_PID: Developer
     ports:
-      - "55535:1433"
+      - "25535:1433"
     tmpfs:
       # The 2022 image runs as the non-root mssql user. Docker creates a
       # tmpfs mount as root unless its ownership is explicit, which prevents
@@ -201,7 +204,7 @@ services:
     image: mcr.microsoft.com/azure-storage/azurite:3.37.0
     command: azurite-blob --blobHost 0.0.0.0 --blobPort 10000 --location /data --skipApiVersionCheck
     ports:
-      - "55537:10000"
+      - "25537:10000"
     tmpfs:
       - /data
     healthcheck:
@@ -221,7 +224,7 @@ services:
     volumes:
       - ./testdata/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
     ports:
-      - "55536:8333"
+      - "25536:8333"
     tmpfs:
       - /data
     healthcheck:
@@ -250,7 +253,7 @@ services:
     environment:
       SERVICES: secretsmanager,ssm,sts
     ports:
-      - "55545:4566"
+      - "25545:4566"
     healthcheck:
       test:
         - CMD-SHELL

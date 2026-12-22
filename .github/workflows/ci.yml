@@ -463,7 +463,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      BROKOLI_TEST_S3_ENDPOINT: http://127.0.0.1:55536
+      BROKOLI_TEST_S3_ENDPOINT: http://127.0.0.1:25536
       BROKOLI_TEST_S3_ACCESS_KEY: brokoli-test
       BROKOLI_TEST_S3_SECRET_KEY: brokoli-test-secret
       # The Compose MinIO service is intentionally bound to loopback. The
@@ -494,7 +494,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      BROKOLI_TEST_AZURE_BLOB_ENDPOINT: http://127.0.0.1:55537/devstoreaccount1
+      BROKOLI_TEST_AZURE_BLOB_ENDPOINT: http://127.0.0.1:25537/devstoreaccount1
       # No BROKOLI_OUTBOUND_ALLOW_LOOPBACK here: each test opts into
       # loopback itself, which lets one of them switch back to the default
       # policy and prove the transport is refused under it.
@@ -530,7 +530,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      BROKOLI_TEST_ORACLE_URL: oracle://brokoli:p%40ss%2Fw%3Ard%231@127.0.0.1:55544/FREEPDB1
+      BROKOLI_TEST_ORACLE_URL: oracle://brokoli:p%40ss%2Fw%3Ard%231@127.0.0.1:25544/FREEPDB1
     steps:
       - uses: actions/checkout@v4
 
@@ -571,7 +571,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      BROKOLI_TEST_VAULT_ADDR: http://127.0.0.1:55547
+      BROKOLI_TEST_VAULT_ADDR: http://127.0.0.1:25547
     steps:
       - uses: actions/checkout@v4
 
@@ -582,7 +582,7 @@ jobs:
         run: |
           docker compose -f docker-compose.test.yml up -d openbao
           for i in $(seq 1 60); do
-            if curl -sf -o /dev/null http://127.0.0.1:55547/v1/sys/health; then exit 0; fi
+            if curl -sf -o /dev/null http://127.0.0.1:25547/v1/sys/health; then exit 0; fi
             sleep 1
           done
           docker compose -f docker-compose.test.yml logs openbao
@@ -613,7 +613,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      BROKOLI_BIGQUERY_ENDPOINT: http://127.0.0.1:55538
+      BROKOLI_BIGQUERY_ENDPOINT: http://127.0.0.1:25538
     steps:
       - uses: actions/checkout@v4
 
@@ -625,7 +625,7 @@ jobs:
         run: |
           docker compose -f docker-compose.test.yml up -d bigquery
           for i in $(seq 1 60); do
-            if curl -s -o /dev/null http://127.0.0.1:55538/; then exit 0; fi
+            if curl -s -o /dev/null http://127.0.0.1:25538/; then exit 0; fi
             sleep 1
           done
           docker compose -f docker-compose.test.yml logs bigquery
@@ -656,7 +656,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      BROKOLI_TEST_GCS_ENDPOINT: http://127.0.0.1:55543
+      BROKOLI_TEST_GCS_ENDPOINT: http://127.0.0.1:25543
     steps:
       - uses: actions/checkout@v4
 
@@ -664,7 +664,7 @@ jobs:
         run: |
           docker compose -f docker-compose.test.yml up -d gcs
           for i in $(seq 1 60); do
-            if curl -s -o /dev/null http://127.0.0.1:55543/storage/v1/b; then exit 0; fi
+            if curl -s -o /dev/null http://127.0.0.1:25543/storage/v1/b; then exit 0; fi
             sleep 1
           done
           docker compose -f docker-compose.test.yml logs gcs
@@ -694,7 +694,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      BROKOLI_TEST_AWS_ENDPOINT: http://127.0.0.1:55545
+      BROKOLI_TEST_AWS_ENDPOINT: http://127.0.0.1:25545
     steps:
       - uses: actions/checkout@v4
 
@@ -704,7 +704,7 @@ jobs:
         run: |
           docker compose -f docker-compose.test.yml up -d localstack
           for i in $(seq 1 90); do
-            if curl -s http://127.0.0.1:55545/_localstack/health | grep -q '"secretsmanager": "available"'; then exit 0; fi
+            if curl -s http://127.0.0.1:25545/_localstack/health | grep -q '"secretsmanager": "available"'; then exit 0; fi
             sleep 1
           done
           docker compose -f docker-compose.test.yml logs localstack
