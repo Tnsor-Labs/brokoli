@@ -106,6 +106,7 @@ func isUniqueViolation(err error) bool {
 }
 
 func (q secretStoreSQL) create(s *models.SecretStore) error {
+	// #nosec G201 -- only placeholders are formatted in; every value is bound
 	_, err := q.db.Exec(fmt.Sprintf(`INSERT INTO secret_stores
 		(id, workspace_id, org_id, name, description, provider, settings, auth_method, auth_settings, credential_ref, created_at, updated_at)
 		VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)`,
@@ -145,6 +146,7 @@ func (q secretStoreSQL) scan(row interface{ Scan(...interface{}) error }) (*mode
 }
 
 func (q secretStoreSQL) getWhere(where string, args ...interface{}) (*models.SecretStore, error) {
+	// #nosec G202 -- where is written by the callers in this file, with placeholders; every value is bound
 	s, err := q.scan(q.db.QueryRow(`SELECT `+secretStoreColumns+` FROM secret_stores WHERE `+where, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSecretStoreNotFound
@@ -179,6 +181,7 @@ func (q secretStoreSQL) list(workspaceID string) ([]models.SecretStore, error) {
 }
 
 func (q secretStoreSQL) update(s *models.SecretStore) error {
+	// #nosec G201 -- only placeholders are formatted in; every value is bound
 	res, err := q.db.Exec(fmt.Sprintf(`UPDATE secret_stores SET name = %s, description = %s, provider = %s, settings = %s,
 		auth_method = %s, auth_settings = %s, credential_ref = %s, updated_at = %s
 		WHERE workspace_id = %s AND id = %s`,
@@ -198,6 +201,7 @@ func (q secretStoreSQL) update(s *models.SecretStore) error {
 }
 
 func (q secretStoreSQL) delete(workspaceID, id string) error {
+	// #nosec G201 -- only placeholders are formatted in; every value is bound
 	res, err := q.db.Exec(fmt.Sprintf(`DELETE FROM secret_stores WHERE workspace_id = %s AND id = %s`, q.ph(1), q.ph(2)), workspaceID, id)
 	if err != nil {
 		return err

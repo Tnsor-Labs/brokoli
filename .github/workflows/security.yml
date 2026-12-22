@@ -85,7 +85,10 @@ jobs:
           go-version: "1.26.12"
 
       - name: Gosec (static analysis)
-        uses: securego/gosec@master
+        # Pinned: the baseline below counts findings, so a scanner that moves
+        # on its own fails every PR for code nobody changed. Moving this pin
+        # means reading what the new version reports.
+        uses: securego/gosec@af4647e1b67c1c047b8ed18c67596d1d415bb7c3
         with:
           args: -no-fail -fmt=json -out=gosec-report.json ./...
 

@@ -59,6 +59,7 @@ Usage:
 
 		// Start the server in the background.
 		serverArgs := []string{"serve", "--port", fmt.Sprintf("%d", devPort), "--db", devDB}
+		// #nosec G204 G702 -- runs this same binary, with the developer's own arguments
 		serverProc := exec.Command(os.Args[0], serverArgs...)
 		serverProc.Stdout = os.Stdout
 		serverProc.Stderr = os.Stderr
@@ -170,6 +171,7 @@ func importYAMLFile(path, dbPath string) bool {
 	// Use the engine import directly (in-process).
 	// We import via the CLI binary to reuse the existing import logic
 	// and avoid re-initializing the store on every change.
+	// #nosec G204 G702 -- runs this same binary, with the developer's own arguments
 	cmd := exec.Command(os.Args[0], "import", path, "--db", dbPath)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
