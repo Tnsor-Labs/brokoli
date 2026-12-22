@@ -1,7 +1,7 @@
 // Package templates defines the seed content for Brokoli's built-in
-// pipeline templates (ui/src/pages/Pipelines.svelte's "choose a template"
-// screen). These used to be hardcoded as JS object literals in that
-// file — never validated, never executed by anything, and free to
+// pipeline templates, which the UI offers in CreatePipelineModal.tsx.
+// These used to be hardcoded as JS object literals in the UI: never
+// validated, never executed by anything, and free to
 // silently drift out of sync with whatever config shape the engine
 // actually expects. See TestBuiltinTemplates in api/templates_test.go,
 // which runs every non-blank template here through the real engine

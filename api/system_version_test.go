@@ -64,7 +64,7 @@ func TestSystemInfoCarriesVersion(t *testing.T) {
 		t.Fatalf("decode: %v (body %s)", err, rec.Body.String())
 	}
 	if got["version"] != "v9.9.9" {
-		t.Errorf(`"version" = %v, want v9.9.9 — this is the field Settings.svelte reads`, got["version"])
+		t.Errorf(`"version" = %v, want v9.9.9: the settings page (GeneralTab.tsx) reads this field`, got["version"])
 	}
 	// The fields that were already there must survive.
 	for _, k := range []string{"active_runs", "max_concurrent_runs"} {

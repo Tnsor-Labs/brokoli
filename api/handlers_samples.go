@@ -8,8 +8,8 @@ import (
 )
 
 // samplesDataFS holds the sample data the built-in pipeline templates
-// (ui/src/pages/Pipelines.svelte's "Hello World", "API Fetch", "Join +
-// Aggregate", and "Data Quality" starters) fetch from
+// (pkg/templates: "Hello World", "API Fetch", "Join + Aggregate", and
+// "Data Quality") fetch from
 // GET /api/samples/data/{file}. This endpoint is exempt from auth (see
 // AuthMiddleware and WorkspaceMiddleware's "/api/samples/" skip) since
 // it's static, non-sensitive demo data referenced before a user has

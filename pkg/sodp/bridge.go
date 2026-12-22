@@ -241,8 +241,7 @@ func dashboardKey(orgID string) string {
 // They are not the source of truth for any number a user reads as history.
 // That is GET /api/dashboard, which computes the same aggregates from the
 // database. Clients should treat a snapshot write as a tripwire to refetch
-// that endpoint — the pattern ui/src/pages/Pipelines.svelte already uses and
-// documents — rather than rendering these counters directly.
+// that endpoint rather than rendering these counters directly.
 //
 // See Tnsor-Labs/brokoli#78 and pkg/sodp/dashboard_eviction_test.go, which
 // reproduces the decay without waiting for the TTL.
