@@ -69,6 +69,8 @@ var previewHeldWhy = map[models.NodeType]string{
 	models.NodeTypeDBT:      "it runs dbt, which builds tables",
 	models.NodeTypeTask:     "it runs a task on a worker",
 	models.NodeTypeWait:     "it waits on something outside the pipeline",
+
+	models.NodeTypeApplyPipelines: "it creates and changes pipelines",
 }
 
 // previewRuns reports whether a preview runs n, and when not, why.

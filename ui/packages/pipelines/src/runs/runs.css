@@ -977,6 +977,17 @@
   flex-wrap: wrap;
   padding: 14px 18px 4px;
 }
+.bk-changes-head:last-child {
+  padding-bottom: 14px;
+}
+.bk-changes-head a {
+  color: var(--bk-color-accent);
+}
+/* A generator can make a thousand pipelines; the runs stay in reach. */
+.bk-generated-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
 .bk-changes-head small {
   color: var(--bk-color-text-muted);
 }

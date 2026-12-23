@@ -23,6 +23,12 @@ describe('editMode', () => {
     })
   })
 
+  it('keeps a generated pipeline read only', () => {
+    const mode = editMode({ managedInGit: false, generated: true, canEdit: true, hasGitSave: true })
+    expect(mode.viaGit).toBe(false)
+    expect(mode.readonlyReason).toMatch(/generator/)
+  })
+
   it('never lets a role that cannot edit save, through Git or not', () => {
     for (const managedInGit of [true, false]) {
       const mode = editMode({ managedInGit, canEdit: false, hasGitSave: true })

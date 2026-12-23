@@ -1137,6 +1137,35 @@ function Union({ ctx }: TypeFormProps) {
   )
 }
 
+function ApplyPipelines({ ctx }: TypeFormProps) {
+  return (
+    <Section
+      title="Generated pipelines"
+      description="One input row per pipeline: a key that names it from run to run, and its definition in pipeline. It acts with the permissions of whoever last saved this pipeline."
+    >
+      <SelectField
+        ctx={ctx}
+        name="apply"
+        label="Changes"
+        defaultLabel="review each change"
+        options={[
+          { value: 'review', label: 'Review each change' },
+          { value: 'auto', label: 'Apply automatically' },
+        ]}
+        hint="With review, new pipelines start paused and changes wait as change requests."
+      />
+      <NumberField ctx={ctx} name="max_pipelines" label="Most pipelines" defaultValue={100} min={1} />
+      <NumberField ctx={ctx} name="max_nodes" label="Most nodes per pipeline" defaultValue={500} min={1} />
+      <CheckField
+        ctx={ctx}
+        name="allow_empty"
+        label="Allow an empty result"
+        description="An empty result retires every pipeline this one made. Without this, the run fails instead."
+      />
+    </Section>
+  )
+}
+
 function Task({ ctx }: TypeFormProps) {
   const bundle = ctx.get('task_bundle') as { digest?: string; format?: string } | undefined
   return (
@@ -1239,6 +1268,7 @@ export const TYPE_FORMS: Record<string, ComponentType<TypeFormProps>> = {
   task: Task,
   dataset_map: DatasetFunction,
   dataset_filter: DatasetFunction,
+  apply_pipelines: ApplyPipelines,
 }
 
 /** Types whose own form owns `timeout` (a script timeout or a duration), so the shared execution section must not show one. */

@@ -57,7 +57,7 @@ import {
   formatRelative,
   useToast,
 } from '@brokoli/ui'
-import { disabledNodeMessage, useDisabledNodeTypes } from '../capabilities'
+import { disabledNodeMessage, useDisabledNodeTypes, useHiddenNodeTypes } from '../capabilities'
 import { catalogEntry } from '../catalog'
 import {
   autoLayout,
@@ -144,6 +144,7 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
   const { doc, docRef, change, undo, redo, reset, saved, revision, dirty, canUndo, canRedo } =
     useDocument(loaded.data)
   const disabledTypes = useDisabledNodeTypes()
+  const hiddenTypes = useHiddenNodeTypes()
 
   const [selection, setSelection] = useState<Selection>(null)
   const [side, setSide] = useState<Side>('inspector')
@@ -169,6 +170,7 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
   const { readonlyReason, viaGit } = pipeline
     ? editMode({
         managedInGit: pipeline.source === 'git',
+        generated: pipeline.source === 'generated',
         canEdit: session.can('pipelines.edit'),
         hasGitSave: Boolean(gitSave),
       })
@@ -743,7 +745,7 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
         </div>
       </header>
 
-      <ProposedChanges pipelineId={pipelineId} />
+      <ProposedChanges pipelineId={pipelineId} readonly={readonly} />
       {readonly && <div className="ps-readonly">{readonlyReason}</div>}
       {viaGit && <div className="ps-readonly">{gitSave?.hint}</div>}
       {banner && (
@@ -779,8 +781,8 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
         </div>
       )}
 
-      <div className="ps-workspace">
-        {!readonly && <Palette onAdd={(type) => addNode(type)} hidden={disabledTypes} />}
+      <div className={cx('ps-workspace', readonly && 'is-readonly')}>
+        {!readonly && <Palette onAdd={(type) => addNode(type)} hidden={hiddenTypes} />}
         <div
           className="ps-canvas"
           ref={canvasRef}
@@ -987,7 +989,7 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
  * The pipeline's open change requests (ADR-046), so whoever edits it knows a
  * proposal is waiting: an edit saved now makes it out of date.
  */
-function ProposedChanges({ pipelineId }: { pipelineId: string }) {
+function ProposedChanges({ pipelineId, readonly }: { pipelineId: string; readonly: boolean }) {
   const open = useQuery({
     queryKey: ['pipeline', pipelineId, 'changes', 'open'],
     queryFn: () => pipelineApi.changes(pipelineId, 'open'),
@@ -1008,8 +1010,8 @@ function ProposedChanges({ pipelineId }: { pipelineId: string }) {
           <>
             {list.length} changes are proposed; the newest is <Link to={to(first.id)}>{first.title}</Link>.
           </>
-        )}{' '}
-        Saving an edit here makes {list.length === 1 ? 'it' : 'them'} out of date.
+        )}
+        {!readonly && ` Saving an edit here makes ${list.length === 1 ? 'it' : 'them'} out of date.`}
       </span>
     </div>
   )

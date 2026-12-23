@@ -484,3 +484,41 @@ later.
 - **A mapped sink holds its input in memory**, because it has to see all rows
   before it knows the partitions. Splitting a stream would need every
   partition's file open at once.
+
+## Update 2026-12-23: phase 4 in core (`apply_pipelines`)
+
+A generator is an ordinary pipeline with an `apply_pipelines` node, not a new
+kind of object. Its schedule, triggers, retries, history and permissions are
+those pipelines already have, its code runs wherever a pipeline's code runs,
+and its declared inputs are its source nodes. The SDK form sketched above
+compiles to one. [Generators](../generators.md) is the guide.
+
+What the decision left open, settled here:
+
+- **It acts as the person who last saved it**, with the permissions they have
+  at that moment, and only for the definition they saved. The alternative, a
+  snapshot of the author's permissions, would outlive their access.
+- **`apply` defaults to `review`.** A new pipeline has nothing to be compared
+  with, so under `review` it is created paused instead of proposed.
+- **Whether a pipeline is enabled belongs to people** once it exists, and is
+  not part of the digest that decides whether it changed.
+- **All or nothing until the first save.** Every definition is checked before
+  any is saved. Saving is not one transaction across pipelines: a failure
+  there is repaired by running the generator again.
+- **An empty result is refused** unless the generator allows it, since a
+  broken source would otherwise retire everything.
+- **The provenance of a version** is the generator and the run that made it,
+  in the version's message. The run records the generator's own version, and
+  the digest and the input's fingerprint are kept for each pipeline. The
+  structural diff is computed when a version or a change request is read, not
+  stored.
+- **The fingerprint covers the step feeding `apply_pipelines`**: its settings,
+  its input and the run's parameters. Where Brokoli cannot see all that the
+  step reads, there is none, and nothing is compared.
+
+Saving belongs to the server, so the engine hands the pipelines to a
+`PipelineApplier`, which only the server sets. A process without one refuses
+the node, and `pipeline-generators` is advertised only by a server that runs
+pipelines itself.
+
+Not here: the SDK API, and triggers from lineage (phase 5).

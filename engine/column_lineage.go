@@ -213,6 +213,8 @@ var columnLineageByType = map[models.NodeType]ColumnLineageFunc{
 		"a group's output columns come from its subgraph's terminal node and its collect mode (ADR-050 phase 2), not from the group node itself"),
 	models.NodeTypeCall: opaqueColumns(
 		"a call node runs another pipeline (ADR-050 phase 3); its output is a summary of the child run, not columns traced from any input in this graph"),
+	models.NodeTypeApplyPipelines: opaqueColumns(
+		"apply_pipelines reports what it did with each pipeline; its columns come from no input column"),
 }
 
 func dedicatedOperatorColumns(req ColumnLineageRequest) ColumnLineage {

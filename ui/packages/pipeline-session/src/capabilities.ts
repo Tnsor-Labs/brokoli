@@ -23,13 +23,36 @@ export function disabledNodeMessage(type: string) {
  * still refuses what it refuses.
  */
 export function useDisabledNodeTypes(): ReadonlySet<string> {
-  const capabilities = useQuery({
+  const capabilities = useCapabilities()
+  return useMemo(() => disabledNodeTypes(capabilities), [capabilities])
+}
+
+/**
+ * The types the palette leaves out: the refused ones, and those this
+ * server's runs cannot carry out. A pipeline that has one already still
+ * shows it.
+ */
+export function hiddenNodeTypes(capabilities: Capabilities | undefined): ReadonlySet<string> {
+  const hidden = new Set(disabledNodeTypes(capabilities))
+  const features = capabilities?.supported_execution_features
+  if (!Array.isArray(features) || !features.includes('pipeline-generators')) {
+    hidden.add('apply_pipelines')
+  }
+  return hidden
+}
+
+export function useHiddenNodeTypes(): ReadonlySet<string> {
+  const capabilities = useCapabilities()
+  return useMemo(() => hiddenNodeTypes(capabilities), [capabilities])
+}
+
+function useCapabilities() {
+  return useQuery({
     queryKey: ['capabilities'],
     queryFn: systemApi.capabilities,
     staleTime: Infinity,
     gcTime: Infinity,
     retry: false,
     refetchOnWindowFocus: false,
-  })
-  return useMemo(() => disabledNodeTypes(capabilities.data), [capabilities.data])
+  }).data
 }

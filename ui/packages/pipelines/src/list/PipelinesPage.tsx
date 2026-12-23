@@ -488,6 +488,7 @@ export function PipelinesPage() {
                                       </Badge>
                                     )}
                                     {p.source === 'git' && <Badge tone="accent">Git</Badge>}
+                                    {p.source === 'generated' && <Badge tone="accent">Generated</Badge>}
                                     <span className="bk-pl-desc">{p.description || 'No description'}</span>
                                     {(p.tags ?? []).slice(0, 3).map((t) => (
                                       <span key={t} className="bk-tag">

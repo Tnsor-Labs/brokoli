@@ -86,6 +86,9 @@ type Pipeline struct {
 const (
 	PipelineSourceUI  = "ui"
 	PipelineSourceGit = "git"
+	// PipelineSourceGenerated is a pipeline a generator made, which is
+	// changed by changing the generator.
+	PipelineSourceGenerated = "generated"
 )
 
 // CurrentIRVersion is the pipeline intermediate-representation protocol
@@ -133,6 +136,11 @@ var SupportedIRVersions = []string{"2.0", ConditionalEdgesIRVersion, TaskInterfa
 // validation refuses ports against the same string the capabilities
 // endpoint would advertise if it were ever supported.
 const FeatureTaskPortsV1 = "task-ports-v1"
+
+// FeatureGenerators is the execution feature for apply_pipelines. It is not
+// in SupportedExecutionFeatures because it depends on the deployment: only a
+// server that executes runs itself can save what one generates.
+const FeatureGenerators = "pipeline-generators"
 
 // SupportedExecutionFeatures names the pipeline semantics this host can
 // actually EXECUTE, advertised at /api/capabilities (ADR-014 rule 5) so
@@ -374,6 +382,13 @@ const (
 	// and retries, and cancelling the parent cancels them. Requires the
 	// "call" execution feature.
 	NodeTypeCall NodeType = "call"
+
+	// NodeTypeApplyPipelines creates, updates and retires pipelines to
+	// match the definitions in its input, which makes the pipeline holding
+	// it a generator (ADR-050 phase 4, #970). Its input has a row for each
+	// pipeline: a stable `key`, and the definition in `pipeline`. Requires
+	// the "pipeline-generators" execution feature.
+	NodeTypeApplyPipelines NodeType = "apply_pipelines"
 )
 
 // Position represents a node's position on the visual canvas.

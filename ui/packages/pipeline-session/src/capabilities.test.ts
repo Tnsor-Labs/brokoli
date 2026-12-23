@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { disabledNodeMessage, disabledNodeTypes } from './capabilities'
+import { disabledNodeMessage, disabledNodeTypes, hiddenNodeTypes } from './capabilities'
 import { CATALOG, paletteGroups } from './catalog'
 
 const offered = (groups: ReturnType<typeof paletteGroups>) =>
@@ -26,6 +26,18 @@ describe('disabledNodeTypes', () => {
     expect(disabledNodeMessage('bash')).toBe(
       'bash nodes are disabled on this deployment (BROKOLI_DISABLED_NODE_TYPES)',
     )
+  })
+})
+
+describe('hiddenNodeTypes', () => {
+  it('offers generators only where a run can save what one makes', () => {
+    const able = {
+      supported_execution_features: ['pipeline-generators'],
+      disabled_node_types: ['bash'],
+    }
+    expect([...hiddenNodeTypes(able)]).toEqual(['bash'])
+    expect([...hiddenNodeTypes({})]).toEqual(['apply_pipelines'])
+    expect([...hiddenNodeTypes(undefined)]).toEqual(['apply_pipelines'])
   })
 })
 

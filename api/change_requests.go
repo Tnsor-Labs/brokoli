@@ -252,6 +252,32 @@ func (cs *ChangeRequestStore) decide(id, status, by, byName, reason string, appl
 	return n == 1, nil
 }
 
+// openAmong says which of ids are change requests still open.
+func (cs *ChangeRequestStore) openAmong(ids []string) (map[string]bool, error) {
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	among := `SELECT value FROM json_each(?)`
+	if cs.dialect == "postgres" {
+		among = `SELECT jsonb_array_elements_text(?::jsonb)`
+	}
+	rows, err := cs.db.Query(cs.q(`SELECT id FROM change_requests WHERE status = ? AND id IN (`+among+`)`), ChangeOpen, string(list)) // #nosec G202 -- among is one of two constants
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck
+	open := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		open[id] = true
+	}
+	return open, rows.Err()
+}
+
 func (cs *ChangeRequestStore) setDelivery(id string, d *ChangeDelivery) error {
 	data, err := json.Marshal(d)
 	if err != nil {
@@ -487,7 +513,7 @@ type changeRequestsAPI struct {
 }
 
 func registerChangeRequestRoutes(r chi.Router, ph *PipelineHandler, e *engine.Engine, cs *ChangeRequestStore, pc *PermissionChecker,
-	requirePerm func(models.Permission) func(http.Handler) http.Handler) {
+	requirePerm func(models.Permission) func(http.Handler) http.Handler) *changeRequestsAPI {
 	changeRequests = cs
 	h := &changeRequestsAPI{ph: ph, e: e, cs: cs, pc: pc}
 	r.With(requirePerm(models.PermPipelinesPropose)).Post("/pipelines/{id}/changes", h.create)
@@ -500,6 +526,7 @@ func registerChangeRequestRoutes(r chi.Router, ph *PipelineHandler, e *engine.En
 	// that code would: edit, as well as run. Run alone let an operator, who
 	// may propose but not edit, run any code they proposed.
 	r.With(requirePerm(models.PermPipelinesEdit), requirePerm(models.PermPipelinesRun)).Post("/pipelines/{id}/changes/{changeId}/test", h.test)
+	return h
 }
 
 // pipeline is the pipeline in the path when the caller may reach it.
@@ -571,6 +598,35 @@ func validateProposed(p *models.Pipeline, executors []extensions.NodeExecutor) C
 	return v
 }
 
+// asVersionOf makes proposed a version of p: its identity is p's, whatever
+// the document said.
+func asVersionOf(p, proposed *models.Pipeline) *models.Pipeline {
+	proposed.ID, proposed.PipelineID, proposed.Source = p.ID, p.PipelineID, p.Source
+	proposed.WorkspaceID, proposed.OrgID, proposed.CreatedAt = p.WorkspaceID, p.OrgID, p.CreatedAt
+	proposed.WebhookToken = p.WebhookToken
+	if proposed.Nodes == nil {
+		proposed.Nodes = []models.Node{}
+	}
+	if proposed.Edges == nil {
+		proposed.Edges = []models.Edge{}
+	}
+	keepLayout(p, proposed)
+	return proposed
+}
+
+// propose records proposed, a version of p, as an open change request by the
+// caller.
+func (h *changeRequestsAPI) propose(r *http.Request, p, proposed *models.Pipeline, title, description string) (*ChangeRequest, error) {
+	id, name, kind, onBehalfOf := who(r)
+	cr := &ChangeRequest{
+		ID: generateID(), PipelineID: p.ID, Title: title, Description: description,
+		Status: ChangeOpen, BaseVersion: h.currentVersion(p.ID), Proposed: proposed,
+		Validation: validateProposed(proposed, h.ph.executors),
+		CreatedBy:  id, CreatedByName: name, CreatedByKind: kind, OnBehalfOf: onBehalfOf, CreatedAt: time.Now().UTC(),
+	}
+	return cr, h.cs.create(cr)
+}
+
 func (h *changeRequestsAPI) create(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.pipelineToChange(w, r)
 	if !ok {
@@ -578,6 +634,10 @@ func (h *changeRequestsAPI) create(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Source == models.PipelineSourceGit && ChangeRequestDeliverFunc == nil {
 		writeError(w, http.StatusConflict, "this pipeline is deployed from a repository; propose the change there")
+		return
+	}
+	if msg := h.ph.managedByGenerator(p); msg != "" {
+		writeError(w, http.StatusConflict, msg)
 		return
 	}
 	var req struct {
@@ -599,31 +659,14 @@ func (h *changeRequestsAPI) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "give the change a title (up to 200 characters)")
 		return
 	}
-	// The proposal is a version of this pipeline: its identity is the
-	// pipeline's, whatever the body said.
-	proposed.ID, proposed.PipelineID, proposed.Source = p.ID, p.PipelineID, p.Source
-	proposed.WorkspaceID, proposed.OrgID, proposed.CreatedAt = p.WorkspaceID, p.OrgID, p.CreatedAt
-	proposed.WebhookToken = p.WebhookToken
-	if proposed.Nodes == nil {
-		proposed.Nodes = []models.Node{}
-	}
-	if proposed.Edges == nil {
-		proposed.Edges = []models.Edge{}
-	}
-	keepLayout(p, proposed)
+	proposed = asVersionOf(p, proposed)
 	diff := diffPipelines(p, proposed)
 	if diff.Empty() {
 		writeError(w, http.StatusUnprocessableEntity, "the proposed pipeline is the same as the current one")
 		return
 	}
-	id, name, kind, onBehalfOf := who(r)
-	cr := &ChangeRequest{
-		ID: generateID(), PipelineID: p.ID, Title: title, Description: strings.TrimSpace(req.Description),
-		Status: ChangeOpen, BaseVersion: h.currentVersion(p.ID), Proposed: proposed,
-		Validation: validateProposed(proposed, h.ph.executors),
-		CreatedBy:  id, CreatedByName: name, CreatedByKind: kind, OnBehalfOf: onBehalfOf, CreatedAt: time.Now().UTC(),
-	}
-	if err := h.cs.create(cr); err != nil {
+	cr, err := h.propose(r, p, proposed, title, strings.TrimSpace(req.Description))
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not record the change request")
 		return
 	}

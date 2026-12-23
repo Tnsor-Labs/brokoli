@@ -154,10 +154,18 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 		// Change requests (ADR-046 phase 3): proposed versions a person
 		// applies. Only where the store is SQL, which it always is today.
 		if db, ok := s.RawDB().(*sql.DB); ok && db != nil {
+			var err error
+			gen := &generators{ph: ph, users: userStore, gate: requirePerm}
 			if cs, err := NewChangeRequestStore(db); err != nil {
 				log.Printf("change requests unavailable: %v", err)
 			} else {
-				registerChangeRequestRoutes(r, ph, e, cs, agentPC, requirePerm)
+				gen.changes = registerChangeRequestRoutes(r, ph, e, cs, agentPC, requirePerm)
+			}
+			// Generators (ADR-050 phase 4): pipelines that make pipelines.
+			if gen.gs, err = NewGeneratorStore(db); err != nil {
+				log.Printf("pipeline generators unavailable: %v", err)
+			} else {
+				registerGeneratorRoutes(r, gen, e)
 			}
 		}
 		r.With(requirePerm(models.PermPipelinesEdit)).Post("/pipelines/{id}/rollback", ph.Rollback)
@@ -349,7 +357,7 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 		r.With(requireStrictPerm(models.PermDriversManage)).Post("/drivers/catalog/{name}/install", dh.Install)
 		r.With(requireStrictPerm(models.PermDriversManage)).Delete("/drivers/{name}", dh.Remove)
 		r.Get("/system/info", systemInfo(s, e))
-		r.Get("/capabilities", CapabilitiesHandler)
+		r.Get("/capabilities", capabilitiesOf(e))
 		r.With(requireStrictPerm(models.PermSettingsEdit)).Post("/system/purge", systemPurge(s, e))
 
 		// WebSocket (SODP binary protocol)

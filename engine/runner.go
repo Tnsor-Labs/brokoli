@@ -179,6 +179,12 @@ type Runner struct {
 	// start runs, where a call node fails rather than silently doing nothing.
 	callStarter CallStarter
 
+	// pipelineApplier saves the pipelines an apply_pipelines node is given;
+	// nil where that is not possible. generatorInputs is the fingerprint of
+	// what those pipelines were made from, by the node's ID.
+	pipelineApplier PipelineApplier
+	generatorInputs sync.Map
+
 	// spillThreshold is the estimated encoded size at or above which a
 	// node's output is written to the artifact store instead of being held
 	// in memory for the rest of the run (Tnsor-Labs/brokoli#38). Zero uses
@@ -890,6 +896,10 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 			}
 		}
 	}
+	if inputTable == nil && joinSides == nil {
+		r.noteGeneratorInput(node, allInputs, inputRef)
+	}
+
 	// A transform only streams FROM a ref; a code node also streams with
 	// no input at all (its output side is the win — the benchmark's own
 	// generator node is exactly this shape). Everything else needs the
@@ -2102,6 +2112,8 @@ func (r *Runner) runNodeLogic(node models.Node, input *common.DataSet, inputSche
 		return outputExecutionResult(r.runWait(ctx, node, input))
 	case models.NodeTypeCall:
 		return outputExecutionResult(r.runCall(ctx, node))
+	case models.NodeTypeApplyPipelines:
+		return outputExecutionResult(r.runApplyPipelines(ctx, node, input))
 	case models.NodeTypeUnion:
 		return outputExecutionResult(r.runUnion(node, allInputs))
 	case models.NodeTypeDatasetMap:

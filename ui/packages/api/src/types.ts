@@ -69,6 +69,7 @@ export const KNOWN_NODE_TYPES = [
   'dataset_filter',
   'task',
   'group',
+  'apply_pipelines',
 ] as const
 
 export type KnownNodeType = (typeof KNOWN_NODE_TYPES)[number]
@@ -146,11 +147,27 @@ export interface Pipeline {
   extensions?: Record<string, unknown>
   enabled: boolean
   pipeline_id?: string
-  source?: 'ui' | 'git' | (string & {})
+  source?: 'ui' | 'git' | 'generated' | (string & {})
   workspace_id?: string
   org_id?: string
   created_at?: string
   updated_at?: string
+}
+
+/** One pipeline a generator made (ADR-050). */
+export interface GeneratedPipeline {
+  id: string
+  pipeline_id: string
+  name: string
+  enabled: boolean
+  /** What names it among the generator's pipelines, from one run to the next. */
+  key: string
+  run_id: string
+  input_fingerprint?: string
+  /** The change waiting for a person, when the generator's was not applied. */
+  change_request_id?: string
+  updated_at: string
+  retired_at?: string
 }
 
 /** Fields accepted by POST /api/pipelines. */
@@ -533,6 +550,8 @@ export interface User {
 export interface Capabilities {
   /** Node types the server refuses (BROKOLI_DISABLED_NODE_TYPES). Always present on servers that support the setting. */
   disabled_node_types?: string[]
+  /** What this server's runs can do, by name. */
+  supported_execution_features?: string[]
   /** Whether this server can run native ADBC drivers. Installed builds are listed by driverApi.installed, behind sign-in. */
   native_adbc_drivers?: {
     status: 'native_worker_enabled' | 'native_worker_unavailable'
