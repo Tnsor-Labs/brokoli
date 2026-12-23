@@ -2,8 +2,6 @@ package plugins
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -55,34 +53,6 @@ type Manager struct {
 	manifests map[string]*Manifest // plugin name -> manifest
 	previous  map[string]*Manifest // plugin name -> the version before it
 	nodeTypes map[string]*Manifest // node type -> owning manifest
-}
-
-// ConnectorStateStore is the narrow persistence contract the manager needs
-// to keep incremental-sync cursors across runs (Tnsor-Labs/brokoli#993).
-// The implementation lives in package store (SQLiteStore and PostgresStore);
-// the manager depends on this interface rather than importing store, so the
-// plugin package stays free of a database dependency and a store-less host
-// (the CLI) keeps working with StateStore left nil.
-//
-// state is the plugin's opaque MsgState value serialized as JSON. configHash
-// fingerprints the node config the cursor was stored under: a read whose
-// config hash differs from the stored one ignores the cursor and starts from
-// scratch, so a config change never resumes against a stale cursor.
-type ConnectorStateStore interface {
-	GetConnectorState(pipelineID, nodeID, stream string) (state, configHash string, ok bool, err error)
-	SetConnectorState(pipelineID, nodeID, stream, state, configHash string) error
-}
-
-// configFingerprint returns a stable hash of a node's config, used to decide
-// whether a stored cursor still applies. encoding/json sorts map keys, so the
-// same config always hashes the same regardless of field order.
-func configFingerprint(config map[string]interface{}) (string, error) {
-	b, err := json.Marshal(config)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 // DefaultDir returns the default plugin directory. In order of
@@ -352,72 +322,12 @@ func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.Executio
 			return nil, fmt.Errorf("plugin %s: source node %q missing required 'stream' config field",
 				man.Name, ctx.NodeType)
 		}
-		// Incremental-sync state (Tnsor-Labs/brokoli#993). When a run store
-		// is wired and this is a real pipeline node, load the cursor the
-		// last successful run of this (pipeline, node, stream) returned and
-		// pass it back to the plugin, then persist the advanced cursor on
-		// success. The cursor only applies if the node config has not
-		// changed since it was stored; otherwise the run reads from the
-		// start, so a config change never resumes against a stale cursor.
-		canPersistState := m.StateStore != nil && ctx.PipelineID != "" && ctx.NodeID != ""
-		var (
-			priorState map[string]interface{}
-			cfgHash    string
-		)
-		if canPersistState {
-			h, herr := configFingerprint(ctx.Config)
-			if herr != nil {
-				// A config that will not serialize cannot be fingerprinted,
-				// so we cannot safely match a stored cursor to it: read from
-				// the start and skip persistence for this run.
-				appendLog(fmt.Sprintf("[warn] could not fingerprint config for stream %q (%v); reading from the start and not storing state", stream, herr))
-				canPersistState = false
-			} else {
-				cfgHash = h
-				raw, storedHash, ok, gerr := m.StateStore.GetConnectorState(ctx.PipelineID, ctx.NodeID, stream)
-				switch {
-				case gerr != nil:
-					appendLog(fmt.Sprintf("[warn] could not load incremental state for stream %q (%v); reading from the start", stream, gerr))
-				case ok && storedHash != cfgHash:
-					appendLog(fmt.Sprintf("[info] node config changed since the last run; incremental state for stream %q is reset and this run reads from the start", stream))
-				case ok:
-					if uerr := json.Unmarshal([]byte(raw), &priorState); uerr != nil {
-						appendLog(fmt.Sprintf("[warn] stored incremental state for stream %q is unreadable (%v); reading from the start", stream, uerr))
-						priorState = nil
-					}
-				}
-			}
-		}
-
-		res, err := runner.Read(bgCtx, cfg, stream, priorState)
+		cur := m.cursor(ctx, stream, appendLog)
+		res, err := runner.Read(bgCtx, cfg, stream, cur.load())
 		if err != nil {
-			// A failed run keeps whatever cursor was already stored: we
-			// have not written anything, so the next run retries from the
-			// same point.
 			return &extensions.ExecutionResult{Logs: logs}, err
 		}
-
-		if len(res.State) > 0 {
-			switch {
-			case canPersistState:
-				raw, merr := json.Marshal(res.State)
-				if merr != nil {
-					appendLog(fmt.Sprintf("[warn] could not serialize incremental state for stream %q (%v); it was not stored, so the next run reads from the start", stream, merr))
-				} else if serr := m.StateStore.SetConnectorState(ctx.PipelineID, ctx.NodeID, stream, string(raw), cfgHash); serr != nil {
-					appendLog(fmt.Sprintf("[warn] could not persist incremental state for stream %q (%v); the next run reads from the start", stream, serr))
-				}
-			default:
-				// No run store (a CLI invocation) or no pipeline/node
-				// identity: the cursor cannot be kept, so an incremental
-				// connector reads from the start every run. Surface that
-				// rather than let it look like working incremental sync.
-				appendLog(fmt.Sprintf(
-					"[warn] plugin %s returned incremental state for stream %q, "+
-						"but this host does not persist or replay it, so the "+
-						"next run reads from the start (Tnsor-Labs/brokoli#993)",
-					man.Name, stream))
-			}
-		}
+		cur.stage(man.Name, res.State)
 		ds := recordsToDataSet(res.Records)
 		return &extensions.ExecutionResult{
 			OutputData: ds,

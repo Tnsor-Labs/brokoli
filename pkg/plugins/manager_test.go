@@ -260,7 +260,9 @@ func (f *fakeStateStore) GetConnectorState(p, n, s string) (string, string, bool
 	return v, f.hash[k], true, nil
 }
 
-func (f *fakeStateStore) SetConnectorState(p, n, s, state, configHash string) error {
+// StageConnectorState applies the cursor at once: these tests are about what
+// the manager hands over, and every run in them succeeds or stages nothing.
+func (f *fakeStateStore) StageConnectorState(_, p, n, s, state, configHash string) error {
 	k := f.key(p, n, s)
 	f.state[k] = state
 	f.hash[k] = configHash
@@ -284,6 +286,7 @@ func TestManager_Execute_Source_StatePersistedAndReplayed(t *testing.T) {
 	ctx := extensions.ExecutionContext{
 		NodeType:   "source_hello",
 		NodeName:   "Test Hello Source",
+		RunID:      "r1",
 		PipelineID: "p1",
 		NodeID:     "n1",
 		Config:     map[string]interface{}{"stream": "greetings"},
@@ -339,12 +342,13 @@ func TestManager_Execute_Source_FailedRunKeepsState(t *testing.T) {
 	fs := newFakeStateStore()
 	mgr.StateStore = fs
 	// Seed a cursor from an earlier successful run.
-	if err := fs.SetConnectorState("p1", "n1", "greetings", `{"last_id":99}`, "seed-hash"); err != nil {
+	if err := fs.StageConnectorState("earlier", "p1", "n1", "greetings", `{"last_id":99}`, "seed-hash"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
 	_, err = mgr.Execute(extensions.ExecutionContext{
 		NodeType:   "source_hello",
+		RunID:      "r1",
 		PipelineID: "p1",
 		NodeID:     "n1",
 		Config:     map[string]interface{}{"stream": "greetings", "fail": true},
@@ -381,7 +385,7 @@ func TestManager_Execute_Source_ConfigChangeResetsState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fingerprint: %v", err)
 	}
-	if err := fs.SetConnectorState("p1", "n1", "greetings", `{"last_id":7}`, h); err != nil {
+	if err := fs.StageConnectorState("earlier", "p1", "n1", "greetings", `{"last_id":7}`, h); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 
@@ -389,6 +393,7 @@ func TestManager_Execute_Source_ConfigChangeResetsState(t *testing.T) {
 	// cursor must not be replayed.
 	res, err := mgr.Execute(extensions.ExecutionContext{
 		NodeType:   "source_hello",
+		RunID:      "r1",
 		PipelineID: "p1",
 		NodeID:     "n1",
 		Config:     map[string]interface{}{"stream": "greetings", "since": "2026-01-01"},

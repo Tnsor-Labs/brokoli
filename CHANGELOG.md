@@ -96,6 +96,11 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A failed run no longer moves a plugin source's cursor.** The cursor was stored as
+  soon as the source finished, so when a later node failed, the next run started after
+  rows that no sink had received. It is now stored when the run succeeds, also for a run
+  that was resumed, waited, or was recovered after a crash. _hc12r_
+
 - **An unreadable remote file is named by its own location.** The error called a file
   from S3, Google Cloud Storage or Azure `sftp://`. _hc12r_
 

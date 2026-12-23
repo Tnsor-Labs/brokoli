@@ -700,6 +700,7 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 		},
 	})
 	crashAt(crashPointAfterRunTerminalPersist, "")
+	commitConnectorState(r.store, r.run)
 	r.emit(models.Event{Type: models.EventRunCompleted, RunID: r.run.ID, PipelineID: r.pipe.ID, Status: models.RunStatusSuccess})
 	r.fireHook("on_success", nil)
 	r.sendNotification("run.completed", "info", fmt.Sprintf("Pipeline \"%s\" completed", r.pipe.Name), "Run finished successfully")
