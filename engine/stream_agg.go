@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,65 +57,112 @@ func planTransformRules(rules []TransformRule) (transformStreamPlan, bool) {
 	return plan, true
 }
 
-// aggAccumulator holds one aggregation function's running state for one
-// group. Every branch replicates computeAgg (transform.go) exactly,
-// including its edges: count counts ALL rows in the group regardless of
-// the column's value; count_distinct skips nulls; sum/avg fold only values
-// toAggFloat accepts. min/max fold numbers too, skipping values that are
-// not, as long as the group has at least one number; when none of its
-// non-null values is a number (dates, timestamps, words), they order those
-// values as the sort transform does and return the value itself. Before
-// that, a date column's max was 0: none of its values parsed, so none
-// counted, and 0.0 is still what a group with no value at all returns.
-type aggAccumulator struct {
-	count    int
-	sum      float64
-	avgSum   float64
-	avgCount int
-	min      float64
-	max      float64
-	sawAny   bool
-	distinct map[string]struct{}
-
-	// The ordered min and max over every non-null value, used when none of
-	// them is a number (sawOther and not sawAny).
-	sawOther bool
-	ordMin   interface{}
-	ordMax   interface{}
+// aggregator folds one column of one group into one value.
+type aggregator interface {
+	add(v any)
+	result() any
 }
 
-func (a *aggAccumulator) add(v interface{}) {
-	a.count++
-	if v != nil {
-		if a.distinct == nil {
-			a.distinct = make(map[string]struct{})
-		}
-		a.distinct[valueKey(v)] = struct{}{}
+// newAggregator returns the aggregator of a function. One it does not know
+// gives nil for every group.
+func newAggregator(function string) aggregator {
+	switch strings.ToLower(function) {
+	case "count":
+		return new(countAggregator)
+	case "count_distinct":
+		return distinctAggregator{}
+	case "sum":
+		return new(sumAggregator)
+	case "avg":
+		return new(avgAggregator)
+	case "min":
+		return &extremeAggregator{sign: -1}
+	case "max":
+		return &extremeAggregator{sign: 1}
+	default:
+		return noAggregator{}
 	}
+}
+
+type noAggregator struct{}
+
+func (noAggregator) add(any)     {}
+func (noAggregator) result() any { return nil }
+
+// countAggregator counts the group's rows, whatever the column holds.
+type countAggregator int
+
+func (a *countAggregator) add(any)     { *a++ }
+func (a *countAggregator) result() any { return int(*a) }
+
+// distinctAggregator counts the values that differ, without null.
+type distinctAggregator map[string]struct{}
+
+func (a distinctAggregator) add(v any) {
+	if v != nil {
+		a[valueKey(v)] = struct{}{}
+	}
+}
+func (a distinctAggregator) result() any { return len(a) }
+
+// sumAggregator adds the values that are numbers. A group without any gives 0.
+type sumAggregator struct{ sum exactSum }
+
+func (a *sumAggregator) add(v any)   { a.sum.add(v) }
+func (a *sumAggregator) result() any { return a.sum.float() }
+
+// avgAggregator averages the values that are numbers. A group without any
+// gives 0.
+type avgAggregator struct {
+	sum   exactSum
+	count int
+}
+
+func (a *avgAggregator) add(v any) {
+	if a.sum.add(v) {
+		a.count++
+	}
+}
+
+func (a *avgAggregator) result() any {
+	if a.count == 0 {
+		return 0.0
+	}
+	return a.sum.float() / float64(a.count)
+}
+
+// extremeAggregator is min (sign -1) and max (sign 1). It compares the values
+// that are numbers and skips the others. When a group has no number but does
+// have values (dates, timestamps, words), it orders those as the sort
+// transform does and returns the value itself. A group with no value gives 0.
+type extremeAggregator struct {
+	sign      int
+	number    float64
+	hasNumber bool
+	other     any // the extreme of the non-null values while none is a number
+}
+
+func (a *extremeAggregator) add(v any) {
 	if v == nil {
 		return
 	}
-	if a.ordMin == nil || compareAggValues(v, a.ordMin) < 0 {
-		a.ordMin = v
-	}
-	if a.ordMax == nil || compareAggValues(v, a.ordMax) > 0 {
-		a.ordMax = v
-	}
-	f, ok := toAggFloat(v)
-	if !ok {
-		a.sawOther = true
+	if f, ok := toAggFloat(v); ok {
+		if !a.hasNumber || (a.sign < 0 && f < a.number) || (a.sign > 0 && f > a.number) {
+			a.number = f
+		}
+		a.hasNumber, a.other = true, nil
 		return
 	}
-	a.sum += f
-	a.avgSum += f
-	a.avgCount++
-	if !a.sawAny || f < a.min {
-		a.min = f
+	if !a.hasNumber && (a.other == nil || compareAggValues(v, a.other)*a.sign > 0) {
+		a.other = v
 	}
-	if !a.sawAny || f > a.max {
-		a.max = f
+}
+
+func (a *extremeAggregator) result() any {
+	if a.other != nil {
+		return a.other
 	}
-	a.sawAny = true
+	return a.number
 }
 
 // compareAggValues orders two non-null values for min and max: instants
@@ -130,39 +178,9 @@ func compareAggValues(a, b interface{}) int {
 	return compareSortKeys(sortKeyOf(a), sortKeyOf(b))
 }
 
-func (a *aggAccumulator) result(fn string) interface{} {
-	switch strings.ToLower(fn) {
-	case "count":
-		return a.count
-	case "count_distinct":
-		return len(a.distinct)
-	case "sum":
-		return a.sum
-	case "avg":
-		if a.avgCount == 0 {
-			return 0.0
-		}
-		return a.avgSum / float64(a.avgCount)
-	case "min":
-		if a.sawOther && !a.sawAny {
-			return a.ordMin
-		}
-		return a.min // 0.0 when there is no value at all
-	case "max":
-		if a.sawOther && !a.sawAny {
-			return a.ordMax
-		}
-		return a.max
-	default:
-		return nil
-	}
-}
-
-// streamAggState folds batches into per-group accumulators. Group
-// identity, first-seen ordering, key-row capture, output column naming
-// (alias, else fn_col), and the agg_fields/aggregations compat alias all
-// mirror transform.go's aggregate() one for one — the equivalence test
-// holds the two implementations to byte-identical results.
+// streamAggState folds rows into groups, for a dataset held in memory as
+// well as for a stream of batches. Groups come out in the order their first
+// row arrived. "aggregations" is accepted for agg_fields.
 type streamAggState struct {
 	rule   TransformRule
 	fields []AggField
@@ -172,7 +190,7 @@ type streamAggState struct {
 
 type streamAggGroup struct {
 	keyRow common.DataRow
-	accs   []aggAccumulator // one per field, same index order as fields
+	aggs   []aggregator // one per field, same index order as fields
 }
 
 func newStreamAggState(rule TransformRule) (*streamAggState, error) {
@@ -195,21 +213,34 @@ func newStreamAggState(rule TransformRule) (*streamAggState, error) {
 
 func (s *streamAggState) fold(batch *common.DataSet) {
 	for _, row := range batch.Rows {
-		var parts []string
-		for _, col := range s.rule.GroupBy {
-			parts = append(parts, fmt.Sprintf("%v", row[col]))
-		}
-		key := strings.Join(parts, "\x00")
+		key := groupKey(row, s.rule.GroupBy)
 		g, ok := s.groups[key]
 		if !ok {
-			g = &streamAggGroup{keyRow: row, accs: make([]aggAccumulator, len(s.fields))}
+			g = &streamAggGroup{keyRow: row, aggs: make([]aggregator, len(s.fields))}
+			for i, af := range s.fields {
+				g.aggs[i] = newAggregator(af.Function)
+			}
 			s.groups[key] = g
 			s.order = append(s.order, key)
 		}
 		for i, af := range s.fields {
-			g.accs[i].add(row[af.Column])
+			g.aggs[i].add(row[af.Column])
 		}
 	}
+}
+
+// groupKey identifies a row's group by its values' valueKey, the identity
+// dedup and join use: null is not the text "<nil>", and 1 is not "1". Each
+// value's length goes first, so no two lists of values share a key.
+func groupKey(row common.DataRow, columns []string) string {
+	var b strings.Builder
+	for _, col := range columns {
+		k := valueKey(row[col])
+		b.WriteString(strconv.Itoa(len(k)))
+		b.WriteByte(':')
+		b.WriteString(k)
+	}
+	return b.String()
 }
 
 func (s *streamAggState) finalize() *common.DataSet {
@@ -233,7 +264,7 @@ func (s *streamAggState) finalize() *common.DataSet {
 			if name == "" {
 				name = af.Function + "_" + af.Column
 			}
-			row[name] = g.accs[i].result(af.Function)
+			row[name] = g.aggs[i].result()
 		}
 		out.Rows = append(out.Rows, row)
 	}

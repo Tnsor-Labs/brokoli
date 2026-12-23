@@ -11,14 +11,13 @@ import (
 // projection the prefix produced, or reports that it cannot.
 //
 // The Go implementation aggregates through float64 and treats a group with no
-// convertible values as zero rather than null, so the SQL has to do both. What
-// it cannot reproduce is summation order: IEEE-754 addition is not
-// associative, and Postgres is free to aggregate in a different order than the
-// engine reads rows -- a parallel plan or an index scan is enough to change
-// it. sum and avg are therefore refused, and the fix for that is to make the
-// engine's own summation order-independent, not to pretend the two agree.
+// convertible values as zero rather than null, so the SQL has to do both.
 //
-// count, min, and max are order-independent and exact, so they compile.
+// count, min and max compile. sum and avg do over integers, which both sides
+// add exactly and round once (see exactSum). They do not over fractional
+// columns: a database adds floats in whatever order its plan reads them and
+// rounds at every step, and it adds decimals as decimals, where the engine
+// adds the float64 nearest to each.
 func compileAggregateToSQL(rule TransformRule, cols map[string]sqlColumnRef, d dbdialect.Dialect) (selectList []string, groupBy []string, outCols []string, ok bool) {
 	if len(rule.GroupBy) == 0 {
 		return nil, nil, nil, false
@@ -80,7 +79,7 @@ func aggExprSQL(af AggField, cols map[string]sqlColumnRef, d dbdialect.Dialect) 
 
 	case "min", "max":
 		ref, known := cols[af.Column]
-		if !known || ref.Kind != kindNumeric {
+		if !known || !ref.Kind.numeric() {
 			// A text column would have to reproduce toAggFloat, which skips
 			// values that do not parse rather than failing, where a SQL cast
 			// would error on the first one.
@@ -92,8 +91,18 @@ func aggExprSQL(af AggField, cols map[string]sqlColumnRef, d dbdialect.Dialect) 
 		// returning null.
 		return fmt.Sprintf("COALESCE(%s(%s), 0)", fn, d.CastToFloat(ref.Ident)), true
 
+	case "sum", "avg":
+		ref, known := cols[af.Column]
+		if !known || ref.Kind != kindInteger {
+			return "", false
+		}
+		expr := d.CastToFloat("SUM(" + ref.Ident + ")")
+		if strings.EqualFold(af.Function, "avg") {
+			expr += " / COUNT(" + ref.Ident + ")"
+		}
+		return "COALESCE(" + expr + ", 0)", true
+
 	default:
-		// sum and avg: see the note on compileAggregateToSQL.
 		return "", false
 	}
 }

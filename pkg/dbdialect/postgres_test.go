@@ -17,7 +17,7 @@ func pg(t *testing.T) Dialect {
 func TestPostgresClassifyType(t *testing.T) {
 	for name, want := range map[string]ColumnKind{
 		"TEXT": KindText, "varchar": KindText, "BPCHAR": KindText,
-		"INT8": KindNumeric, "numeric": KindNumeric, "FLOAT8": KindNumeric,
+		"INT8": KindInteger, "numeric": KindNumeric, "FLOAT8": KindNumeric,
 		"BOOL": KindUnclassified, "DATE": KindUnclassified, "JSONB": KindUnclassified,
 		"": KindUnclassified, "SOMETHING_NEW": KindUnclassified,
 		// citext compares case-insensitively under a non-deterministic

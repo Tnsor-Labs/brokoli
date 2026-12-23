@@ -62,7 +62,8 @@ func (clickhouse) QuoteLiteral(s string) string {
 // phase 1 registers no Addresser, so no segment ever compiles -- but the
 // answers must already be true, because a later phase will trust them:
 //
-//   - Integers and floats are numeric. Decimals are NOT: clickhouse-go
+//   - Integers and floats are numeric. Integers are not KindInteger, because
+//     sum() wraps around past 64 bits. Decimals are NOT: clickhouse-go
 //     hands them to Go as a decimal value whose %v rendering ("10.25") is
 //     not guaranteed to match ClickHouse's own text rendering for every
 //     precision, and the compiler's contract is byte-agreement between the

@@ -385,7 +385,8 @@ single shared expectation.
 
 Same refusals as Postgres, with the same reasons, all still holding on a
 live server: `add_column` (no shared expression AST, #213), `sum`/`avg`
-(float addition is not associative and the database chooses the order,
+over fractional columns (the database rounds float sums in an order it
+chooses and adds decimals as decimals; integer columns compile since
 #325), `apply_function` and `replace_values` (no proven agreement on
 rendering a non-text column), `in` (set membership over rendered text),
 grouping by a numeric column, and text columns compared against

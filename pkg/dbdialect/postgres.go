@@ -57,8 +57,9 @@ func (postgres) ClassifyType(name string) ColumnKind {
 	// CITEXT is deliberately absent. It compares case-insensitively under a
 	// non-deterministic collation, so SQL would match 'ALICE' against 'alice'
 	// where the Go matcher, comparing bytes, would not.
-	case "INT2", "INT4", "INT8", "SMALLINT", "INTEGER", "BIGINT",
-		"FLOAT4", "FLOAT8", "REAL", "DOUBLE PRECISION", "NUMERIC", "DECIMAL":
+	case "INT2", "INT4", "INT8", "SMALLINT", "INTEGER", "BIGINT":
+		return KindInteger
+	case "FLOAT4", "FLOAT8", "REAL", "DOUBLE PRECISION", "NUMERIC", "DECIMAL":
 		return KindNumeric
 	default:
 		return KindUnclassified

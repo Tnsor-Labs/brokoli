@@ -42,7 +42,16 @@ const (
 	KindUnclassified ColumnKind = iota
 	KindText
 	KindNumeric
+	// KindInteger is a number whose SUM this database computes exactly, so
+	// the total does not depend on the order it reads the rows in. A
+	// fractional type is not one: floats round as they add up, and decimals
+	// are exact here but binary in Go. Neither is an integer type whose sum
+	// can wrap around.
+	KindInteger
 )
+
+// Numeric reports whether values of this kind are numbers.
+func (k ColumnKind) Numeric() bool { return k == KindNumeric || k == KindInteger }
 
 func (k ColumnKind) String() string {
 	switch k {
@@ -50,6 +59,8 @@ func (k ColumnKind) String() string {
 		return "text"
 	case KindNumeric:
 		return "numeric"
+	case KindInteger:
+		return "integer"
 	default:
 		return "unclassified"
 	}

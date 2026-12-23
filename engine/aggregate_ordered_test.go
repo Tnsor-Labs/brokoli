@@ -145,7 +145,7 @@ func TestPipelineMaxOfADateColumn(t *testing.T) {
 				eng.StreamThresholdBytes = 1
 			} else {
 				// Nothing is stored, so the transform gets its input in
-				// memory and aggregates with computeAgg.
+				// memory and aggregates in one batch.
 				eng.SpillThresholdBytes = -1
 				eng.StreamThresholdBytes = 1 << 40
 			}

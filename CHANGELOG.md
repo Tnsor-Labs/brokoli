@@ -34,8 +34,23 @@ reconstruct from git archaeology.
   `engine.CompilePythonPipeline`, `engine.CanTransition`, the default retry policies,
   `common.Logger` (the server no longer writes `brok.log`), `models.ServerConfig` and
   `api.RequireRole`. _hc12r_
+### Changed
+
+- **A sum no longer depends on the order of the rows.** `sum` and `avg` in an `aggregate`
+  rule are exact and rounded once, so the same data gives the same total however it
+  arrives. Before, a different query plan or a resumed run could change it, sometimes by
+  more than the last digit. Integers too large for a float are added exactly too. Totals
+  of fractional values may differ in the last digit from those of earlier versions. When
+  the pipeline writes back to the same Postgres or MySQL database, `sum` and `avg` of an
+  integer column now run there. Aggregating is also about five times faster and needs far
+  less memory. Closes #325. _hc12r_
 
 ### Fixed
+
+- **Grouping separates null from the text `<nil>`, and 1 from "1", on streamed data.** An
+  `aggregate` over a large dataset put them in one group, where the same rule over a small
+  one did not. Both now use the rules of `deduplicate` and `join`: numbers compare by
+  value, and 5 and 5.0 are one group. _hc12r_
 
 - **Change data capture no longer fills the source's disk.** A node with `cdc: true` never
   told Postgres which changes it had applied, so the source kept all of its write-ahead
