@@ -633,3 +633,29 @@ gap in it once. `CommitAttemptResult` is the multi-port generalization of
 the same idea, and should be built on that mechanism rather than beside
 it — a second independent implementation of a fencing contract is exactly
 what the 2026-08-22 ADR-012 update warned against.
+
+## Update - 2026-12-23: the killed-worker proof
+
+The crash-harness item in Deferred and Follow-ups is done:
+`TestAKilledWorkersItemIsFinishedByAnother` in `cmd/killed_worker_test.go`. Two
+processes run the real `serve --mode worker` against one database and one queue.
+The one that is running item "b" is killed with SIGKILL.
+
+What it shows:
+
+- the item is delivered again when the dead worker's claim runs out, and the
+  other worker runs and settles it under the fencing generation the job carries;
+- items that were done are not run again, and the run succeeds;
+- a worker that is alive keeps its claim on an item that takes longer than a
+  claim lasts, because it renews it.
+
+What it does not:
+
+- The queue is the test's own, since core has none that processes share. When a
+  claim runs out, and who gets the job next, are that queue's to decide.
+- **An item can have side effects twice.** The killed worker's script had already
+  begun, and a script started by a worker that is killed alone can even go on
+  running. The fencing generation protects the recorded result, not what the
+  script does outside. Such a script has to be safe to repeat.
+- The process that dispatches the items stays up. Losing that one is startup
+  recovery's case, in `engine/crash_harness_test.go`.

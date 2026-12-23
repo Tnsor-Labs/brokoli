@@ -96,3 +96,14 @@ Genuinely still open, tracked separately rather than blocking this ADR:
 - Cost-based optimization, operation fusion, and shuffle planning — explicitly out of scope for the first planner (Decision point 9).
 - The durable scheduler's fairness/tenant-quota/queue-priority ADR this document calls for — not yet written.
 - Streaming plans with unbounded work-unit discovery, and UI design for very large instance sets.
+
+## Update - 2026-12-23: a killed worker, for real
+
+The acceptance gate in the Follow-ups is met.
+`TestAKilledWorkersItemIsFinishedByAnother` (`cmd/killed_worker_test.go`) starts
+two real `brokoli serve --mode worker` processes, kills with SIGKILL the one in
+the middle of an item, and checks that the other finishes it, that the run
+succeeds, and that every item already done ran once. It runs with the ordinary
+test suite. ADR-017's update of the same date says what it does and does not show.
+
+Still open from the list above: fairness between tenants (#224).
