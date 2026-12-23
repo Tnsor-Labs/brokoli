@@ -121,25 +121,48 @@ func (e *Engine) sendLineage(runID, what string, after <-chan struct{}, done fun
 // cancelled or timed out while it waited, refused, or closed by recovery.
 func (e *Engine) endedWithoutRunner(run *models.Run) {
 	e.startDependents(run)
-	if e.Lineage == nil {
-		return
-	}
 	e.goBG(func() {
-		ended, err := e.store.GetRun(run.ID)
-		if err != nil {
-			log.Printf("lineage: read run %s to report its end: %v", run.ID, err)
-			return
+		pipe, ended := e.runForLineage(run.ID)
+		if pipe != nil && ended.StartedAt != nil { // or the catalogue has not heard of it
+			e.reportRunEnd(pipe, ended)
 		}
-		if ended.StartedAt == nil {
-			return // it never ran, and the catalogue has not heard of it
-		}
-		pipe, err := e.resolvePipelineForRun(ended.PipelineID, ended.PipelineVersion)
-		if err != nil {
-			log.Printf("lineage: read the pipeline of run %s to report its end: %v", run.ID, err)
-			return
-		}
-		e.reportRunEnd(pipe, ended)
 	})
+}
+
+// ReportRemoteRun tells the lineage catalogue, in the background, that a run
+// which another process executes has begun or ended, by its stored status.
+// The host of remote workers calls it once for each of the two.
+func (e *Engine) ReportRemoteRun(runID string) {
+	e.goBG(func() {
+		pipe, run := e.runForLineage(runID)
+		if pipe == nil {
+			return
+		}
+		if run.Status == models.RunStatusRunning {
+			e.reportRunStart(pipe, run)
+		} else {
+			e.reportRunEnd(pipe, run)
+		}
+	})
+}
+
+// runForLineage reads a run and the pipeline it runs. It answers nil when
+// there is no catalogue to tell, or they cannot be read.
+func (e *Engine) runForLineage(runID string) (*models.Pipeline, *models.Run) {
+	if e.Lineage == nil {
+		return nil, nil
+	}
+	run, err := e.store.GetRun(runID)
+	if err != nil {
+		log.Printf("lineage: read run %s to report it: %v", runID, err)
+		return nil, nil
+	}
+	pipe, err := e.resolvePipelineForRun(run.PipelineID, run.PipelineVersion)
+	if err != nil {
+		log.Printf("lineage: read the pipeline of run %s to report it: %v", runID, err)
+		return nil, nil
+	}
+	return pipe, run
 }
 
 // lineageDatasets converts the pipeline's assets into the wire shape.

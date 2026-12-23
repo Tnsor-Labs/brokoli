@@ -17,6 +17,8 @@ reconstruct from git archaeology.
   that a worker finished, and calling it again for the same run starts nothing more.
   `Engine.StartRun` lets the host place those runs, and `Engine.NoFanOut` keeps a worker's
   engine from starting them itself. Part of #1149. _hc12r_
+- **`Engine.ReportRemoteRun`** lets that host tell the lineage catalogue about runs that its
+  workers execute. Part of #1149. _hc12r_
 - **Generators whose runs execute on a worker.** The worker sends what the generator returned,
   and the server checks and applies it, from its own record of the generator and its author. A
   distribution with workers serves `api.ApplyForWorker` and sets
