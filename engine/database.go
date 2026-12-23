@@ -555,7 +555,7 @@ type rowScanner struct {
 // go-ora scans every Oracle NUMBER -- which is how Oracle stores integers
 // too -- as its decimal text, so without this an ID column arrives as the
 // string "42" and compares, sorts and loads as text. Each NUMBER value is
-// decoded as exactly as its text allows: see decodeOracleNumber.
+// decoded as exactly as its text allows: see decodeDecimalText.
 func newRowScannerFor(driver string, rows *sql.Rows, columns []string) (*rowScanner, error) {
 	s := newRowScanner(columns)
 	if driver != "oracle" {
@@ -570,14 +570,14 @@ func newRowScannerFor(driver string, rows *sql.Rows, columns []string) (*rowScan
 			if s.decode == nil {
 				s.decode = make([]func(interface{}) interface{}, len(columns))
 			}
-			s.decode[i] = decodeOracleNumber
+			s.decode[i] = decodeDecimalText
 		}
 	}
 	return s, nil
 }
 
-// decodeOracleNumber turns the decimal text of an Oracle NUMBER into the
-// value it is, without losing anything:
+// decodeDecimalText turns the text of a decimal, such as an Oracle NUMBER,
+// into the value it is, without losing anything:
 //
 //   - a whole number that fits in 64 bits becomes int64, exactly, all the
 //     way to 9223372036854775807 (a float64 would round anything past 2^53);
@@ -585,7 +585,7 @@ func newRowScannerFor(driver string, rows *sql.Rows, columns []string) (*rowScan
 //     round-trips any 15-digit decimal to the same text;
 //   - anything longer (NUMBER holds 38 digits) stays text, the one form that
 //     keeps every digit.
-func decodeOracleNumber(v interface{}) interface{} {
+func decodeDecimalText(v interface{}) interface{} {
 	text, ok := v.(string)
 	if !ok {
 		return v

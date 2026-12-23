@@ -948,9 +948,6 @@ func (r *Runner) runSourceDBStreamed(ctx context.Context, node models.Node, outp
 	if query == "" {
 		return nodeExecutionResult{}, fmt.Errorf("source_db node requires 'query' config")
 	}
-	if isBigQueryURI(uri) {
-		return nodeExecutionResult{}, fmt.Errorf("BigQuery does not support streaming query in this build")
-	}
 	query, args, err := r.bindNodeSQL(ctx, uri, query)
 	if err != nil {
 		return nodeExecutionResult{}, fmt.Errorf("source_db query: %w", err)
@@ -959,9 +956,17 @@ func (r *Runner) runSourceDBStreamed(ctx context.Context, node models.Node, outp
 	var columns []string
 	ref, err := outputs.PutStream(
 		func(emit func(*common.DataSet) error) error {
-			cols, _, qerr := streamQueryDatabase(ctx, uri, query, args, 0, emit)
-			columns = cols
-			return qerr
+			var err error
+			if isBigQueryURI(uri) {
+				config, auth, aerr := r.bigQueryRequest(node)
+				if aerr != nil {
+					return aerr
+				}
+				columns, err = streamBigQuery(ctx, uri, query, config, auth, args, emit)
+			} else {
+				columns, _, err = streamQueryDatabase(ctx, uri, query, args, 0, emit)
+			}
+			return err
 		},
 		func() []string { return columns },
 	)
@@ -977,7 +982,7 @@ func (r *Runner) runSourceDBStreamed(ctx context.Context, node models.Node, outp
 	// a sink downstream of it creating a table needs them just as much --
 	// this is in fact the more common shape, since streaming is what a
 	// source_db does whenever the reference-passing threshold is met.
-	return nodeExecutionResult{outputRef: ref, outputSchema: r.sourceSchema(node, uri, query)}, nil
+	return nodeExecutionResult{outputRef: ref, outputSchema: r.sourceSchema(node, uri, query, args...)}, nil
 }
 
 // runSinkDBStreamed writes a referenced input with the dialect's bulk

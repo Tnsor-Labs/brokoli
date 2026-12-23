@@ -54,6 +54,16 @@ override it. Column discovery uses a free dry run. Query and load jobs carry
 Brokoli labels for attribution, and outbound requests use the worker's network
 policy.
 
+A source reads the result in batches, so its size is not limited by the
+worker's memory. Values arrive as they do from the other databases:
+
+| BigQuery type | Value |
+| --- | --- |
+| `NUMERIC`, `BIGNUMERIC` | a whole number, a number of up to 15 digits, or else text with every digit |
+| `DATE`, `DATETIME`, `TIMESTAMP` | a timestamp in UTC |
+| `TIME`, `INTERVAL` | text |
+| `ARRAY`, `STRUCT`, `RANGE` | a list, an object, an object with `start` and `end` |
+
 Sink writes are load jobs:
 
 - `append` uses `WRITE_APPEND`.
@@ -68,5 +78,5 @@ docker-compose.test.yml up -d bigquery`, set
 The emulator cannot prove `WRITE_TRUNCATE_DATA`, `maximum_bytes_billed`, or
 atomic failure behavior; those require an opt-in live Google Cloud test.
 
-Streaming reads, Storage Read/Write APIs, SQL pushdown, and BigQuery upsert are
-not supported in this phase.
+The Storage Read and Write APIs, SQL pushdown, and BigQuery upsert are not
+supported in this phase. A load holds its input in memory.
