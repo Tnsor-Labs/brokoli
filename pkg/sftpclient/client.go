@@ -327,6 +327,13 @@ func checkHostKey(cfg Config, want string, key ssh.PublicKey) error {
 	return nil
 }
 
+// ValidateHostKey reports why a configured host key could not be used. An
+// empty one is valid: it means the key is not known yet.
+func ValidateHostKey(configured string) error {
+	_, _, err := expectedHostKey(configured)
+	return err
+}
+
 // expectedHostKey reads the configured host key in any of the forms an
 // operator is likely to paste, returning its fingerprint and, when the
 // full key was given, its type.

@@ -53,6 +53,12 @@ type Connection struct {
 	// DriverIdentity pins the verified native ADBC artifact used by this connection.
 	// It is metadata, not a credential, and is safe to persist and return.
 	DriverIdentity *DriverIdentity `json:"driver_identity,omitempty"`
+	// HostKey is the key an SFTP server must present: a fingerprint, a public
+	// key line or a known_hosts line. It is public, so unlike Extra it is
+	// stored as it is and returned.
+	HostKey string `json:"host_key,omitempty"`
+	// SkipHostKeyCheck accepts any host key.
+	SkipHostKeyCheck bool `json:"insecure_skip_host_key_check,omitempty"`
 	// MaxConcurrent bounds how many node executions may hold this
 	// connection at once (#398, Airflow-pools shape): a node resolving
 	// this conn_id acquires a slot for the duration of its execution,

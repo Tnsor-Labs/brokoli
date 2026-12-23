@@ -32,6 +32,8 @@ type Draft = {
   s3_use_path_style: boolean
   use_native_driver: boolean
   driver_identity: string
+  host_key: string
+  skip_host_key_check: boolean
   max_concurrent: string
 }
 
@@ -69,6 +71,8 @@ function draftFrom(c?: Connection, type = ''): Draft {
     s3_use_path_style: s3UsePathStyle,
     use_native_driver: c?.type === 'flightsql' || type === 'flightsql' || Boolean(c?.driver_identity),
     driver_identity: driverIdentityKey(c?.driver_identity),
+    host_key: c?.host_key ?? '',
+    skip_host_key_check: Boolean(c?.insecure_skip_host_key_check),
     max_concurrent: c?.max_concurrent ? String(c.max_concurrent) : '',
   }
 }
@@ -196,6 +200,10 @@ export function ConnectionForm({
       schema: draft.schema,
       login: draft.login,
       max_concurrent: draft.max_concurrent ? Number(draft.max_concurrent) : 0,
+    }
+    if (draft.type === 'sftp') {
+      body.host_key = draft.skip_host_key_check ? '' : draft.host_key.trim()
+      body.insecure_skip_host_key_check = draft.skip_host_key_check
     }
     if (nativeDriverRequired && selectedNativeDriver) {
       body.driver_identity = {
@@ -427,6 +435,28 @@ export function ConnectionForm({
               <Input mono value={draft.schema} placeholder={hint('schema') ?? 'analytics'} onChange={(e) => set({ schema: e.target.value })} />
             </Field>
           )}
+          {has('host_key') && (
+            <>
+              {!draft.skip_host_key_check && (
+                <Field
+                  label="Host key"
+                  hint={
+                    draft.host_key.trim()
+                      ? 'The key this server must present. The connection is refused when it presents another.'
+                      : `The key this server must present. Test the connection to see which one it is.${saved?.extra_ref ? ' It may still be in the extra settings, where older versions kept it.' : ''}`
+                  }
+                >
+                  <Input mono value={draft.host_key} placeholder={hint('host_key') ?? ''} onChange={(e) => set({ host_key: e.target.value })} />
+                </Field>
+              )}
+              <Checkbox
+                label="Skip the host key check"
+                description="Accepts any server that answers. Only for test servers whose keys keep changing."
+                checked={draft.skip_host_key_check}
+                onChange={(e) => set({ skip_host_key_check: e.target.checked })}
+              />
+            </>
+          )}
           {has('login') && (
             <Field label="Username">
               <Input value={draft.login} autoComplete="off" placeholder={hint('login') ?? ''} onChange={(e) => set({ login: e.target.value })} />
@@ -553,6 +583,16 @@ export function ConnectionForm({
         {error && <Callout tone="danger" title="Not saved">{error}</Callout>}
         {editing && !existing && !test && <Callout tone="success" title="Connection created">Test it now to check the server can reach it.</Callout>}
         {test && <TestResult result={test} />}
+        {test?.host_key && !test.success && canEdit && !draft.skip_host_key_check && test.host_key !== draft.host_key.trim() && (
+          <Callout tone="warning" title="Is this the right server?">
+            <p>
+              It presented <code>{test.host_key}</code>. Confirm this key with whoever runs the server, by phone or in their documentation, before you use it.
+            </p>
+            <Button size="sm" onClick={() => set({ host_key: test.host_key })}>
+              Use this key
+            </Button>
+          </Callout>
+        )}
       </form>
     </Modal>
   )

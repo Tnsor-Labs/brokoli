@@ -13,6 +13,13 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **An SFTP connection's host key is a field of its own.** `host_key` and
+  `insecure_skip_host_key_check` are no longer hidden in the encrypted extra settings, so
+  the host key can be read back and changed without entering the private key again. When a
+  connection test meets an unknown key, the form offers to use it. A malformed key is
+  refused when the connection is saved, and both settings are in the audit log.
+  Connections that keep them in the extra settings still work. Closes #651. _hc12r_
+
 - **A host can run plugins its own way.** `plugins.Manager.Launch` receives every plugin
   call made for a node, so a program built on core can run plugins in a sandbox and keep
   the manager's cursors, units and logs. The server gives its cursor store to every

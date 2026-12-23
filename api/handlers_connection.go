@@ -238,6 +238,10 @@ func (h *ConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	if msg := hostKeyError(&c); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if msg := h.secretRefErrors(&c, c.WorkspaceID); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
@@ -283,7 +287,7 @@ func (h *ConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	c.Extra = ""
 	c.PasswordRef = maskRef(c.PasswordRef)
 	c.ExtraRef = maskRef(c.ExtraRef)
-	AuditLog(r, "create", "connection", c.ConnID, nil, map[string]interface{}{"type": string(c.Type), "host": c.Host})
+	AuditLog(r, "create", "connection", c.ConnID, nil, connectionAudit(&c))
 	writeJSON(w, http.StatusCreated, c)
 }
 
@@ -347,6 +351,20 @@ func (h *ConnectionHandler) Update(w http.ResponseWriter, r *http.Request) {
 	// an SFTP private key, HTTP auth headers, cloud keys.
 	moved := c.Type != existing.Type || c.Port != existing.Port ||
 		!strings.EqualFold(strings.TrimSpace(c.Host), strings.TrimSpace(existing.Host))
+	// A client that predates the host key fields does not send them, and
+	// must not clear them. They belong to the server they were set for too.
+	if !moved {
+		if _, sent := fields["host_key"]; !sent {
+			c.HostKey = existing.HostKey
+		}
+		if _, sent := fields["insecure_skip_host_key_check"]; !sent {
+			c.SkipHostKeyCheck = existing.SkipHostKeyCheck
+		}
+	}
+	if msg := hostKeyError(&c); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if moved {
 		if c.PasswordRef == "" && c.Password == "" && (existing.Password != "" || existing.PasswordRef != "") {
 			writeError(w, http.StatusBadRequest, "this change points the connection at a different server (its type, host or port changed), so the stored password is not kept: enter the password again")
@@ -404,7 +422,7 @@ func (h *ConnectionHandler) Update(w http.ResponseWriter, r *http.Request) {
 	c.Extra = ""
 	c.PasswordRef = maskRef(c.PasswordRef)
 	c.ExtraRef = maskRef(c.ExtraRef)
-	AuditLog(r, "update", "connection", c.ConnID, nil, map[string]interface{}{"type": string(c.Type), "host": c.Host})
+	AuditLog(r, "update", "connection", c.ConnID, nil, connectionAudit(&c))
 	writeJSON(w, http.StatusOK, c)
 }
 
@@ -646,6 +664,33 @@ func testHTTPAuth(ctx context.Context, c *models.Connection, extra map[string]in
 	}
 }
 
+// connectionAudit is what the audit log keeps of a saved connection.
+func connectionAudit(c *models.Connection) map[string]interface{} {
+	entry := map[string]interface{}{"type": string(c.Type), "host": c.Host}
+	if c.HostKey != "" {
+		entry["host_key"] = c.HostKey
+	}
+	if c.SkipHostKeyCheck {
+		entry["insecure_skip_host_key_check"] = true
+	}
+	return entry
+}
+
+// hostKeyError refuses host key settings no run would use.
+func hostKeyError(c *models.Connection) string {
+	c.HostKey = strings.TrimSpace(c.HostKey)
+	if c.Type != models.ConnTypeSFTP && (c.HostKey != "" || c.SkipHostKeyCheck) {
+		return "host_key and insecure_skip_host_key_check apply to sftp connections only"
+	}
+	if c.HostKey != "" && c.SkipHostKeyCheck {
+		return "set host_key or insecure_skip_host_key_check, not both: with the check skipped the key is never compared"
+	}
+	if err := sftpclient.ValidateHostKey(c.HostKey); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
 // testSSH checks an sftp connection the way a run uses it (ADR-040): dial
 // through the outbound policy, verify the host key, authenticate, open the
 // SFTP subsystem, and confirm the base directory exists. It used to read
@@ -859,11 +904,12 @@ func ConnectionTypes(w http.ResponseWriter, r *http.Request) {
 			"fields":      []string{"host", "port", "login", "password", "extra"}},
 		{"type": "sftp", "label": "SFTP / SSH", "category": "api", "icon": "connSftp",
 			"description": "File delivery and pickup over SSH: source_file and sink_file read and write through it",
-			"fields":      []string{"host", "port", "schema", "login", "password", "extra"},
+			"fields":      []string{"host", "port", "schema", "host_key", "login", "password", "extra"},
 			"hints": map[string]string{
-				"schema": "/upload (empty: the login directory)",
+				"host_key": "SHA256:...",
+				"schema":   "/upload (empty: the login directory)",
 				// #nosec G101 -- a placeholder shown in the form, not a key
-				"extra": `{"host_key": "SHA256:...", "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----...", "passphrase": "..."}`,
+				"extra": `{"private_key": "-----BEGIN OPENSSH PRIVATE KEY-----...", "passphrase": "..."}`,
 			}},
 		{"type": "generic", "label": "Generic", "category": "other", "icon": "connGeneric",
 			"description": "Any other system — bring your own settings",

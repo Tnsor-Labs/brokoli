@@ -51,12 +51,13 @@ func remoteFileAssetID(connID, path string) string {
 // similar set. (Credentials given as references are resolved only by
 // runs; the test does not see them.)
 //
-// The server's host key and a private key live in the connection's
-// encrypted extra settings:
+// A private key lives in the connection's encrypted extra settings:
 //
-//	{"host_key": "SHA256:...", "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----...",
-//	 "passphrase": "...", "max_download_bytes": 10737418240,
-//	 "insecure_skip_host_key_check": false}
+//	{"private_key": "-----BEGIN OPENSSH PRIVATE KEY-----...", "passphrase": "...",
+//	 "max_download_bytes": 10737418240}
+//
+// host_key and insecure_skip_host_key_check were kept there too, before they
+// were fields of the connection. They still count when neither field is set.
 func SFTPConfig(conn *models.Connection) (sftpclient.Config, error) {
 	cfg := sftpclient.Config{
 		Host:     conn.Host,
@@ -65,6 +66,9 @@ func SFTPConfig(conn *models.Connection) (sftpclient.Config, error) {
 		Password: conn.Password,
 		BaseDir:  strings.TrimSpace(conn.Schema),
 		Dial:     netguard.Outbound().DialContext,
+
+		HostKey:                  strings.TrimSpace(conn.HostKey),
+		InsecureSkipHostKeyCheck: conn.SkipHostKeyCheck,
 	}
 	if strings.TrimSpace(conn.Extra) == "" {
 		return cfg, nil
@@ -75,7 +79,6 @@ func SFTPConfig(conn *models.Connection) (sftpclient.Config, error) {
 		return cfg, fmt.Errorf("the connection's extra settings are not a JSON object")
 	}
 	str := func(k string) string { s, _ := extra[k].(string); return s }
-	cfg.HostKey = str("host_key")
 	cfg.PrivateKey = str("private_key")
 	cfg.Passphrase = str("passphrase")
 	switch v := extra["max_download_bytes"].(type) {
@@ -94,6 +97,10 @@ func SFTPConfig(conn *models.Connection) (sftpclient.Config, error) {
 	default:
 		return cfg, fmt.Errorf("max_download_bytes must be a positive whole number of bytes")
 	}
+	if cfg.HostKey != "" || cfg.InsecureSkipHostKeyCheck {
+		return cfg, nil
+	}
+	cfg.HostKey = str("host_key")
 	switch v := extra["insecure_skip_host_key_check"].(type) {
 	case bool:
 		cfg.InsecureSkipHostKeyCheck = v
