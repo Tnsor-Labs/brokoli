@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-23
+
 ### Added
 
 - **Deploy a pipeline with one request.** `PUT /api/pipelines/by-pipeline-id/{pipeline_id}`
@@ -67,13 +69,12 @@ reconstruct from git archaeology.
 
 - **The login screen names the server's version**, also on a fresh install before the
   first administrator exists. `GET /api/auth/methods` carries it; `/api/system/info`
-  still needs a signed-in user. Closes #319.
+  still needs a signed-in user. Closes #319. _hc12r_
 
 - **A mapped task may return files.** A `task` node with a `map` block can declare an
   artifact or a collection of them, locally and on remote workers. Its output has one row
   per file, with the item in `map_key`. Each item stores its files under a grant that no
   other item can use. Upgrade the workers together with the server. Closes #977.
-
   _hc12r_
 
 - **Plugin source nodes resume incremental reads across runs.** A connector can
@@ -83,7 +84,8 @@ reconstruct from git archaeology.
   instead of silently re-reading from the start. The cursor resets to a full
   read when the node's config changes (its fingerprint no longer matches), so a
   stale cursor is never resumed against a changed node, and a failed run does
-  not advance it, so the next run retries from the same point. A store-less host
+  not advance it, so the next run retries from the same point, also after a resume or a
+  crash. A store-less host
   (the CLI, which has no run database) cannot keep the cursor and logs a warning
   when a plugin returns one, naming the plugin and stream. Closes #993. _hc12r_
 
@@ -119,12 +121,22 @@ reconstruct from git archaeology.
   check its copy. What is refused on save and what is left to the run is
   unchanged. Closes #1084. _hc12r_
 
-### Fixed
+- **Pipeline handlers read and write through the request's scope.** The routes
+  that take a pipeline id loaded it from the raw store and checked access by
+  hand. They now go through the scoped store (ADR-049), and a pipeline that is
+  missing, in another workspace or unreadable gets the same "pipeline not found".
+  Part of #994. _hc12r_
+- **The dashboard reports a failed pipeline read.** It ignored the error and
+  answered with an empty dashboard. The dependency routes also use the scoped
+  store now, and listing a pipeline's dependents no longer runs a query for every
+  pipeline in the organization. Part of #994. _hc12r_
+- **A workspace's change requests are no longer crowded out by others'.** The list
+  took the newest 500 on the server and then kept the workspace's, so a quiet
+  workspace on a busy server could see none. Change requests, agent messages,
+  agent triggers and the Git push route now use the scoped store, which completes
+  the move for every handler. Closes #994. _hc12r_
 
-- **A failed run no longer moves a plugin source's cursor.** The cursor was stored as
-  soon as the source finished, so when a later node failed, the next run started after
-  rows that no sink had received. It is now stored when the run succeeds, also for a run
-  that was resumed, waited, or was recovered after a crash. _hc12r_
+### Fixed
 
 - **An unreadable remote file is named by its own location.** The error called a file
   from S3, Google Cloud Storage or Azure `sftp://`. _hc12r_
@@ -144,6 +156,7 @@ reconstruct from git archaeology.
   handed to a script, its rows were first written to the shared temp directory
   under a predictable name, readable by other users of the machine. The file is
   now created new, with a random name and mode 600. _hc12r_
+
 - **A plugin timeout says whose deadline it was.** The plugin manager copied the
   node's deadline into the runner, so two equal deadlines raced and the error
   could not say which one ended the plugin. The node's attempt now owns the
@@ -166,23 +179,6 @@ reconstruct from git archaeology.
   never created; it now points at the published
   `brokoli-community-plugins/main/index.json`, so the community install works
   without `--index-url` or `BROKOLI_PLUGIN_INDEX`. _hc12r_
-
-### Changed
-
-- **Pipeline handlers read and write through the request's scope.** The routes
-  that take a pipeline id loaded it from the raw store and checked access by
-  hand. They now go through the scoped store (ADR-049), and a pipeline that is
-  missing, in another workspace or unreadable gets the same "pipeline not found".
-  Part of #994. _hc12r_
-- **The dashboard reports a failed pipeline read.** It ignored the error and
-  answered with an empty dashboard. The dependency routes also use the scoped
-  store now, and listing a pipeline's dependents no longer runs a query for every
-  pipeline in the organization. Part of #994. _hc12r_
-- **A workspace's change requests are no longer crowded out by others'.** The list
-  took the newest 500 on the server and then kept the workspace's, so a quiet
-  workspace on a busy server could see none. Change requests, agent messages,
-  agent triggers and the Git push route now use the scoped store, which completes
-  the move for every handler. Closes #994. _hc12r_
 
 ## [0.28.0] - 2026-12-12
 
