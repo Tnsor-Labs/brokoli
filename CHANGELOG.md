@@ -64,6 +64,12 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **BigQuery sources work in a run.** Every `source_db` node with a BigQuery connection
+  failed with `BigQuery does not support streaming query in this build`. The query now
+  runs, and its result is read in batches. `NUMERIC` values are numbers, not fractions such
+  as `5/4`, and dates, arrays and structs have the shapes other databases give. A node ID
+  with capitals or spaces no longer makes BigQuery refuse the job's labels. _hc12r_
+
 - **Change data capture applies `TRUNCATE`.** A Migrate node with `cdc: true` ignored it, so
   the destination kept every row and nothing said so. It now empties the destination, or
   marks its rows as removed under `delete_policy: soft_delete`. A destination that missed a

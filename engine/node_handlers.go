@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -389,12 +390,7 @@ func (r *Runner) runSourceDB(ctx context.Context, node models.Node, attempt int)
 	}
 	r.recordExecutedSQL(node.ID, attempt, query)
 	if isBigQueryURI(uri) {
-		config := make(map[string]interface{}, len(node.Config)+1)
-		for key, value := range node.Config {
-			config[key] = value
-		}
-		config["node_id"] = node.ID
-		auth, err := r.bigQuerySettings(node.Config, node.ID)
+		config, auth, err := r.bigQueryRequest(node)
 		if err != nil {
 			return nodeExecutionResult{}, err
 		}
@@ -428,12 +424,7 @@ func (r *Runner) sourceSchema(node models.Node, uri, query string, args ...inter
 		return nil
 	}
 	if isBigQueryURI(uri) {
-		config := make(map[string]interface{}, len(node.Config)+1)
-		for key, value := range node.Config {
-			config[key] = value
-		}
-		config["node_id"] = node.ID
-		auth, err := r.bigQuerySettings(node.Config, node.ID)
+		config, auth, err := r.bigQueryRequest(node)
 		if err != nil {
 			r.log(node.ID, models.LogLevelWarning, "BigQuery dry-run schema discovery skipped: %v", err)
 			return nil
@@ -1293,15 +1284,7 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 			return nil, nil
 		}
 		mode, _ := node.Config["mode"].(string)
-		config := make(map[string]interface{}, len(node.Config)+2)
-		for key, value := range node.Config {
-			config[key] = value
-		}
-		config["node_id"] = node.ID
-		if r.run != nil {
-			config["run_id"] = r.run.ID
-		}
-		auth, err := r.bigQuerySettings(node.Config, node.ID)
+		config, auth, err := r.bigQueryRequest(node)
 		if err != nil {
 			return nil, fmt.Errorf("sink_db: %w", err)
 		}
@@ -2195,6 +2178,19 @@ func (r *Runner) attachArtifactSink(fetcher fetchers.Fetcher) {
 		return
 	}
 	aware.SetArtifactSink(&runArtifactSink{store: blobs, runID: r.run.ID})
+}
+
+// bigQueryRequest is what every BigQuery call of a node takes: its config,
+// with the IDs its jobs are labelled by, and how it authenticates.
+func (r *Runner) bigQueryRequest(node models.Node) (map[string]interface{}, googleAuth, error) {
+	config := make(map[string]interface{}, len(node.Config)+2)
+	maps.Copy(config, node.Config)
+	config["node_id"] = node.ID
+	if r.run != nil {
+		config["run_id"] = r.run.ID
+	}
+	auth, err := r.bigQuerySettings(node.Config, node.ID)
+	return config, auth, err
 }
 
 // bigQuerySettings resolves the BigQuery connection a node names, in the

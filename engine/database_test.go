@@ -125,8 +125,8 @@ func TestDecodeOracleNumber(t *testing.T) {
 		{float64(2.5), float64(2.5)},
 	}
 	for _, c := range cases {
-		if got := decodeOracleNumber(c.in); got != c.want {
-			t.Errorf("decodeOracleNumber(%#v) = %#v (%T), want %#v (%T)", c.in, got, got, c.want, c.want)
+		if got := decodeDecimalText(c.in); got != c.want {
+			t.Errorf("decodeDecimalText(%#v) = %#v (%T), want %#v (%T)", c.in, got, got, c.want, c.want)
 		}
 	}
 }

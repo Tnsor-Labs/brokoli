@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	googlehttp "cloud.google.com/go/auth/httptransport"
 	"cloud.google.com/go/bigquery"
+	"cloud.google.com/go/civil"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 	"github.com/Tnsor-Labs/brokoli/pkg/identity"
@@ -140,10 +142,10 @@ func bigQueryQueryConfig(client *bigquery.Client, uri, query string, config map[
 		q.Location = value
 	}
 	if value, ok := config["run_id"].(string); ok && value != "" {
-		q.Labels["brokoli_run"] = value
+		q.Labels["brokoli_run"] = bigQueryLabel(value)
 	}
 	if value, ok := config["node_id"].(string); ok && value != "" {
-		q.Labels["brokoli_node"] = value
+		q.Labels["brokoli_node"] = bigQueryLabel(value)
 	}
 	if settings != "" {
 		var parsed map[string]interface{}
@@ -154,6 +156,18 @@ func bigQueryQueryConfig(client *bigquery.Client, uri, query string, config map[
 		}
 	}
 	return q, nil
+}
+
+// bigQueryLabel makes text fit for a label value. BigQuery refuses a job with
+// any other character, and a node's ID may have them.
+func bigQueryLabel(text string) string {
+	label := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+			return r
+		}
+		return '-'
+	}, strings.ToLower(text))
+	return label[:min(len(label), 63)]
 }
 
 // DryRunBigQuery validates a query and returns its result schema without
@@ -210,7 +224,9 @@ func bigQueryColumnSchema(schema bigquery.Schema) columnSchema {
 			ct.Class = dbdialect.TypeBytes
 		case "DATE":
 			ct.Class = dbdialect.TypeDate
-		case "DATETIME", "TIME":
+		case "TIME": // no class of its own, and not a timestamp
+			ct.Class = dbdialect.TypeText
+		case "DATETIME":
 			ct.Class = dbdialect.TypeTimestamp
 		case "TIMESTAMP":
 			ct.Class = dbdialect.TypeTimestampTZ
@@ -250,7 +266,23 @@ func bigQueryLoadSchema(data *common.DataSet) bigquery.Schema {
 	return fields
 }
 
+// QueryBigQuery runs query and returns its whole result.
 func QueryBigQuery(ctx context.Context, uri, query string, config map[string]interface{}, auth googleAuth, args ...interface{}) (*common.DataSet, error) {
+	rows := []common.DataRow{}
+	columns, err := streamBigQuery(ctx, uri, query, config, auth, args, func(batch *common.DataSet) error {
+		rows = append(rows, batch.Rows...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &common.DataSet{Columns: columns, Rows: rows}, nil
+}
+
+// streamBigQuery runs query and hands its rows to emit in batches, then
+// returns the column order. emit must not keep a batch: the next one reuses
+// its slice.
+func streamBigQuery(ctx context.Context, uri, query string, config map[string]interface{}, auth googleAuth, args []interface{}, emit func(*common.DataSet) error) ([]string, error) {
 	client, err := bigQueryClient(ctx, uri, auth)
 	if err != nil {
 		return nil, err
@@ -264,38 +296,97 @@ func QueryBigQuery(ctx context.Context, uri, query string, config map[string]int
 	if err != nil {
 		return nil, fmt.Errorf("BigQuery query: %w", err)
 	}
-	columns := make([]string, 0, len(it.Schema))
-	for _, field := range it.Schema {
-		columns = append(columns, field.Name)
-	}
-	if len(columns) == 0 {
-		if schema, _, dryErr := DryRunBigQuery(ctx, uri, query, config, auth); dryErr == nil {
-			for _, field := range schema {
-				columns = append(columns, field.Name)
-			}
+	batch := &common.DataSet{Rows: make([]common.DataRow, 0, streamBatchRows)}
+	flush := func() error {
+		if len(batch.Rows) == 0 {
+			return nil
 		}
+		err := emit(batch)
+		batch.Rows = batch.Rows[:0]
+		return err
 	}
-	rows := make([]common.DataRow, 0)
+	var schema bigquery.Schema
 	for {
 		var values []bigquery.Value
-		if err := it.Next(&values); err == iterator.Done {
-			break
-		} else if err != nil {
+		err := it.Next(&values)
+		if err != nil && err != iterator.Done {
 			return nil, fmt.Errorf("BigQuery rows: %w", err)
 		}
-		if len(columns) == 0 {
-			columns = make([]string, len(values))
-			for i := range values {
-				columns[i] = fmt.Sprintf("column_%d", i+1)
+		if schema == nil {
+			// Asked for only now: the iterator may learn it with the first row.
+			schema = it.Schema
+			if len(schema) == 0 {
+				schema, _, _ = DryRunBigQuery(ctx, uri, query, config, auth, args...)
+			}
+			if len(schema) == 0 {
+				schema = positionalSchema(len(values))
+			}
+			for _, field := range schema {
+				batch.Columns = append(batch.Columns, field.Name)
 			}
 		}
-		row := make(common.DataRow, len(columns))
-		for i, value := range values {
-			row[columns[i]] = value
+		if err == iterator.Done {
+			return batch.Columns, flush()
 		}
-		rows = append(rows, row)
+		batch.Rows = append(batch.Rows, bigQueryRow(values, schema))
+		if len(batch.Rows) == streamBatchRows {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+		}
 	}
-	return &common.DataSet{Columns: columns, Rows: rows}, nil
+}
+
+// positionalSchema names the columns of a result that came without names.
+func positionalSchema(width int) bigquery.Schema {
+	schema := make(bigquery.Schema, width)
+	for i := range schema {
+		schema[i] = &bigquery.FieldSchema{Name: fmt.Sprintf("column_%d", i+1)}
+	}
+	return schema
+}
+
+func bigQueryRow(values []bigquery.Value, schema bigquery.Schema) common.DataRow {
+	row := make(common.DataRow, len(schema))
+	for i, field := range schema {
+		if i < len(values) {
+			row[field.Name] = bigQueryValue(values[i], field)
+		}
+	}
+	return row
+}
+
+// bigQueryValue turns a value of the BigQuery client into what the other
+// databases' drivers give for the same type. The client's own types would
+// not do: a NUMERIC is a *big.Rat, whose text is the fraction 5/4.
+func bigQueryValue(v bigquery.Value, field *bigquery.FieldSchema) interface{} {
+	switch v := v.(type) {
+	case *big.Rat:
+		text := bigquery.BigNumericString(v) // exact: NUMERIC has fewer digits
+		return decodeDecimalText(strings.TrimSuffix(strings.TrimRight(text, "0"), "."))
+	case civil.Date:
+		return v.In(time.UTC)
+	case civil.DateTime:
+		return v.In(time.UTC)
+	case civil.Time:
+		return v.String()
+	case *bigquery.IntervalValue:
+		return v.String()
+	case *bigquery.RangeValue:
+		return map[string]interface{}{"start": bigQueryValue(v.Start, field), "end": bigQueryValue(v.End, field)}
+	case []bigquery.Value:
+		if !field.Repeated {
+			return map[string]interface{}(bigQueryRow(v, field.Schema))
+		}
+		one := *field
+		one.Repeated = false
+		items := make([]interface{}, len(v))
+		for i, item := range v {
+			items[i] = bigQueryValue(item, &one)
+		}
+		return items
+	}
+	return v
 }
 
 // CheckBigQueryConnection runs SELECT 1 with the connection's settings. For
@@ -342,6 +433,7 @@ func LoadBigQuery(ctx context.Context, uri, table, mode string, data *common.Dat
 	defer client.Close()
 
 	reader, writer := io.Pipe()
+	defer reader.Close() // ends the encoder if the load stops early
 	go func() {
 		enc := json.NewEncoder(writer)
 		for _, row := range data.Rows {
@@ -364,7 +456,7 @@ func LoadBigQuery(ctx context.Context, uri, table, mode string, data *common.Dat
 	loader.Labels = map[string]string{"brokoli": "true"}
 	loader.Location = u.Query().Get("location")
 	if value, ok := config["run_id"].(string); ok && value != "" {
-		loader.Labels["brokoli_run"] = value
+		loader.Labels["brokoli_run"] = bigQueryLabel(value)
 	}
 	job, err := loader.Run(ctx)
 	if err != nil {
