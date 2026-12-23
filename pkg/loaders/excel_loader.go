@@ -60,7 +60,7 @@ func (l *ExcelLoader) Load(filePath string) (*common.DataSet, error) {
 	defer func(file *excelize.File) {
 		err := file.Close()
 		if err != nil {
-			common.DefaultLogger.Warning("Failed to close Excel file: %v", err)
+			common.SLog().Warn("could not close the Excel file", "error", err)
 		}
 	}(file)
 

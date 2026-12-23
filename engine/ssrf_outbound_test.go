@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // TestSinkAPI_BlocksLoopbackTarget pins the sink_api SSRF fix: previously
@@ -192,117 +191,17 @@ func TestNotifyNode_BlocksLoopbackTargets(t *testing.T) {
 	}
 }
 
-// TestHTTPConnector_BlocksLoopbackTargets proves that both directions of
-// the generic HTTP connector enforce the outbound network policy.
-func TestHTTPConnector_BlocksLoopbackTargets(t *testing.T) {
-	connector := NewHTTPConnector("http")
-	const target = "http://127.0.0.1:1/should-be-blocked"
-
-	t.Run("read", func(t *testing.T) {
-		_, err := connector.Read(map[string]interface{}{
-			"url": target,
-		})
-		if err == nil {
-			t.Fatal("expected HTTPConnector.Read to reject a loopback target")
-		}
-		if !strings.Contains(err.Error(), "blocked") {
-			t.Fatalf(
-				"Read error = %q, want it to mention the target was blocked",
-				err.Error(),
-			)
-		}
-	})
-
-	t.Run("write", func(t *testing.T) {
-		err := connector.Write(
-			map[string]interface{}{
-				"url": target,
-			},
-			&common.DataSet{},
-		)
-		if err == nil {
-			t.Fatal("expected HTTPConnector.Write to reject a loopback target")
-		}
-		if !strings.Contains(err.Error(), "blocked") {
-			t.Fatalf(
-				"Write error = %q, want it to mention the target was blocked",
-				err.Error(),
-			)
-		}
-	})
-}
-
-// TestWebhookAndAlertPaths_BlockLoopback proves that legacy pipeline
-// webhooks and configurable alert channels use the outbound network policy.
-func TestWebhookAndAlertPaths_BlockLoopback(t *testing.T) {
-	const target = "http://127.0.0.1:1/should-be-blocked"
-
-	payload := AlertPayload{
-		Pipeline:   "Test Pipeline",
-		PipelineID: "test-pipeline",
-		RunID:      "12345678",
-		Status:     "failed",
-		Timestamp:  "2026-08-22T00:00:00Z",
-	}
-
-	tests := []struct {
-		name string
-		send func()
-	}{
-		{
-			name: "legacy_pipeline_webhook",
-			send: func() {
-				SendWebhook(target, WebhookPayload{})
-			},
-		},
-		{
-			name: "slack_alert",
-			send: func() {
-				SendAlert(
-					AlertChannel{
-						Type: "slack",
-						Config: map[string]string{
-							"webhook_url": target,
-						},
-					},
-					payload,
-				)
-			},
-		},
-		{
-			name: "webhook_alert",
-			send: func() {
-				SendAlert(
-					AlertChannel{
-						Type: "webhook",
-						Config: map[string]string{
-							"url": target,
-						},
-					},
-					payload,
-				)
-			},
-		},
-	}
-
+// TestSendWebhookBlocksLoopback proves that legacy pipeline webhooks use the
+// outbound network policy.
+func TestSendWebhookBlocksLoopback(t *testing.T) {
 	var logs bytes.Buffer
 	originalOutput := log.Writer()
 	log.SetOutput(&logs)
-	t.Cleanup(func() {
-		log.SetOutput(originalOutput)
-	})
+	t.Cleanup(func() { log.SetOutput(originalOutput) })
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			logs.Reset()
-			tt.send()
+	SendWebhook("http://127.0.0.1:1/should-be-blocked", WebhookPayload{})
 
-			if !strings.Contains(logs.String(), "blocked") {
-				t.Fatalf(
-					"log = %q, want it to mention the target was blocked",
-					logs.String(),
-				)
-			}
-		})
+	if !strings.Contains(logs.String(), "blocked") {
+		t.Fatalf("expected a blocked request in the log, got %q", logs.String())
 	}
 }

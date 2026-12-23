@@ -139,16 +139,6 @@ func (a *AuthConfig) AddKey(key, description string) {
 	a.Enabled = true
 }
 
-// RemoveKey removes an API key.
-func (a *AuthConfig) RemoveKey(key string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	delete(a.Keys, key)
-	if len(a.Keys) == 0 {
-		a.Enabled = false
-	}
-}
-
 // ValidateKey checks if a key is valid using constant-time comparison.
 func (a *AuthConfig) ValidateKey(key string) bool {
 	a.mu.RLock()

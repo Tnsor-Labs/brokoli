@@ -94,9 +94,6 @@ func TestRetryClassification(t *testing.T) {
 		if !isNonRetryableDBError(errors.New(m)) {
 			t.Errorf("expected non-retryable: %q", m)
 		}
-		if isTransientDBError(errors.New(m)) {
-			t.Errorf("deterministic error must not be transient: %q", m)
-		}
 	}
 	transient := []string{
 		`dial tcp 10.0.0.1:5432: connect: connection refused`,
@@ -106,17 +103,13 @@ func TestRetryClassification(t *testing.T) {
 		`driver: bad connection`,
 	}
 	for _, m := range transient {
-		if !isTransientDBError(errors.New(m)) {
-			t.Errorf("expected transient: %q", m)
-		}
 		if isNonRetryableDBError(errors.New(m)) {
 			t.Errorf("transient error must not be non-retryable: %q", m)
 		}
 	}
-	// An unknown error is neither: the runner's default (retry) applies.
-	unknown := errors.New("some novel failure")
-	if isNonRetryableDBError(unknown) || isTransientDBError(unknown) {
-		t.Error("unknown error should be neither transient nor non-retryable")
+	// The runner's default, a retry, applies to an unknown error.
+	if isNonRetryableDBError(errors.New("some novel failure")) {
+		t.Error("an unknown error must be retried")
 	}
 }
 

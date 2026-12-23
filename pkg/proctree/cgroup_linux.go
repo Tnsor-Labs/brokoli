@@ -86,6 +86,9 @@ func ownCgroup() (string, error) {
 			return filepath.Join(cgroupMount, path), nil
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("read /proc/self/cgroup: %w", err)
+	}
 	return "", errors.New("this process is not in a cgroup v2 hierarchy")
 }
 

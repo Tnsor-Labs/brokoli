@@ -54,7 +54,7 @@ var memoryBackpressureRecheckInterval = 2 * time.Second
 
 // memoryBackpressureSettleDelay is the minimum time a worker waits after
 // successfully admitting one job before it will admit another, regardless
-// of what hasMemoryHeadroom reports in between.
+// of what the memory reading says in between.
 //
 // A cgroup memory reading is a snapshot of usage *right now* — it says
 // nothing about a job that was just admitted but hasn't started allocating
@@ -87,16 +87,6 @@ func memoryBackpressureDisabled() bool {
 	return os.Getenv("BROKOLI_MEMORY_BACKPRESSURE_DISABLED") == "1"
 }
 
-// hasMemoryHeadroom reports whether this process currently has enough free
-// memory, relative to its container's own limit, to safely accept one more
-// unit of work.
-//
-// Fails open — returns true — whenever the limit or current usage can't be
-// determined: no cgroup mount (a bare host, most local dev environments,
-// macOS), an unlimited ("max") cgroup v2 limit, or any read error. This is
-// a strict addition to existing admission control, never a replacement for
-// it; an environment this can't reason about must behave exactly as it did
-// before this existed, not fail closed and refuse all work.
 // memoryBackpressureComfortMultiple is how many times the safety margin
 // of free memory counts as "comfortable": enough that admitting one more
 // job cannot plausibly tip the pod over before that job's own usage
@@ -119,6 +109,11 @@ var memoryBackpressureComfortMultiple = 3.0
 // enough that a just-admitted job could still tip the balance (wait out
 // the remainder of the settle delay, not a fixed re-check interval), or
 // comfortable (admit immediately).
+//
+// It admits whenever the limit or the current usage cannot be determined: no
+// cgroup mount (a bare host, macOS), an unlimited ("max") cgroup v2 limit, or
+// any read error. An environment this cannot reason about must behave as it
+// did before this existed, not refuse all work.
 func admissionDecision(lastAdmission time.Time) (admit bool, wait time.Duration) {
 	if memoryBackpressureDisabled() {
 		return true, 0
@@ -145,22 +140,6 @@ func admissionDecision(lastAdmission time.Time) (admit bool, wait time.Duration)
 		}
 	}
 	return true, 0
-}
-
-func hasMemoryHeadroom() bool {
-	if memoryBackpressureDisabled() {
-		return true
-	}
-	limit, current, ok := cgroupMemoryUsage()
-	if !ok || limit <= 0 {
-		return true
-	}
-	margin := int64(float64(limit) * memoryBackpressureSafetyMarginFraction)
-	if margin < memoryBackpressureMinMarginBytes {
-		margin = memoryBackpressureMinMarginBytes
-	}
-	headroom := limit - current
-	return headroom > margin
 }
 
 // cgroupMemoryUsage reads (limit, current usage) in bytes from cgroup v2

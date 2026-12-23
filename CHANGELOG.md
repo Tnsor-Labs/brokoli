@@ -18,6 +18,16 @@ reconstruct from git archaeology.
   the manager's cursors, units and logs. The server gives its cursor store to every
   executor that takes one, not only to its own plugin manager. _hc12r_
 
+### Removed
+
+- **`brokoli assert`.** It posted to `/api/pipelines/{id}/test`, which no released server
+  has, so it always failed. Check a pipeline's output with a `quality_check` node or a
+  change request's test run. Go API that nothing used went with it: `engine.Connector` and
+  its registry, `engine.SendAlert`, `engine.RunAssertions`, `engine.DataStream`,
+  `engine.CompilePythonPipeline`, `engine.CanTransition`, the default retry policies,
+  `common.Logger` (the server no longer writes `brok.log`), `models.ServerConfig` and
+  `api.RequireRole`. _hc12r_
+
 ### Fixed
 
 - **Change data capture no longer fills the source's disk.** A node with `cdc: true` never
@@ -41,6 +51,10 @@ reconstruct from git archaeology.
 
 - **Rolling back a pipeline applies its schedule.** The version's schedule was stored but
   the scheduler kept the replaced one until the server restarted. _hc12r_
+
+- **A plugin that writes a very long line to stderr no longer hangs.** After a line of more
+  than 1 MiB the server stopped reading, and the plugin blocked until its time ran out. The
+  rest is now read and dropped, and the run's log says so. _hc12r_
 
 ## [0.29.0] - 2026-12-23
 

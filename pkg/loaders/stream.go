@@ -57,7 +57,7 @@ func StreamBatches(ctx context.Context, filePath string, batchSize int, emit fun
 	}
 	defer func() {
 		if cerr := file.Close(); cerr != nil {
-			common.DefaultLogger.Warning("Failed to close CSV file: %v", cerr)
+			common.SLog().Warn("could not close the CSV file", "error", cerr)
 		}
 	}()
 

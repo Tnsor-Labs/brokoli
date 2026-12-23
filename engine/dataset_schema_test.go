@@ -28,12 +28,12 @@ func nodeSchemaConfig(mode string, names ...string) map[string]interface{} {
 
 func TestValidateDatasetSchemaOutputClosedRequiresExactColumns(t *testing.T) {
 	dataset := &common.DataSet{Columns: []string{"id", "name"}}
-	if err := validateDatasetSchemaOutput(nodeSchemaConfig("closed", "id", "name"), dataset); err != nil {
+	if err := validateDatasetSchemaColumnsFromConfig(nodeSchemaConfig("closed", "id", "name"), dataset.Columns); err != nil {
 		t.Fatalf("matching schema rejected: %v", err)
 	}
 
 	dataset.Columns = []string{"id", "email"}
-	err := validateDatasetSchemaOutput(nodeSchemaConfig("closed", "id", "name"), dataset)
+	err := validateDatasetSchemaColumnsFromConfig(nodeSchemaConfig("closed", "id", "name"), dataset.Columns)
 	if err == nil || !strings.Contains(err.Error(), "name") || !strings.Contains(err.Error(), "email") {
 		t.Fatalf("expected exact-column error naming both schemas, got %v", err)
 	}
@@ -41,14 +41,14 @@ func TestValidateDatasetSchemaOutputClosedRequiresExactColumns(t *testing.T) {
 
 func TestValidateDatasetSchemaOutputOpenAllowsAdditionalColumns(t *testing.T) {
 	dataset := &common.DataSet{Columns: []string{"id", "name", "extra"}}
-	if err := validateDatasetSchemaOutput(nodeSchemaConfig("open", "id", "name"), dataset); err != nil {
+	if err := validateDatasetSchemaColumnsFromConfig(nodeSchemaConfig("open", "id", "name"), dataset.Columns); err != nil {
 		t.Fatalf("open schema rejected additional column: %v", err)
 	}
 }
 
 func TestValidateDatasetSchemaOutputUnknownRequiresDeclaredColumns(t *testing.T) {
 	dataset := &common.DataSet{Columns: []string{"id", "extra"}}
-	err := validateDatasetSchemaOutput(nodeSchemaConfig("unknown", "id", "name"), dataset)
+	err := validateDatasetSchemaColumnsFromConfig(nodeSchemaConfig("unknown", "id", "name"), dataset.Columns)
 	if err == nil || !strings.Contains(err.Error(), "name") {
 		t.Fatalf("expected missing declared column error, got %v", err)
 	}

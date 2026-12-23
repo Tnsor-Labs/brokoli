@@ -14,8 +14,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Tnsor-Labs/brokoli/store"
 	"time"
+
+	"github.com/Tnsor-Labs/brokoli/store"
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
@@ -1209,29 +1210,6 @@ func JWTAuth(us *UserStore) func(http.Handler) http.Handler {
 				ctx = context.WithValue(ctx, OrgIDContextKey{}, orgID)
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
-		})
-	}
-}
-
-// RequireRole middleware — requires specific role.
-func RequireRole(roles ...Role) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			claims := r.Context().Value("claims")
-			if claims == nil {
-				// No auth = open mode, allow
-				next.ServeHTTP(w, r)
-				return
-			}
-			mc := claims.(*jwt.MapClaims)
-			userRole := Role((*mc)["role"].(string))
-			for _, allowed := range roles {
-				if userRole == allowed {
-					next.ServeHTTP(w, r)
-					return
-				}
-			}
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "insufficient permissions"})
 		})
 	}
 }

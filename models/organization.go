@@ -61,17 +61,6 @@ type OrgMember struct {
 	JoinedAt time.Time `json:"joined_at"`
 }
 
-// DefaultOrganization returns the default org for single-tenant/self-hosted deployments.
-func DefaultOrganization() *Organization {
-	return &Organization{
-		ID:            "default",
-		Name:          "Default Organization",
-		Slug:          "default",
-		Plan:          "enterprise",
-		AccountStatus: AccountStatusActive,
-	}
-}
-
 // Validate checks organization fields.
 func (o *Organization) Validate() error {
 	if o.Name == "" {

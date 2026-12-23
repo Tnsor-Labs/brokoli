@@ -3,8 +3,6 @@ package api
 import (
 	"net/http"
 	"strings"
-
-	"github.com/Tnsor-Labs/brokoli/store"
 )
 
 // SetSessionCookie establishes the browser session used by both HTTP and
@@ -46,21 +44,6 @@ func WriteJSONPublic(w http.ResponseWriter, status int, data interface{}) {
 // WriteErrorPublic is an exported wrapper for writeError, used by enterprise extensions.
 func WriteErrorPublic(w http.ResponseWriter, status int, message string) {
 	writeError(w, status, message)
-}
-
-// ValidatePassword is an exported wrapper for validatePassword, used by enterprise signup.
-func ValidatePassword(password string) error {
-	return validatePassword(password)
-}
-
-// ParsePageParamsPublic is an exported wrapper for ParsePageParams, used by enterprise handlers.
-func ParsePageParamsPublic(r *http.Request) store.PageParams {
-	return ParsePageParams(r)
-}
-
-// PaginatePublic is an exported wrapper for PaginateSlice, used by enterprise handlers.
-func PaginatePublic(items interface{}, total int, params store.PageParams) store.PageResult {
-	return PaginateSlice(items, total, params)
 }
 
 // OrgIDContextKey is the context key used by enterprise OrgMiddleware to store the org ID.

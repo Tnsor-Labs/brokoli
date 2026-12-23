@@ -10,15 +10,9 @@ import (
 // Structured logging for the run/attempt lifecycle hot path
 // (Tnsor-Labs/brokoli#11).
 //
-// pkg/common/logger.go's Logger predates this and remains in place for
-// existing free-text call sites across the codebase — migrating every one of
-// those is out of scope here (see the PR description). This file adds a
-// second, narrower entry point built on the standard library's log/slog
-// (available since Go 1.21; this module already targets go 1.25, so this
-// pulls in zero new dependencies) specifically so operators can correlate a
-// run across API, scheduler, executor, and recovery logs via a shared
-// key-value field (run_id/node_id/attempt) instead of free-text
-// interpolation, which is the acceptance criterion this issue names.
+// It is built on log/slog so operators can correlate a run across API,
+// scheduler, executor, and recovery logs via a shared key-value field
+// (run_id/node_id/attempt) instead of free-text interpolation.
 //
 // Call sites on the run/attempt lifecycle hot path (engine/engine.go,
 // engine/runner.go, engine/scheduler.go, engine/recovery.go, and
@@ -33,8 +27,7 @@ var (
 
 // newStructuredLogger builds the default process-wide structured logger.
 // Configuration is via environment variables so operators can switch
-// formats/levels without a code change, matching how the rest of this
-// package's config (LogFilePath, etc.) is env-driven:
+// formats/levels without a code change, in these variables:
 //
 //   - BROKOLI_LOG_FORMAT: "json" for slog.NewJSONHandler (machine-parseable,
 //     the right choice once log aggregation is in place), anything else
