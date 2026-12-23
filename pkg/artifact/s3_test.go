@@ -237,6 +237,9 @@ func TestS3Store_DetectsCorruption(t *testing.T) {
 	if !errors.Is(err, ErrChecksumMismatch) {
 		t.Errorf("expected ErrChecksumMismatch, got: %v", err)
 	}
+	if _, err := rc.Read(make([]byte, 1)); !errors.Is(err, ErrChecksumMismatch) {
+		t.Errorf("a second read reported %v, want the mismatch again", err)
+	}
 }
 
 func TestS3Store_RejectsForeignURI(t *testing.T) {

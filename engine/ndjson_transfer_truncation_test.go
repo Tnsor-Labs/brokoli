@@ -79,25 +79,6 @@ func TestReadNDJSONFailsOnATruncatedFile(t *testing.T) {
 	}
 }
 
-func TestReadColumnarBinaryFailsOnACorruptRowBody(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "out.brok")
-	if err := WriteColumnarBinary(path, smallTypedDataset()); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Truncate the row body, leaving the magic and schema header intact,
-	// so only the row loop can catch it.
-	if err := os.WriteFile(path, raw[:len(raw)-8], 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadColumnarBinary(path); err == nil {
-		t.Fatal("a file with a truncated row body was read as complete")
-	}
-}
-
 func smallTypedDataset() *common.DataSet {
 	return &common.DataSet{
 		Columns: []string{"id", "name"},

@@ -27,6 +27,8 @@ reconstruct from git archaeology.
 
 ### Removed
 
+- **`engine.WriteColumnarBinary` and `engine.ReadColumnarBinary`.** Nothing read or wrote
+  that file format. _hc12r_
 - **`brokoli assert`.** It posted to `/api/pipelines/{id}/test`, which no released server
   has, so it always failed. Check a pipeline's output with a `quality_check` node or a
   change request's test run. Go API that nothing used went with it: `engine.Connector` and
@@ -63,6 +65,11 @@ reconstruct from git archaeology.
   the wait for a `max_concurrent` slot, so a node that waited longer than its timeout failed
   as soon as it got one. A run that was cancelled or failed during the wait also left its
   node shown as running. _hc12r_
+
+- **A failed read of stored data no longer passes for its end.** When a large output is read
+  back from the blob store, a lost connection or a checksum mismatch could end the data
+  early without an error, and the node then succeeded with fewer rows. Arrow outputs were
+  never compared with their checksum when streamed from S3. Both now fail the node. _hc12r_
 
 - **Change data capture no longer fills the source's disk.** A node with `cdc: true` never
   told Postgres which changes it had applied, so the source kept all of its write-ahead

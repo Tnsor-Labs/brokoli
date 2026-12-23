@@ -2,13 +2,13 @@ package engine
 
 import (
 	"bufio"
-	"bytes"
-	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"math"
+	"maps"
 	"os"
+	"slices"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
@@ -30,8 +30,7 @@ func WriteNDJSON(path string, ds *common.DataSet) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return EncodeNDJSON(f, ds)
+	return errors.Join(EncodeNDJSON(f, ds), f.Close())
 }
 
 // EncodeNDJSON writes ds to w in the same NDJSON encoding WriteNDJSON
@@ -75,186 +74,39 @@ const encodeBufferSize = 256 << 10
 // which loses the original ordering; a caller that recorded the order when
 // writing can pass it here and get the dataset back as it was.
 func DecodeNDJSON(r io.Reader, columns []string) (*common.DataSet, error) {
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return nil, err
-	}
-	if len(data) == 0 || string(data) == "[]" {
-		cols := columns
-		if cols == nil {
-			cols = []string{}
+	ds := &common.DataSet{Columns: columns, Rows: []common.DataRow{}}
+	b := NewNDJSONBatchReader(r, columns, 0)
+	for {
+		row, err := b.row()
+		if err == io.EOF {
+			break
 		}
-		return &common.DataSet{Columns: cols, Rows: []common.DataRow{}}, nil
-	}
-
-	var rows []common.DataRow
-	dec := json.NewDecoder(bytes.NewReader(data))
-	for dec.More() {
-		var row common.DataRow
-		if err := decodeRow(dec, &row); err != nil {
-			// This used to break, returning the rows decoded so far and a
-			// nil error. A truncated or corrupted blob therefore read back
-			// as a shorter dataset that reported success, which is the
-			// silent-wrong-answer shape #529 forbids: a resumed node would
-			// restore half its own output and the run would be marked
-			// successful. The streaming reader was made loud for exactly
-			// this reason (NewNDJSONBatchReader); this is the materialising
-			// half of the same fix.
-			//
-			// The ordinal is included because a truncated blob is otherwise
-			// unfindable, and because it separates "byte one is not JSON"
-			// from "row 4,000,001 was cut off mid-write".
-			return nil, fmt.Errorf("ndjson decode: row %d: %w", len(rows)+1, err)
+		if err != nil {
+			return nil, fmt.Errorf("ndjson decode: %w", err)
 		}
-		rows = append(rows, row)
+		ds.Rows = append(ds.Rows, row)
 	}
-
-	cols := columns
-	if len(cols) == 0 && len(rows) > 0 {
-		for k := range rows[0] {
-			cols = append(cols, k)
+	if len(ds.Columns) == 0 {
+		ds.Columns = []string{}
+		if len(ds.Rows) > 0 {
+			ds.Columns = slices.Collect(maps.Keys(ds.Rows[0]))
 		}
 	}
-	return &common.DataSet{Columns: cols, Rows: rows}, nil
+	return ds, nil
 }
 
-// ReadNDJSON reads data from compact NDJSON format.
+// ReadNDJSON is DecodeNDJSON for a file.
 func ReadNDJSON(path string) (*common.DataSet, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
-	}
-
-	if len(data) == 0 || string(data) == "[]" {
-		return &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}, nil
-	}
-
-	// Parse NDJSON
-	var rows []common.DataRow
-	dec := json.NewDecoder(bytes.NewReader(data))
-	for dec.More() {
-		var row common.DataRow
-		if err := decodeRow(dec, &row); err != nil {
-			// Loud for the reason given in DecodeNDJSON: a partial read
-			// that reports success is worse than a failed one.
-			return nil, fmt.Errorf("read ndjson %s: row %d: %w", path, len(rows)+1, err)
-		}
-		rows = append(rows, row)
-	}
-
-	// Extract columns from first row
-	var columns []string
-	if len(rows) > 0 {
-		for k := range rows[0] {
-			columns = append(columns, k)
-		}
-	}
-
-	return &common.DataSet{Columns: columns, Rows: rows}, nil
-}
-
-// WriteColumnarBinary writes data in a compact columnar binary format.
-// Format: [magic "BROK"][version uint32][schema_len uint32][schema JSON][NDJSON rows...]
-//
-// This is 3-5x faster than CSV and 10x faster than JSON for large datasets.
-func WriteColumnarBinary(path string, ds *common.DataSet) error {
-	if ds == nil || len(ds.Rows) == 0 {
-		return os.WriteFile(path, []byte{}, 0o644)
-	}
-
-	f, err := os.Create(path)
-	if err != nil {
-		return err
 	}
 	defer f.Close()
-
-	// Write magic bytes + version
-	if _, err := f.Write([]byte("BROK")); err != nil {
-		return err
-	}
-	if err := binary.Write(f, binary.LittleEndian, uint32(1)); err != nil {
-		return err
-	}
-
-	// Write schema as JSON
-	schemaJSON, err := json.Marshal(map[string]interface{}{
-		"columns":   ds.Columns,
-		"row_count": len(ds.Rows),
-	})
+	ds, err := DecodeNDJSON(f, nil)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	if len(schemaJSON) > math.MaxUint32 {
-		return fmt.Errorf("schema too large: %d bytes", len(schemaJSON))
-	}
-	if err := binary.Write(f, binary.LittleEndian, uint32(len(schemaJSON))); err != nil { //nolint:gosec
-		return err
-	}
-	if _, err := f.Write(schemaJSON); err != nil {
-		return err
-	}
-
-	// Write rows as NDJSON (compact, fast), buffered so a row is not a
-	// syscall.
-	bw := bufio.NewWriterSize(f, encodeBufferSize)
-	enc := json.NewEncoder(bw)
-	enc.SetEscapeHTML(false)
-	for _, row := range ds.Rows {
-		if err := enc.Encode(row); err != nil {
-			return err
-		}
-	}
-
-	return bw.Flush()
-}
-
-// ReadColumnarBinary reads data from compact columnar binary format.
-func ReadColumnarBinary(path string) (*common.DataSet, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(data) < 12 { // magic(4) + version(4) + schema_len(4)
-		return &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}, nil
-	}
-
-	// Read magic + version
-	if string(data[:4]) != "BROK" {
-		return nil, fmt.Errorf("invalid BROK file format")
-	}
-	// version := binary.LittleEndian.Uint32(data[4:8])
-
-	// Read schema
-	schemaLen := binary.LittleEndian.Uint32(data[8:12])
-	if int64(len(data)) < 12+int64(schemaLen) { //nolint:gosec
-		return nil, fmt.Errorf("truncated BROK file: schema extends beyond file")
-	}
-	var schema struct {
-		Columns  []string `json:"columns"`
-		RowCount int      `json:"row_count"`
-	}
-	if err := json.Unmarshal(data[12:12+schemaLen], &schema); err != nil {
-		return nil, fmt.Errorf("invalid BROK schema: %w", err)
-	}
-
-	// Read rows (NDJSON)
-	rowData := data[12+schemaLen:]
-	var rows []common.DataRow
-	dec := json.NewDecoder(bytes.NewReader(rowData))
-	for dec.More() {
-		var row common.DataRow
-		if err := decodeRow(dec, &row); err != nil {
-			// Loud for the reason given in DecodeNDJSON. This format
-			// validates its magic and its schema already, so accepting a
-			// corrupt row body after checking the header was inconsistent
-			// as well as unsafe.
-			return nil, fmt.Errorf("read columnar binary: row %d: %w", len(rows)+1, err)
-		}
-		rows = append(rows, row)
-	}
-
-	return &common.DataSet{Columns: schema.Columns, Rows: rows}, nil
+	return ds, nil
 }
 
 // streamBatchRows is how many rows NDJSONBatchReader yields per batch —
@@ -271,18 +123,16 @@ const streamBatchRows = 1000
 // reference-passing dataflow is built on — a spilled/artifact blob can
 // flow through a streamable operator in bounded memory.
 //
-// Unlike DecodeNDJSON — which silently stops at the first malformed
-// line, a tolerance acceptable when the caller immediately sees the
-// truncated result — a batch reader's consumer has already processed and
-// emitted earlier batches by the time a bad line appears, so silent
-// truncation here would corrupt downstream data invisibly. Malformed
-// input is therefore a loud error.
+// An error ends the stream, and every later call returns it again. That includes an error from the reader underneath: a
+// store reports a lost connection, or content that does not match its
+// checksum, there.
 type NDJSONBatchReader struct {
 	br        *bufio.Reader
-	dec       *json.Decoder
+	dec       *json.Decoder // nil until the first row is asked for
 	columns   []string
 	batchSize int
-	done      bool
+	rows      int
+	err       error
 }
 
 // NewNDJSONBatchReader wraps r, which must contain EncodeNDJSON
@@ -290,40 +140,65 @@ type NDJSONBatchReader struct {
 // non-empty (same contract as DecodeNDJSON); otherwise it is recovered
 // from the first row's map, losing the original order. batchSize <= 0
 // uses streamBatchRows.
-//
-// The empty-dataset sentinel "[]" (see EncodeNDJSON's doc comment) is
-// detected here, by peeking, rather than in Next — it is the one thing
-// EncodeNDJSON ever writes that is not a JSON object per line, and it
-// only ever appears as the entire stream.
 func NewNDJSONBatchReader(r io.Reader, columns []string, batchSize int) *NDJSONBatchReader {
 	if batchSize <= 0 {
 		batchSize = streamBatchRows
 	}
-	br := bufio.NewReader(r)
-	b := &NDJSONBatchReader{br: br, columns: columns, batchSize: batchSize}
-	if head, err := br.Peek(2); err == nil && string(head) == "[]" {
-		b.done = true
-		return b
+	return &NDJSONBatchReader{br: bufio.NewReader(r), columns: columns, batchSize: batchSize}
+}
+
+// row returns the next row, or io.EOF only if the input ended after a whole
+// one. json.Decoder.More cannot tell: it answers false for any read error.
+func (b *NDJSONBatchReader) row() (common.DataRow, error) {
+	if b.err != nil {
+		return nil, b.err
 	}
-	b.dec = json.NewDecoder(br)
-	return b
+	if b.dec == nil {
+		if b.err = b.skipEmptyMark(); b.err != nil {
+			return nil, b.err
+		}
+		b.dec = json.NewDecoder(b.br)
+	}
+	var row common.DataRow
+	if err := decodeRow(b.dec, &row); err != nil {
+		if err != io.EOF {
+			err = fmt.Errorf("row %d: %w", b.rows+1, err)
+		}
+		b.err = err
+		return nil, err
+	}
+	b.rows++
+	return row, nil
+}
+
+// skipEmptyMark reads past "[]", which EncodeNDJSON writes for a dataset
+// without rows. Whatever follows is still read, so that a read error after
+// it is seen.
+func (b *NDJSONBatchReader) skipEmptyMark() error {
+	head, err := b.br.Peek(2)
+	if err != nil && err != io.EOF {
+		return err // Peek forgets it, so the next read would not report it
+	}
+	if string(head) == "[]" {
+		_, err := b.br.Discard(2)
+		return err
+	}
+	return nil
 }
 
 // Next returns the next batch, or (nil, io.EOF) once the stream is
 // exhausted. A returned batch always has at least one row.
 func (b *NDJSONBatchReader) Next() (*common.DataSet, error) {
-	if b.done {
-		return nil, io.EOF
+	if b.err != nil {
+		return nil, b.err
 	}
 	rows := make([]common.DataRow, 0, b.batchSize)
 	for len(rows) < b.batchSize {
-		if !b.dec.More() {
-			b.done = true
+		row, err := b.row()
+		if err == io.EOF {
 			break
 		}
-		var row common.DataRow
-		if err := decodeRow(b.dec, &row); err != nil {
-			b.done = true
+		if err != nil {
 			return nil, fmt.Errorf("ndjson batch decode: %w", err)
 		}
 		rows = append(rows, row)
@@ -332,9 +207,7 @@ func (b *NDJSONBatchReader) Next() (*common.DataSet, error) {
 		return nil, io.EOF
 	}
 	if len(b.columns) == 0 {
-		for k := range rows[0] {
-			b.columns = append(b.columns, k)
-		}
+		b.columns = slices.Collect(maps.Keys(rows[0]))
 	}
 	return &common.DataSet{Columns: b.columns, Rows: rows}, nil
 }

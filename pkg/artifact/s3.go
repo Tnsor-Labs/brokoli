@@ -338,19 +338,14 @@ type checksumVerifyingReadCloser struct {
 	body   io.ReadCloser
 	hasher hash.Hash
 	want   string
-	done   bool
 }
 
 func (c *checksumVerifyingReadCloser) Read(p []byte) (int, error) {
 	n, err := c.body.Read(p)
-	if n > 0 {
-		c.hasher.Write(p[:n])
-	}
-	if err == io.EOF && !c.done {
-		c.done = true
-		got := "sha256:" + hex.EncodeToString(c.hasher.Sum(nil))
-		if got != c.want {
-			return n, fmt.Errorf("%w: stored %s, reference says %s", ErrChecksumMismatch, got, c.want)
+	c.hasher.Write(p[:n])
+	if err == io.EOF {
+		if got := "sha256:" + hex.EncodeToString(c.hasher.Sum(nil)); got != c.want {
+			err = fmt.Errorf("%w: stored %s, reference says %s", ErrChecksumMismatch, got, c.want)
 		}
 	}
 	return n, err

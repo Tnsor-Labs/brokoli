@@ -1,11 +1,11 @@
 package engine
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -277,19 +277,9 @@ func readNDJSONHead(path string, n int) (*common.DataSet, error) {
 		return nil, err
 	}
 	defer f.Close()
-	dec := json.NewDecoder(bufio.NewReader(f))
-	ds := &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}
-	for len(ds.Rows) < n && dec.More() {
-		var row common.DataRow
-		if err := decodeRow(dec, &row); err != nil {
-			return nil, fmt.Errorf("row %d: %w", len(ds.Rows)+1, err)
-		}
-		ds.Rows = append(ds.Rows, row)
+	ds, err := NewNDJSONBatchReader(f, nil, n).Next()
+	if err == io.EOF {
+		return &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}, nil
 	}
-	if len(ds.Rows) > 0 {
-		for k := range ds.Rows[0] {
-			ds.Columns = append(ds.Columns, k)
-		}
-	}
-	return ds, nil
+	return ds, err
 }
