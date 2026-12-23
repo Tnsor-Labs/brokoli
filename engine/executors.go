@@ -1,0 +1,162 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/Tnsor-Labs/brokoli/extensions"
+	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
+)
+
+// runOnExecutor runs a node the engine does not run itself: a plugin's, or
+// one an extension places on Kubernetes or Docker.
+func (r *Runner) runOnExecutor(ctx context.Context, node models.Node, input *common.DataSet, exec extensions.NodeExecutor, attempt int, idempotencyKey string) (*common.DataSet, error) {
+	r.log(node.ID, models.LogLevelInfo, "Dispatching to %s executor", exec.Name())
+	call := extensions.ExecutionContext{
+		RunID:      r.run.ID,
+		NodeID:     node.ID,
+		NodeType:   string(node.Type),
+		NodeName:   node.Name,
+		Config:     node.Config,
+		InputData:  input,
+		PipelineID: r.pipe.ID,
+
+		Attempt:        attempt,
+		IdempotencyKey: idempotencyKey,
+		// FencingGeneration left at its zero value: see
+		// extensions.ExecutionContext's doc comment.
+		Context: ctx,
+	}
+	if reader, ok := exec.(extensions.UnitReader); ok && reader.PlansUnits(call.NodeType) {
+		return r.readInUnits(ctx, node, exec, reader, call)
+	}
+	result, err := exec.Execute(call)
+	return r.executorOutput(node, exec, result, err)
+}
+
+// executorOutput logs what an executor said and returns the rows it
+// produced. A failed node's lines are logged too: they say why.
+func (r *Runner) executorOutput(node models.Node, exec extensions.NodeExecutor, result *extensions.ExecutionResult, err error) (*common.DataSet, error) {
+	if result != nil {
+		r.logExecutor(node, exec, result.Logs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if result != nil && result.OutputData != nil {
+		ds, ok := result.OutputData.(*common.DataSet)
+		if !ok {
+			// Always a bug in the executor. Taken for an empty success, the
+			// next node would read nothing.
+			return nil, fmt.Errorf("%s executor returned output of type %T for node %q; expected *common.DataSet",
+				exec.Name(), result.OutputData, node.ID)
+		}
+		return ds, nil
+	}
+	if externalExecutorMustReturnData(node) {
+		// An executor that ran nothing must not look like a node that
+		// legitimately produced no rows.
+		return nil, fmt.Errorf("%s executor returned no data for node %q (%s), which must produce a dataset; the executor accepted the node but produced nothing",
+			exec.Name(), node.ID, node.Type)
+	}
+	return nil, nil
+}
+
+func (r *Runner) logExecutor(node models.Node, exec extensions.NodeExecutor, lines []string) {
+	for _, line := range lines {
+		if line != "" {
+			r.log(node.ID, models.LogLevelInfo, "[%s] %s", exec.Name(), line)
+		}
+	}
+}
+
+// unitColumn is the column of a planned unit's item that holds its id, which
+// is the unit's instance key.
+const unitColumn = "unit"
+
+// readInUnits reads a source as the units its executor divides it into
+// (ADR-013). Each unit is an instance of the node, so it is recorded on its
+// own, and a retry within the run reads only the units that have not
+// succeeded. One that fails fails the node: a source that is missing a part
+// must not pass for a complete one.
+func (r *Runner) readInUnits(ctx context.Context, node models.Node, exec extensions.NodeExecutor, reader extensions.UnitReader, call extensions.ExecutionContext) (*common.DataSet, error) {
+	limits := currentMapLimits()
+	parallel, err := unitConcurrency(node, limits)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := r.unitPlan(ctx, node, exec, reader, call)
+	if err != nil {
+		return nil, err
+	}
+	if len(plan.Units) > limits.MaxItems {
+		return nil, fmt.Errorf("node %s (%s): the source planned %d units, above this server's ceiling of %d (%s)", node.Name, node.ID, len(plan.Units), limits.MaxItems, envMapMaxItems)
+	}
+
+	items := make([]common.DataRow, len(plan.Units))
+	for i, u := range plan.Units {
+		items[i] = common.DataRow{unitColumn: u.ID}
+	}
+	cfg := &expansionConfig{
+		MaxInstances: limits.MaxItems, maxInstancesDeclared: true,
+		KeyColumn: unitColumn, MaxParallel: parallel, OnItemFailure: onItemFailureFail, limits: limits,
+	}
+	timeout := defaultNodeTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = time.Until(deadline)
+	}
+	out, err := r.fanOut(ctx, node, cfg, items, call.Attempt, false, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
+		return r.executeMappedInstance(ctx, node, call.Attempt, i, key, len(items), int(timeout.Seconds()), false, func(ctx context.Context, _ int64, _ bool) (*common.DataSet, string, error) {
+			unit, unitCall := plan.Units[i], call
+			unitCall.Context = ctx
+			unitCall.IdempotencyKey += ":" + key
+			if unit.Label != "" {
+				r.log(node.ID, models.LogLevelInfo, "unit %s: %s", unit.ID, unit.Label)
+			}
+			result, err := reader.ReadUnit(unitCall, plan, unit)
+			ds, err := r.executorOutput(node, exec, result, err)
+			return ds, "", err
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	lines, err := reader.CompleteUnits(call, plan)
+	r.logExecutor(node, exec, lines)
+	return out, err
+}
+
+// unitPlan returns how the node's read is divided, asking the executor once
+// per run: see Runner.unitPlans.
+func (r *Runner) unitPlan(ctx context.Context, node models.Node, exec extensions.NodeExecutor, reader extensions.UnitReader, call extensions.ExecutionContext) (*extensions.UnitPlan, error) {
+	key := itemScope(ctx) + node.ID
+	if plan, ok := r.unitPlans.Load(key); ok {
+		return plan.(*extensions.UnitPlan), nil
+	}
+	plan, err := reader.PlanUnits(call)
+	if plan != nil {
+		r.logExecutor(node, exec, plan.Logs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.unitPlans.Store(key, plan)
+	return plan, nil
+}
+
+// unitConcurrency is how many units are read at once: the setting a
+// paginated source has for its pages, and like it 1 unless the node asks for
+// more, since only the author knows what the source allows.
+func unitConcurrency(node models.Node, limits mapLimits) (int, error) {
+	execution, _ := mapField(node.Config, "execution")
+	n, ok := intField(execution, "max_concurrency")
+	if !ok || n < 1 {
+		return 1, nil
+	}
+	if n > limits.MaxParallel {
+		return 0, fmt.Errorf("node %s (%s): 'execution.max_concurrency' is %d, above this server's ceiling of %d (%s)", node.Name, node.ID, n, limits.MaxParallel, envMapMaxParallel)
+	}
+	return n, nil
+}

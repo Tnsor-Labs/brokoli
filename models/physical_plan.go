@@ -29,6 +29,9 @@ const (
 	// WorkUnitExpansion: a dynamic-expansion node; one unit per item in
 	// the resolved upstream collection, count known only at runtime.
 	WorkUnitExpansion WorkUnitKind = "expansion"
+	// WorkUnitConnector: a source read in the units its connector plans
+	// (ADR-013), count known only at runtime.
+	WorkUnitConnector WorkUnitKind = "connector"
 )
 
 // RetryScope is the smallest durable unit retried on failure (ADR-015

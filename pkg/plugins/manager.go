@@ -248,112 +248,115 @@ func (m *Manager) CanHandle(nodeType string) bool {
 	return kind == KindSource || kind == KindSink
 }
 
-// Execute runs a pipeline node through its plugin. The plugin's
-// declared Kind determines whether it's a source (read records),
-// a sink (write records), or a transform (read + write).
-func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.ExecutionResult, error) {
+// invocation is one call of a plugin for a pipeline node: the version that
+// runs, its config, and the log lines the call produces.
+type invocation struct {
+	man    *Manifest
+	kind   NodeKind
+	cfg    Config
+	stream string
+	runner *Runner
+	ctx    context.Context
+	start  time.Time
+
+	// The runner logs from two goroutines, the stderr drain and the stdout
+	// decoder. It joins both before a call returns, so reading logs after
+	// one needs no lock.
+	mu   sync.Mutex
+	logs []string
+}
+
+func (inv *invocation) log(line string) {
+	inv.mu.Lock()
+	defer inv.mu.Unlock()
+	inv.logs = append(inv.logs, line)
+}
+
+// result is what a read returned, as the engine takes it.
+func (inv *invocation) result(res *RunResult) *extensions.ExecutionResult {
+	ds := recordsToDataSet(res.Records)
+	return &extensions.ExecutionResult{
+		OutputData: ds,
+		RowCount:   len(ds.Rows),
+		DurationMs: time.Since(inv.start).Milliseconds(),
+		Logs:       inv.logs,
+	}
+}
+
+// invocation prepares a call of the plugin that owns ctx's node type.
+func (m *Manager) invocation(ctx extensions.ExecutionContext) (*invocation, error) {
 	man := m.resolveOnDisk(ctx.NodeType)
 	if man == nil {
-		// Shouldn't happen — the engine only calls Execute after
-		// CanHandle returned true — but defensive.
+		// The engine asks CanHandle first, so this is defensive.
 		return nil, fmt.Errorf("plugin manager: no plugin registered for node type %q", ctx.NodeType)
 	}
-	kind := kindOfNodeType(man, ctx.NodeType)
-	if kind == "" {
+	inv := &invocation{man: man, kind: kindOfNodeType(man, ctx.NodeType), cfg: Config(ctx.Config), ctx: ctx.Context, start: time.Now()}
+	if inv.kind == "" {
 		return nil, fmt.Errorf("plugin %s: node type %q not declared in manifest", man.Name, ctx.NodeType)
 	}
-
-	// Config comes from the node. Stream is a required config field
-	// for source/sink nodes — the plugin needs to know which of its
-	// discoverable streams to read/write. Transforms don't need one.
-	cfg := Config(ctx.Config)
-	stream, _ := ctx.Config["stream"].(string)
-
-	// Use the real run/attempt context now threaded through ExecutionContext
-	// so a plugin invocation is cancelled along
-	// with the pipeline run or the node's own timeout, instead of running
-	// on an unrelated background context that never observes either.
-	bgCtx := ctx.Context
-	if bgCtx == nil {
-		bgCtx = context.Background()
+	// A source or sink has to say which of the plugin's streams it means.
+	inv.stream, _ = ctx.Config["stream"].(string)
+	if inv.stream == "" && (inv.kind == KindSource || inv.kind == KindSink) {
+		return nil, fmt.Errorf("plugin %s: %s node %q missing required 'stream' config field", man.Name, inv.kind, ctx.NodeType)
 	}
-	if bgCtx.Err() != nil {
-		return nil, fmt.Errorf("plugin %s: not started: %w", man.Name, context.Cause(bgCtx))
+	if inv.ctx == nil {
+		inv.ctx = context.Background()
+	}
+	if inv.ctx.Err() != nil {
+		return nil, fmt.Errorf("plugin %s: not started: %w", man.Name, context.Cause(inv.ctx))
 	}
 
 	// One owner for the deadline (#235). An attempt that has one keeps it,
 	// and the runner adds none of its own; DefaultTimeout is only for a
 	// caller that set no limit.
 	timeout := m.DefaultTimeout
-	if _, ok := bgCtx.Deadline(); ok {
+	if _, ok := inv.ctx.Deadline(); ok {
 		timeout = 0
 	}
-	runner := NewRunner(man, timeout)
-
-	// Runner invokes LogHandler from two goroutines - the stderr drain
-	// and the stdout JSONL decoder - so appends must be synchronized.
-	// Reading logs after Run returns needs no lock: Run joins both
-	// goroutines (stderrWG.Wait, proc.Wait) before returning.
-	var (
-		logsMu sync.Mutex
-		logs   []string
-	)
-	appendLog := func(line string) {
-		logsMu.Lock()
-		logs = append(logs, line)
-		logsMu.Unlock()
+	inv.runner = NewRunner(man, timeout)
+	inv.runner.LogHandler = func(level LogLevel, msg string) {
+		inv.log(fmt.Sprintf("[%s] %s", level, msg))
 	}
-	runner.LogHandler = func(level LogLevel, msg string) {
-		appendLog(fmt.Sprintf("[%s] %s", level, msg))
+	// Progress goes to the run log for now. Showing it live needs a sink on
+	// extensions.ExecutionContext; see ADR-013.
+	inv.runner.ProgressHandler = func(p Progress) {
+		inv.log("[progress] " + formatProgress(p))
 	}
+	return inv, nil
+}
 
-	// Surface structured progress in the run log for now. Delivering it
-	// live to the UI needs a progress sink on
-	// extensions.ExecutionContext - deliberately out of scope for this
-	// change; see ADR-013's Update section.
-	runner.ProgressHandler = func(p Progress) {
-		appendLog("[progress] " + formatProgress(p))
+// Execute runs a pipeline node through its plugin. The plugin's
+// declared Kind determines whether it's a source (read records),
+// a sink (write records), or a transform (read + write).
+func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.ExecutionResult, error) {
+	inv, err := m.invocation(ctx)
+	if err != nil {
+		return nil, err
 	}
-
-	start := time.Now()
-	switch kind {
+	switch inv.kind {
 	case KindSource:
-		if stream == "" {
-			return nil, fmt.Errorf("plugin %s: source node %q missing required 'stream' config field",
-				man.Name, ctx.NodeType)
-		}
-		cur := m.cursor(ctx, stream, appendLog)
-		res, err := runner.Read(bgCtx, cfg, stream, cur.load())
+		cur := m.cursor(ctx, inv.stream, inv.log)
+		res, err := inv.runner.Read(inv.ctx, inv.cfg, inv.stream, cur.load())
 		if err != nil {
-			return &extensions.ExecutionResult{Logs: logs}, err
+			return &extensions.ExecutionResult{Logs: inv.logs}, err
 		}
-		cur.stage(man.Name, res.State)
-		ds := recordsToDataSet(res.Records)
-		return &extensions.ExecutionResult{
-			OutputData: ds,
-			RowCount:   len(ds.Rows),
-			DurationMs: time.Since(start).Milliseconds(),
-			Logs:       logs,
-		}, nil
+		cur.stage(inv.man.Name, res.State)
+		return inv.result(res), nil
 
 	case KindSink:
-		if stream == "" {
-			return nil, fmt.Errorf("plugin %s: sink node %q missing required 'stream' config field",
-				man.Name, ctx.NodeType)
-		}
 		input, ok := ctx.InputData.(*common.DataSet)
 		if !ok || input == nil {
 			return nil, fmt.Errorf("plugin %s: sink node %q requires input data",
-				man.Name, ctx.NodeType)
+				inv.man.Name, ctx.NodeType)
 		}
-		if err := runner.Write(bgCtx, cfg, stream, dataSetToRecords(input)); err != nil {
-			return &extensions.ExecutionResult{Logs: logs}, err
+		if err := inv.runner.Write(inv.ctx, inv.cfg, inv.stream, dataSetToRecords(input)); err != nil {
+			return &extensions.ExecutionResult{Logs: inv.logs}, err
 		}
 		return &extensions.ExecutionResult{
 			OutputData: input, // pass-through so downstream nodes (rare for sinks) still see the data
 			RowCount:   len(input.Rows),
-			DurationMs: time.Since(start).Milliseconds(),
-			Logs:       logs,
+			DurationMs: time.Since(inv.start).Milliseconds(),
+			Logs:       inv.logs,
 		}, nil
 
 	case KindTransform:
@@ -365,10 +368,10 @@ func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.Executio
 		// stdin after the config header. Real support is a Phase 2
 		// item; for now we return an explicit error so authors get a
 		// clear signal.
-		return nil, fmt.Errorf("plugin %s: transform node kind is not yet supported in Phase 1", man.Name)
+		return nil, fmt.Errorf("plugin %s: transform node kind is not yet supported in Phase 1", inv.man.Name)
 
 	default:
-		return nil, fmt.Errorf("plugin %s: unknown node kind %q", man.Name, kind)
+		return nil, fmt.Errorf("plugin %s: unknown node kind %q", inv.man.Name, inv.kind)
 	}
 }
 

@@ -165,6 +165,7 @@ ADR-003): five subcommands over stdin/stdout as newline-delimited JSON (JSONL).
 | `discover` | For a source, list the streams a config exposes. |
 | `read` | For a source, stream `record` lines out, then a final `state` line. |
 | `write` | For a sink, consume `record` lines on stdin and report status. |
+| `plan` | Optional, for a source: divide a stream into units that are read one by one. See [Reading a source in units](#reading-a-source-in-units). |
 
 Records and control messages are typed JSON objects, one per line:
 `{"type":"record","data":{...}}`, `{"type":"state","value":{...}}`,
@@ -181,6 +182,63 @@ node's config resets the cursor.
 A plugin can be written in any language. Its `runtime` class is one of
 `python`, `node`, `jvm`, or `native` (a compiled binary). Interpreted runtimes
 ship their source; `native` ships a compiled binary per platform.
+
+#### Reading a source in units
+
+A source that reads a large stream in one `read` starts over when it fails near
+the end. A plugin that can divide the stream (into pages, files, days or
+partitions) says so in its node type and implements `plan`:
+
+```json
+{"type": "source_orders", "kind": "source", "supports_plan": true}
+```
+
+1. Brokoli calls `plan` with `{"config": {...}, "stream": "orders", "state": {...}}`.
+   `state` is the stream's cursor, and is absent on the first run.
+2. The plugin prints one line per unit, and then the cursor that holds once all of
+   them have been read:
+
+   ```json
+   {"type": "work_unit", "work_unit": {"unit_id": "2026-12-01", "label": "1 December", "params": {"day": "2026-12-01"}}}
+   {"type": "work_unit", "work_unit": {"unit_id": "2026-12-02", "label": "2 December", "params": {"day": "2026-12-02"}}}
+   {"type": "state", "value": {"day": "2026-12-02"}}
+   ```
+
+3. Brokoli calls `read` once per unit, with that unit's `params` as `unit`:
+   `{"config": {...}, "stream": "orders", "state": {...}, "unit": {"day": "2026-12-01"}}`.
+   The plugin prints the records of that unit only.
+
+In Python, next to the commands of the example below:
+
+```python
+    params = json.loads(sys.stdin.readline())
+    if cmd == "plan":
+        days = days_after(params.get("state", {}).get("day"))
+        for day in days:
+            print(json.dumps({"type": "work_unit", "work_unit": {"unit_id": day, "params": {"day": day}}}))
+        if days:
+            print(json.dumps({"type": "state", "value": {"day": days[-1]}}))
+    elif cmd == "read":
+        for order in fetch_orders(params["config"], params["unit"]["day"]):
+            print(json.dumps({"type": "record", "data": order}))
+```
+
+What to rely on:
+
+- `unit_id` must be present and different for every unit, and every unit needs
+  `params`. The run view lists each unit with its status, rows and duration.
+- Set the node's `max_retries` for a failed unit to be read again. A retry keeps the
+  plan and the rows of the units that succeeded, and reads only the others. This holds
+  within one run: a new run plans again.
+- One unit that still fails fails the node, so a source with a part missing never
+  passes for a complete one.
+- Units are read one at a time. The node's `execution.max_concurrency` raises that,
+  when the source allows several requests at once. The rows keep the order of the plan.
+- A plan with no units is a run with nothing new to read, and succeeds with no rows.
+- The cursor comes from `plan`. A `state` line from a unit's `read` covers only that
+  unit, so Brokoli does not store it and logs a warning when the plan returned none.
+- A plan may have up to `BROKOLI_MAP_MAX_ITEMS` units, and `max_concurrency` may go up
+  to `BROKOLI_MAP_MAX_PARALLEL`.
 
 ### 2. Submit a descriptor
 

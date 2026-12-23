@@ -1,6 +1,6 @@
 # ADR-013: Extend the plugin protocol with work-unit planning, structured progress, and cancellation
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-08-04
 
 ## Context
@@ -105,3 +105,19 @@ The `plan`/`discover` relationship this ADR's Negative consequences flagged as u
 ### Known limitation: not wired to the engine yet
 
 Nothing calls `Runner.Plan` outside of tests. `pkg/plugins/manager.go`'s dispatch still calls `Read` unconditionally for every source, whether or not its manifest sets `SupportsPlan`. `engine/planner.go`'s `planNode` has no case for a plan-capable plugin node yet, so such a node still projects as `WorkUnitSingle` in the physical plan explanation. That is the next slice: teaching the planner and `Manager.Execute` to call `Plan` and dispatch one `ReadUnit` per unit — sequentially, per the scope agreed on `#39` — persisting each as a `models.PhysicalInstance`.
+
+## Update, 2026-12-23: the engine reads planned units (M3)
+
+A source whose node type declares `supports_plan` is now read in the units its plugin plans. `extensions.UnitReader` is the optional capability of a node executor, `pkg/plugins.Manager` implements it, and `engine/executors.go` runs the units.
+
+**Units are instances of the node.** They go through the same fan-out as a mapped node (ADR-050), so each has its record, attempt, lease and log lines, keyed by `unit_id`. This replaces the 2026-08-16 note that units would be persisted through `PhysicalInstanceStore`: ADR-050's instances already project to `models.PhysicalInstance`, and they are what a worker is given when instances are dispatched. The new kind `connector` tells them apart from `pagination` and `expansion`.
+
+**The plan owns the cursor.** The protocol did not say whose `state` counts when a stream is divided. A unit knows only what it read, and units may finish in any order, so the last one to report cannot speak for the stream. `plan` receives the cursor and returns the one its units add up to. The host stores it once every unit has been read and the run has succeeded. State from a unit's `read` is not stored.
+
+**A plan holds for the whole run.** A retry reads the units that failed from the first plan. Planning again could name other units and a later cursor, and would then store a cursor past a unit that was never read.
+
+**One at a time unless asked.** Sequential reads are what #39 agreed on. `execution.max_concurrency`, which already sets how many pages of a paginated source are fetched at once, raises it. Only the author knows what the source allows, so the host does not guess.
+
+**A failed unit fails the node.** There is no policy to skip one, as `map` has: a source with a part missing would look complete.
+
+The status of this ADR moves to accepted: planning, structured progress and cancellation all ship. Two follow-ups stay on #39: placing units on remote workers (M4), for which `extensions.UnitPlan` is plain data that can travel, and showing progress live instead of when the call returns.
