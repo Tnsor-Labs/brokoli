@@ -34,6 +34,7 @@ reconstruct from git archaeology.
   `engine.CompilePythonPipeline`, `engine.CanTransition`, the default retry policies,
   `common.Logger` (the server no longer writes `brok.log`), `models.ServerConfig` and
   `api.RequireRole`. _hc12r_
+
 ### Changed
 
 - **A sum no longer depends on the order of the rows.** `sum` and `avg` in an `aggregate`
@@ -44,6 +45,13 @@ reconstruct from git archaeology.
   the pipeline writes back to the same Postgres or MySQL database, `sum` and `avg` of an
   integer column now run there. Aggregating is also about five times faster and needs far
   less memory. Closes #325. _hc12r_
+
+- **`add_column` evaluates real expressions.** Precedence, parentheses, comparisons, `and`,
+  `or`, `not`, and functions such as `if`, `coalesce` and `round` now work. Before, the
+  engine understood one kind of operator at a time and wrote anything else into every row
+  as text, although the editor accepted it. What worked before gives the same result,
+  including `+` between plain columns, which joins them as text. See
+  `docs/add-column.md`. Closes #213. _hc12r_
 
 ### Fixed
 

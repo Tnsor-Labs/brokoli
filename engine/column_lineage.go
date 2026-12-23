@@ -2,6 +2,8 @@ package engine
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -518,12 +520,9 @@ func aggFieldsOf(r TransformRule) []AggField {
 // resolveExpressionColumns finds which known columns an add_column
 // expression reads.
 //
-// Deliberately a reference scan and not an evaluator. The engine's own
-// expression handling (evalAddColumnExpression) has three forms with
-// operator-dependent semantics, and reimplementing them here would give
-// two answers to the same question. What lineage needs is narrower: which
-// upstream columns does this expression name. A token that matches a live
-// column is a reference; anything else is a literal.
+// A computation says itself which columns it reads. Text joined with "+" is
+// scanned: a token that matches a live column is a reference, anything else
+// a literal.
 //
 // The failure direction is chosen: an expression mentioning a column that
 // happens to share a name with a literal over-reports one edge, whereas
@@ -534,6 +533,12 @@ func resolveExpressionColumns(expr string, origin map[string][]ColumnRef) []Colu
 		return nil
 	}
 	var refs []ColumnRef
+	if parsed, err := parseTextExpression(expr, slices.Collect(maps.Keys(origin))); err == nil {
+		for _, name := range parsed.columns {
+			refs = append(refs, origin[name]...)
+		}
+		return refs
+	}
 	seen := map[string]bool{}
 	for _, token := range strings.FieldsFunc(expr, func(r rune) bool {
 		return r == '+' || r == '-' || r == '*' || r == '/' || r == '(' || r == ')' || r == ' ' || r == ','
