@@ -1,3 +1,5 @@
+//go:build !no_drivers && !no_databricks
+
 package engine
 
 import (
@@ -160,21 +162,4 @@ func databricksConnOptions(uri string) ([]dbsql.ConnOption, error) {
 		opts = append(opts, dbsql.WithInitialNamespace(catalog, schema))
 	}
 	return opts, nil
-}
-
-// refuseDatabricksWrite refuses every write to Databricks, by name (ADR-024:
-// a capability is claimed only with proof behind it). The driver has no
-// transactions -- BeginTx answers "not implemented" -- so the statement path
-// every other backend's overwrite and create-then-insert rely on for "a failed
-// write leaves nothing behind" does not exist, and no Databricks write
-// vocabulary has an equivalence corpus behind it. Reads, batch and streamed,
-// are supported.
-func refuseDatabricksWrite(uri string) error {
-	if dialectForURI(uri) != "databricks" {
-		return nil
-	}
-	return errors.New("Databricks connections are read-only in this build: writes (append, overwrite, " +
-		"upsert, create table, SQL statements) are not supported, because the Databricks SQL driver " +
-		"has no transactions to make a failed write leave nothing behind. Read from Databricks with " +
-		"source_db, and write elsewhere")
 }

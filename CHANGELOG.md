@@ -13,6 +13,10 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **Build tags that leave drivers out.** `-tags no_oracle,no_snowflake` and six more omit
+  one driver each, and `no_drivers` omits all eight, which takes the binary from 92 MB to
+  52 MB. The standard build is unchanged. A node that needs an omitted driver fails with an
+  error that says so. See [Build tags](docs/build-tags.md). Closes #1068. _hc12r_
 - **An SFTP connection's host key is a field of its own.** `host_key` and
   `insecure_skip_host_key_check` are no longer hidden in the encrypted extra settings, so
   the host key can be read back and changed without entering the private key again. When a

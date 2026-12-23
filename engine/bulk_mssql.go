@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/microsoft/go-mssqldb"
-
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
@@ -79,11 +77,7 @@ func copyBatchesToSQLServer(ctx context.Context, uri string, cfg SQLGenConfig, c
 	for i, c := range destination {
 		names[i] = c.name
 	}
-	stmt, err := tx.PrepareContext(ctx, mssql.CopyIn(cfg.Table, mssql.BulkOptions{
-		KeepNulls:    true,
-		RowsPerBatch: 5000,
-		Tablock:      true,
-	}, names...))
+	stmt, err := tx.PrepareContext(ctx, sqlServerCopyIn(cfg.Table, names))
 	if err != nil {
 		return 0, fmt.Errorf("prepare SQL Server bulk copy: %w", err)
 	}

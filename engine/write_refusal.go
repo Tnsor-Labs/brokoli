@@ -110,3 +110,30 @@ func earlyWriteRefusal(node models.Node) error {
 	}
 	return refusal
 }
+
+// errSnowflakeWrite refuses every sink_db and migrate write to Snowflake
+// (RefuseUnearnedWrite). None has been run against a real Snowflake
+// account: the generated statements quote identifiers, which Snowflake
+// treats as case-sensitive, so a column "id" would not match the ID an
+// unquoted CREATE TABLE made; overwrite's TRUNCATE commits on its own
+// outside the write's transaction; and neither the type spellings nor the
+// timestamp literals have been checked. Query only, until a live test
+// proves each mode.
+var errSnowflakeWrite = errors.New("Snowflake connections are query-only in this build: writes (append, overwrite, upsert, create_table) are not supported yet")
+
+// refuseDatabricksWrite refuses every write to Databricks, by name (ADR-024:
+// a capability is claimed only with proof behind it). The driver has no
+// transactions -- BeginTx answers "not implemented" -- so the statement path
+// every other backend's overwrite and create-then-insert rely on for "a failed
+// write leaves nothing behind" does not exist, and no Databricks write
+// vocabulary has an equivalence corpus behind it. Reads, batch and streamed,
+// are supported.
+func refuseDatabricksWrite(uri string) error {
+	if dialectForURI(uri) != "databricks" {
+		return nil
+	}
+	return errors.New("Databricks connections are read-only in this build: writes (append, overwrite, " +
+		"upsert, create table, SQL statements) are not supported, because the Databricks SQL driver " +
+		"has no transactions to make a failed write leave nothing behind. Read from Databricks with " +
+		"source_db, and write elsewhere")
+}

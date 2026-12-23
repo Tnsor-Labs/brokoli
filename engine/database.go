@@ -16,16 +16,8 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 
-	// Registers "clickhouse" with database/sql (ADR-027 phase 0). No URI
-	// scheme routes to it yet -- that is phase 1's DetectDriver mapping --
-	// so nothing reaches this driver until the dialect exists; compiling
-	// it in is what lets the phase-0 smoke test prove the driver, the
-	// container and the env-gate agree before any dialect work starts.
-	_ "github.com/ClickHouse/clickhouse-go/v2"
 	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
-	_ "github.com/microsoft/go-mssqldb"
-	_ "github.com/sijms/go-ora/v2"
 	_ "modernc.org/sqlite"
 )
 
@@ -76,11 +68,16 @@ func DetectDriver(uri string) (string, string, error) {
 		return "", "", err
 	}
 	if !driverRegistered(driver) {
-		return "", "", fmt.Errorf(
-			"connection type %q is not supported by this build: no %q driver is compiled in (available: %s)",
-			schemeOf(uri), driver, strings.Join(sql.Drivers(), ", "))
+		return "", "", errDriverOmitted(schemeOf(uri))
 	}
 	return driver, dsn, nil
+}
+
+// errDriverOmitted is the refusal of a connection type whose driver was left
+// out of the binary by a build tag (docs/build-tags.md).
+func errDriverOmitted(connType string) error {
+	return fmt.Errorf("connection type %q is not supported by this build: its driver was left out by a build tag. "+
+		"Run it with a standard build, or see docs/build-tags.md", connType)
 }
 
 // driverRegistered reports whether database/sql can open this driver name.

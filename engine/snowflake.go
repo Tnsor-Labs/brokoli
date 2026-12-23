@@ -1,3 +1,5 @@
+//go:build !no_drivers && !no_snowflake
+
 package engine
 
 import (
@@ -144,16 +146,6 @@ func snowflakeFileTransfer(query string) bool {
 		}
 	}
 }
-
-// errSnowflakeWrite refuses every sink_db and migrate write to Snowflake
-// (RefuseUnearnedWrite). None has been run against a real Snowflake
-// account: the generated statements quote identifiers, which Snowflake
-// treats as case-sensitive, so a column "id" would not match the ID an
-// unquoted CREATE TABLE made; overwrite's TRUNCATE commits on its own
-// outside the write's transaction; and neither the type spellings nor the
-// timestamp literals have been checked. Query only, until a live test
-// proves each mode.
-var errSnowflakeWrite = errors.New("Snowflake connections are query-only in this build: writes (append, overwrite, upsert, create_table) are not supported yet")
 
 var errSnowflakeFileTransfer = errors.New("Snowflake PUT and GET are not supported: they copy files to and from the worker's filesystem. Load staged files with COPY INTO instead")
 

@@ -429,13 +429,13 @@ func (r *Runner) sourceSchema(node models.Node, uri, query string, args ...inter
 			r.log(node.ID, models.LogLevelWarning, "BigQuery dry-run schema discovery skipped: %v", err)
 			return nil
 		}
-		schema, bytesProcessed, err := DryRunBigQuery(r.ctx, uri, query, config, auth, args...)
+		schema, bytesProcessed, err := bigQuerySourceSchema(r.ctx, uri, query, config, auth, args...)
 		if err != nil {
 			r.log(node.ID, models.LogLevelWarning, "BigQuery dry-run schema discovery failed: %v", err)
 			return nil
 		}
 		r.log(node.ID, models.LogLevelInfo, "BigQuery dry run discovered %d columns; estimated %d bytes processed", len(schema), bytesProcessed)
-		return bigQueryColumnSchema(schema)
+		return schema
 	}
 	types, _, ok := sourceColumnTypes(r.ctx, uri, query, args...)
 	if !ok {

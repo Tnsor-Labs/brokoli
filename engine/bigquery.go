@@ -1,3 +1,5 @@
+//go:build !no_drivers && !no_bigquery
+
 package engine
 
 import (
@@ -25,10 +27,6 @@ import (
 )
 
 const bigQueryDefaultMaxBytes = int64(10 << 30)
-
-func isBigQueryURI(uri string) bool {
-	return strings.HasPrefix(uri, "bigquery://")
-}
 
 // bigQueryProjectID is a Google Cloud project ID, optionally prefixed by a
 // domain as older projects are ("example.com:project").
@@ -203,6 +201,16 @@ func DryRunBigQuery(ctx context.Context, uri, query string, config map[string]in
 		return nil, status.Statistics.TotalBytesProcessed, fmt.Errorf("BigQuery dry run returned no query schema")
 	}
 	return stats.Schema, stats.TotalBytesProcessed, nil
+}
+
+// bigQuerySourceSchema returns a query's column types and how many bytes it
+// would read, without running it.
+func bigQuerySourceSchema(ctx context.Context, uri, query string, config map[string]interface{}, auth googleAuth, args ...interface{}) (columnSchema, int64, error) {
+	schema, bytesProcessed, err := DryRunBigQuery(ctx, uri, query, config, auth, args...)
+	if err != nil {
+		return nil, bytesProcessed, err
+	}
+	return bigQueryColumnSchema(schema), bytesProcessed, nil
 }
 
 func bigQueryColumnSchema(schema bigquery.Schema) columnSchema {

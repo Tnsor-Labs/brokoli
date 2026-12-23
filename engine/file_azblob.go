@@ -1,3 +1,5 @@
+//go:build !no_drivers && !no_azblob
+
 package engine
 
 import (
@@ -9,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -124,23 +125,6 @@ func AzureBlobFileConfigFromExtra(extra string) (AzureBlobFileConfig, error) {
 		cfg.MaxDownloadBytes = n
 	}
 	return cfg, nil
-}
-
-func positiveWholeNumber(value interface{}) (int64, error) {
-	switch v := value.(type) {
-	case float64:
-		if v < 1 || v != float64(int64(v)) {
-			return 0, errors.New("not a positive whole number")
-		}
-		return int64(v), nil
-	case string:
-		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-		if err != nil || n < 1 {
-			return 0, errors.New("not a positive whole number")
-		}
-		return n, nil
-	}
-	return 0, errors.New("not a positive whole number")
 }
 
 func validAzureAccountName(name string) bool {
@@ -415,6 +399,14 @@ func explainAzureError(err error) error {
 type azureBlobTransport struct {
 	client *azureBlobFileClient
 	connID string
+}
+
+func newAzureBlobTransport(conn *models.Connection, connID string) (fileTransport, error) {
+	client, err := newAzureBlobFileClient(conn)
+	if err != nil {
+		return nil, fmt.Errorf("conn_id %q: %w", connID, err)
+	}
+	return &azureBlobTransport{client: client, connID: connID}, nil
 }
 
 func (t *azureBlobTransport) scheme() string { return "azblob" }
