@@ -36,6 +36,10 @@ reconstruct from git archaeology.
   generator that already waits on the queue is not queued again for a later write. _hc12r_
 - **A run put back on the queue** after a lost delivery or a crash goes to a worker that has
   the drivers it needs, as it did the first time. _hc12r_
+- **Moving a file in S3 after reading it** (`after_read`) no longer deletes a newer version
+  that arrives between the copy and the delete, nor overwrites a file that appears in the
+  archive at that moment. Azure and Google Cloud Storage were already safe. An S3-compatible
+  service that does not support conditional requests works as before. _hc12r_
 - **OpenLineage hears about every run.** Runs started from the UI or the API, taken from
   a queue, resumed, or woken from a wait were not reported. Neither was the end of a run that a
   timeout, a cancel or recovery closed. A run that waits on a condition

@@ -507,6 +507,44 @@ jobs:
         if: always()
         run: docker compose -f docker-compose.test.yml down --volumes
 
+  # The same tests against AWS's own emulator, which honours the conditions
+  # that the server above ignores. That one stays: people use other S3
+  # services too.
+  test-s3-aws-emulator:
+    name: Test (S3 / AWS Emulator)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BROKOLI_AWS_EMULATOR_DIR: /tmp/aws-emulator
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Keep the emulator (315 MB) between runs
+        uses: actions/cache@v4
+        with:
+          path: /tmp/aws-emulator/1.*
+          key: aws-emulator-${{ hashFiles('scripts/aws-emulator.sh') }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+
+      - name: Test S3 files
+        run: |
+          set -o pipefail
+          environment=$(scripts/aws-emulator.sh start)
+          eval "$environment"
+          go test -v -count=1 ./engine -run '^TestS3File(RoundTripMinIO|NodesRoundTripThroughRunner|PicksTheNewest|Moves)$' | tee s3-tests.log
+          if grep -q -- '--- SKIP' s3-tests.log; then echo "::error::an S3 test skipped"; exit 1; fi
+          grep -q -- '--- PASS: TestS3FileMoves' s3-tests.log
+
+      - name: Stop the emulator
+        if: always()
+        run: scripts/aws-emulator.sh stop
+
   test-azure-blob-azurite:
     name: Test (Azure Blob / Azurite)
     needs: changes
@@ -901,6 +939,7 @@ jobs:
       - test
       - test-engine
       - test-s3-minio
+      - test-s3-aws-emulator
       - test-azure-blob-azurite
       - test-oracle
       - test-vault-openbao
