@@ -9,6 +9,7 @@
     { "path": "./packages/workspace" },
     { "path": "./packages/observe" },
     { "path": "./packages/shell" },
-    { "path": "./apps/community" }
+    { "path": "./apps/community" },
+    { "path": "./e2e" }
   ]
 }

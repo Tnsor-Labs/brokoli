@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       ui: ${{ steps.filter.outputs.ui }}
+      e2e: ${{ steps.filter.outputs.e2e }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -31,10 +32,17 @@ jobs:
             ui:
               - 'ui/**'
               - '.github/workflows/ui.yml'
+            # The browser tests also follow the API the pages call.
+            e2e:
+              - 'ui/**'
+              - 'api/**'
+              - 'web/**'
+              - 'build-ui.sh'
+              - '.github/workflows/ui.yml'
 
   gate:
     # Typecheck, unit tests, colour tokens, community build, and the
-    # community/edition boundary check. No Playwright: the tests are vitest.
+    # community/edition boundary check. The browser tests are the job below.
     name: UI
     needs: changes
     if: needs.changes.outputs.ui == 'true'
@@ -56,9 +64,54 @@ jobs:
           npm ci
           npm run check
 
+  e2e:
+    # ui/e2e: a browser against the server with this UI embedded.
+    name: UI (browser)
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+
+      - name: Build the UI
+        run: bash build-ui.sh
+
+      - name: Install the browser
+        working-directory: ui
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser tests
+        working-directory: ui
+        run: npm run test:e2e
+
+      - name: Keep the report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-e2e
+          path: |
+            ui/playwright-report
+            ui/test-results
+            ui/e2e/.server/server.log
+          include-hidden-files: true
+          retention-days: 7
+
   # Single required status for branch protection: reports on every PR and
-  # fails if the UI job failed or was cancelled. A backend-only PR skips the
-  # UI job, which counts as success.
+  # fails if a UI job failed or was cancelled. A job the PR does not need is
+  # skipped, which counts as success.
   ui-passed:
     name: UI Passed
     runs-on: ubuntu-latest
@@ -66,13 +119,14 @@ jobs:
     needs:
       - changes
       - gate
+      - e2e
     steps:
-      - name: Fail if the UI job failed or was cancelled
+      - name: Fail if a UI job failed or was cancelled
         env:
           FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: |
           if [ "$FAILED" = "true" ]; then
-            echo "The UI job did not pass."
+            echo "A UI job did not pass."
             exit 1
           fi
-          echo "UI job passed or was correctly skipped."
+          echo "UI jobs passed or were correctly skipped."

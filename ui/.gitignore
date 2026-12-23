@@ -3,4 +3,5 @@ dist/
 .env.local
 playwright-report/
 test-results/
+e2e/.server/
 *.tsbuildinfo

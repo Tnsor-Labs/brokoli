@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { pipelineApi, type PipelineSummary, type WorkspaceChange } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
+import { keys, useThrottledActivity } from '@brokoli/pipelines'
 
 /*
  * What needs a person (Home): pipelines whose latest run failed, and
@@ -25,11 +26,17 @@ export function changesToReview(changes: WorkspaceChange[]): WorkspaceChange[] {
     .sort((a, b) => Number(a.stale) - Number(b.stale))
 }
 
+/** Reads the pipelines again as runs start and end. The shell calls it once, for the sidebar and Home. */
+export function useFollowRuns() {
+  const queryClient = useQueryClient()
+  useThrottledActivity(() => void queryClient.invalidateQueries({ queryKey: keys.summary }), 5_000)
+}
+
 export function useNeedsYou() {
   const session = useSession()
   const enabled = session.status === 'authenticated'
   const summary = useQuery({
-    queryKey: ['pipelines', 'summary'],
+    queryKey: keys.summary,
     queryFn: pipelineApi.summary,
     enabled,
     refetchInterval: 60_000,

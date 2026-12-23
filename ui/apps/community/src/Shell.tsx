@@ -4,7 +4,7 @@ import { Blocks, Bot, CircleHelp, House, KeyRound, LayoutDashboard, PanelLeftClo
 import { SectionTabs, ShellOverlays, SidebarSearch, SidebarStatus, itemActive, type Section, type ShellPage } from '@brokoli/shell'
 import { SidebarAccount } from '@brokoli/auth'
 import { AppShell, Brand, BrandIcon, IconButton, Menu, NavSection, cx, type BrandIconName } from '@brokoli/ui'
-import { useNeedsYou } from './home/needsYou'
+import { useFollowRuns, useNeedsYou } from './home/needsYou'
 import './shell.css'
 
 // The icon is a Lucide component, except Connections, which keeps its brand-sprite glyph.
@@ -123,6 +123,7 @@ function HelpMenu({ collapsed }: { collapsed: boolean }) {
 export function Shell() {
   const [stored, setCollapsed] = useState(readCollapsed)
   const { pathname } = useLocation()
+  useFollowRuns()
   const needs = useNeedsYou()
   // The editor needs the width for its canvas; the sidebar folds to a rail there without changing the saved preference.
   const inEditor = /\/edit$/.test(pathname)
