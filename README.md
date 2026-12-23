@@ -112,6 +112,9 @@ go build -tags minicore_disabled -o brokoli . && ./brokoli serve
 Building in `ui/` alone leaves it in `ui/apps/community/dist`, and the
 binary then starts with no UI and says so on its first page.
 
+[Build tags](docs/build-tags.md) leave out the drivers you do not need, for a
+smaller binary.
+
 ---
 
 ## Features

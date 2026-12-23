@@ -1,3 +1,5 @@
+//go:build !no_drivers && !no_gcs
+
 package engine
 
 import (
@@ -333,3 +335,48 @@ func explainGCSError(err error) error {
 	}
 	return err
 }
+
+// gcsTransport is the customer-owned Google Cloud Storage transport. An
+// object is created or replaced only when its upload completes.
+type gcsTransport struct {
+	client *gcsFileClient
+	connID string
+}
+
+func newGCSTransport(ctx context.Context, conn *models.Connection, auth googleAuth, connID string) (fileTransport, error) {
+	client, err := newGCSFileClient(ctx, conn, auth)
+	if err != nil {
+		return nil, fmt.Errorf("conn_id %q: %w", connID, err)
+	}
+	return &gcsTransport{client: client, connID: connID}, nil
+}
+
+func (t *gcsTransport) scheme() string { return "gs" }
+
+func (t *gcsTransport) list(ctx context.Context, dir, prefix string) fileListing {
+	return t.client.list(ctx, dir, prefix)
+}
+
+func (t *gcsTransport) download(ctx context.Context, remotePath, dir string) (string, string, int64, error) {
+	local := filepath.Join(dir, s3StagedFilename(remotePath))
+	n, err := t.client.download(ctx, remotePath, local)
+	return local, remoteFileAssetURI("gs", t.connID, remotePath), n, err
+}
+
+func (t *gcsTransport) upload(ctx context.Context, remotePath, _ string, write func(io.Writer) error) (fileDelivery, error) {
+	n, err := t.client.upload(ctx, remotePath, write)
+	if err != nil {
+		return fileDelivery{}, err
+	}
+	return fileDelivery{bytes: n, path: remotePath}, nil
+}
+
+func (t *gcsTransport) version(ctx context.Context, path string) (string, error) {
+	return t.client.version(ctx, path)
+}
+
+func (t *gcsTransport) move(ctx context.Context, from, to, version string) error {
+	return t.client.move(ctx, from, to, version)
+}
+
+func (t *gcsTransport) close() error { return nil }

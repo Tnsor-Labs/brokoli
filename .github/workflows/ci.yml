@@ -818,6 +818,24 @@ jobs:
       - name: Smoke test
         run: ./brokoli --help
 
+      # docs/build-tags.md. The engine is compiled once per tag, because a
+      # tag nobody builds with stops working without anyone noticing. The
+      # last check fails if a driver comes back through another import.
+      - name: Build without optional drivers
+        run: |
+          set -euo pipefail
+          for tag in no_azblob no_bigquery no_clickhouse no_databricks no_gcs no_mssql no_oracle no_snowflake; do
+            echo "== $tag"
+            go build -tags "$tag" ./engine
+          done
+          go test -count=1 -v -tags no_drivers ./engine/drivertags | tee "$RUNNER_TEMP/drivertags.log"
+          grep -q -- '--- PASS: TestARunNamesTheOmittedDriver' "$RUNNER_TEMP/drivertags.log"
+          left=$(go list -deps -tags no_drivers . | grep -E 'gosnowflake|databricks-sql-go|clickhouse-go|go-ora|go-mssqldb|cloud.google.com/go/bigquery|google.golang.org/api/storage|azure-sdk-for-go' || true)
+          if [ -n "$left" ]; then
+            echo "::error::-tags no_drivers still links: $left"
+            exit 1
+          fi
+
   # Single required status for branch protection. It always runs, so every
   # PR reports it, and fails if any CI job failed or was cancelled. A job
   # skipped because nothing relevant changed counts as success, so a

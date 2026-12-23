@@ -1,3 +1,5 @@
+//go:build !no_drivers && (!no_bigquery || !no_gcs)
+
 package engine
 
 import (
@@ -12,16 +14,6 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/identity"
 	"github.com/Tnsor-Labs/brokoli/pkg/identity/gcpfederation"
 )
-
-// googleAuth is how one call to a Google API authenticates, for every
-// connection type that talks to Google (BigQuery, Cloud Storage): the
-// connection's settings, plus, for auth_method "oidc", the deployment's
-// token source and the request that says whose work the token is for.
-type googleAuth struct {
-	settings string
-	tokens   identity.TokenSource
-	request  identity.TokenRequest
-}
 
 // googleFederationEndpoints replaces Google's token exchange and
 // impersonation endpoints. Tests only: a connection cannot set them, because
