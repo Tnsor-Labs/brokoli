@@ -73,12 +73,18 @@ Without either, the run fails and names the missing column.
   run fails, the next one reads the same changes again.
 
 A run stops at the end of the transaction that reaches `cdc_max_batch`, never inside one.
-The whole transaction is held in memory, so size the worker for the largest single
-transaction the source makes. Only the last state of a row that changed several times in a
-batch is written.
+A larger transaction is read and written in parts of `cdc_max_batch` changes, so its size
+does not decide how much memory the worker needs. The parts share the run's destination
+transaction: a reader of the destination sees the whole source transaction or none of it.
+Only the last state of a row that changed several times in a part is written.
 
-`TRUNCATE` on the source is not applied. Neither are schema changes: a column added at
-the source must be added to the destination before a row that has it arrives.
+`TRUNCATE` on the source empties the destination table, in order with the other changes.
+Under `delete_policy: soft_delete` it marks every row as removed instead. The run log says
+when it happens. On a large destination table this takes time, because the rows are
+deleted one by one: truncating the destination would lock out its readers.
+
+Schema changes are not applied: a column added at the source must be added to the
+destination before a row that has it arrives.
 
 ## Replication slots
 

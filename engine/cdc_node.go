@@ -89,27 +89,49 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	}
 
 	// Steady state: drain changes since the stored position and apply them.
-	events, newPos, err := source.Drain(ctx, last, cdcMaxBatch(node))
+	var (
+		dest     *changeWriter // opened by the first change
+		applyErr error
+	)
+	newPos, err := source.Drain(ctx, last, cdcMaxBatch(node), func(events []ChangeEvent) error {
+		if dest == nil {
+			if dest, applyErr = (changeApplier{
+				uri: destURI, dialect: destDialect, table: destTable, keyColumns: keyColumns, softDelete: softDelete,
+			}).begin(ctx); applyErr != nil {
+				return applyErr
+			}
+		}
+		applyErr = dest.write(ctx, events)
+		return applyErr
+	})
+	if dest != nil {
+		defer dest.close()
+	}
+	if applyErr != nil {
+		return nil, fmt.Errorf("migrate: %w", applyErr)
+	}
 	if err != nil {
 		return nil, humanizeOr(err, dbErrorHints{Role: "source", Table: sourceTable}, "migrate: read the change log")
 	}
-	up, del, err := changeApplier{
-		uri: destURI, dialect: destDialect, table: destTable, keyColumns: keyColumns, softDelete: softDelete,
-	}.apply(ctx, events)
-	if err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
+	if dest != nil {
+		if err := dest.commit(); err != nil {
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
 	}
 	if newPos != last {
 		if serr := ws.SetNodeWatermark(pipelineID, node.ID, newPos); serr != nil {
 			return nil, fmt.Errorf("migrate: advance CDC position: %w", serr)
 		}
 	}
-	if len(events) > 0 {
-		r.log(node.ID, models.LogLevelInfo, "cdc: applied %d change(s) to %s (%d row(s) written, %d removed); position %s", len(events), destTable, up, del, newPos)
-	} else {
+	if dest == nil {
 		r.log(node.ID, models.LogLevelInfo, "cdc: no new changes; position %s", newPos)
+		return migrateSummary(0, destTable, 1), nil
 	}
-	return migrateSummary(len(events), destTable, 1), nil
+	if dest.truncates > 0 {
+		r.log(node.ID, models.LogLevelWarning, "cdc: %s was truncated at the source, so the rows %s had were removed", sourceTable, destTable)
+	}
+	r.log(node.ID, models.LogLevelInfo, "cdc: applied %d change(s) to %s (%d row(s) written, %d removed); position %s", dest.changes, destTable, dest.upserts, dest.deletes, newPos)
+	return migrateSummary(dest.changes, destTable, 1), nil
 }
 
 // cdcSnapshotNode is the node used for a CDC first-run snapshot: the same node

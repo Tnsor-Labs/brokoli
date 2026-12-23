@@ -55,6 +55,15 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **Change data capture applies `TRUNCATE`.** A Migrate node with `cdc: true` ignored it, so
+  the destination kept every row and nothing said so. It now empties the destination, or
+  marks its rows as removed under `delete_policy: soft_delete`. A destination that missed a
+  truncate before this version still has those rows. To repair it, empty it, then remove
+  the node and add it again, which copies the table. _hc12r_
+- **Change data capture reads a large transaction in bounded memory.** It held the whole
+  source transaction before writing any of it. It now writes it in parts of
+  `cdc_max_batch`, in one destination transaction. Closes #1130. _hc12r_
+
 - **Grouping separates null from the text `<nil>`, and 1 from "1", on streamed data.** An
   `aggregate` over a large dataset put them in one group, where the same rule over a small
   one did not. Both now use the rules of `deduplicate` and `join`: numbers compare by

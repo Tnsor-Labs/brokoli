@@ -37,6 +37,8 @@ const (
 	ChangeInsert ChangeOp = "insert"
 	ChangeUpdate ChangeOp = "update"
 	ChangeDelete ChangeOp = "delete"
+	// ChangeTruncate removes every row of the table. It carries no row.
+	ChangeTruncate ChangeOp = "truncate"
 )
 
 // ChangeEvent is one row change decoded from a source's change log, normalized
@@ -64,11 +66,13 @@ type CDCSource interface {
 	// call made the capture objects (so the caller knows to take the snapshot).
 	EnsureSetup(ctx context.Context, tables []string) (startPos string, created bool, err error)
 	// Drain reads changes from fromPos up to the log's current end, in commit
-	// order, and returns the position to store after they are applied. It
-	// stops at the end of the transaction that reaches max events, so a batch
-	// never holds part of a transaction. fromPos must already be applied and
+	// order, and hands them to apply in parts of max events. It returns the
+	// position to store once what apply did is durable. It stops at the end
+	// of the transaction that reaches max events, so the position is never
+	// inside a transaction, but a part can end inside one: after an error the
+	// caller must undo every part. fromPos must already be applied and
 	// stored: the source is told it may forget the log before it.
-	Drain(ctx context.Context, fromPos string, max int) (events []ChangeEvent, newPos string, err error)
+	Drain(ctx context.Context, fromPos string, max int, apply func([]ChangeEvent) error) (newPos string, err error)
 	// CurrentPosition returns the log's current end, the start position for a
 	// snapshot taken against capture objects that already exist.
 	CurrentPosition(ctx context.Context) (string, error)
@@ -92,65 +96,119 @@ type changeApplier struct {
 // cdcUpsertBatch is how many rows one upsert statement carries.
 const cdcUpsertBatch = 500
 
-// apply writes events in one transaction and reports how many rows it wrote
-// and removed. Only each key's final state is written, so a row changed many
-// times in a batch costs one write.
-//
-// It is idempotent on the key: replaying a batch after a crash between the
-// apply and the saved position leaves the destination the same.
-func (a changeApplier) apply(ctx context.Context, events []ChangeEvent) (upserts, deletes int, err error) {
-	if len(events) == 0 {
-		return 0, 0, nil
-	}
-	if len(a.keyColumns) == 0 {
-		return 0, 0, fmt.Errorf("cdc apply: table %q needs key columns to apply changes by key", a.table)
-	}
-	groups, removed, err := a.collapse(events)
-	if err != nil {
-		return 0, 0, err
-	}
+// changeWriter applies the parts of one drain in one destination
+// transaction, so a source transaction that came in several parts is never
+// seen half applied, and a drain that fails leaves nothing.
+type changeWriter struct {
+	changeApplier
+	db *sql.DB
+	tx *sql.Tx
+	// changes is how many events were written, truncates how many of them
+	// emptied the table. upserts and deletes count rows.
+	changes, truncates, upserts, deletes int
+}
 
+func (a changeApplier) begin(ctx context.Context) (*changeWriter, error) {
+	if len(a.keyColumns) == 0 {
+		return nil, fmt.Errorf("cdc apply: table %q needs key columns to apply changes by key", a.table)
+	}
+	if err := validateIdentifier(a.table); err != nil {
+		return nil, fmt.Errorf("cdc apply: table %q: %w", a.table, err)
+	}
 	driver, dsn, err := DetectDriver(a.uri)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
-		return 0, 0, fmt.Errorf("cdc apply: open destination: %w", RedactDSNError(err, dsn))
+		return nil, fmt.Errorf("cdc apply: open destination: %w", RedactDSNError(err, dsn))
 	}
-	defer db.Close()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, 0, fmt.Errorf("cdc apply: open destination: %w", RedactDSNError(err, dsn))
+		_ = db.Close()
+		return nil, fmt.Errorf("cdc apply: open destination: %w", RedactDSNError(err, dsn))
 	}
-	defer tx.Rollback() //nolint:errcheck // a no-op after the commit
+	return &changeWriter{changeApplier: a, db: db, tx: tx}, nil
+}
 
-	// Deletes go first: a new row may reuse a unique value a removed row had.
-	if err := a.deleteRows(ctx, tx, removed); err != nil {
-		return 0, 0, err
+func (w *changeWriter) commit() error {
+	if err := w.tx.Commit(); err != nil {
+		return fmt.Errorf("cdc apply: commit: %w", err)
 	}
-	for _, g := range groups {
+	return nil
+}
+
+// close ends the transaction, undoing it unless commit did it.
+func (w *changeWriter) close() {
+	_ = w.tx.Rollback()
+	_ = w.db.Close()
+}
+
+// write applies events, which follow the ones written before. Only each
+// key's final state is written, so a row changed many times costs one write.
+//
+// It is idempotent on the key: replaying the changes after a crash between
+// the commit and the saved position leaves the destination the same.
+func (w *changeWriter) write(ctx context.Context, events []ChangeEvent) error {
+	left, err := w.collapse(events)
+	if err != nil {
+		return err
+	}
+	if left.truncated {
+		n, err := w.empty(ctx)
+		if err != nil {
+			return err
+		}
+		w.deletes += n
+	}
+	// Deletes go first: a new row may reuse a unique value a removed row had.
+	if err := w.deleteRows(ctx, w.tx, left.removed); err != nil {
+		return err
+	}
+	for _, g := range left.rows {
 		stmts, err := GenerateSQL(SQLGenConfig{
-			Dialect: a.dialect, Table: a.table, Mode: ModeUpsert,
-			KeyColumns: a.keyColumns, BatchSize: cdcUpsertBatch,
+			Dialect: w.dialect, Table: w.table, Mode: ModeUpsert,
+			KeyColumns: w.keyColumns, BatchSize: cdcUpsertBatch,
 		}, g)
 		if err != nil {
-			return 0, 0, fmt.Errorf("cdc apply: build upsert for %q: %w", a.table, err)
+			return fmt.Errorf("cdc apply: build upsert for %q: %w", w.table, err)
 		}
 		for _, stmt := range splitStatements(stmts) {
 			if strings.TrimSpace(stmt) == "" {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				return 0, 0, fmt.Errorf("cdc apply: upsert into %q: %w", a.table, err)
+			if _, err := w.tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("cdc apply: upsert into %q: %w", w.table, err)
 			}
 		}
-		upserts += len(g.Rows)
+		w.upserts += len(g.Rows)
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, fmt.Errorf("cdc apply: commit: %w", err)
+	w.changes += len(events)
+	w.truncates += left.truncates
+	w.deletes += len(left.removed)
+	return nil
+}
+
+// empty removes (or tombstones) every row and reports how many. It is a
+// DELETE because a TRUNCATE commits the transaction on MySQL and locks out
+// readers on Postgres.
+func (w *changeWriter) empty(ctx context.Context) (int, error) {
+	res, err := w.tx.ExecContext(ctx, removeSQL(getDialect(w.dialect), w.table, "", w.softDelete))
+	if err != nil {
+		return 0, fmt.Errorf("cdc apply: empty %q: %w", w.table, err)
 	}
-	return upserts, len(removed), nil
+	n, _ := res.RowsAffected() // a driver that cannot count still emptied it
+	return int(n), nil
+}
+
+// finalState is what a run of events leaves behind: the table emptied first
+// if truncated, then rows removed, then rows written, grouped by the columns
+// they carry.
+type finalState struct {
+	truncated bool
+	truncates int
+	removed   []common.DataRow
+	rows      []*common.DataSet
 }
 
 // keyState is what a batch leaves one key as: a row to write, or removed.
@@ -159,12 +217,11 @@ type keyState struct {
 	row common.DataRow // nil when the row was removed
 }
 
-// collapse reduces events to the final state of each key: the rows to write,
-// grouped by the columns they carry, and the keys to remove.
+// collapse reduces events to the final state of each key.
 //
 // Rows differ in columns because Postgres leaves out a large value an update
 // did not change; writing the group's own columns keeps the stored one.
-func (a changeApplier) collapse(events []ChangeEvent) (groups []*common.DataSet, removed []common.DataRow, err error) {
+func (a changeApplier) collapse(events []ChangeEvent) (left finalState, err error) {
 	states := map[string]*keyState{}
 	var order []string
 	set := func(key, row common.DataRow) error {
@@ -190,9 +247,17 @@ func (a changeApplier) collapse(events []ChangeEvent) (groups []*common.DataSet,
 	}
 
 	for _, ev := range events {
-		if ev.Op == ChangeDelete {
+		switch ev.Op {
+		case ChangeTruncate:
+			// Nothing before it is left to write.
+			clear(states)
+			order = nil
+			left.truncated = true
+			left.truncates++
+			continue
+		case ChangeDelete:
 			if err := set(ev.Key, nil); err != nil {
-				return nil, nil, err
+				return left, err
 			}
 			continue
 		}
@@ -200,13 +265,13 @@ func (a changeApplier) collapse(events []ChangeEvent) (groups []*common.DataSet,
 		if len(ev.Before) > 0 {
 			before, err := a.keyID(ev.Before)
 			if err != nil {
-				return nil, nil, err
+				return left, err
 			}
 			if after, err := a.keyID(ev.After); err != nil {
-				return nil, nil, err
+				return left, err
 			} else if before != after {
 				if err := set(ev.Before, nil); err != nil {
-					return nil, nil, err
+					return left, err
 				}
 			}
 		}
@@ -215,7 +280,7 @@ func (a changeApplier) collapse(events []ChangeEvent) (groups []*common.DataSet,
 			row[deletedAtColumn] = nil
 		}
 		if err := set(ev.After, row); err != nil {
-			return nil, nil, err
+			return left, err
 		}
 	}
 
@@ -223,7 +288,7 @@ func (a changeApplier) collapse(events []ChangeEvent) (groups []*common.DataSet,
 	for _, id := range order {
 		st := states[id]
 		if st.row == nil {
-			removed = append(removed, st.key)
+			left.removed = append(left.removed, st.key)
 			continue
 		}
 		cols := slices.Sorted(maps.Keys(st.row))
@@ -232,11 +297,11 @@ func (a changeApplier) collapse(events []ChangeEvent) (groups []*common.DataSet,
 		if !ok {
 			g = &common.DataSet{Columns: cols}
 			byColumns[shape] = g
-			groups = append(groups, g)
+			left.rows = append(left.rows, g)
 		}
 		g.Rows = append(g.Rows, st.row)
 	}
-	return groups, removed, nil
+	return left, nil
 }
 
 // keyID identifies a row by its key columns. A change without one of them
@@ -260,9 +325,6 @@ func (a changeApplier) deleteRows(ctx context.Context, tx *sql.Tx, keys []common
 	if len(keys) == 0 {
 		return nil
 	}
-	if err := validateIdentifier(a.table); err != nil {
-		return fmt.Errorf("cdc apply: table %q: %w", a.table, err)
-	}
 	stmt, err := tx.PrepareContext(ctx, deleteByKeySQL(getDialect(a.dialect), a.table, a.keyColumns, a.softDelete))
 	if err != nil {
 		return fmt.Errorf("cdc apply: delete from %q: %w", a.table, err)
@@ -281,19 +343,32 @@ func (a changeApplier) deleteRows(ctx context.Context, tx *sql.Tx, keys []common
 }
 
 // deleteByKeySQL builds the statement that removes (or tombstones) a row by its
-// key columns. A soft-delete migrate stamps the reserved deleted-at column instead
-// of deleting, so a row removed at the source is kept and marked.
+// key columns.
 func deleteByKeySQL(d dialect, table string, keyColumns []string, softDelete bool) string {
 	conds := make([]string, 0, len(keyColumns))
 	for i, k := range keyColumns {
 		conds = append(conds, d.quoteIdent(k)+" = "+cdcPlaceholder(d.name, i+1))
 	}
-	where := strings.Join(conds, " AND ")
+	return removeSQL(d, table, strings.Join(conds, " AND "), softDelete)
+}
+
+// removeSQL removes the rows where holds for, or all of them. A soft-delete
+// migrate stamps the reserved deleted-at column instead, so a row removed at
+// the source is kept and marked, with the time it was first removed.
+func removeSQL(d dialect, table, where string, softDelete bool) string {
+	stmt := "DELETE FROM " + d.quoteIdent(table)
 	if softDelete {
 		col := d.quoteIdent(deletedAtColumn)
-		return "UPDATE " + d.quoteIdent(table) + " SET " + col + " = CURRENT_TIMESTAMP WHERE " + col + " IS NULL AND " + where
+		stmt = "UPDATE " + d.quoteIdent(table) + " SET " + col + " = CURRENT_TIMESTAMP"
+		if where != "" {
+			where = " AND " + where
+		}
+		where = col + " IS NULL" + where
 	}
-	return "DELETE FROM " + d.quoteIdent(table) + " WHERE " + where
+	if where != "" {
+		stmt += " WHERE " + where
+	}
+	return stmt
 }
 
 // cdcNames are the replication slot and publication one capture owns on its

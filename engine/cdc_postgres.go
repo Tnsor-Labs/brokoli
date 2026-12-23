@@ -147,10 +147,11 @@ const (
 	cdcQuiet = 2 * time.Second
 	// cdcReplyWait is how long an asked server has to answer.
 	cdcReplyWait = 30 * time.Second
-	// cdcStatusEvery keeps the server's wal_sender_timeout (60s by default)
-	// from ending a long drain.
-	cdcStatusEvery = 10 * time.Second
 )
+
+// cdcStatusEvery keeps the server's wal_sender_timeout (60s by default) from
+// ending a long drain. A var so that a test can shorten it.
+var cdcStatusEvery = 10 * time.Second
 
 // Drain reads the committed changes from fromPos up to the WAL end at the
 // time of the call. It starts by confirming fromPos, which lets the server
@@ -159,33 +160,33 @@ const (
 // The returned position moves past WAL that held nothing for this capture
 // too. Without that, a quiet table in a busy database would hold every other
 // table's WAL.
-func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int) ([]ChangeEvent, string, error) {
+func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int, apply func([]ChangeEvent) error) (string, error) {
 	start, err := pglogrepl.ParseLSN(fromPos)
 	if err != nil {
-		return nil, fromPos, fmt.Errorf("cdc: parse start position %q: %w", fromPos, err)
+		return fromPos, fmt.Errorf("cdc: parse start position %q: %w", fromPos, err)
 	}
 
 	conn, err := pgconn.Connect(ctx, s.replicationConnString())
 	if err != nil {
-		return nil, fromPos, fmt.Errorf("cdc: open replication connection: %w", err)
+		return fromPos, fmt.Errorf("cdc: open replication connection: %w", err)
 	}
 	defer conn.Close(ctx)
 
 	// Changes after the WAL end now belong to the next run.
 	ident, err := pglogrepl.IdentifySystem(ctx, conn)
 	if err != nil {
-		return nil, fromPos, fmt.Errorf("cdc: identify system: %w", err)
+		return fromPos, fmt.Errorf("cdc: identify system: %w", err)
 	}
 	target := ident.XLogPos
 	if target <= start {
-		return nil, fromPos, nil // already current
+		return fromPos, nil // already current
 	}
 
 	err = pglogrepl.StartReplication(ctx, conn, s.slotName, start, pglogrepl.StartReplicationOptions{
 		PluginArgs: []string{"proto_version '1'", fmt.Sprintf("publication_names '%s'", sqlEscapeLiteral(s.pubName))},
 	})
 	if err != nil {
-		return nil, fromPos, fmt.Errorf("cdc: start replication: %w", err)
+		return fromPos, fmt.Errorf("cdc: start replication: %w", err)
 	}
 
 	// Only start is ever confirmed: what this drain reads is not applied yet.
@@ -200,14 +201,28 @@ func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int) 
 		return nil
 	}
 	if err := status(false); err != nil {
-		return nil, fromPos, err
+		return fromPos, err
 	}
 
-	var events []ChangeEvent
+	var events []ChangeEvent // read and not applied yet
+	read := 0                // all that were read
+	flush := func() error {
+		if len(events) == 0 {
+			return nil
+		}
+		stop := keepAlive(status)
+		err := apply(events)
+		lost := stop()
+		events = nil
+		if err != nil {
+			return err
+		}
+		return lost
+	}
 	pos := start // everything before pos has been delivered
 	asked := false
 	var answered pglogrepl.LSN // where the server last said it was
-	for pos < target && (s.inTxn || maxEvents <= 0 || len(events) < maxEvents) {
+	for pos < target && (s.inTxn || read < maxEvents) {
 		wait := cdcQuiet
 		if asked {
 			wait = cdcReplyWait
@@ -217,19 +232,19 @@ func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int) 
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil || !pgconn.Timeout(err) {
-				return nil, fromPos, fmt.Errorf("cdc: receive: %w", err)
+				return fromPos, fmt.Errorf("cdc: receive: %w", err)
 			}
 			if asked {
-				return nil, fromPos, fmt.Errorf("cdc: the source stopped answering at %s, short of %s", pos, target)
+				return fromPos, fmt.Errorf("cdc: the source stopped answering at %s, short of %s", pos, target)
 			}
 			if err := status(true); err != nil {
-				return nil, fromPos, err
+				return fromPos, err
 			}
 			asked = true
 			continue
 		}
 		if e, ok := msg.(*pgproto3.ErrorResponse); ok {
-			return nil, fromPos, fmt.Errorf("cdc: read the change log: %w", pgconn.ErrorResponseToPgError(e))
+			return fromPos, fmt.Errorf("cdc: read the change log: %w", pgconn.ErrorResponseToPgError(e))
 		}
 		data, ok := msg.(*pgproto3.CopyData)
 		if !ok || len(data.Data) == 0 {
@@ -241,7 +256,7 @@ func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int) 
 		case pglogrepl.PrimaryKeepaliveMessageByteID:
 			ka, err := pglogrepl.ParsePrimaryKeepaliveMessage(data.Data[1:])
 			if err != nil {
-				return nil, fromPos, fmt.Errorf("cdc: parse keepalive: %w", err)
+				return fromPos, fmt.Errorf("cdc: parse keepalive: %w", err)
 			}
 			replyWanted = ka.ReplyRequested
 			if s.inTxn {
@@ -250,7 +265,7 @@ func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int) 
 			if asked {
 				if ka.ServerWALEnd == answered {
 					// Asked twice, and no further: this is all there is.
-					return events, pos.String(), nil
+					return pos.String(), flush()
 				}
 				answered = ka.ServerWALEnd
 			}
@@ -258,22 +273,56 @@ func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int) 
 		case pglogrepl.XLogDataByteID:
 			xld, err := pglogrepl.ParseXLogData(data.Data[1:])
 			if err != nil {
-				return nil, fromPos, fmt.Errorf("cdc: parse xlogdata: %w", err)
+				return fromPos, fmt.Errorf("cdc: parse xlogdata: %w", err)
 			}
+			before := len(events)
 			end, err := s.handleWAL(xld.WALData, &events)
 			if err != nil {
-				return nil, fromPos, err
+				return fromPos, err
+			}
+			read += len(events) - before
+			if len(events) >= maxEvents {
+				if err := flush(); err != nil {
+					return fromPos, err
+				}
 			}
 			pos = max(pos, end)
 		}
 		asked = false
 		if replyWanted || time.Since(lastStatus) >= cdcStatusEvery {
 			if err := status(false); err != nil {
-				return nil, fromPos, err
+				return fromPos, err
 			}
 		}
 	}
-	return events, pos.String(), nil
+	return pos.String(), flush()
+}
+
+// keepAlive calls status every cdcStatusEvery until stop, which returns its
+// first error. The destination can need longer for a part than the source's
+// wal_sender_timeout. Nothing else may use the connection meanwhile.
+func keepAlive(status func(askReply bool) error) (stop func() error) {
+	quit, failed := make(chan struct{}), make(chan error, 1)
+	go func() {
+		tick := time.NewTicker(cdcStatusEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-quit:
+				failed <- nil
+				return
+			case <-tick.C:
+				if err := status(false); err != nil {
+					failed <- err
+					return
+				}
+			}
+		}
+	}()
+	return func() error {
+		close(quit)
+		return <-failed
+	}
 }
 
 // handleWAL decodes one pgoutput message and appends any row change. For a
@@ -307,6 +356,12 @@ func (s *pgCDCSource) handleWAL(data []byte, events *[]ChangeEvent) (pglogrepl.L
 	case *pglogrepl.DeleteMessage:
 		if ev, ok := s.decodeRow(v.RelationID, v.OldTuple, ChangeDelete); ok {
 			*events = append(*events, ev)
+		}
+	case *pglogrepl.TruncateMessage:
+		for _, id := range v.RelationIDs {
+			if rel, ok := s.relations[id]; ok {
+				*events = append(*events, ChangeEvent{Op: ChangeTruncate, Namespace: rel.Namespace, Table: rel.RelationName})
+			}
 		}
 	}
 	return 0, nil

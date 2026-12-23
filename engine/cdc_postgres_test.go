@@ -53,11 +53,16 @@ func TestPostgresCDCEndToEnd(t *testing.T) {
 
 	keys := []string{"id"}
 	apply := func(label, from string) string {
-		events, newPos, err := src.Drain(ctx, from, 1000)
+		dest, err := changeApplier{uri: uri, dialect: "postgres", table: "cdc_dst", keyColumns: keys}.begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer dest.close()
+		newPos, err := src.Drain(ctx, from, 1000, func(events []ChangeEvent) error { return dest.write(ctx, events) })
 		if err != nil {
 			t.Fatalf("%s drain: %v", label, err)
 		}
-		if _, _, err := (changeApplier{uri: uri, dialect: "postgres", table: "cdc_dst", keyColumns: keys}).apply(ctx, events); err != nil {
+		if err := dest.commit(); err != nil {
 			t.Fatalf("%s apply: %v", label, err)
 		}
 		return newPos
