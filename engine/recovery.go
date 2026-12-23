@@ -589,6 +589,7 @@ func (e *Engine) finalizeRecoveredRun(run *models.Run, status models.RunStatus, 
 		atomic.AddInt64(&e.RunsFailed, 1)
 	} else {
 		atomic.AddInt64(&e.RunsSucceeded, 1)
+		commitConnectorState(e.store, run)
 	}
 	common.SLog().Info("recovery: run reconciled from event log", common.RunAttr(run.ID), "status", status)
 	return recoveryOutcomeReconciled, nil

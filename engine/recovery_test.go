@@ -154,6 +154,11 @@ func TestRecoverNonTerminalRunsFinalizesCompletedDAGAsSuccess(t *testing.T) {
 		})
 	}
 
+	// A plugin source of the run left a cursor to apply once it succeeded.
+	if err := s.StageConnectorState(run.ID, run.PipelineID, "source", "orders", `{"id":3}`, "h"); err != nil {
+		t.Fatal(err)
+	}
+
 	summary, err := eng.RecoverNonTerminalRuns()
 	if err != nil {
 		t.Fatalf("RecoverNonTerminalRuns: %v", err)
@@ -171,6 +176,9 @@ func TestRecoverNonTerminalRunsFinalizesCompletedDAGAsSuccess(t *testing.T) {
 	}
 	if got.FinishedAt == nil {
 		t.Fatal("FinishedAt not set after recovery")
+	}
+	if state, _, _, _ := s.GetConnectorState(run.PipelineID, "source", "orders"); state != `{"id":3}` {
+		t.Errorf("the recovered run's cursor is %q, so the next run reads its rows again", state)
 	}
 
 	types := eventTypes(t, s, run.ID)

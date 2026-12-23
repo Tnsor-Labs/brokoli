@@ -213,6 +213,7 @@ func (s *PostgresStore) migrations() []migration {
 		{version: 5, name: "call parent linkage", apply: addRunParentLinkagePostgres},
 		{version: 6, name: "data keys", apply: addDataKeysPostgres},
 		{version: 7, name: "plugin connector state", apply: addPluginConnectorStatePostgres},
+		{version: 8, name: "plugin connector state waits for its run", apply: addPluginConnectorStatePending},
 	}
 }
 

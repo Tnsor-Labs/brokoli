@@ -95,6 +95,7 @@ func (s *SQLiteStore) migrations() []migration {
 		{version: 6, name: "call parent linkage", apply: addRunParentLinkageSQLite},
 		{version: 7, name: "data keys", apply: addDataKeysSQLite},
 		{version: 8, name: "plugin connector state", apply: addPluginConnectorStateSQLite},
+		{version: 9, name: "plugin connector state waits for its run", apply: addPluginConnectorStatePending},
 	}
 }
 

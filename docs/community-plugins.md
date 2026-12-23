@@ -171,6 +171,13 @@ Records and control messages are typed JSON objects, one per line:
 `{"type":"status","status":"ok"}`, `{"type":"stream","stream":{...}}`,
 `{"type":"error","message":"..."}`.
 
+The `state` a source returns is its cursor. Brokoli stores it when the whole run
+has succeeded, and passes it to the next run's `read` as `state`. When a later
+node fails, the cursor stays where it was and the next run reads the same rows
+again, so a sink may receive rows more than once but never misses any.
+Resuming the failed run applies the cursor its source returned. Changing the
+node's config resets the cursor.
+
 A plugin can be written in any language. Its `runtime` class is one of
 `python`, `node`, `jvm`, or `native` (a compiled binary). Interpreted runtimes
 ship their source; `native` ships a compiled binary per platform.
