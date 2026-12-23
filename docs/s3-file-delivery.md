@@ -192,3 +192,14 @@ another provider label. `BROKOLI_TEST_S3_REGION` and
 and temporary credentials. The check performs `HeadBucket`, upload,
 `HeadObject`, and download through the same client used by file nodes. The
 MinIO integration test separately exercises a large multipart upload.
+
+To run the S3 tests against
+[AWS Emulator](https://docs.aws.amazon.com/emulator/latest/userguide/what-is-service.html),
+which answers conditional requests as S3 does (Linux x86_64, 315 MB to
+download the first time, no AWS account):
+
+```sh
+eval "$(scripts/aws-emulator.sh start)"
+go test ./engine -run '^TestS3File' -v
+scripts/aws-emulator.sh stop
+```

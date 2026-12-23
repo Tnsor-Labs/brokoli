@@ -65,6 +65,10 @@ Could not move inbound/orders_1203.csv to archive/orders_1203.csv, so the next r
   | Google Cloud Storage | `storage.objects.create` and `storage.objects.delete` (`roles/storage.objectUser` has both) |
   | Azure Blob Storage | create, write and delete in the SAS token |
 
+- **A file that changes during the move** is kept: the old content is in the
+  archive, the new content stays where it is, and the log has the warning. An
+  S3-compatible service that ignores conditional requests cannot promise this,
+  nor that a file arriving in the archive at that moment is not overwritten.
 - **If the server stops between the last node and the move**, the run is
   recovered as successful, the file stays, and the log says so.
 - **S3 copies at most 5 GB in one request.** A larger object stays where it is,

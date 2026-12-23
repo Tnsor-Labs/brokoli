@@ -286,5 +286,9 @@ the exchange itself, since LocalStack does not enforce IAM:
   session name;
 - the read is signed with the assumed role's credentials, not the machine's.
 
+AWS Emulator cannot take LocalStack's place here. It checks the token as AWS
+does, with keys it fetches from the issuer over HTTPS, and a test has no issuer
+it would trust.
+
 LocalStack cannot prove IAM policies, KMS permissions or a real trust policy.
 Check those against a real account with the store's **Test** button.

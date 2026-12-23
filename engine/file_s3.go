@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 const defaultS3DownloadLimit int64 = 10 << 30
@@ -284,7 +285,8 @@ func (c *s3FileClient) head(ctx context.Context, key string) (*s3.HeadObjectOutp
 	return head, nil
 }
 
-// move copies an object and deletes the original: S3 has no rename.
+// move copies an object, if the destination is still free, and deletes the
+// version it copied: S3 has no rename.
 func (c *s3FileClient) move(ctx context.Context, from, to, etag string) error {
 	head, err := c.head(ctx, from)
 	if err != nil {
@@ -294,18 +296,43 @@ func (c *s3FileClient) move(ctx context.Context, from, to, etag string) error {
 		return fmt.Errorf("S3 object %q is over 5 GB, the most S3 copies in one request", from)
 	}
 	source := url.URL{Path: c.bucket + "/" + from}
-	if _, err := c.client.CopyObject(ctx, &s3.CopyObjectInput{
+	copying := s3.CopyObjectInput{
 		Bucket: aws.String(c.bucket), Key: aws.String(to),
 		// S3 reads a plus sign here as a space.
 		CopySource:        aws.String(strings.ReplaceAll(source.EscapedPath(), "+", "%2B")),
 		CopySourceIfMatch: aws.String(etag),
-	}); err != nil {
+		IfNoneMatch:       aws.String("*"),
+	}
+	_, err = c.client.CopyObject(ctx, &copying)
+	if s3ConditionUnsupported(err) {
+		copying.IfNoneMatch = nil
+		_, err = c.client.CopyObject(ctx, &copying)
+	}
+	if err != nil {
 		return fmt.Errorf("copy S3 object %q to %q: %w", from, to, err)
 	}
-	if _, err := c.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(from)}); err != nil {
+	if err := c.deleteVersion(ctx, from, etag); err != nil {
 		return fmt.Errorf("copied S3 object %q to %q, but could not delete the original: %w", from, to, err)
 	}
 	return nil
+}
+
+// deleteVersion deletes an object unless it has changed since it had etag.
+func (c *s3FileClient) deleteVersion(ctx context.Context, key, etag string) error {
+	deleting := s3.DeleteObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(key), IfMatch: aws.String(etag)}
+	_, err := c.client.DeleteObject(ctx, &deleting)
+	if s3ConditionUnsupported(err) {
+		deleting.IfMatch = nil
+		_, err = c.client.DeleteObject(ctx, &deleting)
+	}
+	return err
+}
+
+// s3ConditionUnsupported reports whether err is how an S3-compatible service
+// refuses a condition it does not know. Others ignore one.
+func s3ConditionUnsupported(err error) bool {
+	apiErr, ok := errors.AsType[smithy.APIError](err)
+	return ok && apiErr.ErrorCode() == "NotImplemented"
 }
 
 func s3StagedFilename(key string) string {

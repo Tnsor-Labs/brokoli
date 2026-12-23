@@ -73,19 +73,32 @@ func checkMoveInStore(t *testing.T, files fileTransport) {
 	if version("in/b.csv") == before {
 		t.Errorf("two contents share the version %q", before)
 	}
-	// The S3 and Cloud Storage emulators ignore conditions; what is sent to
-	// those two is checked in TestAnS3MoveIsConditional and its GCS twin.
-	if err := files.move(ctx, "in/b.csv", "archive/b.csv", before); files.scheme() == "azblob" && (err == nil || version("archive/b.csv") != "") {
-		t.Errorf("moved a file that changed since it was read")
+	// The Cloud Storage emulator and some S3 servers ignore conditions; what
+	// is sent to those is checked in TestAnS3MoveIsConditional and its GCS
+	// twin. AWS Emulator honours them.
+	honours := files.scheme() != "gs" && (files.scheme() != "s3" || os.Getenv("BROKOLI_TEST_S3_CONDITIONS") == "true")
+	if files.scheme() != "sftp" { // it has no conditions, and the caller compares versions
+		if err := files.move(ctx, "in/b.csv", "archive/b.csv", before); honours && (err == nil || version("archive/b.csv") != "") {
+			t.Errorf("moved a file that changed since it was read")
+		}
 	}
-	if err := files.move(ctx, "in/b.csv", to, version("in/b.csv")); err == nil && files.scheme() != "s3" && files.scheme() != "gs" {
+	if err := files.move(ctx, "in/b.csv", to, version("in/b.csv")); honours && (err == nil || read(to) != "id\n1\n") {
 		t.Errorf("moved onto a file that was there")
+	}
+	if s3, ok := files.(*s3Transport); ok && honours {
+		put("in/c.csv", "copied")
+		copied := version("in/c.csv")
+		put("in/c.csv", "newer than the copy")
+		if err := s3.client.deleteVersion(ctx, "in/c.csv", copied); err == nil || read("in/c.csv") != "newer than the copy" {
+			t.Errorf("deleted a file that is newer than its copy: %v", err)
+		}
 	}
 }
 
 func TestAnS3MoveIsConditional(t *testing.T) {
 	allowLoopback(t)
 	refuse, size, deleted := false, "10", 0
+	knows := true // conditions on the destination and the delete
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
 		switch r.Method {
@@ -99,8 +112,22 @@ func TestAnS3MoveIsConditional(t *testing.T) {
 				w.WriteHeader(http.StatusPreconditionFailed)
 				return
 			}
+			if free := r.Header.Get("If-None-Match"); !knows && free != "" {
+				w.WriteHeader(http.StatusNotImplemented)
+				fmt.Fprint(w, `<Error><Code>NotImplemented</Code></Error>`)
+				return
+			} else if knows && free != "*" {
+				t.Errorf("copies whatever is there: %q", free)
+			}
 			fmt.Fprint(w, `<CopyObjectResult></CopyObjectResult>`)
 		case http.MethodDelete:
+			if match := r.Header.Get("If-Match"); !knows && match != "" {
+				w.WriteHeader(http.StatusNotImplemented)
+				fmt.Fprint(w, `<Error><Code>NotImplemented</Code></Error>`)
+				return
+			} else if knows && match != `"v1"` {
+				t.Errorf("deletes if it matches %q", match)
+			}
 			deleted++
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -121,6 +148,10 @@ func TestAnS3MoveIsConditional(t *testing.T) {
 	refuse, size = false, strconv.Itoa(maxS3Copy+1)
 	if err := client.move(t.Context(), "in/a", "done/a", `"v1"`); err == nil || !strings.Contains(err.Error(), "over 5 GB") || deleted != 1 {
 		t.Errorf("an object too large to copy: %v, %d deleted", err, deleted)
+	}
+	knows, size = false, "10"
+	if err := client.move(t.Context(), "in/a", "done/a", `"v1"`); err != nil || deleted != 2 {
+		t.Errorf("on a service without conditions: %v, %d deleted", err, deleted)
 	}
 }
 
