@@ -9,7 +9,7 @@ import (
 // drainEngineOnCleanup registers a t.Cleanup that drains the engine's
 // background goroutines before the test's store closes and TempDir is
 // removed. Every RunPipeline — including the synchronous path — fires
-// fireTriggerModeDependents on an engine-owned goroutine AFTER returning
+// fanOut on an engine-owned goroutine AFTER returning
 // its result, so a test that runs a pipeline and immediately tears down
 // races that goroutine's SQLite access against store.Close/RemoveAll. The
 // losing interleaving recreates WAL files mid-removal and fails teardown

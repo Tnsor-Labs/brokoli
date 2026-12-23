@@ -52,6 +52,15 @@ type Engine struct {
 	Notifier     extensions.NotificationProvider // enterprise: Slack, PagerDuty, etc.
 	JobQueue     extensions.JobQueue             // nil = run in-process (default)
 
+	// StartRun starts the runs this engine decides on by itself, those of
+	// a finished run's dependents, for a host that has its own way to
+	// place a run. The run must be created with opts.RunID. Nil uses
+	// JobQueue, or runs in process without one.
+	StartRun func(pipelineID string, opts RunOptions) error
+	// NoFanOut is set on an engine that executes another server's runs:
+	// that server calls StartDependents when it hears of the end of one.
+	NoFanOut bool
+
 	// Lineage emits run lifecycle events to an OpenLineage-compatible
 	// catalogue, with the datasets the run reads and writes.
 	//
@@ -571,6 +580,8 @@ func (e *Engine) CancelRun(runID string) error {
 					},
 				})
 				e.emitCancelledEvent(runID, run.PipelineID, "")
+				run.Status = models.RunStatusCancelled
+				e.startDependents(run)
 				return nil
 			}
 		}
@@ -600,6 +611,8 @@ func (e *Engine) CancelRun(runID string) error {
 					},
 				})
 				e.emitCancelledEvent(runID, run.PipelineID, "")
+				run.Status = models.RunStatusCancelled
+				e.startDependents(run)
 				return nil
 			}
 			// It woke: record the intent now that it is running, so its
@@ -791,9 +804,8 @@ type RunOptions struct {
 	// that declares none.
 	TypedParams map[string]any
 	// RunID is the ID the run is created with, instead of a generated
-	// one, for a process executing a run another process already
-	// created and refers to by that ID. RunPipelineOpts only; the run
-	// can then be cancelled here by that ID.
+	// one: for a process executing a run another process already created
+	// and refers to by that ID, and for a run that must be created once.
 	RunID string
 	// ParentRunID and ParentNodeID link a child run to the `call` node that
 	// started it (ADR-050 phase 3). Both empty for a run not started by a
@@ -801,6 +813,14 @@ type RunOptions struct {
 	// looking its child up, and cancelling the parent cancels it.
 	ParentRunID  string
 	ParentNodeID string
+}
+
+// runID is the ID of the run to create.
+func (o *RunOptions) runID() string {
+	if o.RunID != "" {
+		return o.RunID
+	}
+	return common.NewID()
 }
 
 func (e *Engine) RunPipeline(pipelineID string, params ...map[string]string) (*models.Run, error) {
@@ -903,7 +923,7 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 	if ok, _, reason := CheckDependencies(e.store, pipe, time.Now().UTC()); !ok {
 		now := time.Now().UTC()
 		blocked := &models.Run{
-			ID:                common.NewID(),
+			ID:                opts.runID(),
 			PipelineID:        pipe.ID,
 			Status:            models.RunStatusBlocked,
 			Error:             reason,
@@ -962,10 +982,7 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 	atomic.AddInt64(&e.RunsTotal, 1)
 
 	// Pre-generate run ID so we can register the runner for cancellation
-	runID := common.NewID()
-	if opts.RunID != "" {
-		runID = opts.RunID
-	}
+	runID := opts.runID()
 	runner.preRunID = runID
 	e.mu.Lock()
 	e.active[runID] = runner
@@ -1003,73 +1020,6 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 	// Wait briefly for the run to be created so we can return its ID
 	result := <-resultCh
 	return result.run, result.err
-}
-
-// startDependents starts what depends on a finished run, in the background.
-// Every path that finishes a run calls it.
-func (e *Engine) startDependents(finished *models.Run) {
-	if finished != nil {
-		e.goBG(func() { e.fireTriggerModeDependents(finished) })
-	}
-}
-
-// fireTriggerModeDependents scans for pipelines that list the finished run's pipeline
-// as a trigger-mode dependency and fires them when upstream reaches a terminal state.
-//
-// Tenant isolation: only pipelines in the same org as the finished run are considered.
-// This is the last line of defense if save-time validation is bypassed. Traversal uses
-// the lightweight dep adjacency query so we never load nodes/edges JSON blobs.
-func (e *Engine) fireTriggerModeDependents(finished *models.Run) {
-	if e.closing() {
-		return
-	}
-	if finished == nil || finished.PipelineID == "" {
-		return
-	}
-	// Only fire on terminal states.
-	switch finished.Status {
-	case models.RunStatusSuccess, models.RunStatusFailed, models.RunStatusCancelled:
-	default:
-		return
-	}
-	upstream, err := e.store.GetPipeline(finished.PipelineID)
-	if err != nil || upstream == nil {
-		log.Printf("trigger-mode: cannot resolve upstream %s: %v", finished.PipelineID, err)
-		return
-	}
-	summaries, err := e.store.ListPipelineDepsByOrg(upstream.OrgID)
-	if err != nil {
-		log.Printf("trigger-mode: list deps for org %s: %v", upstream.OrgID, err)
-		return
-	}
-	if finished.Status == models.RunStatusSuccess {
-		e.fireInputWatchers(finished, upstream, summaries)
-	}
-	for i := range summaries {
-		sum := &summaries[i]
-		if !hasTriggerOn(sum, finished.PipelineID, finished.Status) {
-			continue
-		}
-		pid := sum.ID
-		e.goBG(func() {
-			// #241: a dependency fan-out is its own kind. Nobody pressed
-			// anything and no schedule fired; an upstream pipeline
-			// finishing is what started this.
-			if _, err := e.RunPipelineOpts(pid, RunOptions{
-				TriggeredBy: &models.RunAttribution{Kind: models.RunTriggerKindDependency},
-			}); err != nil {
-				// A refusal at shutdown is the mechanism working, not a
-				// failed fire worth a log line per dependent. A draft
-				// dependent is the same: someone is still building it,
-				// and logging a failure on every upstream run would be
-				// noise that trains people to ignore this line.
-				if errors.Is(err, ErrEngineClosed) || errors.Is(err, ErrPipelineIsDraft) {
-					return
-				}
-				log.Printf("trigger-mode: fire failed for %s: %v", pid, err)
-			}
-		})
-	}
 }
 
 // hasTriggerOn reports whether any trigger-mode rule on the summary depends on
@@ -1225,7 +1175,7 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 	if ok, _, reason := CheckDependencies(e.store, pipe, time.Now().UTC()); !ok {
 		now := time.Now().UTC()
 		blocked := &models.Run{
-			ID:              common.NewID(),
+			ID:              opts.runID(),
 			PipelineID:      pipe.ID,
 			Status:          models.RunStatusBlocked,
 			Parameters:      resolvedParams,
@@ -1260,7 +1210,7 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 		return blocked.ID, nil
 	}
 
-	runID := common.NewID()
+	runID := opts.runID()
 
 	// If job queue is available, enqueue for distributed execution
 	if useJobQueue && e.JobQueue != nil {
@@ -1606,6 +1556,7 @@ func (e *Engine) failAcceptedRun(run *models.Run, cause error) (*models.Run, err
 			Error:      run.Error,
 		},
 	})
+	e.startDependents(run)
 	return run, cause
 }
 
