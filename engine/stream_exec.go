@@ -860,7 +860,7 @@ func (r *Runner) runSourceFileStreamed(ctx context.Context, node models.Node, ou
 	if path == "" {
 		return nodeExecutionResult{}, fmt.Errorf("source_file node requires 'path' config")
 	}
-	local, cleanup, remote, err := r.sourceFileLocal(ctx, node, path)
+	file, cleanup, err := r.openSourceFile(ctx, node, path)
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}
@@ -870,7 +870,7 @@ func (r *Runner) runSourceFileStreamed(ctx context.Context, node models.Node, ou
 	var sample common.DataRow
 	ref, err := outputs.PutStream(
 		func(emit func(*common.DataSet) error) error {
-			cols, _, lerr := loaders.StreamBatches(ctx, local, 0, func(b *common.DataSet) error {
+			cols, _, lerr := loaders.StreamBatches(ctx, file.local, 0, func(b *common.DataSet) error {
 				// One row kept for the sample log the materialising path
 				// prints. Holding a single row costs nothing and losing it
 				// would make the streamed path harder to eyeball than the
@@ -886,13 +886,10 @@ func (r *Runner) runSourceFileStreamed(ctx context.Context, node models.Node, ou
 		func() []string { return columns },
 	)
 	if err != nil {
-		if remote {
-			return nodeExecutionResult{}, fmt.Errorf("load %s: %w", remoteFileAssetID(fileConnID(node), path), err)
-		}
-		return nodeExecutionResult{}, describeMissingFile(path, fmt.Errorf("load %s: %w", path, err))
+		return nodeExecutionResult{}, file.loadError(err)
 	}
 
-	fi, _ := os.Stat(local)
+	fi, _ := os.Stat(file.local)
 	sizeStr := "unknown size"
 	if fi != nil {
 		if mb := float64(fi.Size()) / 1024 / 1024; mb >= 1 {
@@ -903,7 +900,7 @@ func (r *Runner) runSourceFileStreamed(ctx context.Context, node models.Node, ou
 	}
 	r.log(node.ID, models.LogLevelInfo,
 		"Streamed %d rows, %d columns from %s (%s) by reference as %s (never materialized)",
-		ref.RowCount, len(ref.Columns), filepath.Base(path), sizeStr, datasetRefFormatName(ref))
+		ref.RowCount, len(ref.Columns), filepath.Base(file.name), sizeStr, datasetRefFormatName(ref))
 	if sample != nil {
 		parts := make([]string, 0, len(ref.Columns))
 		for _, col := range ref.Columns {
@@ -919,7 +916,7 @@ func (r *Runner) runSourceFileStreamed(ctx context.Context, node models.Node, ou
 	// The same warning the materialising path emits: which pod read the file
 	// and how old it was are the two facts that separate a correct read from
 	// a stale one, and streaming does not change that.
-	if unsharedFileStorage() && !remote {
+	if unsharedFileStorage() && !file.remote {
 		host, _ := os.Hostname()
 		age := "unknown age"
 		if fi != nil {
@@ -927,7 +924,7 @@ func (r *Runner) runSourceFileStreamed(ctx context.Context, node models.Node, ou
 		}
 		r.log(node.ID, models.LogLevelWarning,
 			"Read from this worker's own filesystem (%s, %s); another worker may hold a different copy of %s. Set BROKOLI_DATA_DIRS_SHARED=1 once the data directories are on shared storage",
-			host, age, path)
+			host, age, file.name)
 	}
 
 	return nodeExecutionResult{outputRef: ref}, nil

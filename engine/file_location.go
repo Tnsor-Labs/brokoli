@@ -229,38 +229,67 @@ func (r *Runner) deliverRemote(ctx context.Context, node models.Node, connID, pa
 	return fileWrite{bytes: delivered.bytes, where: connID + ":" + delivered.path, remote: true}, nil
 }
 
-// sourceFileLocal returns a path on this machine holding the file a
-// source_file node reads, and a cleanup to call when the node is done
-// with it. A remote file is downloaded to a temporary file with the same
-// name, so the loader chosen by its extension is the one a local file
-// would get.
-func (r *Runner) sourceFileLocal(ctx context.Context, node models.Node, path string) (local string, cleanup func(), remote bool, err error) {
+// sourceFile is the file a source_file node reads, on this machine.
+type sourceFile struct {
+	// local is where to open it.
+	local string
+	// name is what to call it: its path here, or its URI at the connection.
+	name string
+	// remote is set when local is a copy fetched from a connection.
+	remote bool
+}
+
+// loadError explains why the file could not be loaded.
+func (f sourceFile) loadError(err error) error {
+	err = fmt.Errorf("load %s: %w", f.name, err)
+	if f.remote {
+		return err
+	}
+	return describeMissingFile(f.name, err)
+}
+
+// openSourceFile finds the file a source_file node reads, and returns a
+// cleanup to call when the node is done with it. A remote file is downloaded
+// to a temporary file with the same extension, so the loader it chooses is
+// the one a local file would get.
+func (r *Runner) openSourceFile(ctx context.Context, node models.Node, path string) (sourceFile, func(), error) {
 	connID := fileConnID(node)
 	if connID == "" {
-		if err := validateFilePath(path); err != nil {
-			return "", nil, false, fmt.Errorf("source_file: %w", err)
+		path, err := r.pickSourceFile(node, path, listLocalFiles)
+		if err == nil {
+			err = validateFilePath(path)
 		}
-		return path, func() {}, false, nil
+		if err != nil {
+			return sourceFile{}, nil, fmt.Errorf("source_file: %w", err)
+		}
+		return sourceFile{local: path, name: path}, func() {}, nil
 	}
 
 	transport, err := r.openFileTransport(ctx, node)
 	if err != nil {
-		return "", nil, true, fmt.Errorf("source_file: %w", err)
+		return sourceFile{}, nil, fmt.Errorf("source_file: %w", err)
 	}
 	defer transport.close() //nolint:errcheck
 
+	path, err = r.pickSourceFile(node, path, func(dir, prefix string) fileListing {
+		return transport.list(ctx, dir, prefix)
+	})
+	if err != nil {
+		return sourceFile{}, nil, fmt.Errorf("source_file: conn_id %q: %w", connID, err)
+	}
 	dir, err := downloadScratchDir()
 	if err != nil {
-		return "", nil, true, fmt.Errorf("source_file: %w", err)
+		return sourceFile{}, nil, fmt.Errorf("source_file: %w", err)
 	}
-	cleanup = func() { _ = os.RemoveAll(dir) }
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	name := remoteFileAssetURI(transport.scheme(), connID, path)
 	local, fetched, n, err := transport.download(ctx, path, dir)
 	if err != nil {
 		cleanup()
-		return "", nil, true, fmt.Errorf("source_file: fetch %s: %w", remoteFileAssetURI(transport.scheme(), connID, path), err)
+		return sourceFile{}, nil, fmt.Errorf("source_file: fetch %s: %w", name, err)
 	}
 	r.log(node.ID, models.LogLevelInfo, "Fetched %s from %s (%s)", fetched, connID, humanBytes(n))
-	return local, cleanup, true, nil
+	return sourceFile{local: local, name: name, remote: true}, cleanup, nil
 }
 
 // downloadScratchDir makes a private directory for a downloaded file in

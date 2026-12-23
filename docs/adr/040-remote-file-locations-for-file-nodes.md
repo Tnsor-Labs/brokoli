@@ -232,3 +232,29 @@ existing connection resolution, which reaches the control plane.
 - SSH agent and certificate authentication.
 - A delivery receipt beyond the run log: checksum or size read back from
   the server after the rename.
+
+## Update (2026-12-23): the newest file a pattern matches
+
+The first half of the deferred pickup item is decided and built.
+`source_file` takes `"pick": "newest"`, and the last part of its `path` is
+then a pattern (#538). [Reading the newest file](../newest-file.md) is the
+guide.
+
+- **A setting, not a special character.** `*`, `?` and `[` are legal in file
+  names and object keys, and a path has always been literal. Reading them as
+  a pattern whenever they appear would change what an existing pipeline
+  reads.
+- **Local files too.** Where a file lives is a property of the location, so
+  the rule is one function over a listing, and each location only lists. The
+  listing is a sequence, read once and not kept, so a prefix with many objects
+  costs requests and not memory. (An SFTP directory arrives whole.)
+- **A pattern in the name only.** Matching directories would mean walking a
+  tree somebody else controls, with no bound on its size.
+- **No match fails the run.** An empty result would look like a delivery with
+  no rows in it.
+- **A retry looks again.** Nothing records the choice, so a newer file wins.
+  An interval in the pattern pins a run to its own day.
+
+Not built: reading every file added since the last run, which needs a record
+of what was read, and acting on a file after pickup, which makes the source
+change what a retry would find.

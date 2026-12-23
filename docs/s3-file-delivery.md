@@ -124,8 +124,9 @@ For S3, `path` is a literal object key within the configured bucket:
 }
 ```
 
-There is no implicit prefix, directory creation, wildcard lookup, delete, or
-archive operation. S3 prefixes are represented directly in the key. Path
+There is no implicit prefix, directory creation, delete, or archive operation.
+A source can also read [the newest object matching a pattern](newest-file.md).
+S3 prefixes are represented directly in the key. Path
 interpolation supported by the file-node IR can still be used to construct a
 key before execution.
 

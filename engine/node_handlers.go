@@ -82,27 +82,24 @@ func (r *Runner) runSourceFile(ctx context.Context, node models.Node) (*common.D
 		return nil, fmt.Errorf("source_file node requires 'path' config")
 	}
 
-	local, cleanup, remote, err := r.sourceFileLocal(ctx, node, path)
+	file, cleanup, err := r.openSourceFile(ctx, node, path)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
 
-	loader, err := loaders.GetLoader(local)
+	loader, err := loaders.GetLoader(file.local)
 	if err != nil {
 		return nil, fmt.Errorf("get loader: %w", err)
 	}
 
-	ds, err := loader.Load(local)
+	ds, err := loader.Load(file.local)
 	if err != nil {
-		if remote {
-			return nil, fmt.Errorf("load %s: %w", remoteFileAssetID(fileConnID(node), path), err)
-		}
-		return nil, describeMissingFile(path, fmt.Errorf("load %s: %w", path, err))
+		return nil, file.loadError(err)
 	}
 
 	// Detailed source logging
-	fi, _ := os.Stat(local)
+	fi, _ := os.Stat(file.local)
 	var sizeStr string
 	if fi != nil {
 		mb := float64(fi.Size()) / 1024 / 1024
@@ -112,9 +109,9 @@ func (r *Runner) runSourceFile(ctx context.Context, node models.Node) (*common.D
 			sizeStr = fmt.Sprintf("%.0f KB", float64(fi.Size())/1024)
 		}
 	}
-	ext := filepath.Ext(path)
-	r.log(node.ID, models.LogLevelInfo, "Loaded %d rows, %d columns from %s (%s, %s)", len(ds.Rows), len(ds.Columns), filepath.Base(path), ext, sizeStr)
-	if unsharedFileStorage() && !remote {
+	ext := filepath.Ext(file.name)
+	r.log(node.ID, models.LogLevelInfo, "Loaded %d rows, %d columns from %s (%s, %s)", len(ds.Rows), len(ds.Columns), filepath.Base(file.name), ext, sizeStr)
+	if unsharedFileStorage() && !file.remote {
 		// Which pod, and how old — the two facts an operator needs to tell
 		// a correct read from a stale one, recorded while the run is
 		// happening rather than reconstructed afterwards.
@@ -125,7 +122,7 @@ func (r *Runner) runSourceFile(ctx context.Context, node models.Node) (*common.D
 		}
 		r.log(node.ID, models.LogLevelWarning,
 			"Read from this worker's own filesystem (%s, %s); another worker may hold a different copy of %s. Set BROKOLI_DATA_DIRS_SHARED=1 once the data directories are on shared storage",
-			host, age, path)
+			host, age, file.name)
 	}
 	r.log(node.ID, models.LogLevelInfo, "Columns: %s", strings.Join(ds.Columns, ", "))
 	if len(ds.Rows) > 0 {

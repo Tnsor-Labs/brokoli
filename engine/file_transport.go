@@ -21,9 +21,9 @@ import (
  * transport meant another copy of those branches in both places -- the
  * parallel path #686 and #687 ask not to build.
  *
- * A transport answers two questions: fetch this remote file to a local
- * path, and write this remote file so that it appears only once the write
- * succeeded. Everything else -- dry runs, data directories, logging,
+ * A transport answers three questions: which files a directory holds, fetch
+ * this remote file to a local path, and write this remote file so that it
+ * appears only once the write succeeded. Everything else -- dry runs, data directories, logging,
  * lineage, the no-local-fallback rule -- stays in file_location.go, once.
  */
 
@@ -32,6 +32,10 @@ import (
 type fileTransport interface {
 	// scheme names the transport in asset URIs and messages.
 	scheme() string
+	// list is the files in dir, a path's directory with the slash that ends
+	// it, or "" for the location's own. It may leave out names that do not
+	// begin with prefix.
+	list(ctx context.Context, dir, prefix string) fileListing
 	// download fetches remotePath into dir, which the caller created and
 	// owns. It returns the local path, how to describe what was fetched in
 	// the run log, and the byte count.
@@ -121,6 +125,21 @@ type sftpTransport struct{ client *sftpclient.Client }
 
 func (t *sftpTransport) scheme() string { return "sftp" }
 
+func (t *sftpTransport) list(ctx context.Context, dir, _ string) fileListing {
+	return func(yield func(listedFile, error) bool) {
+		infos, err := t.client.List(ctx, dir)
+		if err != nil {
+			yield(listedFile{}, err)
+			return
+		}
+		for _, info := range infos {
+			if info.Mode().IsRegular() && !yield(listedFile{path: dir + info.Name(), modified: info.ModTime()}, nil) {
+				return
+			}
+		}
+	}
+}
+
 func (t *sftpTransport) download(_ context.Context, remotePath, dir string) (string, string, int64, error) {
 	// A fixed name with the remote file's extension: the loader is chosen
 	// by extension alone, and the data-directory check refuses any path
@@ -153,6 +172,10 @@ type s3Transport struct {
 
 func (t *s3Transport) scheme() string { return "s3" }
 
+func (t *s3Transport) list(ctx context.Context, dir, prefix string) fileListing {
+	return t.client.list(ctx, dir, prefix)
+}
+
 func (t *s3Transport) download(ctx context.Context, remotePath, dir string) (string, string, int64, error) {
 	local := filepath.Join(dir, s3StagedFilename(remotePath))
 	n, err := t.client.download(ctx, remotePath, local)
@@ -177,6 +200,10 @@ type gcsTransport struct {
 }
 
 func (t *gcsTransport) scheme() string { return "gs" }
+
+func (t *gcsTransport) list(ctx context.Context, dir, prefix string) fileListing {
+	return t.client.list(ctx, dir, prefix)
+}
 
 func (t *gcsTransport) download(ctx context.Context, remotePath, dir string) (string, string, int64, error) {
 	local := filepath.Join(dir, s3StagedFilename(remotePath))
