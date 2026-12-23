@@ -24,7 +24,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// Server is the main HTTP server for Broked.
+// Server is the main HTTP server for Brokoli.
 type Server struct {
 	router    *chi.Mux
 	port      int
@@ -340,7 +340,7 @@ func (s *Server) Start() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("Broked server listening on http://localhost%s", addr)
+		log.Printf("Brokoli server listening on http://localhost%s", addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errCh <- err
 		}
@@ -386,7 +386,7 @@ const placeholderHTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Broked</title>
+<title>Brokoli</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body {

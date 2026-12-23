@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/Tnsor-Labs/brokoli/cmd"
@@ -21,8 +20,7 @@ var (
 
 func main() {
 	cmd.SetVersion(version, commit, date)
-	if err := cmd.Execute(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+	if err := cmd.Execute(); err != nil { // cobra has printed it
 		os.Exit(1)
 	}
 }

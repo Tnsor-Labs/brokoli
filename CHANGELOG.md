@@ -75,6 +75,12 @@ reconstruct from git archaeology.
   server that gives the page just read as the next one, which repeated its rows up to
   that limit. When workers fetch the pages, a field that first appears on a later page
   keeps its column; only the first page's columns were kept. _hc12r_
+- **`brokoli run hello-world` works.** `brokoli run` and `brokoli backfill`, and the API
+  calls behind them, take a pipeline's `pipeline_id` as well as its id. Only the id
+  worked, and anything else was an HTTP 500; a pipeline that does not exist is now a 404.
+  `--follow` prints the run's log again: it waited for messages the server stopped
+  sending, and showed nothing until the timeout. `-f` was accepted and ignored. Errors
+  are printed once. _hc12r_
 - **BigQuery sources work in a run.** Every `source_db` node with a BigQuery connection
   failed with `BigQuery does not support streaming query in this build`. The query now
   runs, and its result is read in batches. `NUMERIC` values are numbers, not fractions such

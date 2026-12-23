@@ -59,6 +59,16 @@ func pipelineToChange(w http.ResponseWriter, r *http.Request, s store.Store, id 
 	return p, err == nil
 }
 
+// pipelineToChangeNamed is pipelineToChange for an endpoint that people and
+// scripts call by hand: ref is the id, or the pipeline_id its author chose.
+func pipelineToChangeNamed(w http.ResponseWriter, r *http.Request, s store.Store, ref string) (p *models.Pipeline, ok bool) {
+	p, err := scopedStore(s, r).PipelineToChangeNamed(ref)
+	if err != nil {
+		writePipelineError(w, r, ref, err)
+	}
+	return p, err == nil
+}
+
 // writePipelineError answers a scoped read of pipeline id that failed. A
 // pipeline that is missing, outside the scope or unreadable gets the same
 // answer, which so does not say which ids exist elsewhere. The difference

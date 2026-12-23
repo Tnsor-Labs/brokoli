@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -62,10 +63,11 @@ login) or overridden with --server and --api-key flags.`,
 			return err
 		}
 
+		cmd.SilenceUsage = true // the command line is right from here on
 		//netguard:allow client-side CLI call to the user's configured Brokoli server
 		client := &http.Client{Timeout: 30 * time.Second}
 		req, err := http.NewRequest("POST",
-			serverURL+"/api/pipelines/"+pipelineID+"/backfill", bytes.NewReader(payload))
+			serverURL+"/api/pipelines/"+url.PathEscape(pipelineID)+"/backfill", bytes.NewReader(payload))
 		if err != nil {
 			return fmt.Errorf("create request: %w", err)
 		}

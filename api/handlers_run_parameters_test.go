@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,8 +37,9 @@ func runParametersTestEnv(t *testing.T) (*RunHandler, *chi.Mux, string) {
 		t.Fatal(err)
 	}
 	pipeline := &models.Pipeline{
-		ID:   "trigger-param-pipeline",
-		Name: "Trigger parameter pipeline",
+		ID:         "trigger-param-pipeline",
+		PipelineID: "trigger-param",
+		Name:       "Trigger parameter pipeline",
 		Nodes: []models.Node{{
 			ID:     "source",
 			Type:   models.NodeTypeSourceFile,
@@ -63,6 +66,7 @@ func runParametersTestEnv(t *testing.T) (*RunHandler, *chi.Mux, string) {
 
 	r := chi.NewRouter()
 	r.Post("/api/pipelines/{id}/run", h.TriggerRun)
+	r.Post("/api/pipelines/{id}/backfill", h.Backfill)
 	return h, r, pipeline.ID
 }
 
@@ -135,5 +139,39 @@ func TestTriggerRun_PipelineInvalidUnderCurrentLimits_Returns400(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if w.Code != 400 || !bytes.Contains(w.Body.Bytes(), []byte("above this server's ceiling of 4 items")) {
 		t.Fatalf("status = %d, body = %s; want 400 naming the ceiling", w.Code, w.Body.String())
+	}
+}
+
+// People run and backfill a pipeline by the name they gave it, and a name
+// that does not exist is a 404, not a server error.
+func TestRunAndBackfillTakeThePipelineID(t *testing.T) {
+	_, r, id := runParametersTestEnv(t)
+	call := func(ref, action, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest("POST", "/api/pipelines/"+ref+"/"+action, strings.NewReader(body)))
+		return rec
+	}
+
+	var started struct {
+		PipelineID string `json:"pipeline_id"`
+	}
+	rec := call("trigger-param", "run", `{"parameters":{"region":"us-east"}}`)
+	if err := json.Unmarshal(rec.Body.Bytes(), &started); rec.Code != http.StatusAccepted || err != nil || started.PipelineID != id {
+		t.Errorf("run by pipeline_id: %d %s, want 202 for %s", rec.Code, rec.Body, id)
+	}
+
+	interval := `{"start_date":"2026-01-01","end_date":"2026-01-01"}`
+	byID, byName := call(id, "backfill", interval), call("trigger-param", "backfill", interval)
+	if byName.Code != byID.Code || byName.Body.String() != byID.Body.String() {
+		t.Errorf("backfill by pipeline_id: %d %s, want %d %s as by id", byName.Code, byName.Body, byID.Code, byID.Body)
+	}
+	if byID.Code == http.StatusNotFound {
+		t.Error("backfill by id did not find the pipeline")
+	}
+
+	for _, action := range []string{"run", "backfill"} {
+		if rec := call("missing", action, interval); rec.Code != http.StatusNotFound {
+			t.Errorf("%s of a missing pipeline: %d %s, want 404", action, rec.Code, rec.Body)
+		}
 	}
 }

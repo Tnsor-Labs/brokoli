@@ -388,9 +388,8 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 				// organization's pipeline definition. The push names a
 				// pipeline by id or by pipeline_id; either must be one the
 				// caller may change.
-				p, err := scopedStore(s, r).PipelineToChangeNamed(id)
-				if err != nil {
-					writePipelineError(w, r, id, err)
+				p, ok := pipelineToChangeNamed(w, r, s, id)
+				if !ok {
 					return
 				}
 				// The pipeline checked above, by its own id: passing the id
