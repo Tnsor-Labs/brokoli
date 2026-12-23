@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sync/atomic"
-	"time"
 
-	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
@@ -199,18 +197,7 @@ func (e *Engine) tryRequeueInterruptedRun(
 		},
 	})
 
-	job := extensions.RunJob{
-		ID:             run.ID,
-		PipelineID:     run.PipelineID,
-		RunID:          run.ID,
-		OrgID:          run.OrgID,
-		EnqueuedAt:     time.Now().UTC(),
-		IdempotencyKey: run.ID,
-	}
-	if len(run.Params) > 0 {
-		job.Params = run.Params
-	}
-	if err := e.JobQueue.Enqueue(job); err != nil {
+	if err := e.enqueueAgain(run, pipe); err != nil {
 		// The run is already pending with the event recorded, so the
 		// pending-run redispatch sweep (#216) is the backstop: it
 		// re-enqueues pending runs whose delivery was lost, which is

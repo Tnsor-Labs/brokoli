@@ -32,7 +32,7 @@ func newWatchBed(t *testing.T) *watchBed {
 	t.Cleanup(func() { s.Close() })
 	b := &watchBed{t: t, s: s, applier: &recordingApplier{}, watched: filepath.Join(dir, "sites.json"), scratch: filepath.Join(dir, "other.json")}
 	b.e = drainEngineOnCleanup(t, NewEngine(s))
-	b.e.PipelineApplier = b.applier
+	b.e.PipelineApplier, b.e.Generators = b.applier, b.applier
 	rows := []any{map[string]any{"key": "a", "pipeline": map[string]any{"name": "A"}}}
 	writeJSONFile(t, b.watched, rows)
 	writeJSONFile(t, b.scratch, rows)

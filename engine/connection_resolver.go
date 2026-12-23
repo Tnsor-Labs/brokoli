@@ -58,7 +58,7 @@ func (cr *ConnectionResolver) SetAuditLogger(l extensions.AuditLogger) {
 // tokens. A nil pointer inside a non-nil interface is treated as none, so a
 // caller can pass a constructor's nil result through unchanged.
 func (cr *ConnectionResolver) SetTokenSource(src identity.TokenSource) {
-	if src == nil || reflect.ValueOf(src).Kind() == reflect.Ptr && reflect.ValueOf(src).IsNil() {
+	if src == nil || reflect.ValueOf(src).Kind() == reflect.Pointer && reflect.ValueOf(src).IsNil() {
 		cr.tokens = nil
 		return
 	}

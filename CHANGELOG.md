@@ -17,6 +17,14 @@ reconstruct from git archaeology.
   that a worker finished, and calling it again for the same run starts nothing more.
   `Engine.StartRun` lets the host place those runs, and `Engine.NoFanOut` keeps a worker's
   engine from starting them itself. Part of #1149. _hc12r_
+- **Generators whose runs execute on a worker.** The worker sends what the generator returned,
+  and the server checks and applies it, from its own record of the generator and its author. A
+  distribution with workers serves `api.ApplyForWorker` and sets
+  `extensions.Registry.AppliesForWorkers` and `SendGeneratorResult`. Generators that run when
+  their input changes also start for runs that finish on such a worker. Until a distribution
+  does this, a generator that would go to a worker is refused when it starts, not when it
+  gets there. See [Where generators run](docs/generators.md#where-generators-run). Part of
+  #1149. _hc12r_
 
 ### Fixed
 
@@ -26,6 +34,8 @@ reconstruct from git archaeology.
 - **Dependents go on the job queue** on a server that has one, as every other run does. They
   used to run inside the worker that finished the upstream run, beyond its limit of runs. A
   generator that already waits on the queue is not queued again for a later write. _hc12r_
+- **A run put back on the queue** after a lost delivery or a crash goes to a worker that has
+  the drivers it needs, as it did the first time. _hc12r_
 - **A busy server on SQLite no longer fails runs with "database is locked".** SQLite makes no
   promise about whose write comes next, so with a few busy writers one could wait five seconds
   and fail, and its run with it. The writers of a server now take turns in the order they

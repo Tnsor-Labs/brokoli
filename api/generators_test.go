@@ -99,7 +99,7 @@ func (b *generatorBed) apply(req engine.ApplyPipelinesRequest, want string) {
 		b.t.Fatalf("apply: %v", err)
 	}
 	wanted := map[string]string{}
-	for _, pair := range strings.Fields(want) {
+	for pair := range strings.FieldsSeq(want) {
 		key, action, _ := strings.Cut(pair, "=")
 		wanted[key] = action
 	}
@@ -564,8 +564,8 @@ func TestAnOlderRunDoesNotUndoANewerOne(t *testing.T) {
 	newer := b.request(false, site("a", "https://new.example.com"))
 	b.apply(newer, "a=created")
 	b.refused(older, "started later")
-	// The same run again, as a retried node does.
-	b.apply(newer, "a=unchanged")
+	// The same run again, as a worker that lost the answer does.
+	b.apply(newer, "a=created")
 }
 
 func TestGeneratedPipelineIDs(t *testing.T) {
@@ -692,10 +692,10 @@ func TestGeneratorStoreOnPostgres(t *testing.T) {
 	if list, err := gs.describe(source); err != nil || len(list) != 1 || list[0].Name != "child" || !list[0].Enabled {
 		t.Fatalf("described = %+v, %v", list, err)
 	}
-	if ids, err := gs.inWorkspace(source.OrgID, source.WorkspaceID); err != nil || !slices.Contains(ids, gen) || slices.Contains(ids, made) {
+	if ids, err := gs.Generators(source.OrgID, source.WorkspaceID); err != nil || !slices.Contains(ids, gen) || slices.Contains(ids, made) {
 		t.Fatalf("generators = %v, %v", ids, err)
 	}
-	if ids, err := gs.inWorkspace(source.OrgID, "another"); err != nil || len(ids) != 0 {
+	if ids, err := gs.Generators(source.OrgID, "another"); err != nil || len(ids) != 0 {
 		t.Fatalf("generators of another workspace = %v, %v", ids, err)
 	}
 	if err := gs.forget(gen); err != nil {

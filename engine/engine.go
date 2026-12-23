@@ -125,9 +125,17 @@ type Engine struct {
 	CallAuthorizer CallAuthorizer
 
 	// PipelineApplier saves the pipelines a generator returns (ADR-050
-	// phase 4). The server sets it; nil in a process that cannot save
-	// pipelines, where an apply_pipelines node fails and says so.
+	// phase 4). The server sets it, and a worker that can send them to its
+	// server; nil in a process that cannot save pipelines, where an
+	// apply_pipelines node fails and says so.
 	PipelineApplier PipelineApplier
+	// AppliesForWorkers is set where the server takes generators' results
+	// from the workers it hands runs to (ApplyForWorker). Without it, a
+	// generator that would go to a worker does not start.
+	AppliesForWorkers bool
+	// Generators finds the generators that a finished run's outputs may
+	// start. Nil starts none.
+	Generators GeneratorLister
 	// inputRuns holds each generator to one run at a time among those a
 	// change to its input starts.
 	inputRuns coalescer
@@ -1146,6 +1154,9 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 		return "", ve
 	}
 	if useJobQueue {
+		if IsGenerator(pipe) && e.generatorsRefused() {
+			return "", ErrGeneratorsNotOnWorkers
+		}
 		capabilities, err := e.ConnResolver.PipelineRequiredCapabilities(pipe)
 		if err != nil {
 			return "", fmt.Errorf("pipeline worker requirements: %w", err)
@@ -1283,18 +1294,7 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 		// for a reporting gap.
 		recordRunAttribution(e.store, accepted.ID, opts.TriggeredBy)
 
-		job := extensions.RunJob{
-			ID:             runID,
-			PipelineID:     pipelineID,
-			RunID:          runID,
-			OrgID:          pipe.OrgID,
-			EnqueuedAt:     time.Now().UTC(),
-			IdempotencyKey: runID,
-		}
-		if runParams != nil {
-			job.Params = runParams
-		}
-		job.RequiredCapabilities = append([]string(nil), requiredCapabilities...)
+		job := pipelineRunJob(accepted, append([]string(nil), requiredCapabilities...))
 		if err := e.JobQueue.Enqueue(job); err != nil {
 			now := time.Now().UTC()
 			accepted.Status = models.RunStatusFailed

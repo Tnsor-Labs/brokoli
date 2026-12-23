@@ -33,6 +33,14 @@ type Registry struct {
 	// issues a token per workspace or run sets it; without one, the
 	// deployment falls back to identity.FileTokenSourceFromEnv.
 	TokenSource identity.TokenSource
+	// AppliesForWorkers says that this deployment's server takes generators'
+	// results from its workers, through api.ApplyForWorker. Set it in every
+	// process of the deployment. Without it a generator does not start where
+	// runs go to workers.
+	AppliesForWorkers bool
+	// SendGeneratorResult is how a worker reaches that. A worker without it
+	// is given no generators.
+	SendGeneratorResult GeneratorResultSender
 
 	// SecretStoreProviders are secret-manager providers a distribution adds
 	// to core's own (ADR-041 section 3). Appended after core's, so one with

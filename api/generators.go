@@ -22,8 +22,10 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"regexp"
@@ -33,7 +35,6 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/engine"
-	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
 	"github.com/go-chi/chi/v5"
@@ -49,35 +50,61 @@ type generators struct {
 	changes *changeRequestsAPI
 	gate    func(models.Permission) func(http.Handler) http.Handler
 
-	// applying keeps two runs of one generator in this process apart.
-	// Across processes claimRun decides.
+	// applying keeps two applies for one generator in this process apart,
+	// and GeneratorStore.lock those of several processes. claimRun decides
+	// which of two runs counts.
 	applying sync.Map // generator ID -> *sync.Mutex
 }
 
 var _ engine.PipelineApplier = (*generators)(nil)
 
-// Generators implements engine.PipelineApplier.
-func (g *generators) Generators(orgID, workspaceID string) ([]string, error) {
-	return g.gs.inWorkspace(orgID, workspaceID)
-}
-
 func registerGeneratorRoutes(r chi.Router, g *generators, e *engine.Engine) {
 	g.ph.generators = g.gs
 	if e != nil {
-		e.PipelineApplier = g
+		e.PipelineApplier, e.Generators = g, g.gs
 	}
 	r.Get("/pipelines/{id}/generated", g.listGenerated)
 	r.Get("/pipelines/{id}/generator", g.getGenerator)
 }
 
-// generatorsSupported reports whether runs execute where their pipelines can
-// be saved: in this process.
-func generatorsSupported(e *engine.Engine) bool {
-	if e == nil || e.PipelineApplier == nil {
-		return false
+// applyTimeout bounds one apply for a worker, which goes on when the worker
+// stops waiting for the answer.
+const applyTimeout = 10 * time.Minute
+
+// ApplyForWorker answers a worker that sends what the generator of run runID
+// returned; engine.ServerApplier is the other end. A distribution whose
+// workers run elsewhere serves it, sets extensions.Registry.AppliesForWorkers,
+// and must check before calling it that the worker holds the run. e is the
+// API server's engine.
+//
+// 200 carries a reply, which may say that nothing was applied. 400, 409 and
+// 413 mean that sending the same again is no use.
+func ApplyForWorker(w http.ResponseWriter, r *http.Request, e *engine.Engine, runID string) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, engine.MaxGeneratorResult))
+	if err != nil {
+		if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
+			writeError(w, http.StatusRequestEntityTooLarge, "the generator's result is too large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "the generator's result could not be read")
+		return
 	}
-	_, local := e.JobQueue.(extensions.ProcessLocalJobQueue)
-	return e.JobQueue == nil || local
+	// Stopping halfway because the connection dropped would only leave the
+	// rest to the next attempt.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), applyTimeout)
+	defer cancel()
+	reply, err := e.ApplyForWorker(ctx, runID, body)
+	switch {
+	case errors.Is(err, engine.ErrBadGeneratorResult):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, engine.ErrNotApplicable):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		log.Printf("apply for a worker, run %q: %v", runID, err) // #nosec G706 -- quoted with %q
+		writeError(w, http.StatusInternalServerError, "could not apply the generator's result")
+	default:
+		writeJSON(w, http.StatusOK, json.RawMessage(reply))
+	}
 }
 
 // --- who a generator acts as
@@ -213,10 +240,32 @@ func (g *generators) ApplyPipelines(ctx context.Context, req engine.ApplyPipelin
 	mu := lock.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
+	// Each apply on Postgres holds a connection for its lock and needs
+	// others to work with.
+	select {
+	case applySlots <- struct{}{}:
+		defer func() { <-applySlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	unlock, err := g.gs.lock(ctx, gen.ID)
+	if err != nil {
+		return nil, fmt.Errorf("wait for another run of this generator: %w", err)
+	}
+	defer unlock()
 
 	r, err := g.actAs(ctx, gen)
 	if err != nil {
 		return nil, err
+	}
+	request, err := requestDigest(req)
+	if err != nil {
+		return nil, err
+	}
+	if changes, ok, err := g.gs.answer(gen.ID, req.RunID, request); err != nil {
+		return nil, fmt.Errorf("read what this run applied before: %w", err)
+	} else if ok {
+		return changes, nil
 	}
 	made, err := g.gs.madeBy(gen.ID)
 	if err != nil {
@@ -264,7 +313,26 @@ func (g *generators) ApplyPipelines(ctx context.Context, req engine.ApplyPipelin
 		counts[c.Action] = n + 1
 	}
 	AuditLog(r, "generate", "pipeline", gen.ID, nil, counts)
+	if err := g.gs.saveAnswer(gen.ID, req.RunID, request, changes); err != nil {
+		// Asked again, the run would be told that nothing changed.
+		log.Printf("record what run %q applied: %v", req.RunID, err) // #nosec G706 -- quoted with %q
+	}
 	return changes, nil
+}
+
+// maxApplies is how many generators apply at once in this process.
+const maxApplies = 4
+
+var applySlots = make(chan struct{}, maxApplies)
+
+// requestDigest identifies what a run asked for.
+func requestDigest(req engine.ApplyPipelinesRequest) (string, error) {
+	data, err := json.Marshal([]any{req.Review, req.MaxNodes, req.InputFingerprint, req.Pipelines})
+	if err != nil {
+		return "", fmt.Errorf("read the pipelines: %w", err)
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // maxReportedErrors bounds the pipelines a refusal lists.

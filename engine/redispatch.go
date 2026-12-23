@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
@@ -99,18 +100,13 @@ func (e *Engine) redispatchPendingOnce(grace time.Duration) (int, error) {
 			if time.Since(attempt.CreatedAt) < grace {
 				continue
 			}
-			job := extensions.RunJob{
-				ID:             run.ID,
-				PipelineID:     run.PipelineID,
-				RunID:          run.ID,
-				OrgID:          run.OrgID,
-				EnqueuedAt:     time.Now().UTC(),
-				IdempotencyKey: run.ID,
+			pipe, pErr := e.store.GetPipeline(run.PipelineID)
+			if pErr != nil {
+				common.SLog().Warn("pending-run redispatch cannot read the pipeline",
+					common.RunAttr(run.ID), "error", pErr)
+				continue
 			}
-			if len(run.Params) > 0 {
-				job.Params = run.Params
-			}
-			if enqErr := e.JobQueue.Enqueue(job); enqErr != nil {
+			if enqErr := e.enqueueAgain(run, pipe); enqErr != nil {
 				common.SLog().Warn("pending-run redispatch enqueue failed",
 					common.RunAttr(run.ID), "error", enqErr)
 				continue
@@ -123,4 +119,31 @@ func (e *Engine) redispatchPendingOnce(grace time.Duration) (int, error) {
 		afterID = runs[len(runs)-1].ID
 	}
 	return redispatched, nil
+}
+
+// enqueueAgain puts a run back on the queue, for a worker that can run it.
+func (e *Engine) enqueueAgain(run *models.Run, pipe *models.Pipeline) error {
+	capabilities, err := e.ConnResolver.PipelineRequiredCapabilities(pipe)
+	if err != nil {
+		return fmt.Errorf("pipeline worker requirements: %w", err)
+	}
+	return e.JobQueue.Enqueue(pipelineRunJob(run, capabilities))
+}
+
+// pipelineRunJob is the queue's job for a pipeline run, given only to a
+// worker that has capabilities.
+func pipelineRunJob(run *models.Run, capabilities []string) extensions.RunJob {
+	job := extensions.RunJob{
+		ID:                   run.ID,
+		PipelineID:           run.PipelineID,
+		RunID:                run.ID,
+		OrgID:                run.OrgID,
+		EnqueuedAt:           time.Now().UTC(),
+		IdempotencyKey:       run.ID,
+		RequiredCapabilities: capabilities,
+	}
+	if len(run.Params) > 0 {
+		job.Params = run.Params
+	}
+	return job
 }
