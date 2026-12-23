@@ -58,14 +58,13 @@ func (h *RunHandler) mayChangeRun(r *http.Request, runID string) bool {
 }
 
 func (h *RunHandler) TriggerRun(w http.ResponseWriter, r *http.Request) {
-	pipelineID := chi.URLParam(r, "id")
-
 	// Runs only in the current workspace, whose permissions the request
 	// carries (ADR-049).
-	if !scopedStore(h.store, r).ActsOn("pipelines", pipelineID) {
-		DenyOrgAccess(w, r)
+	pipeline, ok := pipelineToChangeNamed(w, r, h.store, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
+	pipelineID := pipeline.ID
 
 	// Parse optional params from request body. Params is the legacy untyped
 	// override map; Parameters is the typed run-parameter payload validated
@@ -441,16 +440,15 @@ func (h *RunHandler) CancelRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RunHandler) Backfill(w http.ResponseWriter, r *http.Request) {
-	pipelineID := chi.URLParam(r, "id")
-
 	// Verify pipeline belongs to user's org -- Backfill actually executes
 	// runs (h.engine.Backfill below), so this is not just a read-scoping
 	// check: without it, a caller in a different org could trigger real
 	// execution against this pipeline's live connections.
-	if !scopedStore(h.store, r).ActsOn("pipelines", pipelineID) {
-		DenyOrgAccess(w, r)
+	pipeline, ok := pipelineToChangeNamed(w, r, h.store, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
+	pipelineID := pipeline.ID
 
 	// Interval-native since ADR-028: start/end as RFC3339, enumerated
 	// over the pipeline's own schedule. The pre-ADR date-only fields are

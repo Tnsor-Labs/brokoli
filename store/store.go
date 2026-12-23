@@ -357,7 +357,7 @@ type CalendarDay struct {
 	Running int    `json:"running"`
 }
 
-// Store defines the persistence interface for Broked.
+// Store defines the persistence interface for Brokoli.
 // Implementations must be safe for concurrent use.
 // Store is the full persistence contract. It is a composition of the
 // focused capability interfaces below (ADR-015): a new capability — the
