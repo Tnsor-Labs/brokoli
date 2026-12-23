@@ -69,14 +69,14 @@ func writesOf(p *models.Pipeline) assetSet {
 // fireInputWatchers runs the generators that read what upstream, which just
 // succeeded, writes. deps are the dependencies within its organization.
 func (e *Engine) fireInputWatchers(finished *models.Run, upstream *models.Pipeline, deps []models.PipelineDepSummary) {
-	if e.PipelineApplier == nil {
+	if e.Generators == nil {
 		return
 	}
 	written := writesOf(upstream)
 	if len(written) == 0 {
 		return
 	}
-	generators, err := e.PipelineApplier.Generators(upstream.OrgID, upstream.WorkspaceID)
+	generators, err := e.Generators.Generators(upstream.OrgID, upstream.WorkspaceID)
 	if err != nil {
 		log.Printf("input trigger: list the generators beside %s: %v", upstream.ID, err)
 		return

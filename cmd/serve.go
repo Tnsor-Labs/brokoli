@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -188,6 +189,7 @@ var serveCmd = &cobra.Command{
 		// this executable, so a faulty C driver cannot take the server down.
 		eng.NativeADBCWorker = engine.NativeWorkerLauncher{DriverDir: drivers.DefaultDir()}
 		nativeCapabilities := newNativeCapabilities()
+		capabilities := func() []string { return workerCapabilities(eng, nativeCapabilities.advertised()) }
 		// Registered after s.Close so it runs before it (defers are LIFO):
 		// the engine's background goroutines — trigger-mode dependency
 		// fan-out in particular — write through the store, so they must be
@@ -516,6 +518,7 @@ var serveCmd = &cobra.Command{
 		}
 
 		wireDataCapIssuer(eng)
+		wireGenerators(eng, s, Extensions, RunMode)
 
 		// Worker-only mode: pull jobs from the queue and execute them
 		if RunMode == "worker" {
@@ -646,7 +649,7 @@ var serveCmd = &cobra.Command{
 				resultCh := make(chan dequeueResult, 1)
 				go func() {
 					if capabilityQueue, ok := Extensions.JobQueue.(extensions.CapabilityJobQueue); ok {
-						job, err := capabilityQueue.DequeueForCapabilities(nativeCapabilities.advertised)
+						job, err := capabilityQueue.DequeueForCapabilities(capabilities)
 						resultCh <- dequeueResult{job, err}
 						return
 					}
@@ -943,6 +946,36 @@ func (n *nativeCapabilitySource) advertised() []string {
 	}
 	n.mu.Unlock()
 	return manager.Advertised()
+}
+
+// workerCapabilities is what a worker running eng tells the queue it can run,
+// given its native drivers.
+func workerCapabilities(eng *engine.Engine, native []string) []string {
+	if eng.PipelineApplier == nil {
+		return native
+	}
+	return append(slices.Clone(native), models.FeatureGenerators)
+}
+
+// wireGenerators gives eng what generators need besides what the API server
+// adds. A worker, though it may share the database, saves nothing itself:
+// the permission checks that decide what a generator may do are the API
+// server's.
+func wireGenerators(eng *engine.Engine, s store.Store, ext *extensions.Registry, mode string) {
+	if db, ok := s.RawDB().(*sql.DB); ok && db != nil {
+		if gs, err := api.NewGeneratorStore(db); err != nil {
+			log.Printf("Generators will not run when their input changes: %v", err)
+		} else {
+			eng.Generators = gs
+		}
+	}
+	if ext == nil {
+		return
+	}
+	eng.AppliesForWorkers = ext.AppliesForWorkers
+	if mode == "worker" && ext.SendGeneratorResult != nil {
+		eng.PipelineApplier = engine.ServerApplier{Send: ext.SendGeneratorResult}
+	}
 }
 
 // requireSharedQueueForMode refuses a split role (anything but "all") whose job

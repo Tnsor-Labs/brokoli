@@ -107,7 +107,9 @@ func CapabilitiesHandler(w http.ResponseWriter, r *http.Request) {
 // capabilitiesOf is CapabilitiesHandler for a server running e, which also
 // decides whether generators work here.
 func capabilitiesOf(e *engine.Engine) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) { writeCapabilities(w, generatorsSupported(e)) }
+	return func(w http.ResponseWriter, _ *http.Request) {
+		writeCapabilities(w, e != nil && e.GeneratorsSupported())
+	}
 }
 
 func writeCapabilities(w http.ResponseWriter, generators bool) {

@@ -212,7 +212,24 @@ ordinary ones, which you can edit.
 
 ## Where generators run
 
-A run can only make pipelines where it can save them: in the server. A server
-that hands its runs to remote workers does not run generators yet. The node
-fails there and says so, and `supported_execution_features` in
-`GET /api/capabilities` does not list `pipeline-generators`.
+Only the server can save pipelines, because only it can check what the
+generator's author may do.
+
+- **The server runs its own pipelines:** nothing to set up.
+- **The server hands its runs to workers:** the worker runs the generator and
+  sends what it returned to the server, which checks it and applies it. The
+  server uses its own record of the generator, its version, its settings and
+  its author, so a worker can only return definitions.
+
+The distribution that provides the workers has to support this. If it does,
+`supported_execution_features` in `GET /api/capabilities` lists
+`pipeline-generators`. If it does not, the generator does not start, and the
+error says so.
+
+With workers:
+
+- A generator is only given to a worker that can send its result. If none can,
+  its run waits in the queue.
+- A worker can send at most 32 MB for one run.
+- If the connection drops, the worker sends the result again. The server does
+  not apply it twice, and gives the same answer as the first time.

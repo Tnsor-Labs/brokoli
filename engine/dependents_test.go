@@ -34,7 +34,7 @@ func TestARunReportedTwiceStartsItsDependentsOnce(t *testing.T) {
 	for name, set := range map[string]func(b *watchBed){
 		"in process": func(*watchBed) {},
 		"on the queue": func(b *watchBed) {
-			b.e.JobQueue = &recordingJobQueue{}
+			b.e.JobQueue, b.e.AppliesForWorkers = &recordingJobQueue{}, true
 		},
 		"by the host": func(b *watchBed) {
 			b.e.StartRun = func(id string, opts RunOptions) error {
@@ -83,7 +83,7 @@ func TestDependentsGoOnTheQueue(t *testing.T) {
 	b.add(b.copier("writer", b.scratch, b.watched))
 	b.add(b.dependsOn("after", "writer"))
 	queue := &recordingJobQueue{}
-	b.e.JobQueue = queue
+	b.e.JobQueue, b.e.AppliesForWorkers = queue, true
 	b.e.StartDependents(&models.Run{ID: common.NewID(), PipelineID: "writer", Status: models.RunStatusSuccess})
 	b.e.bg.Wait()
 	queued := map[string]bool{}
@@ -99,7 +99,7 @@ func TestDependentsGoOnTheQueue(t *testing.T) {
 func TestAQueuedGeneratorAnswersForLaterWrites(t *testing.T) {
 	b := newWatchBed(t)
 	b.add(b.copier("writer", b.scratch, b.watched))
-	b.e.JobQueue = &recordingJobQueue{}
+	b.e.JobQueue, b.e.AppliesForWorkers = &recordingJobQueue{}, true
 	wrote := func() int {
 		b.e.StartDependents(&models.Run{ID: common.NewID(), PipelineID: "writer", Status: models.RunStatusSuccess})
 		b.e.bg.Wait()
@@ -123,7 +123,7 @@ func TestAHostPlacesDependentsItself(t *testing.T) {
 	b.add(b.copier("writer", b.scratch, b.watched))
 	b.add(b.dependsOn("after", "writer"))
 	queue := &recordingJobQueue{}
-	b.e.JobQueue = queue
+	b.e.JobQueue, b.e.AppliesForWorkers = queue, true
 	var asked atomic.Int32
 	b.e.StartRun = func(id string, opts RunOptions) error {
 		asked.Add(1)

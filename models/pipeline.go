@@ -138,8 +138,10 @@ var SupportedIRVersions = []string{"2.0", ConditionalEdgesIRVersion, TaskInterfa
 const FeatureTaskPortsV1 = "task-ports-v1"
 
 // FeatureGenerators is the execution feature for apply_pipelines. It is not
-// in SupportedExecutionFeatures because it depends on the deployment: only a
-// server that executes runs itself can save what one generates.
+// in SupportedExecutionFeatures because it depends on the deployment: a
+// server lists it when it saves what a generator returns wherever its runs
+// execute. A worker advertises the same name as a capability when it can
+// send that to its server.
 const FeatureGenerators = "pipeline-generators"
 
 // SupportedExecutionFeatures names the pipeline semantics this host can

@@ -8,8 +8,8 @@ package engine
 //
 // The node only reads and checks its input. Saving a pipeline needs a
 // person's permissions, and belongs to the server, so the changes are made by
-// a PipelineApplier. A process without one, such as a worker that runs
-// another server's pipelines, refuses the node.
+// a PipelineApplier. A worker's sends them to its server (ServerApplier). A
+// process without one refuses the node.
 
 import (
 	"context"
@@ -45,9 +45,9 @@ const (
 type GeneratedPipeline struct {
 	// Key identifies the pipeline among its generator's, from one run to
 	// the next.
-	Key string
+	Key string `json:"key"`
 	// Definition is the pipeline as JSON, as the API takes it.
-	Definition json.RawMessage
+	Definition json.RawMessage `json:"pipeline"`
 }
 
 // ApplyPipelinesRequest is what one run of a generator asks for.
@@ -78,18 +78,21 @@ const (
 
 // GeneratedChange says what happened to one generated pipeline.
 type GeneratedChange struct {
-	Key        string
-	PipelineID string
-	Name       string
-	Action     string
-	Detail     string
+	Key        string `json:"key"`
+	PipelineID string `json:"pipeline_id"`
+	Name       string `json:"name"`
+	Action     string `json:"action"`
+	Detail     string `json:"detail,omitempty"`
 }
 
 // PipelineApplier makes a generator's pipelines match what it returned. When
 // it fails, the changes it had already made are returned beside the error.
 type PipelineApplier interface {
 	ApplyPipelines(ctx context.Context, req ApplyPipelinesRequest) ([]GeneratedChange, error)
-	// Generators lists the IDs of one workspace's generators.
+}
+
+// GeneratorLister lists the IDs of one workspace's generators.
+type GeneratorLister interface {
 	Generators(orgID, workspaceID string) ([]string, error)
 }
 

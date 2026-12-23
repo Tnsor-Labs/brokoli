@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
@@ -75,6 +78,12 @@ func NewGeneratorStore(db *sql.DB) (*GeneratorStore, error) {
 				was_enabled INTEGER NOT NULL DEFAULT 0,
 				UNIQUE (generator_id, item_key)
 			)`,
+			`CREATE TABLE IF NOT EXISTS generator_answers (
+				generator_id TEXT PRIMARY KEY,
+				run_id TEXT NOT NULL,
+				request TEXT NOT NULL,
+				changes TEXT NOT NULL
+			)`,
 		} {
 			if _, err := db.Exec(stmt); err != nil {
 				return fmt.Errorf("create the generator tables: %w", err)
@@ -105,8 +114,8 @@ func (gs *GeneratorStore) author(pipelineID string) (a generatorAuthor, err erro
 	return a, err
 }
 
-// inWorkspace lists the generators of one workspace.
-func (gs *GeneratorStore) inWorkspace(orgID, workspaceID string) ([]string, error) {
+// Generators implements engine.GeneratorLister.
+func (gs *GeneratorStore) Generators(orgID, workspaceID string) ([]string, error) {
 	rows, err := gs.db.Query(gs.q(`SELECT g.pipeline_id FROM generators g JOIN pipelines p ON p.id = g.pipeline_id
 		WHERE COALESCE(p.org_id, '') = ? AND COALESCE(p.workspace_id, '') = ?`), orgID, workspaceID)
 	if err != nil {
@@ -136,6 +145,57 @@ func (gs *GeneratorStore) claimRun(pipelineID, runID string, startedAt time.Time
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+// answer is what the generator's last run was told, when that run asked for
+// just this: a worker that lost the answer asks again.
+func (gs *GeneratorStore) answer(generatorID, runID, request string) ([]engine.GeneratedChange, bool, error) {
+	var stored string
+	err := gs.db.QueryRow(gs.q(`SELECT changes FROM generator_answers WHERE generator_id = ? AND run_id = ? AND request = ?`),
+		generatorID, runID, request).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var changes []engine.GeneratedChange
+	err = json.Unmarshal([]byte(stored), &changes)
+	return changes, err == nil, err
+}
+
+func (gs *GeneratorStore) saveAnswer(generatorID, runID, request string, changes []engine.GeneratedChange) error {
+	stored, err := json.Marshal(changes)
+	if err != nil {
+		return err
+	}
+	_, err = gs.db.Exec(gs.q(`INSERT INTO generator_answers (generator_id, run_id, request, changes) VALUES (?, ?, ?, ?)
+		ON CONFLICT (generator_id) DO UPDATE SET run_id = excluded.run_id, request = excluded.request, changes = excluded.changes`),
+		generatorID, runID, request, string(stored))
+	return err
+}
+
+// lock keeps the processes that share the database from applying for one
+// generator at the same time, until unlock. The caller has already seen to
+// its own process, which is all there is on SQLite.
+func (gs *GeneratorStore) lock(ctx context.Context, generatorID string) (unlock func(), err error) {
+	if gs.dialect != "postgres" {
+		return func() {}, nil
+	}
+	conn, err := gs.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	release := func() {
+		// Ending the session releases the lock, whatever state it is in.
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		_ = conn.Close()
+	}
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, "brokoli generator "+generatorID); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
 
 const generatedColumns = `pipeline_id, generator_id, item_key, output, input_fingerprint, run_id, change_request_id,
@@ -241,6 +301,7 @@ func (gs *GeneratorStore) forget(pipelineID string) error {
 			AND id IN (SELECT pipeline_id FROM generated_pipelines WHERE generator_id = ?)`,
 		`DELETE FROM generated_pipelines WHERE generator_id = ?`,
 		`DELETE FROM generated_pipelines WHERE pipeline_id = ?`,
+		`DELETE FROM generator_answers WHERE generator_id = ?`,
 		`DELETE FROM generators WHERE pipeline_id = ?`,
 	} {
 		if _, err := gs.db.Exec(gs.q(stmt), pipelineID); err != nil {
