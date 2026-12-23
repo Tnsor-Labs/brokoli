@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"reflect"
 	"sort"
 	"strings"
 )
@@ -305,13 +304,4 @@ func ConvertToDataSetOrdered(data []map[string]interface{}, order map[string]int
 		Columns: columns,
 		Rows:    rows,
 	}
-}
-
-func IsComplex(v interface{}) bool {
-	if v == nil {
-		return false
-	}
-
-	kind := reflect.TypeOf(v).Kind()
-	return kind == reflect.Map || kind == reflect.Slice || kind == reflect.Array
 }

@@ -3,28 +3,7 @@ package engine
 import (
 	"fmt"
 	"strings"
-
-	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
-
-// validateDatasetSchemaOutput checks the column-level part of a declared
-// dataset schema against a materialized output. BPTD value typing is validated
-// at admission; this boundary verifies the fact the engine can observe: the
-// emitted column set and its stable order.
-func validateDatasetSchemaOutput(config map[string]interface{}, dataset *common.DataSet) error {
-	rawSchema, present := config["schema"]
-	if !present || rawSchema == nil {
-		return nil
-	}
-	if dataset == nil {
-		return nil
-	}
-	schema, ok := rawSchema.(map[string]interface{})
-	if !ok {
-		return fmt.Errorf("dataset schema must be an object")
-	}
-	return validateDatasetSchemaColumns(schema, dataset.Columns)
-}
 
 func validateDatasetSchemaColumnsFromConfig(config map[string]interface{}, actual []string) error {
 	rawSchema, present := config["schema"]

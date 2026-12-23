@@ -112,15 +112,6 @@ var deterministicDBErrorMarkers = []string{
 	"invalid input syntax",
 }
 
-// transientDBErrorMarkers are substrings of errors a retry may clear: the
-// connection, a lock, or a momentary overload.
-var transientDBErrorMarkers = []string{
-	"connection refused", "connection reset", "could not connect", "no such host",
-	"i/o timeout", "server closed", "broken pipe", "deadlock",
-	"could not serialize", "serialization failure", "too many connections",
-	"connection is shut down", "bad connection", "connection timed out",
-}
-
 // rowDataErrorMarkers are substrings of errors a SINGLE row causes: a value
 // the column will not hold, a constraint it breaks. These are per-row, not
 // per-table -- replaying the batch one row at a time isolates the offending
@@ -165,21 +156,6 @@ func isNonRetryableDBError(err error) bool {
 		}
 	}
 	return isRowDataError(err)
-}
-
-// isTransientDBError reports whether an error names a transient condition a
-// retry may clear. Unknown errors are neither: callers decide the default.
-func isTransientDBError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	for _, s := range transientDBErrorMarkers {
-		if strings.Contains(msg, s) {
-			return true
-		}
-	}
-	return false
 }
 
 func firstMatch(re *regexp.Regexp, s string) string {

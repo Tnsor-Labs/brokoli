@@ -266,6 +266,14 @@ func (r *Runner) Run(ctx context.Context, cmd Command, stdinJSON []byte, extraSt
 				r.LogHandler(LogInfo, sc.Text())
 			}
 		}
+		if err := sc.Err(); err != nil {
+			// A line too long to log. Keep reading, or the pipe fills and the
+			// plugin blocks on its next write for ever.
+			if r.LogHandler != nil {
+				r.LogHandler(LogWarn, fmt.Sprintf("the rest of the plugin's stderr is not logged: %v", err))
+			}
+			_, _ = io.Copy(io.Discard, stderr)
+		}
 	}()
 
 	// Decode stdout into a RunResult.

@@ -19,7 +19,7 @@ func (l *CSVLoader) Load(filePath string) (*common.DataSet, error) {
 	defer func(file *os.File) {
 		err := file.Close()
 		if err != nil {
-			common.DefaultLogger.Warning("Failed to close CSV file: %v", err)
+			common.SLog().Warn("could not close the CSV file", "error", err)
 		}
 	}(file)
 

@@ -24,11 +24,6 @@ func SafeOpenFile(filePath string) (*os.File, error) {
 	return OpenInDataDir(filePath, os.O_RDONLY, 0)
 }
 
-// SafeCreateFile is os.Create confined to the data directories.
-func SafeCreateFile(filePath string) (*os.File, error) {
-	return OpenInDataDir(filePath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o666)
-}
-
 // SafeWriteFile is os.WriteFile confined to the data directories.
 func SafeWriteFile(filePath string, data []byte, perm os.FileMode) error {
 	f, err := OpenInDataDir(filePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
