@@ -191,12 +191,15 @@ func (h *BlobHandler) authorizeObject(w http.ResponseWriter, r *http.Request, di
 		return nil, false
 	}
 
+	// Empty for a node's own attempt.
+	instanceKey := r.URL.Query().Get(artifact.InstanceParam)
+
 	attemptStore, ok := h.store.(store.ExecutionAttemptStore)
 	if !ok {
 		http.Error(w, "this server cannot verify attempt fencing", http.StatusInternalServerError)
 		return nil, false
 	}
-	rec, err := attemptStore.GetExecutionAttempt(runID, nodeID, "", attempt)
+	rec, err := attemptStore.GetExecutionAttempt(runID, nodeID, instanceKey, attempt)
 	if err != nil || rec == nil {
 		// Deliberately not distinguished from a bad capability: probing
 		// which attempts exist is not something a bearer should be able
@@ -209,6 +212,7 @@ func (h *BlobHandler) authorizeObject(w http.ResponseWriter, r *http.Request, di
 		OrgID:             orgID,
 		RunID:             runID,
 		NodeID:            nodeID,
+		InstanceKey:       instanceKey,
 		Attempt:           attempt,
 		FencingGeneration: rec.FencingGeneration,
 		Direction:         direction,
@@ -228,7 +232,7 @@ func (h *BlobHandler) authorizeObject(w http.ResponseWriter, r *http.Request, di
 		// verifier's own message ("malformed capability", ...) came back
 		// only when the attempt existed, which is the probe that answer
 		// was there to prevent.
-		log.Printf("blob capability refused for run %s node %s attempt %d: %v", runID, nodeID, attempt, err)
+		log.Printf("blob capability refused for run %s node %s item %q attempt %d: %v", runID, nodeID, instanceKey, attempt, err)
 		http.Error(w, "capability does not grant this operation", http.StatusForbidden)
 		return nil, false
 	}

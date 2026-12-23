@@ -37,6 +37,12 @@ reconstruct from git archaeology.
 - **The login screen names the server's version**, also on a fresh install before the
   first administrator exists. `GET /api/auth/methods` carries it; `/api/system/info`
   still needs a signed-in user. Closes #319.
+
+- **A mapped task may return files.** A `task` node with a `map` block can declare an
+  artifact or a collection of them, locally and on remote workers. Its output has one row
+  per file, with the item in `map_key`. Each item stores its files under a grant that no
+  other item can use. Upgrade the workers together with the server. Closes #977.
+
   _hc12r_
 
 - **Plugin source nodes resume incremental reads across runs.** A connector can

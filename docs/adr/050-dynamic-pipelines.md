@@ -444,3 +444,18 @@ than reporting its outcome (the orchestration case -- "run B, then continue"
 -- needs only the outcome); and **mapping a call over a collection** (one
 child run per item), which arrives with the shared `fanOut` the other
 mappable nodes use. No SDK emits a `call` yet, so nothing is stranded.
+
+## Update - 2026-12-23: mapped tasks may return files (#977)
+
+Phase 1 refused a mapped task with an artifact or collection output, since the
+grant a remote worker stores files under was for the node's attempt. A data
+capability (ADR-033 section 6) now also names the item, so each item has a grant
+of its own, checked against its own attempt and fencing generation. The worker
+says in the request which item it runs, and the server compares that with the
+grant and with its own record, as it does for the run, the node and the attempt.
+
+The output gets a `map_key` column for these tasks only. A dataset row can carry
+whatever the task puts in it, but the columns of a reference are fixed, and
+without the key nobody could tell which item a file belongs to.
+
+Input by reference stays with whole nodes: an item's input is one row.

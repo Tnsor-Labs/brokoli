@@ -135,6 +135,10 @@ type Capability struct {
 	// RunID and NodeID identify the execution this grant belongs to.
 	RunID  string `json:"run"`
 	NodeID string `json:"node"`
+	// InstanceKey is the one item of a mapped node the grant is for. Empty
+	// means the node's own attempt, which is not the same as any item: an
+	// item has an attempt and a fencing generation of its own.
+	InstanceKey string `json:"instance,omitempty"`
 	// Attempt and FencingGeneration pin the grant to one attempt.
 	// ADR-017's fencing generation is what makes a superseded attempt's
 	// capability unusable against the winner's objects: a retry gets a
@@ -176,6 +180,7 @@ type Request struct {
 	OrgID             string
 	RunID             string
 	NodeID            string
+	InstanceKey       string
 	Attempt           int
 	FencingGeneration int64
 	Direction         Direction
@@ -320,6 +325,8 @@ func (i *Issuer) Verify(token string, req Request) (*Capability, error) {
 		return nil, fmt.Errorf("%w: capability is for run %s, not %s", ErrMismatch, cap.RunID, req.RunID)
 	case cap.NodeID != req.NodeID:
 		return nil, fmt.Errorf("%w: capability is for node %s, not %s", ErrMismatch, cap.NodeID, req.NodeID)
+	case cap.InstanceKey != req.InstanceKey:
+		return nil, fmt.Errorf("%w: capability is for item %q, not %q", ErrMismatch, cap.InstanceKey, req.InstanceKey)
 	case cap.Attempt != req.Attempt:
 		return nil, fmt.Errorf("%w: capability is for attempt %d, not %d", ErrMismatch, cap.Attempt, req.Attempt)
 	case cap.FencingGeneration != req.FencingGeneration:

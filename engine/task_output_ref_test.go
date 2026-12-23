@@ -88,7 +88,7 @@ func TestANodeWithNoInterfaceNeedsNoBlobStore(t *testing.T) {
 // per item, a count decided at runtime.
 func TestOutputCapabilityIsAttemptScopedNotObjectScoped(t *testing.T) {
 	issuer := testIssuer(t)
-	token, err := issueOutputCapability(issuer, "org-1", "run-1", "task-1", 0, 4)
+	token, err := issueOutputCapability(issuer, "org-1", "run-1", "task-1", "", 0, 4)
 	if err != nil {
 		t.Fatalf("issueOutputCapability: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestOutputCapabilityIsAttemptScopedNotObjectScoped(t *testing.T) {
 // with nothing having to detect it or revoke it (ADR-017).
 func TestASupersededAttemptCannotWriteItsOutput(t *testing.T) {
 	issuer := testIssuer(t)
-	token, err := issueOutputCapability(issuer, "org-1", "run-1", "task-1", 0, 4)
+	token, err := issueOutputCapability(issuer, "org-1", "run-1", "task-1", "", 0, 4)
 	if err != nil {
 		t.Fatalf("issueOutputCapability: %v", err)
 	}

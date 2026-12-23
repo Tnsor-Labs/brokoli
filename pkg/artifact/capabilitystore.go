@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -36,11 +37,14 @@ type CapabilityStore struct {
 	// from the capability, and compares them. One cannot stand in for the
 	// other.
 	AuthHeader string
-	// RunID, NodeID and Attempt identify the execution this worker is
-	// running, and form the URL the capability is checked against.
-	RunID   string
-	NodeID  string
-	Attempt int
+	// RunID, NodeID, InstanceKey and Attempt identify the execution this
+	// worker is running, and form the URL the capability is checked
+	// against. InstanceKey is empty unless it runs one item of a mapped
+	// node.
+	RunID       string
+	NodeID      string
+	InstanceKey string
+	Attempt     int
 	// Capabilities maps an object's content digest to the capability
 	// token granting access to it. Read and write grants for the same
 	// object are different tokens; whichever operation is attempted must
@@ -93,15 +97,27 @@ func (c *CapabilityStore) client() *http.Client {
 // attempt rather than holding a worker forever.
 const controlPlaneTimeout = 5 * time.Minute
 
+// InstanceParam is the query parameter that names the item. It is not a path
+// segment because an item's key is any text its data holds, "/" included.
+const InstanceParam = "instance"
+
 func (c *CapabilityStore) objectURL(objectID string) string {
-	return c.objectsURL() + "/" + objectID
+	return c.blobsURL("/" + objectID)
 }
 
 // objectsURL addresses this attempt's object collection, which is where
 // an object whose id the server assigns is created.
 func (c *CapabilityStore) objectsURL() string {
-	return fmt.Sprintf("%s/api/runs/%s/nodes/%s/attempts/%d/blobs",
-		strings.TrimRight(c.BaseURL, "/"), c.RunID, c.NodeID, c.Attempt)
+	return c.blobsURL("")
+}
+
+func (c *CapabilityStore) blobsURL(object string) string {
+	u := fmt.Sprintf("%s/api/runs/%s/nodes/%s/attempts/%d/blobs%s",
+		strings.TrimRight(c.BaseURL, "/"), c.RunID, c.NodeID, c.Attempt, object)
+	if c.InstanceKey != "" {
+		u += "?" + url.Values{InstanceParam: {c.InstanceKey}}.Encode()
+	}
+	return u
 }
 
 // Open fetches the bytes a read capability names.
@@ -167,7 +183,7 @@ func (c *CapabilityStore) Put(ctx context.Context, namespace string, r io.Reader
 	// An attempt-scoped grant creates objects the control plane has not
 	// named, so it POSTs to the collection and the server assigns the id
 	// by content digest. A pinned grant PUTs to the one object it names.
-	method, url, token := http.MethodPost, c.objectsURL(), c.WriteCapability
+	method, target, token := http.MethodPost, c.objectsURL(), c.WriteCapability
 	if token == "" {
 		if c.WriteObjectID == "" {
 			return nil, fmt.Errorf("artifact: this worker holds no write capability")
@@ -176,14 +192,14 @@ func (c *CapabilityStore) Put(ctx context.Context, namespace string, r io.Reader
 		if !ok {
 			return nil, fmt.Errorf("artifact: no capability for object %s", c.WriteObjectID)
 		}
-		method, url, token = http.MethodPut, c.objectURL(c.WriteObjectID), pinned
+		method, target, token = http.MethodPut, c.objectURL(c.WriteObjectID), pinned
 	}
 
 	body, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("artifact: read content: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

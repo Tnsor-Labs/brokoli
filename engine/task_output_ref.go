@@ -91,12 +91,14 @@ func portValueStoresBytes(pv taskinterface.PortValue) bool {
 // content digests the task has not produced yet and there may be many of
 // them. Bound to this attempt's fencing generation like every other
 // grant, so a superseded attempt cannot write results the winner would
-// be blamed for.
-func issueOutputCapability(issuer *datacap.Issuer, orgID, runID, nodeID string, attempt int, fencingGeneration int64) (string, error) {
+// be blamed for. An item of a mapped node (instanceKey) has a grant of its
+// own, which no other item and not the node itself can use.
+func issueOutputCapability(issuer *datacap.Issuer, orgID, runID, nodeID, instanceKey string, attempt int, fencingGeneration int64) (string, error) {
 	return issuer.Issue(datacap.Capability{
 		OrgID:             orgID,
 		RunID:             runID,
 		NodeID:            nodeID,
+		InstanceKey:       instanceKey,
 		Attempt:           attempt,
 		FencingGeneration: fencingGeneration,
 		Direction:         datacap.DirectionWrite,
@@ -107,14 +109,15 @@ func issueOutputCapability(issuer *datacap.Issuer, orgID, runID, nodeID string, 
 }
 
 // stageTaskOutputCapability issues the write grant a remotely dispatched
-// task needs for its artifact or collection outputs.
+// task, or one item of a mapped one, needs for its artifact or collection
+// outputs.
 //
 // Both prerequisites are required and each missing one is named. This
 // replaces a hard refusal, so falling back silently -- dispatching
 // without a grant and letting the worker discover it has nowhere to put
 // its output -- would move a clear failure to the far side of the
 // network and report it as a task error rather than a configuration one.
-func (r *Runner) stageTaskOutputCapability(node models.Node, attempt int, fencingGeneration int64) (capability, planeURL string, err error) {
+func (r *Runner) stageTaskOutputCapability(node models.Node, instanceKey string, attempt int, fencingGeneration int64) (capability, planeURL string, err error) {
 	if r.taskBlobStore() == nil {
 		return "", "", fmt.Errorf(
 			"task node %q declares an output that must be stored, but this server has no artifact blob store to hold it",
@@ -126,7 +129,7 @@ func (r *Runner) stageTaskOutputCapability(node models.Node, attempt int, fencin
 			"task node %q declares an output that must be stored, but this server issues no data capabilities",
 			node.ID)
 	}
-	token, err := issueOutputCapability(issuer, r.orgID, r.run.ID, node.ID, attempt, fencingGeneration)
+	token, err := issueOutputCapability(issuer, r.orgID, r.run.ID, node.ID, instanceKey, attempt, fencingGeneration)
 	if err != nil {
 		return "", "", fmt.Errorf("task node %q: issue output capability: %w", node.ID, err)
 	}
@@ -165,6 +168,7 @@ func workOrderOutputStore(wo *extensions.InstanceWorkOrder, runID, nodeID string
 		AuthHeader:      workerAuthHeader(),
 		RunID:           runID,
 		NodeID:          nodeID,
+		InstanceKey:     wo.CapabilityInstance,
 		Attempt:         wo.CapabilityAttempt,
 		WriteCapability: wo.OutputCapability,
 	}
