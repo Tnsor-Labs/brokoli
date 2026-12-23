@@ -26,6 +26,10 @@ reconstruct from git archaeology.
 - **Dependents go on the job queue** on a server that has one, as every other run does. They
   used to run inside the worker that finished the upstream run, beyond its limit of runs. A
   generator that already waits on the queue is not queued again for a later write. _hc12r_
+- **A busy server on SQLite no longer fails runs with "database is locked".** SQLite makes no
+  promise about whose write comes next, so with a few busy writers one could wait five seconds
+  and fail, and its run with it. The writers of a server now take turns in the order they
+  came. _hc12r_
 
 ## [0.30.0] - 2026-12-23
 

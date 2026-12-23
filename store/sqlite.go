@@ -44,14 +44,16 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 	if isPrivateSQLiteDatabase(dbPath) {
 		return nil, fmt.Errorf("sqlite path %q gives each pooled connection its own private database, so tables and writes vanish between connections; use a file, such as one under t.TempDir() in a test", dbPath)
 	}
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(wal)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
-	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
-	}
+	db := sql.OpenDB(&sqliteConnector{
+		dsn:   dbPath + "?_pragma=journal_mode(wal)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)",
+		queue: newWriterQueue(writerQueueWait),
+	})
 
-	// Connection pool tuning for concurrent access
+	// Connection pool tuning for concurrent access. All may stay idle: the
+	// writers that wait in line each hold one, and closing and reopening the
+	// others made every write several times slower.
 	db.SetMaxOpenConns(25)
-	db.SetMaxIdleConns(5)
+	db.SetMaxIdleConns(25)
 	db.SetConnMaxLifetime(5 * time.Minute)
 
 	s := &SQLiteStore{db: db}
