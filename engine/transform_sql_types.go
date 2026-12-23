@@ -25,7 +25,10 @@ const (
 	kindUnclassified = sqlColumnKind(dbdialect.KindUnclassified)
 	kindText         = sqlColumnKind(dbdialect.KindText)
 	kindNumeric      = sqlColumnKind(dbdialect.KindNumeric)
+	kindInteger      = sqlColumnKind(dbdialect.KindInteger)
 )
+
+func (k sqlColumnKind) numeric() bool { return dbdialect.ColumnKind(k).Numeric() }
 
 // describeQueryColumns asks the server what a query's columns are without
 // running it. LIMIT 0 returns the row description and no rows, so this costs a

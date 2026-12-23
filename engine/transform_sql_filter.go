@@ -75,7 +75,7 @@ func compileFilterToSQL(cond string, cols map[string]sqlColumnRef, d dbdialect.D
 	case "=", "==", "!=":
 		// String equality on the rendered value.
 		lhs := d.ByteOrderedText(col)
-		if kind == kindNumeric {
+		if kind.numeric() {
 			lhs = d.CastToText(col)
 		}
 		op := "="
@@ -87,7 +87,7 @@ func compileFilterToSQL(cond string, cols map[string]sqlColumnRef, d dbdialect.D
 	case ">", "<", ">=", "<=":
 		targetNum, targetIsNum := parseGoFloat(pc.Target)
 		switch {
-		case kind == kindNumeric && targetIsNum:
+		case kind.numeric() && targetIsNum:
 			// Both sides parse, so Go compares numerically -- through
 			// float64, which the cast reproduces.
 			live = fmt.Sprintf("%s %s %s",

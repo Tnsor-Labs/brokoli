@@ -59,9 +59,9 @@ func TestMySQLClassifyType(t *testing.T) {
 	for name, want := range map[string]ColumnKind{
 		"VARCHAR": KindText, "TEXT": KindText, "char": KindText,
 		"TINYTEXT": KindText, "MEDIUMTEXT": KindText, "LONGTEXT": KindText,
-		"TINYINT": KindNumeric, "INT": KindNumeric, "BIGINT": KindNumeric,
-		"MEDIUMINT": KindNumeric, "DECIMAL": KindNumeric, "DOUBLE": KindNumeric,
-		"FLOAT": KindNumeric, "UNSIGNED BIGINT": KindNumeric, "UNSIGNED INT": KindNumeric,
+		"TINYINT": KindInteger, "INT": KindInteger, "BIGINT": KindInteger,
+		"MEDIUMINT": KindInteger, "DECIMAL": KindNumeric, "DOUBLE": KindNumeric,
+		"FLOAT": KindNumeric, "UNSIGNED BIGINT": KindNumeric, "UNSIGNED INT": KindInteger,
 		// Bytes are not text: a literal is in the connection charset and
 		// equality with a binary column's raw bytes is not Go's equality.
 		"BINARY": KindUnclassified, "VARBINARY": KindUnclassified, "BLOB": KindUnclassified,

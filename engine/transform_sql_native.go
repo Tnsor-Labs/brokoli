@@ -112,7 +112,7 @@ func nativeComparisonSQL(op string, ref sqlColumnRef, value interface{}, literal
 	if operator == "" {
 		return "", false
 	}
-	if ref.Kind == kindNumeric {
+	if ref.Kind.numeric() {
 		if _, ok := expressionFloat(value); !ok {
 			return "", false
 		}

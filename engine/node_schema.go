@@ -364,7 +364,7 @@ func expressionChild(expr map[string]interface{}, key string) map[string]interfa
 // or an exact decimal column, so declaring that they "keep the column's
 // type" would produce DDL the values no longer fit. Over a date, a time, a
 // timestamp, or text that holds no number, they return one of the column's
-// own values (see aggAccumulator), so they keep that type; a text column
+// own values (see extremeAggregator), so they keep that type; a text column
 // whose values are numbers gives a float64, which text still holds. When the input column's type is
 // unknown, neither is certain, so nothing is declared and the destination
 // infers it from the values.
@@ -406,7 +406,7 @@ func aggregateSchema(rule TransformRule, in columnSchema) columnSchema {
 				out[name] = dbdialect.ColumnType{Class: dbdialect.TypeFloat, Bits: 64, Nullable: true}
 			}
 		default:
-			// computeAgg returns nil for anything else, and a column of
+			// An unknown function gives nil, and a column of
 			// nils has no type to declare.
 		}
 	}

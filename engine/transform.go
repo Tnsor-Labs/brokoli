@@ -798,112 +798,13 @@ func deduplicate(r TransformRule, ds *common.DataSet) error {
 }
 
 func aggregate(r TransformRule, ds *common.DataSet) error {
-	// Accept both "agg_fields" and "aggregations" (template compat)
-	if len(r.AggFields) == 0 && len(r.Aggregations) > 0 {
-		r.AggFields = r.Aggregations
+	state, err := newStreamAggState(r)
+	if err != nil {
+		return err
 	}
-
-	// Group rows by key
-	type group struct {
-		keyRow common.DataRow
-		rows   []common.DataRow
-	}
-	groups := make(map[string]*group)
-	var order []string
-
-	for _, row := range ds.Rows {
-		parts := make([]interface{}, 0, len(r.GroupBy))
-		for _, col := range r.GroupBy {
-			parts = append(parts, row[col])
-		}
-		key := canonicalGroupKey(parts)
-		if _, ok := groups[key]; !ok {
-			groups[key] = &group{keyRow: row}
-			order = append(order, key)
-		}
-		groups[key].rows = append(groups[key].rows, row)
-	}
-
-	// Build output columns
-	var outCols []string
-	outCols = append(outCols, r.GroupBy...)
-	for _, af := range r.AggFields {
-		name := af.Alias
-		if name == "" {
-			name = af.Function + "_" + af.Column
-		}
-		outCols = append(outCols, name)
-	}
-
-	// Compute aggregations
-	var outRows []common.DataRow
-	for _, key := range order {
-		g := groups[key]
-		outRow := make(common.DataRow)
-		for _, col := range r.GroupBy {
-			outRow[col] = g.keyRow[col]
-		}
-		for _, af := range r.AggFields {
-			name := af.Alias
-			if name == "" {
-				name = af.Function + "_" + af.Column
-			}
-			outRow[name] = computeAgg(af.Function, af.Column, g.rows)
-		}
-		outRows = append(outRows, outRow)
-	}
-
-	ds.Columns = outCols
-	ds.Rows = outRows
+	state.fold(ds)
+	*ds = *state.finalize()
 	return nil
-}
-
-func canonicalGroupKey(values []interface{}) string {
-	return fmt.Sprintf("%#v", values)
-}
-
-func computeAgg(fn, col string, rows []common.DataRow) interface{} {
-	switch strings.ToLower(fn) {
-	case "count":
-		return len(rows)
-	case "count_distinct":
-		seen := make(map[string]struct{})
-		for _, row := range rows {
-			if row[col] != nil {
-				seen[valueKey(row[col])] = struct{}{}
-			}
-		}
-		return len(seen)
-	case "sum":
-		var sum float64
-		for _, row := range rows {
-			if f, ok := toAggFloat(row[col]); ok {
-				sum += f
-			}
-		}
-		return sum
-	case "avg":
-		var sum float64
-		var count int
-		for _, row := range rows {
-			if f, ok := toAggFloat(row[col]); ok {
-				sum += f
-				count++
-			}
-		}
-		if count == 0 {
-			return 0.0
-		}
-		return sum / float64(count)
-	case "min", "max":
-		var acc aggAccumulator
-		for _, row := range rows {
-			acc.add(row[col])
-		}
-		return acc.result(fn)
-	default:
-		return nil
-	}
 }
 
 func toAggFloat(v interface{}) (float64, bool) {

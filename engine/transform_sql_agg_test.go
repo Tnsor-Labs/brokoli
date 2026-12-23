@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
 
@@ -91,20 +92,25 @@ func runAggregateDifferentialCorpus(t *testing.T, uri, dialectName string) {
 			wantCompiled: true,
 		},
 		{
-			name: "sum is refused",
+			name: "sum and avg over an integer column",
+			rules: []TransformRule{{Type: "aggregate", GroupBy: []string{"city"},
+				AggFields: []AggField{{Function: "sum", Column: "id"}, {Function: "avg", Column: "id"}}}},
+			wantCompiled: true,
+		},
+		{
+			name: "sum over a decimal column is refused",
 			rules: []TransformRule{{Type: "aggregate", GroupBy: []string{"city"},
 				AggFields: []AggField{{Function: "sum", Column: "amount"}}}},
 			wantCompiled: false,
-			why: "float addition is not associative and the database may aggregate in a different order " +
-				"than the engine reads rows, so the two can differ in the last bits. The fix is to make " +
-				"the engine's summation order-independent, not to assume the orders match.",
+			why: "the database adds decimals, the engine the float64 nearest to each, so the totals can " +
+				"differ in the last bit",
 		},
 		{
-			name: "avg is refused",
+			name: "avg over a decimal column is refused",
 			rules: []TransformRule{{Type: "aggregate", GroupBy: []string{"city"},
 				AggFields: []AggField{{Function: "avg", Column: "amount"}}}},
 			wantCompiled: false,
-			why:          "same associativity problem as sum",
+			why:          "same as sum",
 		},
 		{
 			name: "grouping by a numeric column is refused",
@@ -180,8 +186,10 @@ func runAggregateDifferentialCorpus(t *testing.T, uri, dialectName string) {
 	}
 }
 
-// sum and avg are refused because float addition is not associative, and that
-// refusal should rest on a measurement rather than on the general principle.
+// sum and avg over a float column are refused because the database's float
+// addition is not associative, and that refusal should rest on a measurement
+// rather than on the general principle. The engine's own sum has no order:
+// see TestAnExactSumHasNoOrder.
 //
 // The measurement is not "the two disagree today" -- with a plain sequential
 // scan they agree, because the database happens to aggregate in the order the
@@ -192,7 +200,7 @@ func runAggregateDifferentialCorpus(t *testing.T, uri, dialectName string) {
 // A parallel aggregate, an index scan, or a merge join upstream is enough to
 // change that order. Pushing sum down would make the result depend on the
 // query plan, which is not a property anyone should have to reason about.
-func TestSumIsOrderSensitive(t *testing.T) {
+func TestADatabaseFloatSumIsOrderSensitive(t *testing.T) {
 	uri := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
 	if uri == "" {
 		t.Skip("BROKOLI_TEST_POSTGRES_URL not set")
@@ -227,4 +235,78 @@ func TestSumIsOrderSensitive(t *testing.T) {
 			"so the refusal of sum in compileAggregateToSQL needs revisiting", asStored)
 	}
 	t.Logf("same four values, two orders: %v and %v", asStored, reordered)
+}
+
+// Integers past 2^53 have no float64 of their own. Both sides add them
+// exactly and round the total once, so they agree.
+func TestSumOfLargeIntegersMatchesTheDatabase(t *testing.T) {
+	for dialect, env := range map[string]string{"postgres": "BROKOLI_TEST_POSTGRES_URL", "mysql": "BROKOLI_TEST_MYSQL_URL"} {
+		t.Run(dialect, func(t *testing.T) {
+			uri := os.Getenv(env)
+			if uri == "" {
+				t.Skipf("%s not set", env)
+			}
+			driver, dsn, err := DetectDriver(uri)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open(driver, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close() //nolint:errcheck
+			const table = "brokoli_big_sums"
+			t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS " + table) })
+			for _, stmt := range []string{
+				"DROP TABLE IF EXISTS " + table,
+				"CREATE TABLE " + table + " (grp varchar(10), v bigint)",
+				"INSERT INTO " + table + ` VALUES
+					('odd', 9007199254740993), ('odd', 9007199254740993), ('odd', 1),
+					('huge', 9223372036854775807), ('huge', 9223372036854775807), ('huge', -5),
+					('cancel', 9223372036854775807), ('cancel', -9223372036854775807), ('cancel', 3),
+					('null', NULL)`,
+			} {
+				if _, err := db.Exec(stmt); err != nil {
+					t.Fatalf("%s: %v", stmt, err)
+				}
+			}
+			query := "SELECT grp, v FROM " + table
+			d, _ := dbdialect.For(dialect)
+			kinds, err := describeQueryColumns(context.Background(), uri, query, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rules := []TransformRule{{Type: "aggregate", GroupBy: []string{"grp"},
+				AggFields: []AggField{{Function: "sum", Column: "v"}, {Function: "avg", Column: "v"}}}}
+			plan, _ := planTransformRules(rules)
+			compiled, ok := compilePlanToSQL(plan, query, []string{"grp", "v"}, dialect, kinds)
+			if !ok {
+				t.Fatal("a sum over a bigint did not compile")
+			}
+			inGo, err := QueryDatabase(uri, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ApplyTransforms(rules, inGo); err != nil {
+				t.Fatal(err)
+			}
+			inSQL, err := QueryDatabase(uri, compiled.Query)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, compiled.Query)
+			}
+			numbers := func(rows []common.DataRow) map[any][2]float64 {
+				out := map[any][2]float64{}
+				for _, r := range rows {
+					sum, _ := toAggFloat(r["sum_v"])
+					avg, _ := toAggFloat(r["avg_v"])
+					out[r["grp"]] = [2]float64{sum, avg}
+				}
+				return out
+			}
+			got, want := numbers(inSQL.Rows), numbers(inGo.Rows)
+			if !reflect.DeepEqual(got, want) || len(want) != 4 || want["cancel"][0] != 3 {
+				t.Errorf("database %v, engine %v", got, want)
+			}
+		})
+	}
 }

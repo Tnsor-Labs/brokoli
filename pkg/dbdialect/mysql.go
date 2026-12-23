@@ -64,12 +64,17 @@ func (mysqld) QuoteLiteral(s string) string {
 //   - JSON, ENUM, SET, BIT, GEOMETRY, VECTOR: no comparison story at all.
 func (mysqld) ClassifyType(name string) ColumnKind {
 	n := strings.ToUpper(strings.TrimSpace(name))
+	if n == "UNSIGNED BIGINT" {
+		// Go reads a value past int64 as a float64, so the sums can differ.
+		return KindNumeric
+	}
 	n = strings.TrimPrefix(n, "UNSIGNED ")
 	switch n {
 	case "CHAR", "VARCHAR", "TEXT", "TINYTEXT", "MEDIUMTEXT", "LONGTEXT":
 		return KindText
-	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "BIGINT",
-		"FLOAT", "DOUBLE", "DECIMAL":
+	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "BIGINT":
+		return KindInteger
+	case "FLOAT", "DOUBLE", "DECIMAL":
 		return KindNumeric
 	default:
 		return KindUnclassified

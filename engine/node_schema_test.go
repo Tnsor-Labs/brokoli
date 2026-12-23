@@ -169,7 +169,7 @@ func TestAnUnknownRuleInvalidatesEverything(t *testing.T) {
 // The aggregate row of the table, checked against the engine rather than
 // against the documentation.
 //
-// computeAgg pushes every value through toAggFloat, so sum, avg, min and max
+// sum, avg, min and max push every value through toAggFloat, so they
 // all return float64 -- min and max included, over an integer column. The
 // schema must say float, because declaring "min keeps the column's type"
 // would produce BIGINT DDL for a float64 value. This test fails if either
