@@ -214,6 +214,7 @@ func (s *PostgresStore) migrations() []migration {
 		{version: 6, name: "data keys", apply: addDataKeysPostgres},
 		{version: 7, name: "plugin connector state", apply: addPluginConnectorStatePostgres},
 		{version: 8, name: "plugin connector state waits for its run", apply: addPluginConnectorStatePending},
+		{version: 9, name: "connection host key", apply: addConnectionHostKeyPostgres},
 	}
 }
 
@@ -2553,77 +2554,30 @@ func (s *PostgresStore) CreateConnection(c *models.Connection) error {
 		return err
 	}
 	_, err = s.db.Exec(
-		`INSERT INTO connections (id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, workspace_id, created_at, updated_at, max_concurrent, driver_identity)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+		`INSERT INTO connections (id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, workspace_id, created_at, updated_at, max_concurrent, driver_identity, host_key, insecure_skip_host_key_check)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 		c.ID, c.ConnID, c.Type, c.Description, c.Host, c.Port, c.Schema, c.Login,
-		passEnc, extraEnc, passRef, extraRef, wsID, c.CreatedAt, c.UpdatedAt, c.MaxConcurrent, driverIdentity,
+		passEnc, extraEnc, passRef, extraRef, wsID, c.CreatedAt, c.UpdatedAt, c.MaxConcurrent, driverIdentity, c.HostKey, c.SkipHostKeyCheck,
 	)
 	return err
 }
 
 func (s *PostgresStore) GetConnection(connID string) (*models.Connection, error) {
-	var c models.Connection
-	var driverIdentity string
-	err := s.db.QueryRow(
-		`SELECT id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, created_at, updated_at, max_concurrent, workspace_id, driver_identity
-		 FROM connections WHERE conn_id = $1`, connID,
-	).Scan(&c.ID, &c.ConnID, &c.Type, &c.Description, &c.Host, &c.Port, &c.Schema, &c.Login,
-		&c.Password, &c.Extra, &c.PasswordRef, &c.ExtraRef, &c.CreatedAt, &c.UpdatedAt, &c.MaxConcurrent, &c.WorkspaceID, &driverIdentity)
-	if err != nil {
-		return nil, err
-	}
-	if err := setConnectionDriverIdentity(&c, driverIdentity); err != nil {
-		return nil, err
-	}
-	return &c, nil
+	return scanConnection(s.db.QueryRow(`SELECT `+connectionColumns+` FROM connections WHERE conn_id = $1`, connID).Scan)
 }
 
 // GetConnectionIn finds a connection by conn_id within one workspace, where
 // conn_id is unique.
 func (s *PostgresStore) GetConnectionIn(workspaceID, connID string) (*models.Connection, error) {
-	var c models.Connection
-	var driverIdentity string
-	err := s.db.QueryRow(
-		`SELECT id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, created_at, updated_at, max_concurrent, workspace_id, driver_identity
-		 FROM connections WHERE workspace_id = $1 AND conn_id = $2`, workspaceID, connID,
-	).Scan(&c.ID, &c.ConnID, &c.Type, &c.Description, &c.Host, &c.Port, &c.Schema, &c.Login,
-		&c.Password, &c.Extra, &c.PasswordRef, &c.ExtraRef, &c.CreatedAt, &c.UpdatedAt, &c.MaxConcurrent, &c.WorkspaceID, &driverIdentity)
-	if err != nil {
-		return nil, err
-	}
-	if err := setConnectionDriverIdentity(&c, driverIdentity); err != nil {
-		return nil, err
-	}
-	return &c, nil
+	return scanConnection(s.db.QueryRow(`SELECT `+connectionColumns+` FROM connections WHERE workspace_id = $1 AND conn_id = $2`, workspaceID, connID).Scan)
 }
 
 func (s *PostgresStore) ListConnections() ([]models.Connection, error) {
-	rows, err := s.db.Query(
-		`SELECT id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, created_at, updated_at, max_concurrent, driver_identity
-		 FROM connections ORDER BY conn_id`,
-	)
+	rows, err := s.db.Query(`SELECT ` + connectionColumns + ` FROM connections ORDER BY conn_id`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var conns []models.Connection
-	for rows.Next() {
-		var c models.Connection
-		var driverIdentity string
-		if err := rows.Scan(&c.ID, &c.ConnID, &c.Type, &c.Description, &c.Host, &c.Port, &c.Schema, &c.Login,
-			&c.Password, &c.Extra, &c.PasswordRef, &c.ExtraRef, &c.CreatedAt, &c.UpdatedAt, &c.MaxConcurrent, &driverIdentity); err != nil {
-			return nil, err
-		}
-		if err := setConnectionDriverIdentity(&c, driverIdentity); err != nil {
-			return nil, err
-		}
-		conns = append(conns, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return conns, nil
+	return scanConnections(rows)
 }
 
 func (s *PostgresStore) UpdateConnection(c *models.Connection) error {
@@ -2642,10 +2596,10 @@ func (s *PostgresStore) UpdateConnection(c *models.Connection) error {
 		return err
 	}
 	result, err := s.db.Exec(
-		`UPDATE connections SET type=$1, description=$2, host=$3, port=$4, schema_name=$5, login=$6, password_enc=$7, extra_enc=$8, password_ref=$9, extra_ref=$10, updated_at=$11, max_concurrent=$13, driver_identity=$14
+		`UPDATE connections SET type=$1, description=$2, host=$3, port=$4, schema_name=$5, login=$6, password_enc=$7, extra_enc=$8, password_ref=$9, extra_ref=$10, updated_at=$11, max_concurrent=$13, driver_identity=$14, host_key=$16, insecure_skip_host_key_check=$17
 		 WHERE conn_id = $12 AND ($15 = '' OR workspace_id = $15)`,
 		c.Type, c.Description, c.Host, c.Port, c.Schema, c.Login,
-		passEnc, extraEnc, passRef, extraRef, c.UpdatedAt, c.ConnID, c.MaxConcurrent, driverIdentity, c.WorkspaceID,
+		passEnc, extraEnc, passRef, extraRef, c.UpdatedAt, c.ConnID, c.MaxConcurrent, driverIdentity, c.WorkspaceID, c.HostKey, c.SkipHostKeyCheck,
 	)
 	if err != nil {
 		return err
@@ -3389,28 +3343,15 @@ func (s *PostgresStore) ListPipelinesByOrgCursor(orgID string, afterID string, l
 
 func (s *PostgresStore) ListConnectionsByWorkspacePaged(workspaceID string, limit, offset int) ([]models.Connection, int, error) {
 	var total int
-	s.db.QueryRow(`SELECT COUNT(*) FROM connections WHERE workspace_id = $1`, workspaceID).Scan(&total)
-	rows, err := s.db.Query(
-		`SELECT id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, created_at, updated_at, max_concurrent, driver_identity
-		 FROM connections WHERE workspace_id = $1 ORDER BY conn_id LIMIT $2 OFFSET $3`, workspaceID, limit, offset,
-	)
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM connections WHERE workspace_id = $1`, workspaceID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.Query(`SELECT `+connectionColumns+` FROM connections WHERE workspace_id = $1 ORDER BY conn_id LIMIT $2 OFFSET $3`, workspaceID, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
-	var conns []models.Connection
-	for rows.Next() {
-		var c models.Connection
-		var driverIdentity string
-		if err := rows.Scan(&c.ID, &c.ConnID, &c.Type, &c.Description, &c.Host, &c.Port, &c.Schema, &c.Login, &c.Password, &c.Extra, &c.PasswordRef, &c.ExtraRef, &c.CreatedAt, &c.UpdatedAt, &c.MaxConcurrent, &driverIdentity); err != nil {
-			return nil, 0, err
-		}
-		if err := setConnectionDriverIdentity(&c, driverIdentity); err != nil {
-			return nil, 0, err
-		}
-		conns = append(conns, c)
-	}
-	return conns, total, rows.Err()
+	conns, err := scanConnections(rows)
+	return conns, total, err
 }
 
 func (s *PostgresStore) ListVariablesByWorkspacePaged(workspaceID string, limit, offset int) ([]models.Variable, int, error) {
@@ -3433,28 +3374,11 @@ func (s *PostgresStore) ListVariablesByWorkspacePaged(workspaceID string, limit,
 }
 
 func (s *PostgresStore) ListConnectionsByWorkspace(workspaceID string) ([]models.Connection, error) {
-	rows, err := s.db.Query(
-		`SELECT id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, created_at, updated_at, max_concurrent, driver_identity
-		 FROM connections WHERE workspace_id = $1 ORDER BY conn_id`, workspaceID,
-	)
+	rows, err := s.db.Query(`SELECT `+connectionColumns+` FROM connections WHERE workspace_id = $1 ORDER BY conn_id`, workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var conns []models.Connection
-	for rows.Next() {
-		var c models.Connection
-		var driverIdentity string
-		if err := rows.Scan(&c.ID, &c.ConnID, &c.Type, &c.Description, &c.Host, &c.Port, &c.Schema, &c.Login,
-			&c.Password, &c.Extra, &c.PasswordRef, &c.ExtraRef, &c.CreatedAt, &c.UpdatedAt, &c.MaxConcurrent, &driverIdentity); err != nil {
-			return nil, err
-		}
-		if err := setConnectionDriverIdentity(&c, driverIdentity); err != nil {
-			return nil, err
-		}
-		conns = append(conns, c)
-	}
-	return conns, rows.Err()
+	return scanConnections(rows)
 }
 
 func (s *PostgresStore) ListVariablesByWorkspace(workspaceID string) ([]models.Variable, error) {

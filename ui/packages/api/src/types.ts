@@ -494,6 +494,10 @@ export interface Connection {
   extra_ref?: string
   /** The native ADBC driver build this connection is pinned to. Send null to unpin; leave it out to keep the current pin. */
   driver_identity?: DriverIdentity | null
+  /** SFTP: the key the server must present. Public, so it is returned. */
+  host_key?: string
+  /** SFTP: accept any host key. */
+  insecure_skip_host_key_check?: boolean
   /** 0 means unlimited. */
   max_concurrent?: number
   created_at?: string
@@ -670,6 +674,8 @@ export interface ConnectionTestResult {
   message?: string
   driver?: string
   error?: string
+  /** SFTP: the key the server presented. */
+  host_key?: string
   /** Set when credential references were resolved on the server rather than where runs resolve them. */
   note?: string
 }

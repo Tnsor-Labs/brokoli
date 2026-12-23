@@ -92,15 +92,12 @@ func TestOpeningAnOlderDatabaseScopesConnectionIDs(t *testing.T) {
 		`DROP TABLE connections`,
 		`CREATE TABLE connections (id TEXT PRIMARY KEY, conn_id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', host TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 0, schema_name TEXT NOT NULL DEFAULT '', login TEXT NOT NULL DEFAULT '', password_enc TEXT NOT NULL DEFAULT '', extra_enc TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, workspace_id TEXT NOT NULL DEFAULT 'default', password_ref TEXT NOT NULL DEFAULT '', extra_ref TEXT NOT NULL DEFAULT '', max_concurrent INTEGER NOT NULL DEFAULT 0, driver_identity TEXT NOT NULL DEFAULT '')`,
 		`CREATE UNIQUE INDEX idx_connections_conn_id ON connections(conn_id)`,
+		`INSERT INTO connections (id, conn_id, type, host, workspace_id, password_enc, password_ref, max_concurrent, created_at, updated_at)
+		 VALUES ('c1', 'warehouse', 'postgres', 'a.internal', 'ws-a', 'enc', 'encrypted://enc', 3, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
 		}
-	}
-	old := wsConnection("c1", "ws-a", "warehouse", "a.internal")
-	old.Password, old.PasswordRef, old.MaxConcurrent = "enc", "encrypted://enc", 3
-	if err := s.CreateConnection(old); err != nil {
-		t.Fatal(err)
 	}
 	forgetMigrations(t, s.db)
 	s.Close()

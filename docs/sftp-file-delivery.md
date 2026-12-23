@@ -42,15 +42,15 @@ Create a connection of type **SFTP / SSH**.
 | Host | The server's name or address. |
 | Port | 22 when empty. |
 | Base directory | Where relative paths in file nodes start, for example `/upload`, and the directory every path must stay inside. Empty means relative paths start in the account's login directory and absolute paths are limited only by the account's permissions on the server. |
+| Host key | The key the server must present. See [step 2](#2-get-the-servers-host-key). |
 | Login | The account name. |
 | Password | The account's password, if it signs in with one. |
-| Extra settings | A JSON object holding the host key and, for key authentication, the private key. Encrypted at rest like the password. |
+| Extra settings | A JSON object holding, for key authentication, the private key. Encrypted at rest like the password, and never shown again. |
 
 The extra settings:
 
 ```json
 {
-  "host_key": "SHA256:x5b0aF3Nf0pWj8wq3n7Zb3hUQy8mE3l2kYVwqXcG1Ts",
   "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\n...\n-----END OPENSSH PRIVATE KEY-----\n",
   "passphrase": "only if the private key is encrypted"
 }
@@ -58,18 +58,36 @@ The extra settings:
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `host_key` | yes | The server's host key. See [step 2](#2-get-the-servers-host-key). |
 | `private_key` | for key authentication | An OpenSSH or PEM private key. In JSON the line breaks are written `\n`. |
 | `passphrase` | if the key is encrypted | The key's passphrase. |
 | `max_download_bytes` | no | The largest file a `source_file` may fetch through this connection, in bytes. 10 GiB (`10737418240`) when unset. |
-| `insecure_skip_host_key_check` | no | `true` accepts any host key. See below before using it. |
+
+Through the API the host key is the connection's own `host_key` field. It is
+public, so it is returned, and it can be changed without entering the
+private key again:
+
+```json
+{
+  "conn_id": "partner_sftp",
+  "type": "sftp",
+  "host": "sftp.partner.example",
+  "login": "acme",
+  "host_key": "SHA256:x5b0aF3Nf0pWj8wq3n7Zb3hUQy8mE3l2kYVwqXcG1Ts"
+}
+```
+
+Earlier versions kept `host_key` and `insecure_skip_host_key_check` in the
+extra settings. Connections saved that way still work, but the key is not
+shown, because the extra settings are encrypted. Setting either field replaces
+both of the old values.
 
 A connection may have a password, a private key, or both; each is
 offered to the server. With neither, the connection is refused before
 anything is sent.
 
 **Changing a connection's host, port or type requires entering its
-password and extra settings again.** Stored secrets cannot be read back
+password and extra settings again.** The host key is cleared unless the
+same request sets it. Stored secrets cannot be read back
 through the API, and they are never carried over to a different server:
 otherwise anyone allowed to edit the connection could point it at a
 server of their own and have the next test or run send them there. (A
@@ -89,7 +107,7 @@ intercept the connection would receive the file.
 
 The easiest way to obtain the key is to let Brokoli show it to you:
 
-1. Save the connection without `host_key`.
+1. Save the connection with an empty **Host key**.
 2. Press **Test**. It fails, and the message names the key the server
    presented:
 
@@ -103,7 +121,7 @@ The easiest way to obtain the key is to let Brokoli show it to you:
    channel you already trust: a call, a ticket, their documentation.
    This step is the whole point. A fingerprint copied from the very
    connection you are trying to verify proves nothing on its own.
-4. Put it in `host_key` and test again.
+4. Press **Use this key** and test again.
 
 You can also read the key yourself from a machine you trust:
 
@@ -136,7 +154,8 @@ Confirm the new key with them and update `host_key`.
 
 ### Skipping the check
 
-`"insecure_skip_host_key_check": true` accepts any host key. It exists
+**Skip the host key check** (`"insecure_skip_host_key_check": true` on the
+connection) accepts any host key. It exists
 for test servers whose keys are regenerated constantly. Every
 connection made with it logs a warning naming the key it accepted, so
 it stays visible in every run that uses it rather than being a setting

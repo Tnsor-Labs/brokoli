@@ -96,6 +96,7 @@ func (s *SQLiteStore) migrations() []migration {
 		{version: 7, name: "data keys", apply: addDataKeysSQLite},
 		{version: 8, name: "plugin connector state", apply: addPluginConnectorStateSQLite},
 		{version: 9, name: "plugin connector state waits for its run", apply: addPluginConnectorStatePending},
+		{version: 10, name: "connection host key", apply: addConnectionHostKeySQLite},
 	}
 }
 
@@ -2869,92 +2870,39 @@ func (s *SQLiteStore) CreateConnection(c *models.Connection) error {
 		return err
 	}
 	_, err = s.db.Exec(
-		`INSERT INTO connections (id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, workspace_id, created_at, updated_at, max_concurrent, driver_identity)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO connections (id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, workspace_id, created_at, updated_at, max_concurrent, driver_identity, host_key, insecure_skip_host_key_check)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.ConnID, c.Type, c.Description, c.Host, c.Port, c.Schema, c.Login,
 		passEnc, extraEnc, passRef, extraRef, wsID,
-		formatTime(c.CreatedAt), formatTime(c.UpdatedAt), c.MaxConcurrent, driverIdentity,
+		formatTime(c.CreatedAt), formatTime(c.UpdatedAt), c.MaxConcurrent, driverIdentity, c.HostKey, c.SkipHostKeyCheck,
 	)
 	return err
 }
 
 func (s *SQLiteStore) GetConnection(connID string) (*models.Connection, error) {
-	row := s.db.QueryRow(
-		`SELECT id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, created_at, updated_at, max_concurrent, workspace_id, driver_identity
-		 FROM connections WHERE conn_id = ?`, connID,
-	)
-	return scanConnection(row)
+	return scanConnection(s.db.QueryRow(`SELECT `+connectionColumns+` FROM connections WHERE conn_id = ?`, connID).Scan)
 }
 
 // GetConnectionIn finds a connection by conn_id within one workspace, where
 // conn_id is unique.
 func (s *SQLiteStore) GetConnectionIn(workspaceID, connID string) (*models.Connection, error) {
-	row := s.db.QueryRow(
-		`SELECT id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, created_at, updated_at, max_concurrent, workspace_id, driver_identity
-		 FROM connections WHERE workspace_id = ? AND conn_id = ?`, workspaceID, connID,
-	)
-	return scanConnection(row)
+	return scanConnection(s.db.QueryRow(`SELECT `+connectionColumns+` FROM connections WHERE workspace_id = ? AND conn_id = ?`, workspaceID, connID).Scan)
 }
 
 func (s *SQLiteStore) ListConnections() ([]models.Connection, error) {
-	rows, err := s.db.Query(
-		`SELECT id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, created_at, updated_at, max_concurrent, driver_identity
-		 FROM connections ORDER BY conn_id`,
-	)
+	rows, err := s.db.Query(`SELECT ` + connectionColumns + ` FROM connections ORDER BY conn_id`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var conns []models.Connection
-	for rows.Next() {
-		var c models.Connection
-		var createdAt, updatedAt, driverIdentity string
-		if err := rows.Scan(&c.ID, &c.ConnID, &c.Type, &c.Description, &c.Host, &c.Port, &c.Schema, &c.Login,
-			&c.Password, &c.Extra, &c.PasswordRef, &c.ExtraRef, &createdAt, &updatedAt, &c.MaxConcurrent, &driverIdentity); err != nil {
-			return nil, err
-		}
-		c.CreatedAt, _ = parseTime(createdAt)
-		c.UpdatedAt, _ = parseTime(updatedAt)
-		if err := setConnectionDriverIdentity(&c, driverIdentity); err != nil {
-			return nil, err
-		}
-		conns = append(conns, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return conns, nil
+	return scanConnections(rows)
 }
 
 func (s *SQLiteStore) ListConnectionsByWorkspace(workspaceID string) ([]models.Connection, error) {
-	rows, err := s.db.Query(
-		`SELECT id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, created_at, updated_at, max_concurrent, driver_identity
-		 FROM connections WHERE workspace_id = ? ORDER BY conn_id`, workspaceID,
-	)
+	rows, err := s.db.Query(`SELECT `+connectionColumns+` FROM connections WHERE workspace_id = ? ORDER BY conn_id`, workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var conns []models.Connection
-	for rows.Next() {
-		var c models.Connection
-		var createdAt, updatedAt, driverIdentity string
-		if err := rows.Scan(&c.ID, &c.ConnID, &c.Type, &c.Description, &c.Host, &c.Port, &c.Schema, &c.Login,
-			&c.Password, &c.Extra, &c.PasswordRef, &c.ExtraRef, &createdAt, &updatedAt, &c.MaxConcurrent, &driverIdentity); err != nil {
-			return nil, err
-		}
-		c.CreatedAt, _ = parseTime(createdAt)
-		c.UpdatedAt, _ = parseTime(updatedAt)
-		if err := setConnectionDriverIdentity(&c, driverIdentity); err != nil {
-			return nil, err
-		}
-		conns = append(conns, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return conns, nil
+	return scanConnections(rows)
 }
 
 func (s *SQLiteStore) UpdateConnection(c *models.Connection) error {
@@ -2975,11 +2923,11 @@ func (s *SQLiteStore) UpdateConnection(c *models.Connection) error {
 	// The connection is identified by conn_id within its workspace. One
 	// with no workspace set is a legacy caller, matched by conn_id alone.
 	result, err := s.db.Exec(
-		`UPDATE connections SET type=?, description=?, host=?, port=?, schema_name=?, login=?, password_enc=?, extra_enc=?, password_ref=?, extra_ref=?, updated_at=?, max_concurrent=?, driver_identity=?
+		`UPDATE connections SET type=?, description=?, host=?, port=?, schema_name=?, login=?, password_enc=?, extra_enc=?, password_ref=?, extra_ref=?, updated_at=?, max_concurrent=?, driver_identity=?, host_key=?, insecure_skip_host_key_check=?
 		 WHERE conn_id = ? AND (? = '' OR workspace_id = ?)`,
 		c.Type, c.Description, c.Host, c.Port, c.Schema, c.Login,
 		passEnc, extraEnc, passRef, extraRef,
-		formatTime(c.UpdatedAt), c.MaxConcurrent, driverIdentity, c.ConnID, c.WorkspaceID, c.WorkspaceID,
+		formatTime(c.UpdatedAt), c.MaxConcurrent, driverIdentity, c.HostKey, c.SkipHostKeyCheck, c.ConnID, c.WorkspaceID, c.WorkspaceID,
 	)
 	if err != nil {
 		return err
@@ -3014,21 +2962,6 @@ func (s *SQLiteStore) DeleteConnection(connID string) error {
 		return fmt.Errorf("connection not found: %s", connID)
 	}
 	return nil
-}
-
-func scanConnection(row *sql.Row) (*models.Connection, error) {
-	var c models.Connection
-	var createdAt, updatedAt, driverIdentity string
-	if err := row.Scan(&c.ID, &c.ConnID, &c.Type, &c.Description, &c.Host, &c.Port, &c.Schema, &c.Login,
-		&c.Password, &c.Extra, &c.PasswordRef, &c.ExtraRef, &createdAt, &updatedAt, &c.MaxConcurrent, &c.WorkspaceID, &driverIdentity); err != nil {
-		return nil, err
-	}
-	c.CreatedAt, _ = parseTime(createdAt)
-	c.UpdatedAt, _ = parseTime(updatedAt)
-	if err := setConnectionDriverIdentity(&c, driverIdentity); err != nil {
-		return nil, err
-	}
-	return &c, nil
 }
 
 // ── Workspaces ───────────────────────────────────────────────
