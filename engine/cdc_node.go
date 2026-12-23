@@ -3,9 +3,13 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log"
+	"strings"
+	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/secrets"
 )
 
 // runCDCMigrate runs a migrate node in log-based CDC mode: the near-real-time
@@ -38,13 +42,23 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 		destDialect = dialectForURI(destURI)
 	}
 
-	slot := cdcSlotName(pipelineID, node.ID)
-	pub := cdcPublicationName(pipelineID, node.ID)
-	source := NewPostgresCDCSource(sourceURI, slot, pub)
-
 	last, has, err := ws.GetNodeWatermark(pipelineID, node.ID)
 	if err != nil {
 		return nil, fmt.Errorf("migrate: read CDC position: %w", err)
+	}
+	source, err := captureSource(ctx, sourceURI, pipelineID, node.ID, sourceTable)
+	if err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	if has {
+		// The stored position means nothing without the slot that kept the
+		// log from it, so the table is copied again.
+		if has, err = source.slotExists(ctx); err != nil {
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
+		if !has {
+			r.log(node.ID, models.LogLevelWarning, "cdc: the source no longer has replication slot %q, so the changes since the last run are lost; copying the table again. Rows deleted at the source since then stay in %s", source.slotName, destTable)
+		}
 	}
 
 	// First run: set up capture, take the start position BEFORE the snapshot so
@@ -79,7 +93,9 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	if err != nil {
 		return nil, humanizeOr(err, dbErrorHints{Role: "source", Table: sourceTable}, "migrate: read the change log")
 	}
-	up, del, err := applyChangeEvents(ctx, destURI, destDialect, destTable, keyColumns, events, softDelete)
+	up, del, err := changeApplier{
+		uri: destURI, dialect: destDialect, table: destTable, keyColumns: keyColumns, softDelete: softDelete,
+	}.apply(ctx, events)
 	if err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
@@ -89,7 +105,7 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 		}
 	}
 	if len(events) > 0 {
-		r.log(node.ID, models.LogLevelInfo, "cdc: applied %d change(s) to %s (%d upsert(s), %d delete(s)); position %s", len(events), destTable, up, del, newPos)
+		r.log(node.ID, models.LogLevelInfo, "cdc: applied %d change(s) to %s (%d row(s) written, %d removed); position %s", len(events), destTable, up, del, newPos)
 	} else {
 		r.log(node.ID, models.LogLevelInfo, "cdc: no new changes; position %s", newPos)
 	}
@@ -109,9 +125,9 @@ func cdcSnapshotNode(node models.Node) models.Node {
 	return snap
 }
 
-// cdcMaxBatch caps how many changes one run applies, so a long-idle capture
-// catches up over several runs instead of one unbounded apply. Configurable;
-// default 10000.
+// cdcMaxBatch is how many changes one run applies before it stops at the end
+// of a transaction, so a long-idle capture catches up over several runs.
+// Configurable; default 10000.
 func cdcMaxBatch(node models.Node) int {
 	if v, ok := node.Config["cdc_max_batch"].(float64); ok && v > 0 {
 		return int(v)
@@ -119,13 +135,89 @@ func cdcMaxBatch(node models.Node) int {
 	return 10000
 }
 
-// DropCDCSlotPostgres drops the replication slot and publication a CDC node owns.
-// It is called when a capture is retired (a sync deleted), so an abandoned slot
-// cannot pin WAL and fill the source's disk. Best-effort and idempotent.
-func DropCDCSlotPostgres(ctx context.Context, sourceURI, pipelineID, nodeID string) error {
-	if dialectForURI(sourceURI) != "postgres" {
-		return nil
+// captureSource is the change log reader of one node. A capture made by
+// v0.29.0 or earlier keeps its cut names while they are its own: the
+// publication under them covers this node's table.
+func captureSource(ctx context.Context, sourceURI, pipelineID, nodeID, sourceTable string) (*pgCDCSource, error) {
+	names, cut := cdcNamesFor(pipelineID, nodeID), cutCDCNamesFor(pipelineID, nodeID)
+	if cut != names {
+		old := newPGCDCSource(sourceURI, cut)
+		if own, err := old.publishes(ctx, sourceTable); err != nil || own {
+			return old, err
+		}
 	}
-	src := NewPostgresCDCSource(sourceURI, cdcSlotName(pipelineID, nodeID), cdcPublicationName(pipelineID, nodeID))
-	return src.DropSlot(ctx)
+	return newPGCDCSource(sourceURI, names), nil
+}
+
+// releaseTimeout bounds how long a change to a pipeline waits for its source
+// databases.
+const releaseTimeout = 15 * time.Second
+
+// ReleaseCaptures drops what the CDC nodes of before keep on their source
+// databases and after no longer uses: a node that is gone, no longer reads the
+// change log, or reads another table or database. after is nil for a deleted
+// pipeline. A replication slot nobody reads makes its database keep WAL until
+// the disk is full.
+//
+// The pipeline has already been changed, so a source that cannot be reached is
+// not an error of the change. It is logged with the statement to run by hand.
+func (cr *ConnectionResolver) ReleaseCaptures(ctx context.Context, before, after *models.Pipeline) {
+	if before == nil {
+		return
+	}
+	// The change is stored, so a client that hangs up does not undo it.
+	ctx = context.WithoutCancel(ctx)
+	kept := map[string]string{}
+	if after != nil {
+		for _, n := range after.Nodes {
+			if capturesChanges(n) {
+				kept[n.ID] = captureTarget(n)
+			}
+		}
+	}
+	for _, n := range before.Nodes {
+		if !capturesChanges(n) || kept[n.ID] == captureTarget(n) {
+			continue
+		}
+		if err := cr.releaseCapture(ctx, before, n); err != nil {
+			log.Printf("[cdc] pipeline %q node %q: its replication slot may still be on the source, keeping WAL there; drop it with SELECT pg_drop_replication_slot('%s'): %v",
+				before.ID, n.ID, cdcNamesFor(before.ID, n.ID).slot, err)
+		}
+	}
+}
+
+func (cr *ConnectionResolver) releaseCapture(ctx context.Context, pipe *models.Pipeline, node models.Node) error {
+	// First, so a capture started again under this node copies the table
+	// instead of resuming at a position the new slot never had.
+	if err := cr.store.DeleteNodeWatermark(pipe.ID, node.ID); err != nil {
+		return fmt.Errorf("forget the position: %w", err)
+	}
+	uri := getStr(node.Config, "source_uri")
+	if connID := getStr(node.Config, "source_conn_id"); connID != "" {
+		resolved, err := cr.ResolveScoped(map[string]interface{}{"conn_id": connID}, models.NodeTypeSourceDB,
+			secrets.Scope{WorkspaceID: pipe.WorkspaceID, NodeID: node.ID})
+		if err != nil {
+			return fmt.Errorf("source: %w", err)
+		}
+		uri = getStr(resolved, "uri")
+	}
+	if dialectForURI(uri) != "postgres" {
+		return nil // CDC reads Postgres only, so this node never captured
+	}
+	ctx, cancel := context.WithTimeout(ctx, releaseTimeout)
+	defer cancel()
+	source, err := captureSource(ctx, uri, pipe.ID, node.ID, getStr(node.Config, "source_table"))
+	if err != nil {
+		return err
+	}
+	return source.Drop(ctx)
+}
+
+func capturesChanges(n models.Node) bool {
+	return n.Type == models.NodeTypeMigrate && boolConfig(n.Config["cdc"])
+}
+
+// captureTarget is what a CDC node reads.
+func captureTarget(n models.Node) string {
+	return strings.Join([]string{getStr(n.Config, "source_conn_id"), getStr(n.Config, "source_uri"), getStr(n.Config, "source_table")}, "\x00")
 }

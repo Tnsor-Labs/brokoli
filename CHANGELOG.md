@@ -18,6 +18,30 @@ reconstruct from git archaeology.
   the manager's cursors, units and logs. The server gives its cursor store to every
   executor that takes one, not only to its own plugin manager. _hc12r_
 
+### Fixed
+
+- **Change data capture no longer fills the source's disk.** A node with `cdc: true` never
+  told Postgres which changes it had applied, so the source kept all of its write-ahead
+  log for as long as the pipeline existed. Each run now confirms what the previous one
+  stored, and moves past changes to other tables. Deleting a pipeline, removing or
+  retargeting its CDC node, or rolling it back drops the replication slot and
+  publication, which stayed for ever before. **After upgrading**, look for slots of
+  pipelines that are already gone: see "Slots left behind" in
+  `docs/change-data-capture.md`. _hc12r_
+
+- **Change data capture missed changes in five cases.** Two tables whose names start
+  alike shared one slot in a pipeline, and only the first was captured. A transaction
+  with more than `cdc_max_batch` changes was applied from its start in every run and
+  never finished. An update that changed the key left the old row in the destination. With
+  soft delete, a row that came back stayed marked as deleted. A table copied through a
+  publication left over from another table was never captured. A batch is now written in
+  one transaction, with many rows in each statement, instead of one connection per row.
+  When the slot is gone from the source, the run copies the table again and says so
+  instead of failing every time. _hc12r_
+
+- **Rolling back a pipeline applies its schedule.** The version's schedule was stored but
+  the scheduler kept the replaced one until the server restarted. _hc12r_
+
 ## [0.29.0] - 2026-12-23
 
 ### Added

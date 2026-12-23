@@ -22,26 +22,30 @@ import (
 // The slot is durable: it holds WAL from the last confirmed position until the
 // next drain consumes it, so no change is missed between runs. That is also its
 // one operational hazard -- an abandoned slot pins WAL and fills the disk -- so
-// the caller must drop the slot when the capture is retired (DropSlot), not only
-// Close the connection.
+// the caller must Drop it when the capture is retired. A slot in use is told in
+// every drain which position is safely applied, so the source can recycle the WAL
+// before it.
 
 type pgCDCSource struct {
 	sourceURI string
 	slotName  string
 	pubName   string
+	// inTxn is set between a BEGIN and its COMMIT.
+	inTxn bool
 	// relations caches the pgoutput RELATION messages (schema of each captured
 	// table) so later INSERT/UPDATE/DELETE tuples can be decoded by column.
 	relations map[uint32]*pglogrepl.RelationMessage
 }
 
-// NewPostgresCDCSource builds a CDC source for a Postgres connection. slotName
-// and pubName identify the slot and publication this capture owns; they are stable
-// for the life of the capture so the slot survives between runs.
-func NewPostgresCDCSource(sourceURI, slotName, pubName string) *pgCDCSource {
+var _ CDCSource = (*pgCDCSource)(nil)
+
+// newPGCDCSource reads the change log of a Postgres database through the slot
+// and publication named, which must stay the same for the life of the capture.
+func newPGCDCSource(sourceURI string, names cdcNames) *pgCDCSource {
 	return &pgCDCSource{
 		sourceURI: sourceURI,
-		slotName:  slotName,
-		pubName:   pubName,
+		slotName:  names.slot,
+		pubName:   names.pub,
 		relations: map[uint32]*pglogrepl.RelationMessage{},
 	}
 }
@@ -94,19 +98,37 @@ func (s *pgCDCSource) ensurePublication(ctx context.Context, tables []string) er
 	if err != nil {
 		return fmt.Errorf("cdc: check publication: %w", err)
 	}
-	if len(ds.Rows) > 0 {
-		return nil
-	}
 	quoted := make([]string, 0, len(tables))
 	for _, t := range tables {
 		quoted = append(quoted, qualifiedTableSQL(t))
 	}
-	create := fmt.Sprintf("CREATE PUBLICATION %s FOR TABLE %s",
-		pgQuoteIdent(s.pubName), strings.Join(quoted, ", "))
-	if _, err := ExecuteSQLContext(ctx, s.sourceURI, create); err != nil {
-		return fmt.Errorf("cdc: create publication %q: %w", s.pubName, err)
+	// One left by an earlier capture may name another table.
+	stmt := "CREATE PUBLICATION %s FOR TABLE %s"
+	if len(ds.Rows) > 0 {
+		stmt = "ALTER PUBLICATION %s SET TABLE %s"
+	}
+	if _, err := ExecuteSQLContext(ctx, s.sourceURI, fmt.Sprintf(stmt, pgQuoteIdent(s.pubName), strings.Join(quoted, ", "))); err != nil {
+		return fmt.Errorf("cdc: set up publication %q: %w", s.pubName, err)
 	}
 	return nil
+}
+
+// publishes reports whether the publication exists and covers table.
+func (s *pgCDCSource) publishes(ctx context.Context, table string) (bool, error) {
+	schema, name, qualified := strings.Cut(table, ".")
+	if !qualified {
+		schema, name = "", table
+	}
+	q := fmt.Sprintf("SELECT 1 FROM pg_publication_tables WHERE pubname = '%s' AND tablename = '%s'",
+		sqlEscapeLiteral(s.pubName), sqlEscapeLiteral(name))
+	if qualified {
+		q += fmt.Sprintf(" AND schemaname = '%s'", sqlEscapeLiteral(schema))
+	}
+	ds, err := QueryDatabaseContext(ctx, s.sourceURI, q)
+	if err != nil {
+		return false, fmt.Errorf("cdc: check publication: %w", err)
+	}
+	return len(ds.Rows) > 0, nil
 }
 
 func (s *pgCDCSource) slotExists(ctx context.Context) (bool, error) {
@@ -118,12 +140,27 @@ func (s *pgCDCSource) slotExists(ctx context.Context) (bool, error) {
 	return len(ds.Rows) > 0, nil
 }
 
-// Drain streams changes from fromPos up to the server's current WAL end, decodes
-// the pgoutput messages into ChangeEvents, and returns the last commit position
-// to persist. It stops once it has caught up to the WAL end captured at the
-// start, or after max events, or after a short idle with no data.
-func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, max int) ([]ChangeEvent, string, error) {
-	startLSN, err := pglogrepl.ParseLSN(fromPos)
+const (
+	// cdcQuiet is how long the stream may say nothing before the server is
+	// asked where it is. A server reading through WAL that has nothing for
+	// this capture is silent.
+	cdcQuiet = 2 * time.Second
+	// cdcReplyWait is how long an asked server has to answer.
+	cdcReplyWait = 30 * time.Second
+	// cdcStatusEvery keeps the server's wal_sender_timeout (60s by default)
+	// from ending a long drain.
+	cdcStatusEvery = 10 * time.Second
+)
+
+// Drain reads the committed changes from fromPos up to the WAL end at the
+// time of the call. It starts by confirming fromPos, which lets the server
+// recycle the WAL before it.
+//
+// The returned position moves past WAL that held nothing for this capture
+// too. Without that, a quiet table in a busy database would hold every other
+// table's WAL.
+func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int) ([]ChangeEvent, string, error) {
+	start, err := pglogrepl.ParseLSN(fromPos)
 	if err != nil {
 		return nil, fromPos, fmt.Errorf("cdc: parse start position %q: %w", fromPos, err)
 	}
@@ -134,98 +171,145 @@ func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, max int) ([]Cha
 	}
 	defer conn.Close(ctx)
 
-	// The WAL end now is the target: once the stream reaches it, this batch has
-	// caught up and returns. Changes after it belong to the next run.
+	// Changes after the WAL end now belong to the next run.
 	ident, err := pglogrepl.IdentifySystem(ctx, conn)
 	if err != nil {
 		return nil, fromPos, fmt.Errorf("cdc: identify system: %w", err)
 	}
-	targetEnd := ident.XLogPos
-	if targetEnd <= startLSN {
+	target := ident.XLogPos
+	if target <= start {
 		return nil, fromPos, nil // already current
 	}
 
-	err = pglogrepl.StartReplication(ctx, conn, s.slotName, startLSN, pglogrepl.StartReplicationOptions{
-		PluginArgs: []string{"proto_version '1'", fmt.Sprintf("publication_names '%s'", s.pubName)},
+	err = pglogrepl.StartReplication(ctx, conn, s.slotName, start, pglogrepl.StartReplicationOptions{
+		PluginArgs: []string{"proto_version '1'", fmt.Sprintf("publication_names '%s'", sqlEscapeLiteral(s.pubName))},
 	})
 	if err != nil {
 		return nil, fromPos, fmt.Errorf("cdc: start replication: %w", err)
 	}
 
-	var events []ChangeEvent
-	lastCommit := startLSN
-	for {
-		if max > 0 && len(events) >= max {
-			break
+	// Only start is ever confirmed: what this drain reads is not applied yet.
+	var lastStatus time.Time
+	status := func(askReply bool) error {
+		lastStatus = time.Now()
+		if err := pglogrepl.SendStandbyStatusUpdate(ctx, conn, pglogrepl.StandbyStatusUpdate{
+			WALWritePosition: start, ReplyRequested: askReply,
+		}); err != nil {
+			return fmt.Errorf("cdc: confirm position: %w", err)
 		}
-		recvCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		return nil
+	}
+	if err := status(false); err != nil {
+		return nil, fromPos, err
+	}
+
+	var events []ChangeEvent
+	pos := start // everything before pos has been delivered
+	asked := false
+	var answered pglogrepl.LSN // where the server last said it was
+	for pos < target && (s.inTxn || maxEvents <= 0 || len(events) < maxEvents) {
+		wait := cdcQuiet
+		if asked {
+			wait = cdcReplyWait
+		}
+		recvCtx, cancel := context.WithTimeout(ctx, wait)
 		msg, err := conn.ReceiveMessage(recvCtx)
 		cancel()
 		if err != nil {
-			if pgconn.Timeout(err) {
-				break // idle: nothing more pending
+			if ctx.Err() != nil || !pgconn.Timeout(err) {
+				return nil, fromPos, fmt.Errorf("cdc: receive: %w", err)
 			}
-			return events, lsnString(lastCommit), fmt.Errorf("cdc: receive: %w", err)
-		}
-		cd, ok := msg.(*pgproto3.CopyData)
-		if !ok || len(cd.Data) == 0 {
+			if asked {
+				return nil, fromPos, fmt.Errorf("cdc: the source stopped answering at %s, short of %s", pos, target)
+			}
+			if err := status(true); err != nil {
+				return nil, fromPos, err
+			}
+			asked = true
 			continue
 		}
-		switch cd.Data[0] {
+		if e, ok := msg.(*pgproto3.ErrorResponse); ok {
+			return nil, fromPos, fmt.Errorf("cdc: read the change log: %w", pgconn.ErrorResponseToPgError(e))
+		}
+		data, ok := msg.(*pgproto3.CopyData)
+		if !ok || len(data.Data) == 0 {
+			continue
+		}
+
+		replyWanted := false
+		switch data.Data[0] {
 		case pglogrepl.PrimaryKeepaliveMessageByteID:
-			ka, err := pglogrepl.ParsePrimaryKeepaliveMessage(cd.Data[1:])
+			ka, err := pglogrepl.ParsePrimaryKeepaliveMessage(data.Data[1:])
 			if err != nil {
-				return events, lsnString(lastCommit), fmt.Errorf("cdc: parse keepalive: %w", err)
+				return nil, fromPos, fmt.Errorf("cdc: parse keepalive: %w", err)
 			}
-			if ka.ServerWALEnd >= targetEnd && lastCommit >= targetEnd {
-				return events, lsnString(lastCommit), nil
+			replyWanted = ka.ReplyRequested
+			if s.inTxn {
+				break
 			}
+			if asked {
+				if ka.ServerWALEnd == answered {
+					// Asked twice, and no further: this is all there is.
+					return events, pos.String(), nil
+				}
+				answered = ka.ServerWALEnd
+			}
+			pos = max(pos, ka.ServerWALEnd)
 		case pglogrepl.XLogDataByteID:
-			xld, err := pglogrepl.ParseXLogData(cd.Data[1:])
+			xld, err := pglogrepl.ParseXLogData(data.Data[1:])
 			if err != nil {
-				return events, lsnString(lastCommit), fmt.Errorf("cdc: parse xlogdata: %w", err)
+				return nil, fromPos, fmt.Errorf("cdc: parse xlogdata: %w", err)
 			}
-			done, cerr := s.handleWAL(xld, targetEnd, &lastCommit, &events)
-			if cerr != nil {
-				return events, lsnString(lastCommit), cerr
+			end, err := s.handleWAL(xld.WALData, &events)
+			if err != nil {
+				return nil, fromPos, err
 			}
-			if done {
-				return events, lsnString(lastCommit), nil
+			pos = max(pos, end)
+		}
+		asked = false
+		if replyWanted || time.Since(lastStatus) >= cdcStatusEvery {
+			if err := status(false); err != nil {
+				return nil, fromPos, err
 			}
 		}
 	}
-	return events, lsnString(lastCommit), nil
+	return events, pos.String(), nil
 }
 
-// handleWAL decodes one pgoutput message and appends any row change. It reports
-// done when a COMMIT reaches the target WAL end: the batch is caught up.
-func (s *pgCDCSource) handleWAL(xld pglogrepl.XLogData, targetEnd pglogrepl.LSN, lastCommit *pglogrepl.LSN, events *[]ChangeEvent) (bool, error) {
-	m, err := pglogrepl.Parse(xld.WALData)
+// handleWAL decodes one pgoutput message and appends any row change. For a
+// COMMIT it returns the end of the transaction, otherwise 0.
+func (s *pgCDCSource) handleWAL(data []byte, events *[]ChangeEvent) (pglogrepl.LSN, error) {
+	m, err := pglogrepl.Parse(data)
 	if err != nil {
-		return false, fmt.Errorf("cdc: parse logical message: %w", err)
+		return 0, fmt.Errorf("cdc: parse logical message: %w", err)
 	}
 	switch v := m.(type) {
 	case *pglogrepl.RelationMessage:
 		s.relations[v.RelationID] = v
+	case *pglogrepl.BeginMessage:
+		s.inTxn = true
+	case *pglogrepl.CommitMessage:
+		s.inTxn = false
+		return v.TransactionEndLSN, nil
 	case *pglogrepl.InsertMessage:
 		if ev, ok := s.decodeRow(v.RelationID, v.Tuple, ChangeInsert); ok {
 			*events = append(*events, ev)
 		}
 	case *pglogrepl.UpdateMessage:
 		if ev, ok := s.decodeRow(v.RelationID, v.NewTuple, ChangeUpdate); ok {
+			// The old tuple comes when the key changed, or always under
+			// REPLICA IDENTITY FULL.
+			if old, ok := s.decodeRow(v.RelationID, v.OldTuple, ChangeDelete); ok {
+				ev.Before = old.Key
+			}
 			*events = append(*events, ev)
 		}
 	case *pglogrepl.DeleteMessage:
 		if ev, ok := s.decodeRow(v.RelationID, v.OldTuple, ChangeDelete); ok {
 			*events = append(*events, ev)
 		}
-	case *pglogrepl.CommitMessage:
-		*lastCommit = v.CommitLSN
-		if v.CommitLSN >= targetEnd {
-			return true, nil
-		}
 	}
-	return false, nil
+	return 0, nil
 }
 
 // decodeRow turns a pgoutput tuple into a ChangeEvent, mapping columns by the
@@ -282,24 +366,26 @@ func (s *pgCDCSource) CurrentPosition(ctx context.Context) (string, error) {
 	return ident.XLogPos.String(), nil
 }
 
-// Close releases nothing persistent: the slot and publication outlive the
-// connection by design so the next run resumes. Dropping them is DropSlot's job.
-func (s *pgCDCSource) Close() error { return nil }
-
-// DropSlot removes the slot and publication when the capture is retired, so an
-// abandoned slot cannot pin WAL and fill the source's disk.
-func (s *pgCDCSource) DropSlot(ctx context.Context) error {
-	conn, err := pgconn.Connect(ctx, s.replicationConnString())
+// Drop removes the slot and publication. It waits, within ctx, for a run that
+// is reading the slot to finish.
+func (s *pgCDCSource) Drop(ctx context.Context) error {
+	exists, err := s.slotExists(ctx)
 	if err != nil {
 		return err
 	}
-	defer conn.Close(ctx)
-	if exists, _ := s.slotExists(ctx); exists {
+	if exists {
+		conn, err := pgconn.Connect(ctx, s.replicationConnString())
+		if err != nil {
+			return fmt.Errorf("cdc: open replication connection: %w", err)
+		}
+		defer conn.Close(ctx)
 		if err := pglogrepl.DropReplicationSlot(ctx, conn, s.slotName, pglogrepl.DropReplicationSlotOptions{Wait: true}); err != nil {
 			return fmt.Errorf("cdc: drop slot %q: %w", s.slotName, err)
 		}
 	}
-	_, _ = ExecuteSQLContext(ctx, s.sourceURI, "DROP PUBLICATION IF EXISTS "+pgQuoteIdent(s.pubName))
+	if _, err := ExecuteSQLContext(ctx, s.sourceURI, "DROP PUBLICATION IF EXISTS "+pgQuoteIdent(s.pubName)); err != nil {
+		return fmt.Errorf("cdc: drop publication %q: %w", s.pubName, err)
+	}
 	return nil
 }
 
@@ -322,8 +408,6 @@ func decodePGValue(oid uint32, data []byte) interface{} {
 	}
 	return s
 }
-
-func lsnString(l pglogrepl.LSN) string { return l.String() }
 
 // pgQuoteIdent double-quotes a Postgres identifier.
 func pgQuoteIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }

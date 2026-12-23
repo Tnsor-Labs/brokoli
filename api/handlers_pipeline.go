@@ -27,6 +27,17 @@ type PipelineHandler struct {
 	store     store.Store
 	sched     *engine.Scheduler
 	executors []extensions.NodeExecutor
+	// connections drops the change captures a deleted or changed pipeline
+	// leaves on its source databases. Nil when there is no engine.
+	connections *engine.ConnectionResolver
+}
+
+// releaseCaptures drops the change captures of before that after no longer
+// uses; after is nil for a deleted pipeline.
+func (h *PipelineHandler) releaseCaptures(r *http.Request, before, after *models.Pipeline) {
+	if h.connections != nil {
+		h.connections.ReleaseCaptures(r.Context(), before, after)
+	}
 }
 
 // errNoOrg refuses a pipeline whose creator belongs to no organization.
@@ -606,6 +617,7 @@ func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.
 	h.store.SavePipelineVersion(p.ID, string(snapshot), message)
 
 	h.syncSchedule(&p)
+	h.releaseCaptures(r, existing, &p)
 
 	AuditLog(r, "update", "pipeline", p.ID, map[string]interface{}{"name": existing.Name}, map[string]interface{}{"name": p.Name, "nodes": len(p.Nodes)})
 	return &p, http.StatusOK, ""
@@ -671,7 +683,7 @@ func (h *PipelineHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := h.commitDelete(r, id, resolve, direct, toDelete); err != nil {
+	if err := h.commitDelete(r, existing, resolve, direct, toDelete); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -715,7 +727,18 @@ func dependentsOf(s store.Store, r *http.Request, existing *models.Pipeline) (pi
 // in one transaction, then unregisters what it deleted from the scheduler
 // and audits each change. The caller has already decided the delete may
 // happen: access, the dependents check, and the cascade's workspace check.
-func (h *PipelineHandler) commitDelete(r *http.Request, id, resolve string, direct, toDelete []models.PipelineDepSummary) error {
+func (h *PipelineHandler) commitDelete(r *http.Request, target *models.Pipeline, resolve string, direct, toDelete []models.PipelineDepSummary) error {
+	id := target.ID
+	// Read while they exist: releasing their captures needs their nodes.
+	deleted := []*models.Pipeline{target}
+	for _, d := range toDelete {
+		p, err := scopedStore(h.store, r).PipelineToChange(d.ID)
+		if err != nil {
+			return fmt.Errorf("cascade load %s: %w", d.ID, err)
+		}
+		deleted = append(deleted, p)
+	}
+
 	// All mutations happen inside a single transaction using the tx-scoped store methods.
 	// If any step fails, the transaction rolls back and nothing is persisted.
 	err := h.store.WithTx(func(tx *sql.Tx) error {
@@ -752,6 +775,9 @@ func (h *PipelineHandler) commitDelete(r *http.Request, id, resolve string, dire
 		for _, d := range toDelete {
 			h.sched.Unregister(d.ID)
 		}
+	}
+	for _, p := range deleted {
+		h.releaseCaptures(r, p, nil)
 	}
 	switch resolve {
 	case "cascade":
@@ -993,6 +1019,8 @@ func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.store.SavePipelineVersion(p.ID, snapshot, fmt.Sprintf("rollback to v%d", req.Version))
+	h.syncSchedule(&p)
+	h.releaseCaptures(r, existing, &p)
 
 	writeJSON(w, http.StatusOK, p)
 }

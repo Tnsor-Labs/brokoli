@@ -24,6 +24,9 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 		executors = e.Executors
 	}
 	ph := NewPipelineHandler(s, sched, executors...)
+	if e != nil {
+		ph.connections = e.ConnResolver
+	}
 	rh := NewRunHandler(s, e)
 
 	// The plugin manager is one of the engine's executors; find the
