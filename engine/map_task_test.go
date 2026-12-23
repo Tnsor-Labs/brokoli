@@ -7,6 +7,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
 	"github.com/Tnsor-Labs/brokoli/store"
@@ -186,9 +188,91 @@ func TestMappedTaskValidation(t *testing.T) {
 	if errs := strings.Join(mappedTaskErrors(node(noInput)), ""); !strings.Contains(errs, "declares no input port") {
 		t.Fatalf("no input: %q", errs)
 	}
-	artifactOut := mappedTaskInterface()
-	artifactOut["outputs"] = map[string]interface{}{"result": map[string]interface{}{"value": map[string]interface{}{"kind": "artifact"}}}
-	if errs := strings.Join(mappedTaskErrors(node(artifactOut)), ""); !strings.Contains(errs, "can only output datasets") {
-		t.Fatalf("artifact output: %q", errs)
+	for _, value := range []map[string]interface{}{artifactValue, artifactCollectionValue} {
+		if errs := mappedTaskErrors(node(mappedTaskInterfaceReturning(value))); len(errs) != 0 {
+			t.Errorf("a task returning %v refused: %v", value, errs)
+		}
+	}
+}
+
+var (
+	artifactValue           = map[string]interface{}{"kind": "artifact"}
+	artifactCollectionValue = map[string]interface{}{"kind": "collection", "items": artifactValue,
+		"ordered": true, "item_key": map[string]interface{}{"kind": "string"}}
+)
+
+func mappedTaskInterfaceReturning(value map[string]interface{}) map[string]interface{} {
+	iface := mappedTaskInterface()
+	iface["outputs"] = map[string]interface{}{"result": map[string]interface{}{"value": value}}
+	return iface
+}
+
+// A mapped task may return files. The node's output has a reference to each,
+// and says which item it came from, which the reference itself does not.
+func TestMappedTaskStoresTheFilesOfEveryItem(t *testing.T) {
+	skipIfNoPython3(t)
+	for name, c := range map[string]struct {
+		source string
+		value  map[string]interface{}
+		block  map[string]interface{}
+		want   string
+	}{
+		"one file per item": {
+			"def run(input):\n    return ('report ' + list(input)[0]['id']).encode()\n",
+			artifactValue, map[string]interface{}{"over": "items", "key": "id"},
+			"a: report a|b: report b",
+		},
+		"no key column": {
+			"def run(input):\n    return ('report ' + list(input)[0]['id']).encode()\n",
+			artifactValue, map[string]interface{}{"over": "items"},
+			"0: report a|1: report b",
+		},
+		"several files per item": {
+			"def run(input):\n    i = list(input)[0]['id']\n    return {'csv': ('csv ' + i).encode(), 'pdf': ('pdf ' + i).encode()}\n",
+			artifactCollectionValue, map[string]interface{}{"over": "items", "key": "id"},
+			"a/csv: csv a|a/pdf: pdf a|b/csv: csv b|b/pdf: pdf b",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTaskEngine(t)
+			csv := writeCSV(t, t.TempDir(), "items.csv", "id,n\na,1\nb,2\n")
+			p := mappedTaskPipeline(t, "map-task-files", taskOrg, csv, e.bundle(t, c.source), c.block)
+			p.Nodes[1].Interface = mappedTaskInterfaceReturning(c.value)
+			if ve := ValidatePipeline(p); ve.HasErrors() {
+				t.Fatalf("refused: %v", ve.Error())
+			}
+			if err := e.s.CreatePipeline(p); err != nil {
+				t.Fatal(err)
+			}
+			run, err := e.eng.RunPipeline(p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ds, err := e.eng.ArtifactStore.ReadArtifact(run.ID, "task", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			blobs := e.eng.ArtifactStore.(BlobStoreProvider).Blobs()
+			var got []string
+			for _, row := range ds.Rows {
+				label := fmt.Sprint(row[MapKeyColumn])
+				if k, ok := row[ItemKeyColumn]; ok {
+					label += fmt.Sprintf("/%v", k)
+				}
+				rc, err := blobs.Open(context.Background(), &artifact.ArtifactRef{URI: row["uri"].(string), Checksum: row["checksum"].(string)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				content, err := io.ReadAll(rc)
+				if closeErr := rc.Close(); err != nil || closeErr != nil {
+					t.Fatal(err, closeErr)
+				}
+				got = append(got, label+": "+string(content))
+			}
+			sort.Strings(got)
+			if s := strings.Join(got, "|"); s != c.want || ds.Columns[0] != MapKeyColumn {
+				t.Fatalf("files = %s (columns %v), want %s", s, ds.Columns, c.want)
+			}
+		})
 	}
 }

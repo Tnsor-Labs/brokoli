@@ -877,7 +877,7 @@ func (r *Runner) dispatchTaskInstanceRemotely(node models.Node, digest string, i
 	var outputCapability string
 	if taskNeedsOutputBlobStore(node) {
 		var outURL string
-		outputCapability, outURL, err = r.stageTaskOutputCapability(node, attempt, execFencingGen)
+		outputCapability, outURL, err = r.stageTaskOutputCapability(node, instanceKey, attempt, execFencingGen)
 		if err != nil {
 			return nil, err
 		}
@@ -885,20 +885,21 @@ func (r *Runner) dispatchTaskInstanceRemotely(node models.Node, digest string, i
 	}
 
 	workOrder := &extensions.InstanceWorkOrder{
-		NodeType:          string(models.NodeTypeTask),
-		OrgID:             r.pipe.OrgID,
-		Config:            node.Config,
-		NodeInterface:     node.Interface,
-		InputColumns:      inputColumns,
-		InputRows:         inputRows,
-		InputRef:          inputRef,
-		InputCapability:   inputCapability,
-		OutputCapability:  outputCapability,
-		ControlPlaneURL:   planeURL,
-		CapabilityAttempt: attempt,
-		RunParams:         runParams,
-		TypedParams:       typedParams,
-		TimeoutSeconds:    timeoutSec,
+		NodeType:           string(models.NodeTypeTask),
+		OrgID:              r.pipe.OrgID,
+		Config:             node.Config,
+		NodeInterface:      node.Interface,
+		InputColumns:       inputColumns,
+		InputRows:          inputRows,
+		InputRef:           inputRef,
+		InputCapability:    inputCapability,
+		OutputCapability:   outputCapability,
+		ControlPlaneURL:    planeURL,
+		CapabilityAttempt:  attempt,
+		CapabilityInstance: instanceKey,
+		RunParams:          runParams,
+		TypedParams:        typedParams,
+		TimeoutSeconds:     timeoutSec,
 	}
 	return r.dispatchInstanceWorkOrderRemotely(node.ID, attempt, instanceKey, execFencingGen, workOrder, timeoutSec, r.taskJobCapabilities(digest))
 }

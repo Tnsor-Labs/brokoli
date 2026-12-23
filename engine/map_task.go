@@ -11,6 +11,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
+	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -29,13 +31,6 @@ func mappedTaskErrors(n models.Node) []string {
 	}
 	if _, declaresInput := portValueFromInterface(effectiveNodeInterface(n), "inputs", "input"); !declaresInput {
 		errs = append(errs, fmt.Sprintf("Node %q: a mapped task receives each item as its input, but this task declares no input port", n.Name))
-	}
-	if taskNeedsOutputBlobStore(n) {
-		// A remote item writes stored outputs under a grant scoped to the
-		// node's attempt, not the item's, so every item's worker would
-		// hold the same grant. Dataset outputs travel back in the job's
-		// result and need none.
-		errs = append(errs, fmt.Sprintf("Node %q: a mapped task can only output datasets in this version; this task declares an artifact or collection output", n.Name))
 	}
 	return errs
 }
@@ -76,15 +71,41 @@ func (r *Runner) runMappedTask(ctx context.Context, node models.Node, edgeInputs
 	}
 	_, hasAttempts := r.store.(store.ExecutionAttemptStore)
 	remote := hasAttempts && r.instanceJobQueue != nil
+	storesOutput := taskNeedsOutputBlobStore(itemNode)
 	return r.fanOut(ctx, node, cfg, items, nodeAttempt, remote, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
 		itemDS := &common.DataSet{Columns: columnsOf(items[i]), Rows: []common.DataRow{items[i]}}
 		return r.executeMappedInstance(ctx, node, nodeAttempt, i, key, len(items), timeoutSec, remote, func(ctx context.Context, fencingGen int64, dispatched bool) (*common.DataSet, string, error) {
+			var ds *common.DataSet
+			var err error
 			if dispatched {
-				ds, err := r.dispatchTaskInstanceRemotely(itemNode, digest, itemDS, timeoutSec, nodeAttempt, key, fencingGen)
-				return ds, "", err
+				ds, err = r.dispatchTaskInstanceRemotely(itemNode, digest, itemDS, timeoutSec, nodeAttempt, key, fencingGen)
+			} else {
+				ds, err = r.runTaskLocally(ctx, itemNode, digest, itemDS, timeoutSec)
 			}
-			ds, err := r.runTaskLocally(ctx, itemNode, digest, itemDS, timeoutSec)
+			if err == nil && storesOutput {
+				ds = withMapKey(ds, key)
+			}
 			return ds, "", err
 		})
 	})
+}
+
+// MapKeyColumn names, in the output of a mapped task that stores files, the
+// item each row came from. A reference to stored bytes says nothing about the
+// item, and the task cannot add a column to it as it can to a dataset.
+const MapKeyColumn = "map_key"
+
+// withMapKey returns ds with the item of instanceKey in MapKeyColumn: the
+// value of the key column, or the item's index when map.key names none.
+func withMapKey(ds *common.DataSet, instanceKey string) *common.DataSet {
+	_, item, _ := strings.Cut(instanceKey, ":")
+	out := &common.DataSet{
+		Columns: append([]string{MapKeyColumn}, ds.Columns...),
+		Rows:    make([]common.DataRow, len(ds.Rows)),
+	}
+	for i, row := range ds.Rows {
+		out.Rows[i] = maps.Clone(row)
+		out.Rows[i][MapKeyColumn] = item
+	}
+	return out
 }

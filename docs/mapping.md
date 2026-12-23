@@ -127,13 +127,29 @@ and attempt, so items run on as many workers as are free, up to
 `max_parallel` (see [How many items run at once](#how-many-items-run-at-once)).
 Without them, items run on the server.
 
-Two shapes are refused when the pipeline is saved:
+A task that declares no input port is refused when the pipeline is saved.
+Each item reaches the task only as its input, so such a task would run the
+same way for every item.
 
-- A task that declares no input port. Each item reaches the task only as
-  its input, so such a task would run the same way for every item.
-- A task that declares an artifact or collection output. Those outputs are
-  written under a grant that belongs to the node's attempt, not to one
-  item's, so in this version a mapped task outputs datasets only.
+### Tasks that return files
+
+A mapped task may declare an artifact output, or a collection of artifacts.
+The node's output is then a dataset of references, one row per file, with the
+item each came from in `map_key`:
+
+| `map_key` | `uri` | `media_type` | `size_bytes` | `checksum` |
+| --- | --- | --- | --- | --- |
+| `north` | `local://...` | `application/pdf` | `48213` | `sha256:...` |
+| `south` | `local://...` | `application/pdf` | `51877` | `sha256:...` |
+
+`map_key` is the item's value in the column that `map.key` names, as text, or
+the item's position from `0` when the block has no `key`. A collection also has
+its own `item_key` column, so one item can return several files.
+
+A remote worker stores a file through the server, under a grant for that item
+and that attempt. It is no use for another item, nor for this one after its
+attempt has been claimed again. Server and workers must both be on a version
+that has this: an older worker's files are refused, and its items fail.
 
 ## Mapping a `source_db` node
 

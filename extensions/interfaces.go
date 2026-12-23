@@ -625,6 +625,9 @@ type InstanceWorkOrder struct {
 	// usable. It is also why an older claimant, which sends no
 	// capability, needs none of this.
 	CapabilityAttempt int `json:"capability_attempt,omitempty"`
+	// CapabilityInstance is the item the capabilities are bound to, for
+	// the same reason. Empty when they belong to the node's own attempt.
+	CapabilityInstance string `json:"capability_instance,omitempty"`
 	// OutputCapability is an attempt-scoped WRITE grant, present only
 	// when the node declares an output kind whose bytes go to the blob
 	// store (artifact, or a collection containing one).
