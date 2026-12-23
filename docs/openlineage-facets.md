@@ -20,8 +20,14 @@ Emission is best effort. A catalogue that is down or rejecting events
 does not fail the run: the failure is logged and the run continues. A
 run is the product; lineage is a report about it.
 
-Three events per run: `START` before execution, then `COMPLETE` or
-`FAIL`.
+Two events per run: `START` when it begins, then `COMPLETE` or `FAIL`. A
+cancelled run is a `FAIL` whose error says so. A run that waits on a
+condition sends nothing while it waits. One that is cancelled or refused
+before it begins sends nothing at all.
+
+The events are sent in the background, so a slow catalogue does not slow
+runs down. If more than 1000 are waiting, new ones are dropped and
+logged.
 
 ## Dataset naming
 
@@ -161,8 +167,7 @@ edges are derived and the evidence each carries. Edges below the
 is in a shared catalogue it is indistinguishable from a derivation
 somebody proved, and it outlives any caveat attached to it.
 
-**Any event at all for a run that did not go through the engine's run
-lifecycle.** Emission is wired into that path and nowhere else.
+**A preview.** It writes nothing.
 
 ## Implementing the interface yourself
 

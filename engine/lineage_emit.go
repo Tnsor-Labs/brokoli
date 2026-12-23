@@ -2,6 +2,9 @@ package engine
 
 import (
 	"log"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -9,51 +12,134 @@ import (
 
 // Emitting run lifecycle events to a lineage catalogue.
 //
-// The emitter existed, was constructed at startup, and was called from
-// nowhere: nothing in either repository read the registry field. So a
-// deployment that configured a catalogue endpoint received no events at
-// all, and the events the emitter could have sent carried empty inputs
-// and outputs -- the two fields OpenLineage exists to convey.
-//
 // Emission is best effort and logged. A catalogue being down must not
 // fail a run: the run is the product, and lineage is a report about it.
 
-// emitLineageStart reports that a run began, naming what it will read
-// and write.
-func (e *Engine) emitLineageStart(pipe *models.Pipeline, runID string) {
+// Runner.Execute reports, so every way to start a run is covered, and
+// endedWithoutRunner reports the runs that end while nothing executes them.
+// The events go out in the background: a slow catalogue must not hold up a
+// run, nor the slot it runs in.
+
+const (
+	// lineageSenders is how many events go to the catalogue at once.
+	lineageSenders = 8
+	// maxLineageWaiting is how many may wait for that. More are dropped: a
+	// catalogue that hangs would otherwise collect them without end.
+	maxLineageWaiting = 1000
+)
+
+// lineageQueue sends events in the background, a run's end after its start.
+type lineageQueue struct {
+	slots    chan struct{}
+	waiting  atomic.Int64
+	starting sync.Map // run ID -> chan struct{}, closed once its start was sent
+}
+
+func newLineageQueue() *lineageQueue {
+	return &lineageQueue{slots: make(chan struct{}, lineageSenders)}
+}
+
+// reportRunStart tells the catalogue that run began, and what it reads and
+// writes. A run that never finishes is then still seen as one that started.
+func (e *Engine) reportRunStart(pipe *models.Pipeline, run *models.Run) {
 	if e.Lineage == nil || pipe == nil {
 		return
 	}
-	inputs, outputs := lineageDatasets(pipe)
-	if err := e.Lineage.EmitRunStart(pipe.ID, pipe.Name, runID, inputs, outputs); err != nil {
-		log.Printf("lineage: could not report the start of run %s: %v", runID, err)
+	runID, sent := run.ID, make(chan struct{})
+	e.lineage.starting.Store(runID, sent)
+	done := func() {
+		e.lineage.starting.CompareAndDelete(runID, sent)
+		close(sent)
+	}
+	if !e.sendLineage(runID, "start", nil, done, func() error {
+		inputs, outputs := lineageDatasets(pipe)
+		return e.Lineage.EmitRunStart(pipe.ID, pipe.Name, runID, inputs, outputs)
+	}) {
+		done()
 	}
 }
 
-// emitLineageComplete reports that a run finished successfully.
-func (e *Engine) emitLineageComplete(pipe *models.Pipeline, runID string, durationMs int64) {
-	if e.Lineage == nil || pipe == nil {
+// reportRunEnd tells the catalogue how run ended, or nothing when it has
+// not. The datasets are sent on a failure too: the run that failed is the
+// one somebody is looking for.
+func (e *Engine) reportRunEnd(pipe *models.Pipeline, run *models.Run) {
+	if e.Lineage == nil || pipe == nil || !isTerminalRunStatus(run.Status) {
 		return
 	}
-	inputs, outputs := lineageDatasets(pipe)
-	if err := e.Lineage.EmitRunComplete(pipe.ID, pipe.Name, runID, durationMs, inputs, outputs); err != nil {
-		log.Printf("lineage: could not report the completion of run %s: %v", runID, err)
+	runID, status, reason := run.ID, run.Status, run.Error
+	var took time.Duration
+	if run.StartedAt != nil && run.FinishedAt != nil {
+		took = run.FinishedAt.Sub(*run.StartedAt)
 	}
+	var started chan struct{}
+	if sent, ok := e.lineage.starting.Load(runID); ok {
+		started = sent.(chan struct{})
+	}
+	e.sendLineage(runID, "end", started, nil, func() error {
+		inputs, outputs := lineageDatasets(pipe)
+		if status == models.RunStatusSuccess {
+			return e.Lineage.EmitRunComplete(pipe.ID, pipe.Name, runID, took.Milliseconds(), inputs, outputs)
+		}
+		return e.Lineage.EmitRunFail(pipe.ID, pipe.Name, runID, reason, inputs, outputs)
+	})
 }
 
-// emitLineageFail reports that a run failed.
-//
-// The datasets are sent on a failure too. A catalogue that only hears
-// about successes shows a pipeline as healthy while it is broken, and
-// the run that failed is the one somebody is looking for.
-func (e *Engine) emitLineageFail(pipe *models.Pipeline, runID, errMsg string) {
-	if e.Lineage == nil || pipe == nil {
+// sendLineage sends one event once after is closed (nil waits for nothing),
+// then calls done. It reports false when it dropped the event.
+func (e *Engine) sendLineage(runID, what string, after <-chan struct{}, done func(), send func() error) bool {
+	q := e.lineage
+	if q.waiting.Add(1) > maxLineageWaiting {
+		q.waiting.Add(-1)
+		log.Printf("lineage: the catalogue is too slow; the %s of run %s was not reported", what, runID)
+		return false
+	}
+	work := func() {
+		defer q.waiting.Add(-1)
+		if done != nil {
+			defer done()
+		}
+		if after != nil {
+			<-after
+		}
+		q.slots <- struct{}{}
+		defer func() { <-q.slots }()
+		if err := send(); err != nil {
+			log.Printf("lineage: could not report the %s of run %s: %v", what, runID, err)
+		}
+	}
+	if e.closing() {
+		// A run that ends during shutdown: nothing would wait for a
+		// goroutine started now.
+		work()
+	} else {
+		e.bg.Go(work)
+	}
+	return true
+}
+
+// endedWithoutRunner is for a run that ended while no Runner executed it:
+// cancelled or timed out while it waited, refused, or closed by recovery.
+func (e *Engine) endedWithoutRunner(run *models.Run) {
+	e.startDependents(run)
+	if e.Lineage == nil {
 		return
 	}
-	inputs, outputs := lineageDatasets(pipe)
-	if err := e.Lineage.EmitRunFail(pipe.ID, pipe.Name, runID, errMsg, inputs, outputs); err != nil {
-		log.Printf("lineage: could not report the failure of run %s: %v", runID, err)
-	}
+	e.goBG(func() {
+		ended, err := e.store.GetRun(run.ID)
+		if err != nil {
+			log.Printf("lineage: read run %s to report its end: %v", run.ID, err)
+			return
+		}
+		if ended.StartedAt == nil {
+			return // it never ran, and the catalogue has not heard of it
+		}
+		pipe, err := e.resolvePipelineForRun(ended.PipelineID, ended.PipelineVersion)
+		if err != nil {
+			log.Printf("lineage: read the pipeline of run %s to report its end: %v", run.ID, err)
+			return
+		}
+		e.reportRunEnd(pipe, ended)
+	})
 }
 
 // lineageDatasets converts the pipeline's assets into the wire shape.

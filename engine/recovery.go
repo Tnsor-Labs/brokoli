@@ -595,7 +595,7 @@ func (e *Engine) finalizeRecoveredRun(run *models.Run, status models.RunStatus, 
 		commitConnectorState(e.store, run)
 	}
 	common.SLog().Info("recovery: run reconciled from event log", common.RunAttr(run.ID), "status", status)
-	e.startDependents(run)
+	e.endedWithoutRunner(run)
 	return recoveryOutcomeReconciled, nil
 }
 
@@ -638,7 +638,7 @@ func (e *Engine) markRecoveryFailed(run *models.Run, reason string) (recoveryOut
 		e.appendEvent(&models.RunEvent{RunID: run.ID, EventType: models.RunEventRecoveryCompleted})
 		atomic.AddInt64(&e.RunsRecovered, 1)
 		common.SLog().Info("recovery: run closed out as cancelled per durable cancel intent", common.RunAttr(run.ID), "reason", reason)
-		e.startDependents(run)
+		e.endedWithoutRunner(run)
 		return recoveryOutcomeReconciled, nil
 	}
 
@@ -663,7 +663,7 @@ func (e *Engine) markRecoveryFailed(run *models.Run, reason string) (recoveryOut
 	atomic.AddInt64(&e.RunsFailed, 1)
 	common.SLog().Error("recovery: run has no recoverable path — marked failed", common.RunAttr(run.ID), "reason", reason)
 	e.reportRecoveryFailure(run, errMsg)
-	e.startDependents(run)
+	e.endedWithoutRunner(run)
 	return recoveryOutcomeFailed, nil
 }
 

@@ -194,6 +194,7 @@ type Engine struct {
 	shutdown  chan struct{}
 	closeOnce sync.Once
 	bg        sync.WaitGroup
+	lineage   *lineageQueue
 
 	RunsTotal     int64
 	RunsSucceeded int64
@@ -421,6 +422,7 @@ func NewEngine(s store.Store) *Engine {
 		RecoveryTransitionGracePeriod: defaultRecoveryTransitionGracePeriod,
 		RecoveryMinRunAge:             defaultRecoveryMinRunAge,
 		shutdown:                      make(chan struct{}),
+		lineage:                       newLineageQueue(),
 		eventCh:                       make(chan models.Event, eventBuf),
 		active:                        make(map[string]*Runner),
 		maxConcurrent:                 maxC,
@@ -589,7 +591,7 @@ func (e *Engine) CancelRun(runID string) error {
 				})
 				e.emitCancelledEvent(runID, run.PipelineID, "")
 				run.Status = models.RunStatusCancelled
-				e.startDependents(run)
+				e.endedWithoutRunner(run)
 				return nil
 			}
 		}
@@ -620,7 +622,7 @@ func (e *Engine) CancelRun(runID string) error {
 				})
 				e.emitCancelledEvent(runID, run.PipelineID, "")
 				run.Status = models.RunStatusCancelled
-				e.startDependents(run)
+				e.endedWithoutRunner(run)
 				return nil
 			}
 			// It woke: record the intent now that it is running, so its
@@ -856,6 +858,7 @@ func (e *Engine) newRunRunner(pipe *models.Pipeline, requiredCapabilities ...[]s
 	runner.checkpointStore = e.PaginationCheckpointStore
 	runner.metrics = e.newRunnerMetrics()
 	runner.dataCapIssuer = e.DataCapIssuer
+	runner.onStart, runner.onEnd = e.reportRunStart, e.reportRunEnd
 	return runner
 }
 
@@ -1004,20 +1007,8 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 			delete(e.active, runID)
 			e.mu.Unlock()
 		}()
-		// The catalogue hears about the run before it runs, so a run that
-		// never finishes is still visible as one that started. Reporting
-		// only on completion makes a hung pipeline indistinguishable from
-		// one nobody triggered.
-		startedAt := time.Now()
-		e.emitLineageStart(pipe, runID)
-
 		run, err := runner.Execute()
 		e.countRunOutcome(err)
-		if err != nil {
-			e.emitLineageFail(pipe, runID, err.Error())
-		} else {
-			e.emitLineageComplete(pipe, runID, time.Since(startedAt).Milliseconds())
-		}
 		// Signal the caller first so the RunPipeline return latency does not include
 		// downstream trigger-mode fan-out. Fire dependents asynchronously — they'll
 		// re-enter RunPipeline through their own goroutines.
@@ -1556,7 +1547,7 @@ func (e *Engine) failAcceptedRun(run *models.Run, cause error) (*models.Run, err
 			Error:      run.Error,
 		},
 	})
-	e.startDependents(run)
+	e.endedWithoutRunner(run)
 	return run, cause
 }
 

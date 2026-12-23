@@ -126,6 +126,7 @@ func runWithLineage(t *testing.T, s *store.SQLiteStore, pipelineID string, cap *
 		_ = eng.Close(ctx)
 	})
 	_, _ = eng.RunPipeline(pipelineID)
+	eng.bg.Wait()
 }
 
 // The bug: nothing called the emitter. A successful run must produce a
