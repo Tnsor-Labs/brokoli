@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { Button, Checkbox, Field, IconButton, Input, Select } from '@brokoli/ui'
 import { MapEditor, split, str, type FormCtx } from './fields'
 import type { DatasetSchema, DatasetSchemaColumn } from '../document'
+import { expressionType, unknownNames } from '../expression'
 
 type Rule = Record<string, unknown> & { type: string }
 
@@ -140,40 +141,6 @@ function ColumnField({
   )
 }
 
-function expressionReferences(expression: string, schema: DatasetSchema | undefined) {
-  if (!schema || !/[+*/<>=()-]/.test(expression)) return []
-  const known = new Set(knownColumns(schema))
-  const ignored = new Set(['and', 'or', 'not', 'in', 'true', 'false', 'null'])
-  return [...new Set(expression.match(/[A-Za-z_][A-Za-z0-9_.]*/g) ?? [])].filter(
-    (token) => !ignored.has(token.toLowerCase()) && !known.has(token),
-  )
-}
-
-export function expressionType(
-  expression: string,
-  schema: DatasetSchema | undefined,
-): DatasetSchemaColumn['type'] | undefined {
-  const value = expression.trim()
-  if (!value) return undefined
-  const direct = schema?.columns.find((column) => column.name === value)?.type
-  if (direct) return direct
-  if (/^(true|false)$/i.test(value)) return { kind: 'boolean' }
-  if (/^-?\d+$/.test(value)) return { kind: 'int64' }
-  if (/^-?(?:\d+\.\d*|\d*\.\d+)$/.test(value)) return { kind: 'float64' }
-  if (/^(['"]).*\1$/.test(value)) return { kind: 'string' }
-  if (/[+*/-]/.test(value)) {
-    const descriptors = (value.match(/[A-Za-z_][A-Za-z0-9_.]*/g) ?? []).map(
-      (name) => schema?.columns.find((column) => column.name === name)?.type,
-    )
-    const types = descriptors.map((type) => type?.kind)
-    if (types.length && types.every((type) => type === 'decimal') && !value.includes('/'))
-      return descriptors[0]
-    if (types.includes('float64') || value.includes('/')) return { kind: 'float64' }
-    if (types.length && types.every((type) => type === 'int64')) return { kind: 'int64' }
-  }
-  return { kind: 'unknown' }
-}
-
 function typeLabel(type: DatasetSchemaColumn['type'] | undefined) {
   if (!type) return ''
   if (type.kind !== 'decimal') return type.kind ?? 'unknown'
@@ -226,13 +193,13 @@ function RuleBody({
         <Field
           label="Keep rows where"
           hint={
-            expressionReferences(str(rule.condition), schema).length
+            unknownNames(str(rule.condition), schema).length
               ? undefined
               : 'Forms: status = active, amount >= 100, country in [PT, BR]. Numbers compare numerically, anything else as text.'
           }
           error={
-            expressionReferences(str(rule.condition), schema).length
-              ? `Unknown columns: ${expressionReferences(str(rule.condition), schema).join(', ')}`
+            unknownNames(str(rule.condition), schema).length
+              ? `Unknown columns: ${unknownNames(str(rule.condition), schema).join(', ')}`
               : undefined
           }
         >
@@ -310,13 +277,13 @@ function RuleBody({
           <Field
             label="Expression"
             hint={
-              expressionReferences(str(rule.expression), schema).length
+              unknownNames(str(rule.expression), schema).length
                 ? undefined
-                : `Inferred type: ${typeLabel(expressionType(str(rule.expression), schema)) || 'unknown'}. Use fields from the upstream schema in arithmetic expressions.`
+                : `Inferred type: ${typeLabel(expressionType(str(rule.expression), schema)) || 'unknown'}. Compute with column names, for example quantity * price or if(total > 100, 'large', 'small'). A name on its own is written as text.`
             }
             error={
-              expressionReferences(str(rule.expression), schema).length
-                ? `Unknown columns: ${expressionReferences(str(rule.expression), schema).join(', ')}`
+              unknownNames(str(rule.expression), schema).length
+                ? `Unknown columns: ${unknownNames(str(rule.expression), schema).join(', ')}`
                 : undefined
             }
           >

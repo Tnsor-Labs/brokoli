@@ -254,15 +254,52 @@ describe('declared join schemas', () => {
 })
 
 describe('transform output schemas', () => {
-  const schema = { columns: [{ name: 'id', type: { kind: 'int64' } }, { name: 'price', type: { kind: 'decimal', precision: 12, scale: 2 } }, { name: 'status', type: { kind: 'string' } }], additional_columns: 'closed' }
+  const schema = {
+    columns: [
+      { name: 'id', type: { kind: 'int64' } },
+      { name: 'price', type: { kind: 'decimal', precision: 12, scale: 2 } },
+      { name: 'status', type: { kind: 'string' } },
+    ],
+    additional_columns: 'closed',
+  }
   it('carries schema through rename, drop, and add-column rules', () => {
-    const result = transformOutputSchema(schema, { rules: [{ type: 'rename_columns', mapping: { status: 'state' } }, { type: 'drop_columns', columns: ['id'] }, { type: 'add_column', name: 'total', expression: 'price * price' }] })
-    expect(result?.columns).toEqual([{ name: 'price', type: { kind: 'decimal', precision: 12, scale: 2 } }, { name: 'state', type: { kind: 'string' } }, { name: 'total', type: { kind: 'decimal', precision: 12, scale: 2 } }])
+    const result = transformOutputSchema(schema, {
+      rules: [
+        { type: 'rename_columns', mapping: { status: 'state' } },
+        { type: 'drop_columns', columns: ['id'] },
+        { type: 'add_column', name: 'total', expression: 'price * price' },
+      ],
+    })
+    expect(result?.columns).toEqual([
+      { name: 'price', type: { kind: 'decimal', precision: 12, scale: 2 } },
+      { name: 'state', type: { kind: 'string' } },
+      { name: 'total', type: { kind: 'float64' } },
+    ])
   })
   it('propagates a transform schema into a downstream join', () => {
-    const nodes = [node('left', 'source_file', { config: { schema } }), node('transform', 'transform', { config: { rules: [{ type: 'rename_columns', mapping: { id: 'user_id' } }] } }), node('right', 'source_file', { config: { schema: { columns: [{ name: 'user_id', type: { kind: 'int64' } }], additional_columns: 'closed' } } }), node('join', 'join', { config: { left_key: 'user_id', right_key: 'user_id' } })]
-    const edges = [{ from: 'left', to: 'transform' }, { from: 'transform', to: 'join' }, { from: 'right', to: 'join' }]
-    expect(outputSchemaForNode('join', nodes, edges)?.columns.map((column) => column.name)).toEqual(['user_id', 'price', 'status'])
+    const nodes = [
+      node('left', 'source_file', { config: { schema } }),
+      node('transform', 'transform', {
+        config: { rules: [{ type: 'rename_columns', mapping: { id: 'user_id' } }] },
+      }),
+      node('right', 'source_file', {
+        config: {
+          schema: {
+            columns: [{ name: 'user_id', type: { kind: 'int64' } }],
+            additional_columns: 'closed',
+          },
+        },
+      }),
+      node('join', 'join', { config: { left_key: 'user_id', right_key: 'user_id' } }),
+    ]
+    const edges = [
+      { from: 'left', to: 'transform' },
+      { from: 'transform', to: 'join' },
+      { from: 'right', to: 'join' },
+    ]
+    expect(outputSchemaForNode('join', nodes, edges)?.columns.map((column) => column.name)).toEqual(
+      ['user_id', 'price', 'status'],
+    )
   })
   it('supports the engine aliases and aggregation field alias', () => {
     const result = transformOutputSchema(schema, {
@@ -270,39 +307,124 @@ describe('transform output schemas', () => {
         { type: 'rename', mapping: { status: 'state' } },
         { type: 'drop', columns: ['id'] },
         { type: 'filter', condition: 'state = active' },
-        { type: 'aggregate', group_by: ['state'], aggregations: [{ column: 'price', function: 'sum' }] },
+        {
+          type: 'aggregate',
+          group_by: ['state'],
+          aggregations: [{ column: 'price', function: 'sum' }],
+        },
       ],
     })
-    expect(result?.columns).toEqual([{ name: 'state', type: { kind: 'string' } }, { name: 'sum_price', type: { kind: 'float64' } }])
+    expect(result?.columns).toEqual([
+      { name: 'state', type: { kind: 'string' } },
+      { name: 'sum_price', type: { kind: 'float64' } },
+    ])
   })
   it('uses engine aggregate names when aliases are omitted', () => {
-    const result = transformOutputSchema(schema, { rules: [{ type: 'aggregate', group_by: ['status'], agg_fields: [{ column: 'price', function: 'min' }, { column: 'id', function: 'count' }] }] })
-    expect(result?.columns).toEqual([{ name: 'status', type: { kind: 'string' } }, { name: 'min_price', type: { kind: 'float64' } }, { name: 'count_id', type: { kind: 'int64' } }])
+    const result = transformOutputSchema(schema, {
+      rules: [
+        {
+          type: 'aggregate',
+          group_by: ['status'],
+          agg_fields: [
+            { column: 'price', function: 'min' },
+            { column: 'id', function: 'count' },
+          ],
+        },
+      ],
+    })
+    expect(result?.columns).toEqual([
+      { name: 'status', type: { kind: 'string' } },
+      { name: 'min_price', type: { kind: 'float64' } },
+      { name: 'count_id', type: { kind: 'int64' } },
+    ])
   })
   it('invalidates collisions and malformed aggregate references instead of guessing', () => {
-    expect(transformOutputSchema(schema, { rules: [{ type: 'rename_columns', mapping: { id: 'status' } }] })).toBeUndefined()
-    expect(transformOutputSchema(schema, { rules: [{ type: 'aggregate', group_by: ['missing'], agg_fields: [] }] })).toBeUndefined()
+    expect(
+      transformOutputSchema(schema, {
+        rules: [{ type: 'rename_columns', mapping: { id: 'status' } }],
+      }),
+    ).toBeUndefined()
+    expect(
+      transformOutputSchema(schema, {
+        rules: [{ type: 'aggregate', group_by: ['missing'], agg_fields: [] }],
+      }),
+    ).toBeUndefined()
   })
   it('rejects incompatible join key types and malformed declared schemas', () => {
-    expect(joinOutputSchema({ columns: [{ name: 'id', type: { kind: 'int64' } }] }, { columns: [{ name: 'id', type: { kind: 'string' } }] }, { left_key: 'id', right_key: 'id' }).error).toMatch(/incompatible/)
-    const nodes = [node('source', 'source_file', { config: { schema: { columns: [{ name: '', type: { kind: 'string' } }] } } })]
+    expect(
+      joinOutputSchema(
+        { columns: [{ name: 'id', type: { kind: 'int64' } }] },
+        { columns: [{ name: 'id', type: { kind: 'string' } }] },
+        { left_key: 'id', right_key: 'id' },
+      ).error,
+    ).toMatch(/incompatible/)
+    const nodes = [
+      node('source', 'source_file', {
+        config: { schema: { columns: [{ name: '', type: { kind: 'string' } }] } },
+      }),
+    ]
     expect(outputSchemaForNode('source', nodes, [])).toBeUndefined()
   })
   it('stops resolving cycles instead of recursing forever', () => {
-    const nodes = [node('a', 'transform', { config: { rules: [] } }), node('b', 'transform', { config: { rules: [] } })]
-    const edges = [{ from: 'a', to: 'b' }, { from: 'b', to: 'a' }]
+    const nodes = [
+      node('a', 'transform', { config: { rules: [] } }),
+      node('b', 'transform', { config: { rules: [] } }),
+    ]
+    const edges = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'a' },
+    ]
     expect(outputSchemaForNode('a', nodes, edges)).toBeUndefined()
   })
   it('passes schemas through partition nodes and compatible unions', () => {
-    const schema = { columns: [{ name: 'id', type: { kind: 'int64' } }], additional_columns: 'closed' }
-    const nodes = [node('a', 'source_file', { config: { schema } }), node('b', 'source_file', { config: { schema } }), node('map', 'dataset_map'), node('union', 'union')]
-    const edges = [{ from: 'a', to: 'map' }, { from: 'map', to: 'union' }, { from: 'b', to: 'union' }]
-    expect(outputSchemaForNode('map', nodes, edges)?.columns.map((column) => column.name)).toEqual(['id'])
-    expect(outputSchemaForNode('union', nodes, edges)?.columns.map((column) => column.name)).toEqual(['id'])
+    const schema = {
+      columns: [{ name: 'id', type: { kind: 'int64' } }],
+      additional_columns: 'closed',
+    }
+    const nodes = [
+      node('a', 'source_file', { config: { schema } }),
+      node('b', 'source_file', { config: { schema } }),
+      node('map', 'dataset_map'),
+      node('union', 'union'),
+    ]
+    const edges = [
+      { from: 'a', to: 'map' },
+      { from: 'map', to: 'union' },
+      { from: 'b', to: 'union' },
+    ]
+    expect(outputSchemaForNode('map', nodes, edges)?.columns.map((column) => column.name)).toEqual([
+      'id',
+    ])
+    expect(
+      outputSchemaForNode('union', nodes, edges)?.columns.map((column) => column.name),
+    ).toEqual(['id'])
   })
   it('refuses to guess an incompatible union schema', () => {
-    const nodes = [node('a', 'source_file', { config: { schema: { columns: [{ name: 'id', type: { kind: 'int64' } }], additional_columns: 'closed' } } }), node('b', 'source_file', { config: { schema: { columns: [{ name: 'id', type: { kind: 'string' } }], additional_columns: 'closed' } } }), node('union', 'union')]
-    expect(outputSchemaForNode('union', nodes, [{ from: 'a', to: 'union' }, { from: 'b', to: 'union' }])).toBeUndefined()
+    const nodes = [
+      node('a', 'source_file', {
+        config: {
+          schema: {
+            columns: [{ name: 'id', type: { kind: 'int64' } }],
+            additional_columns: 'closed',
+          },
+        },
+      }),
+      node('b', 'source_file', {
+        config: {
+          schema: {
+            columns: [{ name: 'id', type: { kind: 'string' } }],
+            additional_columns: 'closed',
+          },
+        },
+      }),
+      node('union', 'union'),
+    ]
+    expect(
+      outputSchemaForNode('union', nodes, [
+        { from: 'a', to: 'union' },
+        { from: 'b', to: 'union' },
+      ]),
+    ).toBeUndefined()
   })
 })
 
@@ -357,7 +479,10 @@ describe('auto layout', () => {
 
 describe('arrangeStacked', () => {
   it('lays out nodes that all share one position', () => {
-    const out = arrangeStacked([node('a', 'source_db'), node('b', 'transform')], [{ from: 'a', to: 'b' }])
+    const out = arrangeStacked(
+      [node('a', 'source_db'), node('b', 'transform')],
+      [{ from: 'a', to: 'b' }],
+    )
     expect(out[1].position.x).toBeGreaterThan(out[0].position.x)
   })
   it('leaves a single node and spread nodes alone', () => {
