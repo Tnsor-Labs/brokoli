@@ -94,6 +94,9 @@ func TestClickHouseAppendMatchesTheStatementPath(t *testing.T) {
 			}
 			out = append(out, fmt.Sprintf("%d|%s|%v|%s", id, city, amount, note))
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		rows.Close()
 		results[path] = strings.Join(out, "\u0000")
 	}
@@ -157,6 +160,9 @@ func TestClickHouseCreateTableRendersEngineAndNullable(t *testing.T) {
 			t.Fatal(err)
 		}
 		got[name] = typ
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	for col, want := range map[string]string{
 		// Every column Nullable -- id's NOT NULL included -- because pgx
@@ -418,6 +424,9 @@ func TestClickHouseStringValuesMatchAcrossPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			out = append(out, fmt.Sprintf("%d|%v|%s|%v|%s", id, amount, price, flag, city))
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
 		}
 		rows.Close()
 		results[path] = strings.Join(out, " ")

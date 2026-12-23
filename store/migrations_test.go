@@ -43,6 +43,9 @@ func recorded(t *testing.T, db *sql.DB) []int {
 		}
 		vs = append(vs, v)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return vs
 }
 

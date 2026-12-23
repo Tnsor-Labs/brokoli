@@ -80,6 +80,9 @@ func TestClickHouseOverwriteMatchesTheStatementPath(t *testing.T) {
 			}
 			out = append(out, fmt.Sprintf("%d|%s", id, city))
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		rows.Close()
 		results[path] = strings.Join(out, " ")
 	}
@@ -153,6 +156,9 @@ func TestClickHouseOverwriteFailureLeavesTheWeakerState(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = append(got, fmt.Sprintf("%d|%s", id, city))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0] != "1|new" {
 		t.Errorf("after a failed overwrite the table holds %v; the documented state is the truncate "+

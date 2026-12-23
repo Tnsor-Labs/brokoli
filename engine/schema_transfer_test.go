@@ -141,6 +141,9 @@ func TestMigrationCarriesIntegerWidth(t *testing.T) {
 		name := string(vals[0].([]byte))
 		seen[name] = strings.ToLower(string(vals[1].([]byte)))
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.HasPrefix(seen["id"], "bigint") {
 		t.Errorf("id column is %q, want bigint — a narrower type cannot hold the source", seen["id"])
 	}

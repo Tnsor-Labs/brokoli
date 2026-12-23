@@ -141,6 +141,9 @@ func TestDBTModelComposesWithASinkOnTheSameConnection(t *testing.T) {
 		}
 		rows[id] = name
 	}
+	if err := q.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if len(rows) != 3 || rows[1] != "alice" || rows[3] != "carol" {
 		t.Fatalf("sink contents = %v, want the model's three rows", rows)
 	}

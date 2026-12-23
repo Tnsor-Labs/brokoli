@@ -127,6 +127,9 @@ func TestMySQLBulkEquivalence(t *testing.T) {
 			}
 			out = append(out, fmt.Sprintf("%d|%s|%s|%s", id, v, f, tsv))
 		}
+		if err := rs.Err(); err != nil {
+			t.Fatal(err)
+		}
 		return out
 	}
 	got, want := q("bulk_eq_load"), q("bulk_eq_stmt")

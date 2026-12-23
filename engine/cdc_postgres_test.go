@@ -116,6 +116,9 @@ func assertRows(t *testing.T, db *sql.DB, table string, want map[int]string) {
 		}
 		got[id] = name
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != len(want) {
 		t.Fatalf("%s has %d rows, want %d: got=%v want=%v", table, len(got), len(want), got, want)
 	}

@@ -85,6 +85,9 @@ func upsertTableContents(t *testing.T, uri, table string) string {
 		}
 		out = append(out, fmt.Sprintf("%d|%s|%.2f|%s", id, city, amount, note))
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return strings.Join(out, "\n")
 }
 

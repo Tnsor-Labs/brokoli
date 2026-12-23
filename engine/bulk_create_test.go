@@ -56,6 +56,9 @@ func pgColumns(t *testing.T, uri, table string) string {
 		}
 		out = append(out, fmt.Sprintf("%s %s(%d,%d) null=%s", name, typ, prec, scale, nullable))
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return strings.Join(out, "\n")
 }
 
@@ -78,6 +81,9 @@ func pgContents(t *testing.T, uri, table string) string {
 			t.Fatal(err)
 		}
 		out = append(out, fmt.Sprintf("%d|%s|%s|%s", id, city, amount, seen))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	return strings.Join(out, "\n")
 }

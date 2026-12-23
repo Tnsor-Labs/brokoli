@@ -130,6 +130,9 @@ func TestEveryRegisteredResourceIsIsolatedInTheAPI(t *testing.T) {
 					_ = rows.Scan(&id)
 					got[id] = true
 				}
+				if err := rows.Err(); err != nil {
+					t.Fatal(err)
+				}
 				return got
 			}
 			if got := list(onlyA); !got[inA] || len(got) != 1 {

@@ -185,6 +185,9 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 					}
 					rows = append(rows, strings.Join(parts, "|"))
 				}
+				if err := out.Err(); err != nil {
+					t.Fatal(err)
+				}
 				return rows, pushed
 			}
 
