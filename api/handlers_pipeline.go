@@ -30,6 +30,9 @@ type PipelineHandler struct {
 	// connections drops the change captures a deleted or changed pipeline
 	// leaves on its source databases. Nil when there is no engine.
 	connections *engine.ConnectionResolver
+	// generators keeps who saved each generator and what it made. Nil
+	// where the store is not SQL.
+	generators *GeneratorStore
 }
 
 // releaseCaptures drops the change captures of before that after no longer
@@ -281,6 +284,15 @@ func readPipeline(w http.ResponseWriter, r *http.Request) (p *models.Pipeline, w
 // workspace, and does what follows (afterCreate). It answers 201, or another
 // status and why: 409 when the workspace has a pipeline with its pipeline_id.
 func (h *PipelineHandler) saveNew(r *http.Request, p *models.Pipeline, webhook bool) (int, string) {
+	if p.Source == models.PipelineSourceGenerated {
+		p.Source = models.PipelineSourceUI // only a generator makes those
+	}
+	return h.saveNewAs(r, p, webhook, "initial version")
+}
+
+// saveNewAs is saveNew with the first version's message, and with the
+// source the caller chose.
+func (h *PipelineHandler) saveNewAs(r *http.Request, p *models.Pipeline, webhook bool, message string) (int, string) {
 	// A pipeline built from code arrives without a layout.
 	engine.ArrangeStacked(p)
 	if p.Nodes == nil {
@@ -321,7 +333,7 @@ func (h *PipelineHandler) saveNew(r *http.Request, p *models.Pipeline, webhook b
 		}
 		return http.StatusInternalServerError, err.Error()
 	}
-	h.afterCreate(r, p, "initial version")
+	h.afterCreate(r, p, message)
 	return http.StatusCreated, ""
 }
 
@@ -400,6 +412,7 @@ func (h *PipelineHandler) afterCreate(r *http.Request, p *models.Pipeline, versi
 			log.Printf("pipeline %q was created, but its post-create hook failed: %q", p.ID, err) // #nosec G706 -- as above
 		}
 	}
+	h.noteGenerator(r, nil, p)
 	h.syncSchedule(p)
 }
 
@@ -520,6 +533,16 @@ func (h *PipelineHandler) replace(w http.ResponseWriter, r *http.Request, existi
 		writeError(w, http.StatusForbidden, "This pipeline is managed by Git. Push changes to your repository.")
 		return
 	}
+	if msg := h.managedByGenerator(existing); msg != "" {
+		// Pausing it is a person's to do: the list's switch saves the whole
+		// pipeline with only that changed.
+		before, err1 := definitionDigest(existing)
+		after, err2 := definitionDigest(decoded)
+		if err1 != nil || err2 != nil || before != after {
+			writeError(w, http.StatusForbidden, msg)
+			return
+		}
+	}
 	p, status, msg := h.saveUpdate(r, existing, decoded, "", webhook)
 	if status != http.StatusOK {
 		writeError(w, status, msg)
@@ -616,6 +639,7 @@ func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.
 	snapshot, _ := json.Marshal(p)
 	h.store.SavePipelineVersion(p.ID, string(snapshot), message)
 
+	h.noteGenerator(r, existing, &p)
 	h.syncSchedule(&p)
 	h.releaseCaptures(r, existing, &p)
 
@@ -778,6 +802,11 @@ func (h *PipelineHandler) commitDelete(r *http.Request, target *models.Pipeline,
 	}
 	for _, p := range deleted {
 		h.releaseCaptures(r, p, nil)
+		if h.generators != nil {
+			if err := h.generators.forget(p.ID); err != nil {
+				log.Printf("forget what deleted pipeline %q generated: %v", p.ID, err) // #nosec G706 -- quoted with %q
+			}
+		}
 	}
 	switch resolve {
 	case "cascade":
@@ -969,6 +998,10 @@ func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "This pipeline is managed by Git. Revert the change in your repository.")
 		return
 	}
+	if msg := h.managedByGenerator(existing); msg != "" {
+		writeError(w, http.StatusForbidden, msg)
+		return
+	}
 
 	var req struct {
 		Version int `json:"version"`
@@ -1019,6 +1052,7 @@ func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.store.SavePipelineVersion(p.ID, snapshot, fmt.Sprintf("rollback to v%d", req.Version))
+	h.noteGenerator(r, existing, &p)
 	h.syncSchedule(&p)
 	h.releaseCaptures(r, existing, &p)
 

@@ -46,6 +46,7 @@ var AllNodeTypes = []NodeType{
 	NodeTypeTask,
 	NodeTypeGroup,
 	NodeTypeCall,
+	NodeTypeApplyPipelines,
 }
 
 // IsKnownNodeType reports whether the engine recognises this type.

@@ -22,6 +22,7 @@ import {
   Split,
   Terminal,
   Waypoints,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react'
 import type { PipelineNode } from '@brokoli/api'
@@ -241,6 +242,17 @@ export const CATALOG: CatalogEntry[] = [
     label: 'If / Else',
     glyph: Split,
     description: 'Continue or skip downstream nodes based on the data',
+    family: 'control',
+    input: true,
+    output: true,
+    maxInputs: 1,
+    group: 'Flow control',
+  },
+  {
+    type: 'apply_pipelines',
+    label: 'Apply Pipelines',
+    glyph: Workflow,
+    description: 'Create and update pipelines from the definitions in its input',
     family: 'control',
     input: true,
     output: true,

@@ -27,6 +27,7 @@ type agentBed struct {
 	srv    *Server
 	users  *UserStore
 	s      store.Store
+	eng    *engine.Engine
 	tokens map[string]string // person -> session token
 	ids    map[string]string // person -> user id
 }
@@ -49,7 +50,8 @@ func newAgentBed(t *testing.T) *agentBed {
 			t.Fatal(err)
 		}
 	}
-	b.srv = NewServer(0, s, engine.NewEngine(s), nil, nil, b.users, nil, nil)
+	b.eng = engine.NewEngine(s)
+	b.srv = NewServer(0, s, b.eng, nil, nil, b.users, nil, nil)
 	t.Cleanup(func() { close(b.srv.evictDone) })
 	return b
 }

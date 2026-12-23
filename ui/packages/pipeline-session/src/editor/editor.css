@@ -170,6 +170,10 @@
   margin-top: 10px;
   border-top: 1px solid var(--bk-color-border);
 }
+/* Without the palette, which a read-only pipeline does not show. */
+.ps-workspace.is-readonly {
+  grid-template-columns: minmax(0, 1fr) 328px;
+}
 .ps-canvas {
   min-width: 0;
   min-height: 0;
@@ -275,6 +279,10 @@
   .ps-workspace {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(360px, 1fr) auto;
+  }
+  .ps-workspace.is-readonly {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(360px, 1fr) auto;
   }
   .ps-side {
     max-height: 50vh;

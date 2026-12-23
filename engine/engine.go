@@ -115,6 +115,11 @@ type Engine struct {
 	// handler for a top-level run but has no request to run in for a call.
 	CallAuthorizer CallAuthorizer
 
+	// PipelineApplier saves the pipelines a generator returns (ADR-050
+	// phase 4). The server sets it; nil in a process that cannot save
+	// pipelines, where an apply_pipelines node fails and says so.
+	PipelineApplier PipelineApplier
+
 	// DataCapIssuer mints the data-plane capabilities a remotely
 	// dispatched task presents to fetch input too large to inline
 	// (ADR-033 section 6). The server sets it from its own root secret;
@@ -845,6 +850,7 @@ func (e *Engine) configureRunner(r *Runner) *Runner {
 	r.nativeADBCWorker = e.NativeADBCWorker
 	r.waitInPlace = e.WaitInPlace
 	r.callStarter = e
+	r.pipelineApplier = e.PipelineApplier
 	return r
 }
 

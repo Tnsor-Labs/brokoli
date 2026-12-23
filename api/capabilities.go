@@ -40,6 +40,8 @@ var nodeTypeCapabilities = map[models.NodeType][]string{
 	models.NodeTypeWait:          {models.CapabilityCompute, models.CapabilityDatasetOutput},
 	models.NodeTypeDatasetMap:    {models.CapabilityCompute, models.CapabilityDatasetOutput},
 	models.NodeTypeDatasetFilter: {models.CapabilityCompute, models.CapabilityDatasetOutput},
+
+	models.NodeTypeApplyPipelines: {models.CapabilityCompute, models.CapabilityDatasetOutput},
 }
 
 var codeRuntimeState = struct {
@@ -99,7 +101,20 @@ func codeRuntimeCapabilities() (languages []string, features []string, nodePath 
 // a pipeline (e.g. whether IR 2.1 conditional edges or decorator-based
 // source nodes are supported).
 func CapabilitiesHandler(w http.ResponseWriter, r *http.Request) {
+	capabilitiesOf(nil)(w, r)
+}
+
+// capabilitiesOf is CapabilitiesHandler for a server running e, which also
+// decides whether generators work here.
+func capabilitiesOf(e *engine.Engine) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) { writeCapabilities(w, generatorsSupported(e)) }
+}
+
+func writeCapabilities(w http.ResponseWriter, generators bool) {
 	languages, features, _ := codeRuntimeCapabilities()
+	if generators {
+		features = append(features, models.FeatureGenerators)
+	}
 	response := map[string]interface{}{
 		"ir_version":                         models.CurrentIRVersion,
 		"supported_ir_versions":              models.SupportedIRVersions,

@@ -115,6 +115,7 @@ func nodeTypeValue(t *testing.T, name string) NodeType {
 		"NodeTypeUnion": NodeTypeUnion, "NodeTypeDatasetMap": NodeTypeDatasetMap,
 		"NodeTypeDatasetFilter": NodeTypeDatasetFilter, "NodeTypeTask": NodeTypeTask,
 		"NodeTypeGroup": NodeTypeGroup, "NodeTypeCall": NodeTypeCall,
+		"NodeTypeApplyPipelines": NodeTypeApplyPipelines,
 	}
 	v, ok := all[name]
 	if !ok {

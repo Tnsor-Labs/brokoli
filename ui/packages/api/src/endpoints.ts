@@ -14,6 +14,7 @@ import type {
   OAuthRequestInfo,
   Capabilities,
   ChangeRequest,
+  GeneratedPipeline,
   ChangeTest,
   WorkspaceChange,
   AuthClaims,
@@ -226,6 +227,15 @@ export const pipelineApi = {
     request<WorkspaceChange[] | null>('/changes', { query: { status } }).then((d) => d ?? []),
   change: (id: string, changeId: string) =>
     request<ChangeRequest>(`/pipelines/${enc(id)}/changes/${enc(changeId)}`),
+  /** The pipelines a generator made, retired ones included. */
+  generated: (id: string) =>
+    request<GeneratedPipeline[] | null>(`/pipelines/${enc(id)}/generated`).then((d) => d ?? []),
+  /** The generator that made a pipeline; 404 when none did. */
+  generator: (id: string) =>
+    request<{
+      generator: { id: string; pipeline_id: string; name: string }
+      generated: GeneratedPipeline
+    }>(`/pipelines/${enc(id)}/generator`),
   propose: (id: string, pipeline: unknown, title: string, description?: string) =>
     request<ChangeRequest>(`/pipelines/${enc(id)}/changes`, {
       json: { pipeline, title, description },

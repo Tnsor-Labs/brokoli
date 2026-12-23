@@ -18,6 +18,9 @@ how anyone who may propose but not edit (an operator, say) suggests one.
   request was made, applying it would undo those changes, so it cannot be
   applied: decline it and propose again from the current version.
 
+A [generator](generators.md) proposes its changes this way too, in the name
+of the person who last saved it.
+
 This is phase 3 of [ADR-046](adr/046-agents-mcp-server-and-agent-identities.md).
 
 ## In the UI

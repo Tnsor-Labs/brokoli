@@ -28,6 +28,13 @@ reconstruct from git archaeology.
   or your own server, so a connection can take its password from
   `secret://infisical/warehouse/PASSWORD`. It logs in with Universal Auth, OIDC Auth or
   Kubernetes Auth. See [Infisical](docs/secret-store-infisical.md). _hc12r_
+- **Generators: pipelines that make pipelines.** An `apply_pipelines` node creates, updates
+  and retires pipelines to match the definitions in its input, one row per pipeline with a
+  stable `key`. Changes wait as change requests, or are applied with `apply: auto`. An
+  unchanged definition makes no version, a key that goes is paused with its history kept,
+  and one bad definition changes nothing. A generator acts with the current permissions of
+  whoever last saved it. Generated pipelines are read-only and say which generator made
+  them. See [Generators](docs/generators.md). Closes #970. _hc12r_
 - **A host can run plugins its own way.** `plugins.Manager.Launch` receives every plugin
   call made for a node, so a program built on core can run plugins in a sandbox and keep
   the manager's cursors, units and logs. The server gives its cursor store to every
@@ -74,6 +81,8 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **The editor of a read-only pipeline uses its whole width.** The canvas was squeezed into
+  the column of the node library, which a read-only pipeline does not show. _hc12r_
 - **A paginated API read is complete, or it fails.** A read that reached the limit of
   100,000 pages ended as a success with the rows it had. It is an error now, and so is a
   server that gives the page just read as the next one, which repeated its rows up to

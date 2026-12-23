@@ -195,6 +195,7 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 		}
 	}
 	validateDeclaredJoinSchemas(p, ve)
+	validateGenerator(p, ve)
 
 	return ve
 }
@@ -210,7 +211,7 @@ func IsBuiltInNodeType(nodeType models.NodeType) bool {
 		models.NodeTypeSinkDB, models.NodeTypeSinkAPI, models.NodeTypeMigrate,
 		models.NodeTypeCondition, models.NodeTypeDBT, models.NodeTypeNotify, models.NodeTypeBash,
 		models.NodeTypeUnion, models.NodeTypeDatasetMap, models.NodeTypeDatasetFilter,
-		models.NodeTypeWait, models.NodeTypeGroup, models.NodeTypeCall:
+		models.NodeTypeWait, models.NodeTypeGroup, models.NodeTypeCall, models.NodeTypeApplyPipelines:
 		return true
 	}
 	return false

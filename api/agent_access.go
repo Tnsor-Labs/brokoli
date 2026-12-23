@@ -56,44 +56,65 @@ func (us *UserStore) personMaySeePipeline(pc *PermissionChecker, userID, workspa
 	if !sameWorkspace(p.WorkspaceID, workspaceID) {
 		return false, "the pipeline is in another workspace"
 	}
+	claims := personClaims(u)
+	return claimsMaySeePipeline(pc, claims, workspaceID, p, "their role", "their")
+}
+
+// personClaims are the claims a person's own sign-in carries.
+func personClaims(u *User) jwt.MapClaims {
 	claims := jwt.MapClaims{"sub": u.ID, "username": u.Username, "role": string(u.Role)}
+	if u.DisplayName != "" {
+		claims["display_name"] = u.DisplayName
+	}
 	if OrgResolverFunc != nil {
 		if orgID := OrgResolverFunc(u.ID); orgID != "" {
 			claims["org_id"] = orgID
 		}
 	}
-	return claimsMaySeePipeline(pc, claims, workspaceID, p, "their role", "their")
+	return claims
 }
 
-// claimsMaySeePipeline builds the request a token with claims would make
-// for pipeline p, applies RequestIdentityFunc as the middleware does, and
-// asks what every handler asks: the permissions, the organization, the
-// workspace. who and whose word the refusal.
-func claimsMaySeePipeline(pc *PermissionChecker, claims jwt.MapClaims, workspaceID string, p *models.Pipeline, who, whose string) (bool, string) {
-	ctx := context.WithValue(context.Background(), workspaceKey, workspaceID)
+// requestWithClaims is the request a token with claims would make for a
+// pipeline in workspaceID, with RequestIdentityFunc applied as the
+// middleware does. It is never sent: it carries the identity that
+// permission checks and saves read. When the identity is refused, refusal
+// says why.
+func requestWithClaims(ctx context.Context, claims jwt.MapClaims, workspaceID, pipelineID string) (r *http.Request, refusal string) {
+	ctx = context.WithValue(ctx, workspaceKey, workspaceID)
 	if orgID, _ := claims["org_id"].(string); orgID != "" {
 		ctx = context.WithValue(ctx, OrgIDContextKey{}, orgID)
 	}
 	ctx = contextWithClaims(ctx, &claims).(context.Context)
-	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/api/pipelines/"+p.ID, nil) // #nosec G704 -- never sent: it only carries the identity the permission checks read
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/api/pipelines/"+pipelineID, nil) // #nosec G704 -- never sent
 	if err != nil {
-		return false, err.Error()
+		return nil, err.Error()
 	}
-	effective := &claims
-	if hook := RequestIdentityFunc; hook != nil {
-		refined := hook(r, &claims)
-		if refined.Status != 0 {
-			return false, "refused: " + refined.Message
-		}
-		if refined.Claims != nil {
-			effective = refined.Claims
-			ctx = contextWithClaims(ctx, refined.Claims).(context.Context)
-		}
-		if refined.Permissions != nil {
-			ctx = context.WithValue(ctx, requestPermissionsKey{}, refined.Permissions)
-		}
-		r = r.WithContext(ctx)
+	hook := RequestIdentityFunc
+	if hook == nil {
+		return r, ""
 	}
+	refined := hook(r, &claims)
+	if refined.Status != 0 {
+		return nil, "refused: " + refined.Message
+	}
+	if refined.Claims != nil {
+		ctx = contextWithClaims(ctx, refined.Claims).(context.Context)
+	}
+	if refined.Permissions != nil {
+		ctx = context.WithValue(ctx, requestPermissionsKey{}, refined.Permissions)
+	}
+	return r.WithContext(ctx), ""
+}
+
+// claimsMaySeePipeline asks, of the request a token with claims would make
+// for pipeline p, what every handler asks: the permissions, the
+// organization, the workspace. who and whose word the refusal.
+func claimsMaySeePipeline(pc *PermissionChecker, claims jwt.MapClaims, workspaceID string, p *models.Pipeline, who, whose string) (bool, string) {
+	r, refusal := requestWithClaims(context.Background(), claims, workspaceID, p.ID)
+	if r == nil {
+		return false, refusal
+	}
+	effective, _ := r.Context().Value("claims").(*jwt.MapClaims)
 
 	held := map[models.Permission]bool{}
 	for _, perm := range pc.requestPermissions(r, effective) {
