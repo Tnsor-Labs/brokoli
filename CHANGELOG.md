@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-23
+
 ### Added
 
 - **Build tags that leave drivers out.** `-tags no_oracle,no_snowflake` and six more omit
@@ -23,7 +25,6 @@ reconstruct from git archaeology.
   connection test meets an unknown key, the form offers to use it. A malformed key is
   refused when the connection is saved, and both settings are in the audit log.
   Connections that keep them in the extra settings still work. Closes #651. _hc12r_
-
 - **Secrets from Infisical.** A secret store can use the `infisical` provider, for its cloud
   or your own server, so a connection can take its password from
   `secret://infisical/warehouse/PASSWORD`. It logs in with Universal Auth, OIDC Auth or
@@ -60,13 +61,17 @@ reconstruct from git archaeology.
 
 ### Changed
 
+- **A connection's `max_concurrent` covers every server.** Each server used to count only its
+  own nodes, so two servers let twice as many use the connection. Slots are now counted in
+  the database, and a server that dies gives its slots back within 15 seconds. The limit
+  covers all servers once all of them run this version. See `docs/connection-limits.md`.
+  Closes #407. _hc12r_
 - **A `join` of large inputs runs in bounded memory.** It used to hold both inputs and the
   result in memory. Now the right input is held if it needs less than about 128 MB, while
   the left one streams past it. If it needs more, the join goes through temporary files.
   Joining two inputs of two million rows peaked at 3.1 GB before and 0.4 GB now, and can take
   up to half as long again. The rows and their order are the same. Put the smaller input on the right
   for the fastest join. Closes #328. _hc12r_
-
 - **A sum no longer depends on the order of the rows.** `sum` and `avg` in an `aggregate`
   rule are exact and rounded once, so the same data gives the same total however it
   arrives. Before, a different query plan or a resumed run could change it, sometimes by
@@ -75,7 +80,6 @@ reconstruct from git archaeology.
   the pipeline writes back to the same Postgres or MySQL database, `sum` and `avg` of an
   integer column now run there. Aggregating is also about five times faster and needs far
   less memory. Closes #325. _hc12r_
-
 - **`add_column` evaluates real expressions.** Precedence, parentheses, comparisons, `and`,
   `or`, `not`, and functions such as `if`, `coalesce` and `round` now work. Before, the
   engine understood one kind of operator at a time and wrote anything else into every row
@@ -110,7 +114,6 @@ reconstruct from git archaeology.
 - **A BigQuery sink refuses a mode it does not have.** A mode such as `merge` was
   ignored and the rows were appended. An `upsert` is now reported when the pipeline is
   saved, if the node names a `uri`; before, only the run refused it. _hc12r_
-
 - **Change data capture applies `TRUNCATE`.** A Migrate node with `cdc: true` ignored it, so
   the destination kept every row and nothing said so. It now empties the destination, or
   marks its rows as removed under `delete_policy: soft_delete`. A destination that missed a
@@ -119,7 +122,6 @@ reconstruct from git archaeology.
 - **Change data capture reads a large transaction in bounded memory.** It held the whole
   source transaction before writing any of it. It now writes it in parts of
   `cdc_max_batch`, in one destination transaction. Closes #1130. _hc12r_
-
 - **Grouping separates null from the text `<nil>`, and 1 from "1", on streamed data.** An
   `aggregate` over a large dataset put them in one group, where the same rule over a small
   one did not. Both now use the rules of `deduplicate` and `join`: numbers compare by
@@ -128,12 +130,10 @@ reconstruct from git archaeology.
   the wait for a `max_concurrent` slot, so a node that waited longer than its timeout failed
   as soon as it got one. A run that was cancelled or failed during the wait also left its
   node shown as running. _hc12r_
-
 - **A failed read of stored data no longer passes for its end.** When a large output is read
   back from the blob store, a lost connection or a checksum mismatch could end the data
   early without an error, and the node then succeeded with fewer rows. Arrow outputs were
   never compared with their checksum when streamed from S3. Both now fail the node. _hc12r_
-
 - **Change data capture no longer fills the source's disk.** A node with `cdc: true` never
   told Postgres which changes it had applied, so the source kept all of its write-ahead
   log for as long as the pipeline existed. Each run now confirms what the previous one
@@ -142,7 +142,6 @@ reconstruct from git archaeology.
   publication, which stayed for ever before. **After upgrading**, look for slots of
   pipelines that are already gone: see "Slots left behind" in
   `docs/change-data-capture.md`. _hc12r_
-
 - **Change data capture missed changes in five cases.** Two tables whose names start
   alike shared one slot in a pipeline, and only the first was captured. A transaction
   with more than `cdc_max_batch` changes was applied from its start in every run and
@@ -152,10 +151,8 @@ reconstruct from git archaeology.
   one transaction, with many rows in each statement, instead of one connection per row.
   When the slot is gone from the source, the run copies the table again and says so
   instead of failing every time. _hc12r_
-
 - **Rolling back a pipeline applies its schedule.** The version's schedule was stored but
   the scheduler kept the replaced one until the server restarted. _hc12r_
-
 - **A plugin that writes a very long line to stderr no longer hangs.** After a line of more
   than 1 MiB the server stopped reading, and the plugin blocked until its time ran out. The
   rest is now read and dropped, and the run's log says so. _hc12r_
@@ -255,12 +252,6 @@ reconstruct from git archaeology.
   _hc12r_
 
 ### Changed
-
-- **A connection's `max_concurrent` covers every server.** Each server used to count only its
-  own nodes, so two servers let twice as many use the connection. Slots are now counted in
-  the database, and a server that dies gives its slots back within 15 seconds. The limit
-  covers all servers once all of them run this version. See `docs/connection-limits.md`.
-  Closes #407. _hc12r_
 
 - **A `trim` runs inside Postgres.** When a source, its transforms and the sink are on
   the same Postgres server, a transform that trims a text column no longer brings the
