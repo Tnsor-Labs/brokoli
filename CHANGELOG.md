@@ -11,6 +11,13 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **A host can run plugins its own way.** `plugins.Manager.Launch` receives every plugin
+  call made for a node, so a program built on core can run plugins in a sandbox and keep
+  the manager's cursors, units and logs. The server gives its cursor store to every
+  executor that takes one, not only to its own plugin manager. _hc12r_
+
 ## [0.29.0] - 2026-12-23
 
 ### Added

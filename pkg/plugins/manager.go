@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"os"
@@ -49,11 +50,19 @@ type Manager struct {
 	// wires this to its store in cmd/serve.go.
 	StateStore ConnectorStateStore
 
+	// Launch runs the calls made for pipeline nodes. Nil runs them as local
+	// processes.
+	Launch Launch
+
 	mu        sync.RWMutex
 	manifests map[string]*Manifest // plugin name -> manifest
 	previous  map[string]*Manifest // plugin name -> the version before it
 	nodeTypes map[string]*Manifest // node type -> owning manifest
 }
+
+// SetStateStore sets StateStore. A type that embeds a Manager has it too, so
+// a host can give one store to every executor that keeps cursors.
+func (m *Manager) SetStateStore(s ConnectorStateStore) { m.StateStore = s }
 
 // DefaultDir returns the default plugin directory. In order of
 // preference: BROKOLI_PLUGIN_DIR env var, then $XDG_DATA_HOME/brokoli/plugins,
@@ -321,6 +330,14 @@ func (m *Manager) invocation(ctx extensions.ExecutionContext) (*invocation, erro
 	// extensions.ExecutionContext; see ADR-013.
 	inv.runner.ProgressHandler = func(p Progress) {
 		inv.log("[progress] " + formatProgress(p))
+	}
+	if m.Launch != nil {
+		inv.runner.launch = func(callCtx context.Context, cmd Command, input []byte, records io.Reader) (*RunResult, error) {
+			return m.Launch(callCtx, Call{
+				Manifest: man, Node: ctx, Command: cmd, Input: input, Records: records,
+				Timeout: timeout, Log: inv.runner.LogHandler, Progress: inv.runner.ProgressHandler,
+			})
+		}
 	}
 	return inv, nil
 }
