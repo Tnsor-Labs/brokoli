@@ -270,8 +270,10 @@ func TestBaselineIsFrozen(t *testing.T) {
 				// A method value passed along, such as s.GetSetting.
 				name = c.Sel.Name
 			}
-			if name == "Close" {
-				// rows.Close() and the like, not the stores' Close.
+			switch name {
+			case "Close", "Commit", "Rollback":
+				// rows.Close(), tx.Commit() and the like, not the methods
+				// of this package with those names.
 				return true
 			}
 			for _, callee := range funcs[name] {
