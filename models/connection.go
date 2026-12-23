@@ -63,9 +63,7 @@ type Connection struct {
 	// connection at once (#398, Airflow-pools shape): a node resolving
 	// this conn_id acquires a slot for the duration of its execution,
 	// blocking -- visibly, in the run log -- when the pool is full.
-	// PER ENGINE INSTANCE in this release: the budget is an in-process
-	// semaphore, so a multi-instance deployment multiplies it by the
-	// instance count. 0 = unlimited, today's behavior exactly.
+	// It covers every server that shares the database. 0 = unlimited.
 	MaxConcurrent int       `json:"max_concurrent,omitempty"`
 	WorkspaceID   string    `json:"workspace_id,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`

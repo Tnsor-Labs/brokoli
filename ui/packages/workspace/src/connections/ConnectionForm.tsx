@@ -576,7 +576,7 @@ export function ConnectionForm({
               />
             </>
           )}
-          <Field label="Maximum concurrent nodes" error={problems.max_concurrent} hint="How many nodes may use this connection at once, per server. Empty or 0 means no limit; nodes over the limit wait.">
+          <Field label="Maximum concurrent nodes" error={problems.max_concurrent} hint="How many nodes may use this connection at once, over all servers. Empty or 0 means no limit; nodes over the limit wait.">
             <Input inputMode="numeric" value={draft.max_concurrent} placeholder="No limit" onChange={(e) => set({ max_concurrent: e.target.value.trim() })} />
           </Field>
         </fieldset>

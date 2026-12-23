@@ -97,6 +97,7 @@ func (s *SQLiteStore) migrations() []migration {
 		{version: 8, name: "plugin connector state", apply: addPluginConnectorStateSQLite},
 		{version: 9, name: "plugin connector state waits for its run", apply: addPluginConnectorStatePending},
 		{version: 10, name: "connection host key", apply: addConnectionHostKeySQLite},
+		{version: 11, name: "connection slots", apply: addConnectionSlots},
 	}
 }
 

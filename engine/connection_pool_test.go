@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/store"
 	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
@@ -22,7 +24,7 @@ import (
 // from our own bookkeeping.
 
 func TestConnectionPoolsBoundsInUse(t *testing.T) {
-	p := newConnectionPools()
+	p := newConnectionPools(nil)
 	ctx := context.Background()
 
 	// Fill a 2-slot pool.
@@ -86,7 +88,7 @@ func TestConnectionPoolsBoundsInUse(t *testing.T) {
 // An in-process stress: many goroutines through a 3-slot pool, the
 // observed high-water mark never exceeds the limit.
 func TestConnectionPoolsHighWaterMark(t *testing.T) {
-	p := newConnectionPools()
+	p := newConnectionPools(nil)
 	var inUse, peak int32
 	var wg sync.WaitGroup
 	for i := 0; i < 40; i++ {
@@ -112,6 +114,113 @@ func TestConnectionPoolsHighWaterMark(t *testing.T) {
 	wg.Wait()
 	if got := atomic.LoadInt32(&peak); got > 3 {
 		t.Fatalf("high-water mark %d exceeded the 3-slot budget", got)
+	}
+}
+
+// createPooledPipeline makes a pipeline of one node, with a timeout of one
+// second, that needs the only slot of the connection "wh".
+func createPooledPipeline(t *testing.T, st store.Store, dir, id string) {
+	t.Helper()
+	if err := st.CreateConnection(&models.Connection{
+		ID: "wh", ConnID: "wh", Type: models.ConnTypePostgres, Host: "unused", MaxConcurrent: 1,
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	csv := filepath.Join(dir, "in.csv")
+	if err := os.WriteFile(csv, []byte("id\n1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreatePipeline(&models.Pipeline{
+		ID: id, Name: id, Enabled: true,
+		Nodes: []models.Node{{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
+			Config: map[string]interface{}{"path": csv, "format": "csv", "pool": "wh", "timeout": 1.0}}},
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pooledSlots is the name the slots of "wh" are counted under.
+func pooledSlots(t *testing.T, st store.Store, pipeline string) string {
+	t.Helper()
+	pipe, err := st.GetPipeline(pipeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pipe.WorkspaceID + "/wh"
+}
+
+// The timeout is for the node's work. Waiting longer than it for a slot
+// another server holds is not a timeout.
+func TestTheTimeoutStartsAfterTheWaitForASlot(t *testing.T) {
+	dir := t.TempDir()
+	st, err := storetest.NewSQLiteStore(filepath.Join(dir, "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	eng := drainEngineOnCleanup(t, NewEngine(st))
+	createPooledPipeline(t, st, dir, "late")
+	pool := pooledSlots(t, st, "late")
+	if claimed, _, err := st.ClaimConnectionSlot(pool, "another server", 1, time.Minute); err != nil || !claimed {
+		t.Fatalf("hold the slot: %v, %v", claimed, err)
+	}
+	time.AfterFunc(1500*time.Millisecond, func() {
+		if err := st.ReleaseConnectionSlot(pool, "another server"); err != nil {
+			t.Error(err)
+		}
+	})
+	start := time.Now()
+	run, err := eng.RunPipeline("late")
+	if err != nil || run.Status != models.RunStatusSuccess {
+		t.Fatalf("run = %+v, %v", run, err)
+	}
+	if waited := time.Since(start); waited < 1500*time.Millisecond {
+		t.Errorf("the node ran after %s, while another server held the only slot", waited)
+	}
+}
+
+func waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("gave up waiting for %s", what)
+		}
+	}
+}
+
+func TestCancellingARunEndsItsWaitForASlot(t *testing.T) {
+	dir := t.TempDir()
+	st, err := storetest.NewSQLiteStore(filepath.Join(dir, "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	eng := drainEngineOnCleanup(t, NewEngine(st))
+	createPooledPipeline(t, st, dir, "waiter")
+	if claimed, _, err := st.ClaimConnectionSlot(pooledSlots(t, st, "waiter"), "another server", 1, time.Minute); err != nil || !claimed {
+		t.Fatalf("hold the slot: %v, %v", claimed, err)
+	}
+	runID, err := eng.RunPipelineAsync("waiter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the node to say it waits", func() bool {
+		logs, err := st.GetLogs(runID)
+		return err == nil && slices.ContainsFunc(logs, func(l models.LogEntry) bool {
+			return strings.Contains(l.Message, `waiting for connection pool "wh" (1/1 in use)`)
+		})
+	})
+	if err := eng.CancelRun(runID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the node to end", func() bool {
+		nodes, err := st.ListNodeRunsByRun(runID)
+		return err == nil && len(nodes) == 1 && nodes[0].Status != models.RunStatusRunning
+	})
+	if run, err := st.GetRun(runID); err != nil || run.Status != models.RunStatusCancelled {
+		t.Errorf("the run is %+v, %v", run, err)
 	}
 }
 
@@ -149,6 +258,17 @@ func TestExplicitPoolNamingNothingFailsTheRun(t *testing.T) {
 	} else if run != nil {
 		msg = run.Error
 	}
+	if run != nil {
+		nodes, err := st.ListNodeRunsByRun(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range nodes {
+			if n.Status != models.RunStatusFailed {
+				t.Errorf("the node of the failed run is %s", n.Status)
+			}
+		}
+	}
 	if !strings.Contains(msg, "no-such-budget") {
 		t.Errorf("failure %q does not name the missing pool", msg)
 	}
@@ -169,8 +289,12 @@ func TestConnectionPoolNeverExceedsBudgetOnLivePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	eng := drainEngineOnCleanup(t, NewEngine(st))
-	eng.SetMaxConcurrentRuns(8) // the pool must do the limiting, not runSem
+	// Two engines on one store, as two servers would be: the budget is theirs
+	// together.
+	engines := []*Engine{drainEngineOnCleanup(t, NewEngine(st)), drainEngineOnCleanup(t, NewEngine(st))}
+	for _, eng := range engines {
+		eng.SetMaxConcurrentRuns(8) // the pool must do the limiting, not runSem
+	}
 
 	if err := st.CreateConnection(&models.Connection{
 		ID: "cp-conn", ConnID: "pool-pg", Type: models.ConnTypePostgres,
@@ -238,7 +362,7 @@ func TestConnectionPoolNeverExceedsBudgetOnLivePostgres(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			run, err := eng.RunPipeline(fmt.Sprintf("cp-%d", i))
+			run, err := engines[i%2].RunPipeline(fmt.Sprintf("cp-%d", i))
 			if err != nil {
 				t.Errorf("run cp-%d: %v", i, err)
 				return

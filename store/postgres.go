@@ -215,6 +215,7 @@ func (s *PostgresStore) migrations() []migration {
 		{version: 7, name: "plugin connector state", apply: addPluginConnectorStatePostgres},
 		{version: 8, name: "plugin connector state waits for its run", apply: addPluginConnectorStatePending},
 		{version: 9, name: "connection host key", apply: addConnectionHostKeyPostgres},
+		{version: 10, name: "connection slots", apply: addConnectionSlots},
 	}
 }
 
