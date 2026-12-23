@@ -167,6 +167,7 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 30
     env:
       BROKOLI_TEST_SQLSERVER_URL: sqlserver://sa:Brokoli%2112345@localhost:1433?database=master&encrypt=disable
+      BROKOLI_TEST_CDC_PG_URL: postgres://brokoli:brokoli@localhost:5432/brokoli_test?sslmode=disable
       BROKOLI_TEST_POSTGRES_URL: postgres://brokoli:brokoli@localhost:5432/brokoli_test?sslmode=disable
       BROKOLI_TEST_MYSQL_URL: mysql://brokoli:br@k:li/pw#1@tcp(localhost:3306)/brokoli_test
       # A second Postgres variable exists for the execution-attempt migration
@@ -194,6 +195,18 @@ jobs:
       # time, so setting it here is equivalent to --local-infile=1.
       - name: Enable local_infile on the MySQL service
         run: mysql --host=127.0.0.1 --port=3306 -uroot -prootpw -e "SET GLOBAL local_infile=1"
+
+      # Reading the change log needs wal_level=logical, which Postgres takes
+      # only at start.
+      - name: Enable logical decoding on the Postgres service
+        run: |
+          docker exec "${{ job.services.postgres.id }}" psql -U brokoli -d brokoli_test -c "ALTER SYSTEM SET wal_level = 'logical'"
+          docker restart "${{ job.services.postgres.id }}"
+          for _ in $(seq 30); do
+            level=$(docker exec "${{ job.services.postgres.id }}" psql -U brokoli -d brokoli_test -Atc "SHOW wal_level") && break
+            sleep 1
+          done
+          test "$level" = logical
 
       # dbt 1.8.9 does not run on Python 3.14 (mashumaro raises
       # UnserializableField at import), which the ubuntu-26.04 runner image

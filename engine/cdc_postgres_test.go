@@ -24,8 +24,8 @@ func TestPostgresCDCEndToEnd(t *testing.T) {
 
 	// A clean source table and a matching destination. Drop any slot/publication
 	// a previous run left behind.
-	src := NewPostgresCDCSource(uri, "brk_cdc_test_slot", "brk_cdc_test_pub")
-	_ = src.DropSlot(ctx)
+	src := newPGCDCSource(uri, cdcNames{slot: "brk_cdc_test_slot", pub: "brk_cdc_test_pub"})
+	_ = src.Drop(ctx)
 	for _, s := range []string{
 		`DROP TABLE IF EXISTS cdc_src`,
 		`DROP TABLE IF EXISTS cdc_dst`,
@@ -37,7 +37,7 @@ func TestPostgresCDCEndToEnd(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
-		_ = src.DropSlot(ctx)
+		_ = src.Drop(ctx)
 		db.Exec(`DROP TABLE IF EXISTS cdc_src`)
 		db.Exec(`DROP TABLE IF EXISTS cdc_dst`)
 	})
@@ -57,7 +57,7 @@ func TestPostgresCDCEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s drain: %v", label, err)
 		}
-		if _, _, err := applyChangeEvents(ctx, uri, "postgres", "cdc_dst", keys, events, false); err != nil {
+		if _, _, err := (changeApplier{uri: uri, dialect: "postgres", table: "cdc_dst", keyColumns: keys}).apply(ctx, events); err != nil {
 			t.Fatalf("%s apply: %v", label, err)
 		}
 		return newPos
@@ -88,8 +88,7 @@ func TestPostgresCDCEndToEnd(t *testing.T) {
 	assertRows(t, db, "cdc_dst", map[int]string{1: "alpha2", 3: "charlie"})
 
 	// A drain with no new changes returns the same position and applies nothing.
-	pos3 := apply("batch3-empty", pos2)
-	_ = pos3
+	apply("batch3-empty", pos2)
 	assertRows(t, db, "cdc_dst", map[int]string{1: "alpha2", 3: "charlie"})
 }
 

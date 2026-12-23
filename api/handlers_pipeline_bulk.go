@@ -193,7 +193,7 @@ func (h *PipelineHandler) bulkDeleteOne(r *http.Request, id string) (string, boo
 		}
 		return msg + "; delete it on its own with resolve=cascade or resolve=decouple", true
 	}
-	if err := h.commitDelete(r, id, "abort", nil, nil); err != nil {
+	if err := h.commitDelete(r, existing, "abort", nil, nil); err != nil {
 		return err.Error(), false
 	}
 	return "", false
