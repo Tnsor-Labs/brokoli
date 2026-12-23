@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -50,7 +49,7 @@ func TestPipeline_SourceAPIPaginationRemoteDispatch(t *testing.T) {
 		case 0:
 			_, _ = w.Write([]byte(`{"results":[{"id":1},{"id":2}]}`))
 		case 2:
-			_, _ = w.Write([]byte(`{"results":[{"id":3}]}`))
+			_, _ = w.Write([]byte(`{"results":[{"id":3,"note":"late"}]}`))
 		case 4, 6:
 			_, _ = w.Write([]byte(`{"results":[]}`))
 		default:
@@ -103,10 +102,9 @@ func TestPipeline_SourceAPIPaginationRemoteDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read output: %v", err)
 	}
-	for _, want := range []string{"1", "2", "3"} {
-		if !strings.Contains(string(output), want) {
-			t.Errorf("output %q does not contain id %s", output, want)
-		}
+	// "note" is first seen on the second page.
+	if want := "id,note\n1,\n2,\n3,late\n"; string(output) != want {
+		t.Errorf("output = %q, want %q", output, want)
 	}
 	for _, key := range []string{"page-0", "page-1", "page-2", "page-3"} {
 		attempt, err := s.GetExecutionAttempt(run.ID, "source", key, 0)
