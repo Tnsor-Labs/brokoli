@@ -97,6 +97,9 @@ func mappedGroupErrors(n models.Node) []string {
 			}
 			continue
 		}
+		if readsAndArchives(inner) {
+			errs = append(errs, fmt.Sprintf("Node %q: inner node %q has after_read, which a group does not support: its items would each move the file", n.Name, inner.ID))
+		}
 		if _, mapped := inner.Config["map"]; mapped {
 			errs = append(errs, fmt.Sprintf("Node %q: inner node %q is not a group but carries a 'map' block; only an inner group maps in this version", n.Name, inner.ID))
 		}

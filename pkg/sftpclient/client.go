@@ -588,6 +588,44 @@ func (c *Client) Close() error {
 	return serr
 }
 
+// Stat describes a remote file. The error is os.ErrNotExist when there is
+// none.
+func (c *Client) Stat(remotePath string) (os.FileInfo, error) {
+	p, err := c.Resolve(remotePath)
+	if err != nil {
+		return nil, err
+	}
+	info, err := c.sftp.Stat(p)
+	if isNotExist(err) {
+		return nil, fmt.Errorf("sftp: %s: %w", p, os.ErrNotExist)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sftp: look at %s: %w", p, err)
+	}
+	return info, nil
+}
+
+// Move renames a remote file, creating the directory it goes to. It uses the
+// protocol's own rename, which refuses a name that is taken; Upload's
+// posix-rename would replace it.
+func (c *Client) Move(from, to string) error {
+	src, err := c.Resolve(from)
+	if err != nil {
+		return err
+	}
+	dst, err := c.Resolve(to)
+	if err != nil {
+		return err
+	}
+	if err := c.sftp.MkdirAll(path.Dir(dst)); err != nil {
+		return fmt.Errorf("sftp: create %s: %w", path.Dir(dst), err)
+	}
+	if err := c.sftp.Rename(src, dst); err != nil {
+		return fmt.Errorf("sftp: rename %s to %s: %w", src, dst, err)
+	}
+	return nil
+}
+
 func isNotExist(err error) bool {
 	if errors.Is(err, os.ErrNotExist) {
 		return true

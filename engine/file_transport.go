@@ -2,13 +2,16 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	pathpkg "path"
 	"path/filepath"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/sftpclient"
+	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
 /*
@@ -21,9 +24,9 @@ import (
  * transport meant another copy of those branches in both places -- the
  * parallel path #686 and #687 ask not to build.
  *
- * A transport answers three questions: which files a directory holds, fetch
- * this remote file to a local path, and write this remote file so that it
- * appears only once the write succeeded. Everything else -- dry runs, data directories, logging,
+ * A transport answers four questions: which files a directory holds, fetch
+ * this remote file to a local path, write this remote file so that it
+ * appears only once the write succeeded, and move one aside. Everything else -- dry runs, data directories, logging,
  * lineage, the no-local-fallback rule -- stays in file_location.go, once.
  */
 
@@ -46,6 +49,7 @@ type fileTransport interface {
 	// tag is unique per run and node, for transports that stage under a
 	// temporary name.
 	upload(ctx context.Context, remotePath, tag string, write func(io.Writer) error) (fileDelivery, error)
+	fileStore
 	close() error
 }
 
@@ -161,6 +165,21 @@ func (t *sftpTransport) upload(_ context.Context, remotePath, tag string, write 
 	return d, nil
 }
 
+func (t *sftpTransport) version(_ context.Context, path string) (string, error) {
+	info, err := t.client.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return fileInfoVersion(info), nil
+}
+
+func (t *sftpTransport) move(_ context.Context, from, to, _ string) error {
+	return t.client.Move(from, to)
+}
+
 func (t *sftpTransport) close() error { return t.client.Close() }
 
 // s3Transport is the customer-owned S3 connection, unchanged behind the
@@ -190,6 +209,18 @@ func (t *s3Transport) upload(ctx context.Context, remotePath, _ string, write fu
 	return fileDelivery{bytes: n, path: remotePath}, nil
 }
 
+func (t *s3Transport) version(ctx context.Context, path string) (string, error) {
+	head, err := t.client.head(ctx, path)
+	if err != nil || head == nil {
+		return "", err
+	}
+	return aws.ToString(head.ETag), nil
+}
+
+func (t *s3Transport) move(ctx context.Context, from, to, version string) error {
+	return t.client.move(ctx, from, to, version)
+}
+
 func (t *s3Transport) close() error { return nil }
 
 // gcsTransport is the customer-owned Google Cloud Storage transport. An
@@ -217,6 +248,14 @@ func (t *gcsTransport) upload(ctx context.Context, remotePath, _ string, write f
 		return fileDelivery{}, err
 	}
 	return fileDelivery{bytes: n, path: remotePath}, nil
+}
+
+func (t *gcsTransport) version(ctx context.Context, path string) (string, error) {
+	return t.client.version(ctx, path)
+}
+
+func (t *gcsTransport) move(ctx context.Context, from, to, version string) error {
+	return t.client.move(ctx, from, to, version)
 }
 
 func (t *gcsTransport) close() error { return nil }

@@ -3,8 +3,10 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 const defaultS3DownloadLimit int64 = 10 << 30
@@ -264,6 +267,46 @@ func (c *s3FileClient) upload(ctx context.Context, key string, write func(io.Wri
 		return 0, fmt.Errorf("upload S3 object %q: %w", key, uploadErr)
 	}
 	return counted.n, nil
+}
+
+// maxS3Copy is the largest object S3 copies in one request.
+const maxS3Copy = 5 << 30
+
+// head is what S3 knows of an object, or nil when there is none.
+func (c *s3FileClient) head(ctx context.Context, key string) (*s3.HeadObjectOutput, error) {
+	head, err := c.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(key)})
+	var missing *types.NotFound
+	if errors.As(err, &missing) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("head S3 object %q: %w", key, err)
+	}
+	return head, nil
+}
+
+// move copies an object and deletes the original: S3 has no rename.
+func (c *s3FileClient) move(ctx context.Context, from, to, etag string) error {
+	head, err := c.head(ctx, from)
+	if err != nil {
+		return err
+	}
+	if head != nil && aws.ToInt64(head.ContentLength) > maxS3Copy {
+		return fmt.Errorf("S3 object %q is over 5 GB, the most S3 copies in one request", from)
+	}
+	source := url.URL{Path: c.bucket + "/" + from}
+	if _, err := c.client.CopyObject(ctx, &s3.CopyObjectInput{
+		Bucket: aws.String(c.bucket), Key: aws.String(to),
+		// S3 reads a plus sign here as a space.
+		CopySource:        aws.String(strings.ReplaceAll(source.EscapedPath(), "+", "%2B")),
+		CopySourceIfMatch: aws.String(etag),
+	}); err != nil {
+		return fmt.Errorf("copy S3 object %q to %q: %w", from, to, err)
+	}
+	if _, err := c.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(from)}); err != nil {
+		return fmt.Errorf("copied S3 object %q to %q, but could not delete the original: %w", from, to, err)
+	}
+	return nil
 }
 
 func s3StagedFilename(key string) string {

@@ -262,6 +262,11 @@ func (r *Runner) openSourceFile(ctx context.Context, node models.Node, path stri
 		if err != nil {
 			return sourceFile{}, nil, fmt.Errorf("source_file: %w", err)
 		}
+		read, err := r.fileToArchive(ctx, node, path, localFiles{})
+		if err != nil {
+			return sourceFile{}, nil, fmt.Errorf("source_file: %w", err)
+		}
+		r.recordFileRead(node, read)
 		return sourceFile{local: path, name: path}, func() {}, nil
 	}
 
@@ -277,6 +282,10 @@ func (r *Runner) openSourceFile(ctx context.Context, node models.Node, path stri
 	if err != nil {
 		return sourceFile{}, nil, fmt.Errorf("source_file: conn_id %q: %w", connID, err)
 	}
+	read, err := r.fileToArchive(ctx, node, path, transport)
+	if err != nil {
+		return sourceFile{}, nil, fmt.Errorf("source_file: conn_id %q: %w", connID, err)
+	}
 	dir, err := downloadScratchDir()
 	if err != nil {
 		return sourceFile{}, nil, fmt.Errorf("source_file: %w", err)
@@ -288,6 +297,7 @@ func (r *Runner) openSourceFile(ctx context.Context, node models.Node, path stri
 		cleanup()
 		return sourceFile{}, nil, fmt.Errorf("source_file: fetch %s: %w", name, err)
 	}
+	r.recordFileRead(node, read)
 	r.log(node.ID, models.LogLevelInfo, "Fetched %s from %s (%s)", fetched, connID, humanBytes(n))
 	return sourceFile{local: local, name: name, remote: true}, cleanup, nil
 }

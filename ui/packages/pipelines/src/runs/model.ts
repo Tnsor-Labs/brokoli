@@ -161,6 +161,8 @@ export function chronicleDetail(event: {
 }) {
   const p = event.payload ?? {}
   if (typeof p.error === 'string' && p.error) return p.error
+  if (event.event_type === 'run.file_read')
+    return `Read ${(p.file as { path?: string } | undefined)?.path ?? 'a file'}`
   if (typeof p.backoff_ms === 'number') return `Waiting ${p.backoff_ms}ms before the next attempt`
   if (typeof p.status === 'string' && p.status) return `Outcome recorded as ${p.status}`
   if (event.event_type === 'run.recovery_started')

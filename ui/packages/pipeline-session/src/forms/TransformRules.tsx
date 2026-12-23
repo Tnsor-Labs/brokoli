@@ -281,7 +281,14 @@ function RuleBody({
               onChange={(column) => update({ column })}
             />
           </Field>
-          <Field label="Function">
+          <Field
+            label="Function"
+            hint={
+              rule.function === 'upper'
+                ? 'Letters are mapped one by one, so straße becomes STRAßE.'
+                : undefined
+            }
+          >
             <Select
               value={str(rule.function)}
               onChange={(e) => update({ function: e.target.value })}

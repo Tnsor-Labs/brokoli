@@ -202,6 +202,37 @@ func MkdirAllInDataDir(path string, perm os.FileMode) error {
 	})
 }
 
+// StatInDataDir is os.Stat confined like OpenInDataDir.
+func StatInDataDir(path string) (fs.FileInfo, error) {
+	var info fs.FileInfo
+	err := inDataDir(path, func(root *os.Root, rel string) error {
+		var err error
+		info, err = root.Stat(rel)
+		return err
+	})
+	return info, err
+}
+
+// RenameInDataDir is os.Rename confined like OpenInDataDir. Both paths must
+// be in the same data directory: another may be another disk, which a rename
+// cannot cross.
+func RenameInDataDir(from, to string) error {
+	dir, _, err := dataDirFor(from)
+	if err != nil {
+		return err
+	}
+	toDir, toRel, err := dataDirFor(to)
+	if err != nil {
+		return err
+	}
+	if dir != toDir {
+		return fmt.Errorf("%q and %q are in different data directories (%s and %s)", from, to, dir, toDir)
+	}
+	return inDataDir(from, func(root *os.Root, rel string) error {
+		return root.Rename(rel, toRel)
+	})
+}
+
 // inDataDir runs op on path through an os.Root at its data directory.
 //
 // os.Root refuses every absolute symlink, including one that points back

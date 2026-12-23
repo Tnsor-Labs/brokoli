@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -270,6 +271,45 @@ func (c *gcsFileClient) upload(ctx context.Context, key string, write func(io.Wr
 		return 0, fmt.Errorf("upload GCS object %q: %w", key, explainGCSError(uploadErr))
 	}
 	return counted.n, nil
+}
+
+// version is the object's generation, or "" when there is none.
+func (c *gcsFileClient) version(ctx context.Context, key string) (string, error) {
+	meta, err := c.svc.Objects.Get(c.bucket, key).Fields("generation").Context(ctx).Do()
+	var apiErr *googleapi.Error
+	if errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("look at GCS object %q: %w", key, explainGCSError(err))
+	}
+	return strconv.FormatInt(meta.Generation, 10), nil
+}
+
+// move copies an object, if the destination is still free, and deletes the
+// generation it copied.
+func (c *gcsFileClient) move(ctx context.Context, from, to, version string) error {
+	generation, err := strconv.ParseInt(version, 10, 64)
+	if err != nil {
+		return fmt.Errorf("GCS generation %q: %w", version, err)
+	}
+	// A large object is copied over several calls.
+	copying := c.svc.Objects.Rewrite(c.bucket, from, c.bucket, to, &storagev1.Object{}).
+		SourceGeneration(generation).IfGenerationMatch(0).Context(ctx)
+	for {
+		res, err := copying.Do()
+		if err != nil {
+			return fmt.Errorf("copy GCS object %q to %q: %w", from, to, explainGCSError(err))
+		}
+		if res.Done {
+			break
+		}
+		copying.RewriteToken(res.RewriteToken)
+	}
+	if err := c.svc.Objects.Delete(c.bucket, from).IfGenerationMatch(generation).Context(ctx).Do(); err != nil {
+		return fmt.Errorf("copied GCS object %q to %q, but could not delete the original: %w", from, to, explainGCSError(err))
+	}
+	return nil
 }
 
 // gcsUploadChunk is the resumable-upload chunk size: the most one upload

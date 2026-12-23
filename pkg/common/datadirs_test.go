@@ -318,3 +318,21 @@ func TestAnAncestorOfAProtectedDirIsStillWritable(t *testing.T) {
 		t.Error("a file inside the protected directory was allowed")
 	}
 }
+
+func TestRenameStaysInOneDataDirectory(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	t.Setenv("BROKOLI_DATA_DIRS", a+string(filepath.ListSeparator)+b)
+	from := filepath.Join(a, "x.csv")
+	if err := os.WriteFile(from, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RenameInDataDir(from, filepath.Join(b, "x.csv")); err == nil || !strings.Contains(err.Error(), "different data directories") {
+		t.Errorf("across directories: %v", err)
+	}
+	if err := RenameInDataDir(from, filepath.Join(a, "y.csv")); err != nil {
+		t.Error(err)
+	}
+	if _, err := StatInDataDir(filepath.Join(a, "y.csv")); err != nil {
+		t.Error(err)
+	}
+}

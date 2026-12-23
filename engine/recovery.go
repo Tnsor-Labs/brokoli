@@ -420,6 +420,7 @@ func (e *Engine) recoverRun(run *models.Run, attemptStore store.ExecutionAttempt
 
 	switch {
 	case allSuccess:
+		e.warnFilesNotMoved(run, pipe)
 		outcome, ferr := e.finalizeRecoveredRun(run, models.RunStatusSuccess, "")
 		return outcome, reclaimed, ferr
 	case ambiguousNode == "" && failedNode != nil:
