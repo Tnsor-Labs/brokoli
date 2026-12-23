@@ -1,0 +1,41 @@
+{
+  "ir_version": "2.2",
+  "pipeline_id": "hello-world-java",
+  "name": "hello-world-java",
+  "description": "Fetch employees and greet them with a Java task",
+  "enabled": true,
+  "nodes": [
+    {
+      "id": "source",
+      "type": "source_api",
+      "name": "Fetch Employees",
+      "config": { "url": "/api/samples/data/employees.json", "method": "GET" },
+      "position": { "x": 40, "y": 120 }
+    },
+    {
+      "id": "greet",
+      "type": "task",
+      "name": "Add Greeting",
+      "config": {
+        "task_bundle": { "format": "brokoli.task-bundle/v2", "digest": "BUNDLE_DIGEST" }
+      },
+      "interface": {
+        "contract": "brokoli.task-interface/v1",
+        "inputs": { "input": { "value": { "kind": "dataset" } } },
+        "outputs": { "result": { "value": { "kind": "dataset" } } }
+      },
+      "position": { "x": 360, "y": 120 }
+    },
+    {
+      "id": "sink",
+      "type": "sink_file",
+      "name": "Save Result",
+      "config": { "path": "/tmp/brokoli-hello-world-java.csv", "format": "csv" },
+      "position": { "x": 680, "y": 120 }
+    }
+  ],
+  "edges": [
+    { "from": "source", "to": "greet" },
+    { "from": "greet", "to": "sink" }
+  ]
+}
