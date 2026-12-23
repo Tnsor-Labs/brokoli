@@ -38,9 +38,10 @@ import (
 // stream is exhausted, an empty stream yields io.EOF immediately, and
 // Columns reports the order rows are keyed by.
 type ArrowBatchReader struct {
+	src     io.Reader
 	rdr     *ipc.Reader
 	columns []string
-	done    bool
+	err     error
 }
 
 // NewArrowBatchReader wraps r, which must contain an Arrow IPC stream.
@@ -55,7 +56,7 @@ func NewArrowBatchReader(r io.Reader, columns []string) (*ArrowBatchReader, erro
 	if err != nil {
 		return nil, fmt.Errorf("not a readable arrow ipc stream: %w", err)
 	}
-	b := &ArrowBatchReader{rdr: rdr, columns: columns}
+	b := &ArrowBatchReader{src: r, rdr: rdr, columns: columns}
 	if len(b.columns) == 0 {
 		for _, f := range rdr.Schema().Fields() {
 			b.columns = append(b.columns, f.Name)
@@ -67,15 +68,15 @@ func NewArrowBatchReader(r io.Reader, columns []string) (*ArrowBatchReader, erro
 // Next returns the next record batch as rows, or io.EOF when the stream
 // ends.
 func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
-	if b.done {
-		return nil, io.EOF
+	if b.err != nil {
+		return nil, b.err
 	}
 	if !b.rdr.Next() {
-		b.done = true
-		if err := b.rdr.Err(); err != nil && err != io.EOF {
-			return nil, fmt.Errorf("arrow batch decode: %w", err)
+		b.err = io.EOF
+		if err := arrowStreamEnd(b.rdr, b.src); err != nil {
+			b.err = fmt.Errorf("arrow batch decode: %w", err)
 		}
-		return nil, io.EOF
+		return nil, b.err
 	}
 	rec := b.rdr.RecordBatch()
 
@@ -96,8 +97,8 @@ func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
 		for c, col := range rec.Columns() {
 			v, err := arrowValue(col, int(i))
 			if err != nil {
-				b.done = true
-				return nil, fmt.Errorf("arrow batch decode: column %q: %w", schemaNames[c], err)
+				b.err = fmt.Errorf("arrow batch decode: column %q: %w", schemaNames[c], err)
+				return nil, b.err
 			}
 			row[schemaNames[c]] = v
 		}
@@ -109,6 +110,18 @@ func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
 		return b.Next()
 	}
 	return &common.DataSet{Columns: b.columns, Rows: rows}, nil
+}
+
+// arrowStreamEnd is the error a finished rdr ended with, if any. It reads src
+// to its end first. An Arrow stream ends at its own mark, or wherever it was
+// cut between two batches, and a store compares the checksum only at the end
+// of the content.
+func arrowStreamEnd(rdr *ipc.Reader, src io.Reader) error {
+	if err := rdr.Err(); err != nil && err != io.EOF {
+		return err
+	}
+	_, err := io.Copy(io.Discard, src)
+	return err
 }
 
 // Columns reports the column order this reader keys rows by.

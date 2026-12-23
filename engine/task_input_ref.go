@@ -1,11 +1,10 @@
 package engine
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -62,16 +61,17 @@ func controlPlaneURL() string {
 // (ADR-033 section 8's baseline codec), so the claimant stages the
 // fetched bytes directly rather than transcoding a second format.
 func spillTaskInput(ctx context.Context, blobs artifact.Store, runID string, input *common.DataSet) (string, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	for i, row := range input.Rows {
-		if err := enc.Encode(map[string]interface{}(row)); err != nil {
-			return "", fmt.Errorf("encode input row %d: %w", i, err)
-		}
-	}
-	ref, err := blobs.Put(ctx, runID, bytes.NewReader(buf.Bytes()), artifact.PutOptions{
+	pr, pw := io.Pipe()
+	go func() {
+		// Not EncodeNDJSON: a harness does not know its mark for "no rows".
+		enc := newNDJSONStreamEncoder(pw)
+		_, err := enc.WriteBatch(input)
+		_ = pw.CloseWithError(errors.Join(err, enc.Close(false)))
+	}()
+	ref, err := blobs.Put(ctx, runID, pr, artifact.PutOptions{
 		MediaType: "application/x-ndjson",
 	})
+	_ = pr.Close() // ends the encoder if the store stopped early
 	if err != nil {
 		return "", fmt.Errorf("store task input: %w", err)
 	}

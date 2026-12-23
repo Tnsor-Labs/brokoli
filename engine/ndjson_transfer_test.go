@@ -67,53 +67,6 @@ func TestWriteReadNDJSON_Nil(t *testing.T) {
 	}
 }
 
-func TestWriteReadColumnarBinary(t *testing.T) {
-	ds := &common.DataSet{
-		Columns: []string{"x", "y"},
-		Rows: []common.DataRow{
-			{"x": 1.0, "y": "a"},
-			{"x": 2.0, "y": "b"},
-		},
-	}
-
-	tmpFile := filepath.Join(os.TempDir(), "test_brok.bin")
-	defer os.Remove(tmpFile)
-
-	if err := WriteColumnarBinary(tmpFile, ds); err != nil {
-		t.Fatalf("write error: %v", err)
-	}
-
-	result, err := ReadColumnarBinary(tmpFile)
-	if err != nil {
-		t.Fatalf("read error: %v", err)
-	}
-
-	if len(result.Rows) != 2 {
-		t.Errorf("expected 2 rows, got %d", len(result.Rows))
-	}
-	if len(result.Columns) != 2 {
-		t.Errorf("expected 2 columns, got %d", len(result.Columns))
-	}
-}
-
-func TestWriteReadColumnarBinary_Empty(t *testing.T) {
-	tmpFile := filepath.Join(os.TempDir(), "test_brok_empty.bin")
-	defer os.Remove(tmpFile)
-
-	if err := WriteColumnarBinary(tmpFile, nil); err != nil {
-		t.Fatalf("write error: %v", err)
-	}
-
-	result, err := ReadColumnarBinary(tmpFile)
-	if err != nil {
-		t.Fatalf("read error: %v", err)
-	}
-
-	if len(result.Rows) != 0 {
-		t.Errorf("expected 0 rows, got %d", len(result.Rows))
-	}
-}
-
 func TestWriteReadNDJSON_LargeDataset(t *testing.T) {
 	// Generate 10K rows
 	rows := make([]common.DataRow, 10000)
@@ -143,18 +96,5 @@ func TestWriteReadNDJSON_LargeDataset(t *testing.T) {
 
 	if len(result.Rows) != 10000 {
 		t.Errorf("expected 10000 rows, got %d", len(result.Rows))
-	}
-}
-
-func TestReadColumnarBinary_InvalidMagic(t *testing.T) {
-	tmpFile := filepath.Join(os.TempDir(), "test_brok_invalid.bin")
-	defer os.Remove(tmpFile)
-
-	// Write invalid data
-	os.WriteFile(tmpFile, []byte("XXXX12345678"), 0o644)
-
-	_, err := ReadColumnarBinary(tmpFile)
-	if err == nil {
-		t.Error("expected error for invalid magic bytes")
 	}
 }

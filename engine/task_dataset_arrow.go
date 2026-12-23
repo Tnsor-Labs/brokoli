@@ -84,7 +84,7 @@ func decodeArrowIPCRows(r io.Reader) ([]common.DataRow, []string, error) {
 			rows = append(rows, row)
 		}
 	}
-	if err := rdr.Err(); err != nil && err != io.EOF {
+	if err := arrowStreamEnd(rdr, r); err != nil {
 		return nil, nil, fmt.Errorf("read arrow ipc stream: %w", err)
 	}
 	return rows, columns, nil
