@@ -55,8 +55,8 @@ func runSlowNode(t *testing.T, exec *slowExecutor) (*models.Run, error) {
 	now := time.Now().UTC()
 	pipe := &models.Pipeline{ID: "slow", Name: "slow", CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]interface{}{"source": true}},
-			{ID: "slow", Type: slowNode, Name: "Slow", Config: map[string]interface{}{
+			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]any{"source": true}},
+			{ID: "slow", Type: slowNode, Name: "Slow", Config: map[string]any{
 				"timeout": float64(2), "max_retries": float64(2), "retry_delay": float64(10),
 			}},
 		},

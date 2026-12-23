@@ -42,8 +42,8 @@ func TestNodeTypeGate_BlocksExecutorDispatchedNodeType(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "p-gate-executor", Name: "Gate vs Executor", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
-			{ID: "gated", Type: models.NodeType("gated"), Name: "Gated", Config: map[string]interface{}{}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
+			{ID: "gated", Type: models.NodeType("gated"), Name: "Gated", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{{From: "source", To: "gated"}},
 	}
@@ -85,8 +85,8 @@ func TestNodeTypeGate_AllowsExecutorDispatchedNodeType(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "p-gate-allows", Name: "Gate Allows Executor", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
-			{ID: "allowed", Type: models.NodeType("allowed"), Name: "Allowed", Config: map[string]interface{}{}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
+			{ID: "allowed", Type: models.NodeType("allowed"), Name: "Allowed", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{{From: "source", To: "allowed"}},
 	}
@@ -124,8 +124,8 @@ func TestNodeTypeGate_StillBlocksBuiltInNodeType(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "p-gate-builtin", Name: "Gate Built-in", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": csvPath + ".out", "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": csvPath + ".out", "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "source", To: "sink"}},
 	}

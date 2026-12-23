@@ -15,8 +15,8 @@ func TestExecutePartitionTransform_DatasetMap(t *testing.T) {
 			{"id": "2", "amount": "20"},
 		},
 	}
-	cfg := map[string]interface{}{
-		"function": map[string]interface{}{
+	cfg := map[string]any{
+		"function": map[string]any{
 			"name": "double_amount",
 			"doc":  "Doubles the amount field.",
 			"script": `
@@ -51,8 +51,8 @@ func TestExecutePartitionTransform_DatasetFilter(t *testing.T) {
 			{"id": "3", "amount": "200"},
 		},
 	}
-	cfg := map[string]interface{}{
-		"function": map[string]interface{}{
+	cfg := map[string]any{
+		"function": map[string]any{
 			"name": "is_valid",
 			"script": `
 filtered = [r for r in rows if float(r.get("amount", 0)) > 0]
@@ -84,7 +84,7 @@ output_data = {"columns": columns, "rows": filtered}
 func TestExecutePartitionTransform_MissingFunction(t *testing.T) {
 	ds := &common.DataSet{Columns: []string{"id"}, Rows: []common.DataRow{{"id": "1"}}}
 
-	_, _, _, err := ExecutePartitionTransform(map[string]interface{}{}, ds, nil, nil, "dataset_map")
+	_, _, _, err := ExecutePartitionTransform(map[string]any{}, ds, nil, nil, "dataset_map")
 	if err == nil {
 		t.Fatal("expected error for missing 'function' reference, got nil")
 	}
@@ -96,12 +96,12 @@ func TestExecutePartitionTransform_MissingFunction(t *testing.T) {
 func TestExecutePartitionTransform_InvalidFunctionShape(t *testing.T) {
 	ds := &common.DataSet{Columns: []string{"id"}, Rows: []common.DataRow{{"id": "1"}}}
 
-	cfg := map[string]interface{}{"function": "not-an-object"}
+	cfg := map[string]any{"function": "not-an-object"}
 	if _, _, _, err := ExecutePartitionTransform(cfg, ds, nil, nil, "dataset_filter"); err == nil {
 		t.Fatal("expected error for non-object 'function' config, got nil")
 	}
 
-	cfg = map[string]interface{}{"function": map[string]interface{}{}}
+	cfg = map[string]any{"function": map[string]any{}}
 	if _, _, _, err := ExecutePartitionTransform(cfg, ds, nil, nil, "dataset_filter"); err == nil {
 		t.Fatal("expected error for 'function' object missing 'name', got nil")
 	}
@@ -121,8 +121,8 @@ func TestExecutePartitionTransform_NameOnlyReference(t *testing.T) {
 	}
 	// Exactly what brokoli-sdk's _func_ref(fn) serializes: name + first
 	// line of the docstring, nothing runnable.
-	cfg := map[string]interface{}{
-		"function": map[string]interface{}{
+	cfg := map[string]any{
+		"function": map[string]any{
 			"name": "normalize",
 			"doc":  "Normalize a row.",
 		},

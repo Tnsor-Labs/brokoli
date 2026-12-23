@@ -35,8 +35,8 @@ func TestANodeThatPanicsFailsTheRunInsteadOfTheProcess(t *testing.T) {
 	pipe := &models.Pipeline{
 		ID: "node-panic", Name: "Node panic", CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]interface{}{"source": true}},
-			{ID: "boom", Type: panicTestNode, Name: "Boom", Config: map[string]interface{}{}},
+			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]any{"source": true}},
+			{ID: "boom", Type: panicTestNode, Name: "Boom", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{{From: "source", To: "boom"}},
 	}

@@ -96,8 +96,8 @@ func decodeArrowIPCRows(r io.Reader) ([]common.DataRow, []string, error) {
 // silently mangled value is far worse than a refused dataset, and the
 // producer can always fall back to NDJSON, which is exactly why the
 // baseline exists.
-func arrowValue(col arrow.Array, i int) (interface{}, error) {
-	num := func(f float64) interface{} { return numericValue(f) }
+func arrowValue(col arrow.Array, i int) (any, error) {
+	num := func(f float64) any { return numericValue(f) }
 	if col.IsNull(i) {
 		return nil, nil
 	}
@@ -194,7 +194,7 @@ func arrowValue(col arrow.Array, i int) (interface{}, error) {
 // An equivalence test that compares rendered strings cannot see this --
 // int64(2) and float64(2) both print as "2" -- so the test that guards
 // it compares types.
-func numericValue(f float64) interface{} {
+func numericValue(f float64) any {
 	if i := int64(f); float64(i) == f {
 		return i
 	}

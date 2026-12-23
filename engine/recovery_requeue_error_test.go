@@ -39,8 +39,8 @@ func seedExecutableRequeuePipeline(t *testing.T, s *store.SQLiteStore, dir, pipe
 		ID: pipelineID, Name: "Requeue then succeed", Enabled: true,
 		CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csv, "format": "csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csv, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "source", To: "sink"}},
 	}

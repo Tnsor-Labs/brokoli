@@ -13,13 +13,13 @@ import (
 )
 
 // migratePipeline builds a one-node migrate pipeline between two sqlite files.
-func migratePipeline(id, query, destTable, mode string, keyColumns []interface{}) *models.Pipeline {
+func migratePipeline(id, query, destTable, mode string, keyColumns []any) *models.Pipeline {
 	now := time.Now().UTC()
 	return &models.Pipeline{
 		ID: id, Name: id, Enabled: true, CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{{
 			ID: "m", Type: models.NodeTypeMigrate, Name: "sync",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"source_query": query, "dest_table": destTable,
 				"mode": mode, "create_table": true,
 			},
@@ -56,10 +56,10 @@ func TestReconcileAddsUniqueKeyToExistingDestForUpsert(t *testing.T) {
 	mustExec(t, dst, `CREATE TABLE dst (id INTEGER, name TEXT)`)
 
 	eng, st := reconcileEngine(t, dir)
-	p := migratePipeline("rk-1", "SELECT * FROM s", "dst", "upsert", []interface{}{"id"})
+	p := migratePipeline("rk-1", "SELECT * FROM s", "dst", "upsert", []any{"id"})
 	p.Nodes[0].Config["source_uri"] = srcPath
 	p.Nodes[0].Config["dest_uri"] = dstPath
-	p.Nodes[0].Config["key_columns"] = []interface{}{"id"}
+	p.Nodes[0].Config["key_columns"] = []any{"id"}
 	if err := st.CreatePipeline(p); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestReconcileLeavesExistingKeyAlone(t *testing.T) {
 	p := migratePipeline("rk-2", "SELECT * FROM s", "dst", "upsert", nil)
 	p.Nodes[0].Config["source_uri"] = srcPath
 	p.Nodes[0].Config["dest_uri"] = dstPath
-	p.Nodes[0].Config["key_columns"] = []interface{}{"id"}
+	p.Nodes[0].Config["key_columns"] = []any{"id"}
 	if err := st.CreatePipeline(p); err != nil {
 		t.Fatal(err)
 	}

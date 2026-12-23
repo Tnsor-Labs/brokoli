@@ -78,7 +78,7 @@ func writePipelineError(w http.ResponseWriter, r *http.Request, id string, err e
 	case !errors.Is(err, store.ErrNotVisible):
 		log.Printf("load pipeline: %v", err)
 	case errors.Is(err, store.ErrOutsideScope):
-		AuditAuthzDenial(r, "authz.cross_tenant_denied", "pipeline", id, map[string]interface{}{
+		AuditAuthzDenial(r, "authz.cross_tenant_denied", "pipeline", id, map[string]any{
 			"reason": "resource_outside_actor_tenant",
 			"path":   r.URL.Path,
 			"method": r.Method,

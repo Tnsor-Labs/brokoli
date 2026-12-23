@@ -21,16 +21,16 @@ import (
 // unreadable.
 
 type recordingPlatform struct {
-	args []interface{}
+	args []any
 }
 
 func (p *recordingPlatform) Enabled() bool { return true }
-func (p *recordingPlatform) RegisterRoutes(_, _, _ interface{}, extra ...interface{}) {
+func (p *recordingPlatform) RegisterRoutes(_, _, _ any, extra ...any) {
 	p.args = extra
 }
-func (p *recordingPlatform) StartServices(interface{}, ...interface{}) {}
-func (p *recordingPlatform) StopServices()                             {}
-func (p *recordingPlatform) MigrateDB(interface{})                     {}
+func (p *recordingPlatform) StartServices(any, ...any) {}
+func (p *recordingPlatform) StopServices()             {}
+func (p *recordingPlatform) MigrateDB(any)             {}
 
 func TestPlatformProviderReceivesTheCryptoConfig(t *testing.T) {
 	s := attributionStore(t)

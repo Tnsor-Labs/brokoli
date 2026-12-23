@@ -193,10 +193,10 @@ func (h *messagesAPI) send(w http.ResponseWriter, r *http.Request) {
 		}
 		sent = append(sent, sentTo{Person: p.Username, ConversationID: c.ID, MessageID: msg.ID})
 	}
-	AuditLog(r, "send_message", "agent", a.ID, nil, map[string]interface{}{
+	AuditLog(r, "send_message", "agent", a.ID, nil, map[string]any{
 		"to": in.To, "audience": audience, "level": m.Level, "readers": len(sent), "links": m.Links,
 	})
-	out := map[string]interface{}{"sent": sent, "level": m.Level}
+	out := map[string]any{"sent": sent, "level": m.Level}
 	if wasRedacted {
 		out["redacted"] = true
 		out["note"] = "Something that looked like a credential was replaced before the message was stored. Never put secrets in a message."
@@ -456,7 +456,7 @@ func (h *messagesAPI) inbox(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, m)
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"messages": out, "needs_you": needs})
+	writeJSON(w, http.StatusOK, map[string]any{"messages": out, "needs_you": needs})
 }
 
 // own is the conversation in the path when it is the caller's; otherwise
@@ -484,11 +484,11 @@ func (h *messagesAPI) conversation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not read the conversation")
 		return
 	}
-	agent := map[string]interface{}{"id": c.AgentID}
+	agent := map[string]any{"id": c.AgentID}
 	if a, err := h.users.GetAgent(c.AgentID); err == nil {
 		agent["name"], agent["avatar"], agent["owner_name"], agent["disabled"] = a.Name, a.Avatar, a.OwnerName, a.Disabled
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"conversation": c, "agent": agent, "messages": msgs})
+	writeJSON(w, http.StatusOK, map[string]any{"conversation": c, "agent": agent, "messages": msgs})
 }
 
 func (h *messagesAPI) read(w http.ResponseWriter, r *http.Request) {
@@ -528,7 +528,7 @@ func (h *messagesAPI) mute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.Muted = *in.Muted
-	AuditLog(r, "mute_agent", "agent", c.AgentID, nil, map[string]interface{}{"muted": c.Muted, "conversation_id": c.ID})
+	AuditLog(r, "mute_agent", "agent", c.AgentID, nil, map[string]any{"muted": c.Muted, "conversation_id": c.ID})
 	writeJSON(w, http.StatusOK, c)
 }
 
@@ -542,7 +542,7 @@ func (h *messagesAPI) summary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not count its messages")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"days": 7, "sent": s.Sent, "muted": s.Muted})
+	writeJSON(w, http.StatusOK, map[string]any{"days": 7, "sent": s.Sent, "muted": s.Muted})
 }
 
 // byID is a change request by id alone, for a message's link.
@@ -609,8 +609,8 @@ func (h *messagesAPI) reply(w http.ResponseWriter, r *http.Request) {
 		from = u.Username
 	}
 	told := raiseAgentMessage(a.ID, a.Name, c.WorkspaceID, m, from)
-	AuditLog(r, "write_to_agent", "agent", a.ID, nil, map[string]interface{}{"conversation_id": c.ID, "message_id": m.ID})
-	out := map[string]interface{}{"message": m, "told": told}
+	AuditLog(r, "write_to_agent", "agent", a.ID, nil, map[string]any{"conversation_id": c.ID, "message_id": m.ID})
+	out := map[string]any{"message": m, "told": told}
 	if told == 0 {
 		out["note"] = a.Name + " has no trigger for messages, so it is not told at once; it reads them when it checks."
 	}
@@ -679,7 +679,7 @@ func (h *messagesAPI) agentInbox(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not read your messages")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"messages": h.named(msgs)})
+	writeJSON(w, http.StatusOK, map[string]any{"messages": h.named(msgs)})
 }
 
 // named adds each writer's username.
@@ -737,11 +737,11 @@ func (h *messagesAPI) agentConversation(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "could not read the conversation")
 		return
 	}
-	person := map[string]interface{}{"id": c.PersonID}
+	person := map[string]any{"id": c.PersonID}
 	if u, err := h.users.GetUserByID(c.PersonID); err == nil {
 		person["username"] = u.Username
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"conversation": map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{"conversation": map[string]any{
 		"id": c.ID, "workspace_id": c.WorkspaceID, "created_at": c.CreatedAt, "last_message_at": c.LastMessageAt,
 	}, "person": person, "messages": msgs})
 }

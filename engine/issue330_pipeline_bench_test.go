@@ -53,9 +53,9 @@ func TestIssue330SourceFileToSinkFile(t *testing.T) {
 				ID: "p-330-" + codec, Name: "issue 330 " + codec, Enabled: true,
 				Nodes: []models.Node{
 					{ID: "src", Type: models.NodeTypeSourceFile, Name: "Read",
-						Config: map[string]interface{}{"path": input}},
+						Config: map[string]any{"path": input}},
 					{ID: "dst", Type: models.NodeTypeSinkFile, Name: "Write",
-						Config: map[string]interface{}{"path": out, "format": "csv"}},
+						Config: map[string]any{"path": out, "format": "csv"}},
 				},
 				Edges: []models.Edge{{From: "src", To: "dst"}},
 			}

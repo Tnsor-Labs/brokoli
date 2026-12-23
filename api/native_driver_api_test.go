@@ -192,7 +192,7 @@ func connectionRouter(h *ConnectionHandler) *chi.Mux {
 	return r
 }
 
-func sendJSON(t *testing.T, r http.Handler, method, path string, body interface{}) *httptest.ResponseRecorder {
+func sendJSON(t *testing.T, r http.Handler, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -208,13 +208,13 @@ func TestConnectionDriverIdentityIsValidatedOnSave(t *testing.T) {
 	r := connectionRouter(NewConnectionHandler(s, nil))
 	valid := models.DriverIdentity{Name: "flightsql", Version: "1.0.0", LibrarySHA256: strings.Repeat("AB", 32)}
 	for name, tc := range map[string]struct {
-		body map[string]interface{}
+		body map[string]any
 		ok   bool
 	}{
-		"flight sql without a pin": {map[string]interface{}{"conn_id": "f1", "type": "flightsql", "host": "x"}, false},
-		"malformed pin":            {map[string]interface{}{"conn_id": "f2", "type": "flightsql", "host": "x", "driver_identity": map[string]string{"name": "flightsql", "version": "../x", "library_sha256": "00"}}, false},
-		"pin on mysql":             {map[string]interface{}{"conn_id": "m1", "type": "mysql", "host": "x", "driver_identity": valid}, false},
-		"valid pin":                {map[string]interface{}{"conn_id": "f3", "type": "flightsql", "host": "x", "driver_identity": valid}, true},
+		"flight sql without a pin": {map[string]any{"conn_id": "f1", "type": "flightsql", "host": "x"}, false},
+		"malformed pin":            {map[string]any{"conn_id": "f2", "type": "flightsql", "host": "x", "driver_identity": map[string]string{"name": "flightsql", "version": "../x", "library_sha256": "00"}}, false},
+		"pin on mysql":             {map[string]any{"conn_id": "m1", "type": "mysql", "host": "x", "driver_identity": valid}, false},
+		"valid pin":                {map[string]any{"conn_id": "f3", "type": "flightsql", "host": "x", "driver_identity": valid}, true},
 	} {
 		rec := sendJSON(t, r, http.MethodPost, "/connections", tc.body)
 		if ok := rec.Code == http.StatusCreated; ok != tc.ok {
@@ -237,17 +237,17 @@ func TestConnectionUpdateKeepsThePinUnlessItIsSent(t *testing.T) {
 	s := newDriverTestStore(t)
 	r := connectionRouter(NewConnectionHandler(s, nil))
 	pin := models.DriverIdentity{Name: "postgresql", Version: "1.0.0", LibrarySHA256: strings.Repeat("ab", 32)}
-	if rec := sendJSON(t, r, http.MethodPost, "/connections", map[string]interface{}{"conn_id": "pg", "type": "postgres", "host": "db", "driver_identity": pin}); rec.Code != http.StatusCreated {
+	if rec := sendJSON(t, r, http.MethodPost, "/connections", map[string]any{"conn_id": "pg", "type": "postgres", "host": "db", "driver_identity": pin}); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := sendJSON(t, r, http.MethodPut, "/connections/pg", map[string]interface{}{"type": "postgres", "host": "db", "description": "renamed"}); rec.Code != http.StatusOK {
+	if rec := sendJSON(t, r, http.MethodPut, "/connections/pg", map[string]any{"type": "postgres", "host": "db", "description": "renamed"}); rec.Code != http.StatusOK {
 		t.Fatalf("update: %d %s", rec.Code, rec.Body.String())
 	}
 	got, _ := s.GetConnection("pg")
 	if got.DriverIdentity == nil || *got.DriverIdentity != pin {
 		t.Fatalf("pin after an update that did not mention it = %+v", got.DriverIdentity)
 	}
-	if rec := sendJSON(t, r, http.MethodPut, "/connections/pg", map[string]interface{}{"type": "postgres", "host": "db", "driver_identity": nil}); rec.Code != http.StatusOK {
+	if rec := sendJSON(t, r, http.MethodPut, "/connections/pg", map[string]any{"type": "postgres", "host": "db", "driver_identity": nil}); rec.Code != http.StatusOK {
 		t.Fatalf("unpin: %d %s", rec.Code, rec.Body.String())
 	}
 	got, _ = s.GetConnection("pg")
@@ -314,14 +314,14 @@ func TestConnectionPinMustNameADriverForItsType(t *testing.T) {
 		return models.DriverIdentity{Name: name, Version: "1.0.0", LibrarySHA256: strings.Repeat("ab", 32)}
 	}
 	for name, tc := range map[string]struct {
-		body map[string]interface{}
+		body map[string]any
 		want string
 	}{
-		"mysql on the postgresql driver": {map[string]interface{}{"conn_id": "m1", "type": "mysql", "host": "db", "driver_identity": pin("postgresql")}, "does not serve mysql"},
-		"a driver nothing can use yet":   {map[string]interface{}{"conn_id": "d1", "type": "mysql", "host": "db", "driver_identity": pin("duckdb")}, "cannot be used by any connection"},
-		"clickhouse native TCP port":     {map[string]interface{}{"conn_id": "c1", "type": "clickhouse", "host": "ch", "port": 9000, "driver_identity": pin("clickhouse")}, "HTTP interface"},
-		"mysql on the mysql driver":      {map[string]interface{}{"conn_id": "m2", "type": "mysql", "host": "db", "driver_identity": pin("mysql")}, ""},
-		"clickhouse on its HTTP port":    {map[string]interface{}{"conn_id": "c2", "type": "clickhouse", "host": "ch", "port": 8123, "driver_identity": pin("clickhouse")}, ""},
+		"mysql on the postgresql driver": {map[string]any{"conn_id": "m1", "type": "mysql", "host": "db", "driver_identity": pin("postgresql")}, "does not serve mysql"},
+		"a driver nothing can use yet":   {map[string]any{"conn_id": "d1", "type": "mysql", "host": "db", "driver_identity": pin("duckdb")}, "cannot be used by any connection"},
+		"clickhouse native TCP port":     {map[string]any{"conn_id": "c1", "type": "clickhouse", "host": "ch", "port": 9000, "driver_identity": pin("clickhouse")}, "HTTP interface"},
+		"mysql on the mysql driver":      {map[string]any{"conn_id": "m2", "type": "mysql", "host": "db", "driver_identity": pin("mysql")}, ""},
+		"clickhouse on its HTTP port":    {map[string]any{"conn_id": "c2", "type": "clickhouse", "host": "ch", "port": 8123, "driver_identity": pin("clickhouse")}, ""},
 	} {
 		rec := sendJSON(t, r, http.MethodPost, "/connections", tc.body)
 		if tc.want == "" {

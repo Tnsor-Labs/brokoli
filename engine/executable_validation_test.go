@@ -39,9 +39,9 @@ func executableValidationPipeline(node models.Node) *models.Pipeline {
 	return &models.Pipeline{
 		Name: "executable validation",
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/tmp/input.csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/input.csv"}},
 			node,
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": "/tmp/output.csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": "/tmp/output.csv"}},
 		},
 		Edges: []models.Edge{{From: "source", To: node.ID}, {From: node.ID, To: "sink"}},
 	}
@@ -53,12 +53,12 @@ func TestValidatePipelineRejectsUnexecutableNodeTypes(t *testing.T) {
 		node models.Node
 		exec extensions.NodeExecutor
 	}{
-		{name: "unknown intermediate", node: models.Node{ID: "work", Type: "unknown", Name: "Unknown", Config: map[string]interface{}{}}},
-		{name: "manual source capability", node: models.Node{ID: "work", Type: "unknown", Name: "Unknown", Config: map[string]interface{}{}, Capabilities: []string{models.CapabilitySource}}},
-		{name: "manual compute capability", node: models.Node{ID: "work", Type: "unknown", Name: "Unknown", Config: map[string]interface{}{}, Capabilities: []string{models.CapabilityCompute}}},
-		{name: "empty type", node: models.Node{ID: "work", Name: "Empty", Config: map[string]interface{}{}}},
-		{name: "nil executor", node: models.Node{ID: "work", Type: "unknown", Name: "Unknown", Config: map[string]interface{}{}}, exec: nil},
-		{name: "declarer alone", node: models.Node{ID: "work", Type: "unknown", Name: "Unknown", Config: map[string]interface{}{}}, exec: &declaringOnlyExecutor{}},
+		{name: "unknown intermediate", node: models.Node{ID: "work", Type: "unknown", Name: "Unknown", Config: map[string]any{}}},
+		{name: "manual source capability", node: models.Node{ID: "work", Type: "unknown", Name: "Unknown", Config: map[string]any{}, Capabilities: []string{models.CapabilitySource}}},
+		{name: "manual compute capability", node: models.Node{ID: "work", Type: "unknown", Name: "Unknown", Config: map[string]any{}, Capabilities: []string{models.CapabilityCompute}}},
+		{name: "empty type", node: models.Node{ID: "work", Name: "Empty", Config: map[string]any{}}},
+		{name: "nil executor", node: models.Node{ID: "work", Type: "unknown", Name: "Unknown", Config: map[string]any{}}, exec: nil},
+		{name: "declarer alone", node: models.Node{ID: "work", Type: "unknown", Name: "Unknown", Config: map[string]any{}}, exec: &declaringOnlyExecutor{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -71,7 +71,7 @@ func TestValidatePipelineRejectsUnexecutableNodeTypes(t *testing.T) {
 }
 
 func TestValidatePipelineAcceptsCanHandleExecutorWithoutDeclarer(t *testing.T) {
-	node := models.Node{ID: "work", Type: "custom", Name: "Custom", Config: map[string]interface{}{}}
+	node := models.Node{ID: "work", Type: "custom", Name: "Custom", Config: map[string]any{}}
 	if ve := ValidatePipeline(executableValidationPipeline(node), &validationExecutor{nodeType: "custom"}); ve.HasErrors() {
 		t.Fatalf("custom executor-owned type rejected: %v", ve.Errors)
 	}
@@ -100,9 +100,9 @@ func TestValidatePipelineDatabaseConnectorsAcceptConnID(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "connector IDs",
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceDB, Name: "Source", Config: map[string]interface{}{"conn_id": "source-connection", "query": "select 1"}},
-			{ID: "sql", Type: models.NodeTypeSQLGenerate, Name: "SQL", Config: map[string]interface{}{"table": "output"}},
-			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: map[string]interface{}{"conn_id": "sink-connection"}},
+			{ID: "source", Type: models.NodeTypeSourceDB, Name: "Source", Config: map[string]any{"conn_id": "source-connection", "query": "select 1"}},
+			{ID: "sql", Type: models.NodeTypeSQLGenerate, Name: "SQL", Config: map[string]any{"table": "output"}},
+			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: map[string]any{"conn_id": "sink-connection"}},
 		},
 		Edges: []models.Edge{{From: "source", To: "sql"}, {From: "sql", To: "sink"}},
 	}
@@ -121,7 +121,7 @@ func TestRunnerRunNodeLogicRejectsUnsupportedType(t *testing.T) {
 
 func TestRunnerRecognizedBuiltInReachesRuntimeHandler(t *testing.T) {
 	r := &Runner{pipe: &models.Pipeline{}}
-	_, err := r.runNodeLogic(models.Node{Type: models.NodeTypeSourceFile, Config: map[string]interface{}{}}, nil, nil, nil, nil, nil, 0, "", context.Background(), 0)
+	_, err := r.runNodeLogic(models.Node{Type: models.NodeTypeSourceFile, Config: map[string]any{}}, nil, nil, nil, nil, nil, 0, "", context.Background(), 0)
 	if err == nil {
 		t.Fatal("source_file without a path unexpectedly succeeded")
 	}
@@ -143,7 +143,7 @@ func TestDryRunReturnsRunnerError(t *testing.T) {
 		Name: "dry run error",
 		Nodes: []models.Node{{
 			ID: "source", Type: models.NodeTypeSourceFile, Name: "Source",
-			Config: map[string]interface{}{"path": filepath.Join(t.TempDir(), "missing.csv")},
+			Config: map[string]any{"path": filepath.Join(t.TempDir(), "missing.csv")},
 		}},
 	}
 	_, err = e.DryRun(p, 10)

@@ -40,8 +40,8 @@ func TestSourceAPIHonoursAConfiguredUserAgent(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]interface{}{
-		"headers": map[string]interface{}{"User-Agent": "acme-integration/2.1"},
+	_, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]any{
+		"headers": map[string]any{"User-Agent": "acme-integration/2.1"},
 	})
 	if err != nil {
 		t.Fatalf("fetch failed: %v", err)

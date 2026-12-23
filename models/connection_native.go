@@ -90,7 +90,7 @@ func (c *Connection) oracleNativeProblem() string {
 	if !strings.HasPrefix(text, "{") {
 		return ""
 	}
-	var extra map[string]interface{}
+	var extra map[string]any
 	if err := json.Unmarshal([]byte(text), &extra); err != nil {
 		return "the extra settings are not a JSON object"
 	}
@@ -107,7 +107,7 @@ func (c *Connection) oracleNativeProblem() string {
 	if !ok {
 		return ""
 	}
-	options, ok := raw.(map[string]interface{})
+	options, ok := raw.(map[string]any)
 	if !ok {
 		return "adbc_options must be a JSON object of string values"
 	}

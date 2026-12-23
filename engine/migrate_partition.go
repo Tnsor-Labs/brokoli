@@ -18,18 +18,18 @@ var migratePartitionIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 type migratePartitionConfig struct {
 	Column      string
 	Strategy    string
-	Boundaries  []interface{}
+	Boundaries  []any
 	MaxParallel int
 }
 
 type migratePartitionRange struct {
 	Index int
-	Lower interface{}
-	Upper interface{}
+	Lower any
+	Upper any
 }
 
-func parseMigratePartitionConfig(raw interface{}) (migratePartitionConfig, []migratePartitionRange, error) {
-	config, ok := raw.(map[string]interface{})
+func parseMigratePartitionConfig(raw any) (migratePartitionConfig, []migratePartitionRange, error) {
+	config, ok := raw.(map[string]any)
 	if !ok {
 		return migratePartitionConfig{}, nil, fmt.Errorf("partition must be an object")
 	}
@@ -42,7 +42,7 @@ func parseMigratePartitionConfig(raw interface{}) (migratePartitionConfig, []mig
 	if strategy != "numeric" && strategy != "date" {
 		return migratePartitionConfig{}, nil, fmt.Errorf("partition.strategy must be numeric or date")
 	}
-	boundaries, ok := config["boundaries"].([]interface{})
+	boundaries, ok := config["boundaries"].([]any)
 	if !ok || len(boundaries) < 2 {
 		return migratePartitionConfig{}, nil, fmt.Errorf("partition.boundaries must contain at least two values")
 	}
@@ -69,7 +69,7 @@ func parseMigratePartitionConfig(raw interface{}) (migratePartitionConfig, []mig
 	return parsed, ranges, nil
 }
 
-func migratePartitionInt(raw interface{}) (int, bool) {
+func migratePartitionInt(raw any) (int, bool) {
 	switch value := raw.(type) {
 	case int:
 		return value, true
@@ -85,7 +85,7 @@ func migratePartitionInt(raw interface{}) (int, bool) {
 	}
 }
 
-func validateMigratePartitionBoundary(strategy string, raw interface{}) error {
+func validateMigratePartitionBoundary(strategy string, raw any) error {
 	switch strategy {
 	case "numeric":
 		value, ok := numericPartitionBoundary(raw)
@@ -104,7 +104,7 @@ func validateMigratePartitionBoundary(strategy string, raw interface{}) error {
 	return nil
 }
 
-func numericPartitionBoundary(raw interface{}) (float64, bool) {
+func numericPartitionBoundary(raw any) (float64, bool) {
 	switch value := raw.(type) {
 	case float64:
 		return value, true
@@ -128,7 +128,7 @@ type jsonNumberLike interface {
 	Float64() (float64, error)
 }
 
-func compareMigratePartitionBoundaries(strategy string, left, right interface{}) int {
+func compareMigratePartitionBoundaries(strategy string, left, right any) int {
 	if strategy == "date" {
 		l, _ := time.Parse(time.RFC3339, left.(string))
 		r, _ := time.Parse(time.RFC3339, right.(string))
@@ -151,7 +151,7 @@ func compareMigratePartitionBoundaries(strategy string, left, right interface{})
 	return 0
 }
 
-func migratePartitionErrors(config map[string]interface{}) []string {
+func migratePartitionErrors(config map[string]any) []string {
 	raw, ok := config["partition"]
 	if !ok || raw == nil {
 		return nil
@@ -163,7 +163,7 @@ func migratePartitionErrors(config map[string]interface{}) []string {
 	return []string{err.Error()}
 }
 
-func migratePartitionQuery(sourceQuery, dialect string, partition migratePartitionConfig, bounds migratePartitionRange) (string, []interface{}, error) {
+func migratePartitionQuery(sourceQuery, dialect string, partition migratePartitionConfig, bounds migratePartitionRange) (string, []any, error) {
 	if strings.Contains(sourceQuery, ";") {
 		return "", nil, fmt.Errorf("partitioned source_query must not contain a semicolon")
 	}
@@ -178,7 +178,7 @@ func migratePartitionQuery(sourceQuery, dialect string, partition migratePartiti
 	case "sqlserver", "mssql":
 		left, right = "@p1", "@p2"
 	}
-	return fmt.Sprintf("SELECT * FROM (%s) AS brokoli_partition_source WHERE %s >= %s AND %s < %s", sourceQuery, column, left, column, right), []interface{}{bounds.Lower, bounds.Upper}, nil
+	return fmt.Sprintf("SELECT * FROM (%s) AS brokoli_partition_source WHERE %s >= %s AND %s < %s", sourceQuery, column, left, column, right), []any{bounds.Lower, bounds.Upper}, nil
 }
 
 func quoteMigratePartitionIdentifier(dialect, column string) (string, error) {

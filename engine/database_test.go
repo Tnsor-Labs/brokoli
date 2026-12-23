@@ -103,8 +103,8 @@ func TestRedactDSNError(t *testing.T) {
 // text otherwise.
 func TestDecodeOracleNumber(t *testing.T) {
 	cases := []struct {
-		in   interface{}
-		want interface{}
+		in   any
+		want any
 	}{
 		{"1", int64(1)},
 		{"-7", int64(-7)},

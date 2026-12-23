@@ -134,7 +134,7 @@ func TestManager_Execute_Source_EndToEnd(t *testing.T) {
 	result, err := mgr.Execute(extensions.ExecutionContext{
 		NodeType: "source_hello",
 		NodeName: "Test Hello Source",
-		Config: map[string]interface{}{
+		Config: map[string]any{
 			"stream": "greetings",
 			// config fields are plugin-specific; hello ignores them
 		},
@@ -213,7 +213,7 @@ func TestManager_Execute_Source_DroppedStateWarning(t *testing.T) {
 	result, err := mgr.Execute(extensions.ExecutionContext{
 		NodeType: "source_hello",
 		NodeName: "Test Hello Source",
-		Config:   map[string]interface{}{"stream": "greetings"},
+		Config:   map[string]any{"stream": "greetings"},
 	})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -289,7 +289,7 @@ func TestManager_Execute_Source_StatePersistedAndReplayed(t *testing.T) {
 		RunID:      "r1",
 		PipelineID: "p1",
 		NodeID:     "n1",
-		Config:     map[string]interface{}{"stream": "greetings"},
+		Config:     map[string]any{"stream": "greetings"},
 	}
 
 	// First run: nothing stored yet, so no resume and no store-less warning,
@@ -351,7 +351,7 @@ func TestManager_Execute_Source_FailedRunKeepsState(t *testing.T) {
 		RunID:      "r1",
 		PipelineID: "p1",
 		NodeID:     "n1",
-		Config:     map[string]interface{}{"stream": "greetings", "fail": true},
+		Config:     map[string]any{"stream": "greetings", "fail": true},
 	})
 	if err == nil {
 		t.Fatalf("expected the forced-failure run to return an error")
@@ -380,7 +380,7 @@ func TestManager_Execute_Source_ConfigChangeResetsState(t *testing.T) {
 	mgr.StateStore = fs
 
 	// Seed a cursor under the hash of the ORIGINAL config.
-	orig := map[string]interface{}{"stream": "greetings"}
+	orig := map[string]any{"stream": "greetings"}
 	h, err := configFingerprint(orig)
 	if err != nil {
 		t.Fatalf("fingerprint: %v", err)
@@ -396,7 +396,7 @@ func TestManager_Execute_Source_ConfigChangeResetsState(t *testing.T) {
 		RunID:      "r1",
 		PipelineID: "p1",
 		NodeID:     "n1",
-		Config:     map[string]interface{}{"stream": "greetings", "since": "2026-01-01"},
+		Config:     map[string]any{"stream": "greetings", "since": "2026-01-01"},
 	})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -442,7 +442,7 @@ func TestManager_Execute_Sink_EndToEnd(t *testing.T) {
 		NodeType:  "sink_hello",
 		NodeName:  "Test Hello Sink",
 		InputData: input,
-		Config: map[string]interface{}{
+		Config: map[string]any{
 			"stream": "greetings",
 		},
 	})
@@ -809,7 +809,7 @@ func TestManager_Execute_ProgressInLogs(t *testing.T) {
 	result, err := mgr.Execute(extensions.ExecutionContext{
 		NodeType: "source_hello",
 		NodeName: "Test Hello Source",
-		Config:   map[string]interface{}{"stream": "greetings"},
+		Config:   map[string]any{"stream": "greetings"},
 	})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)

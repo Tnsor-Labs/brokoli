@@ -134,7 +134,7 @@ func plansUnits(n models.Node, executors []extensions.NodeExecutor) bool {
 	return false
 }
 
-func executionPolicyExplain(config map[string]interface{}) string {
+func executionPolicyExplain(config map[string]any) string {
 	exec, ok := mapField(config, "execution")
 	if !ok {
 		return "default timeout/retry/rate/checkpoint policy"
@@ -318,15 +318,15 @@ func topoWaves(nodes []models.Node, edges []models.Edge) ([][]models.Node, error
 
 // --- small typed config accessors (node config is map[string]any) ---
 
-func mapField(cfg map[string]interface{}, key string) (map[string]interface{}, bool) {
+func mapField(cfg map[string]any, key string) (map[string]any, bool) {
 	if cfg == nil {
 		return nil, false
 	}
-	m, ok := cfg[key].(map[string]interface{})
+	m, ok := cfg[key].(map[string]any)
 	return m, ok
 }
 
-func intField(cfg map[string]interface{}, key string) (int, bool) {
+func intField(cfg map[string]any, key string) (int, bool) {
 	if cfg == nil {
 		return 0, false
 	}
@@ -341,7 +341,7 @@ func intField(cfg map[string]interface{}, key string) (int, bool) {
 	return 0, false
 }
 
-func sortedKeys(m map[string]interface{}) []string {
+func sortedKeys(m map[string]any) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
@@ -356,8 +356,8 @@ func sortedKeys(m map[string]interface{}) []string {
 }
 
 // stringMapToInterface adapts a string map for sortedKeys.
-func stringMapToInterface(m map[string]string) map[string]interface{} {
-	out := make(map[string]interface{}, len(m))
+func stringMapToInterface(m map[string]string) map[string]any {
+	out := make(map[string]any, len(m))
 	for k, v := range m {
 		out[k] = v
 	}

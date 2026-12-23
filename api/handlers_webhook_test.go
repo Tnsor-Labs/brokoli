@@ -43,7 +43,7 @@ func TestWebhookTrigger_UsesConstantTimeTokenCompare(t *testing.T) {
 	}
 	srcNode := models.Node{
 		ID: "s1", Type: models.NodeTypeSourceFile, Name: "src",
-		Config: map[string]interface{}{"path": srcPath, "format": "csv"},
+		Config: map[string]any{"path": srcPath, "format": "csv"},
 	}
 
 	const token = "whk_correcttoken0123456789abcdef01234567"
@@ -124,7 +124,7 @@ func TestWebhookTrigger_HidesExistenceOracle(t *testing.T) {
 	}
 	srcNode := models.Node{
 		ID: "s1", Type: models.NodeTypeSourceFile, Name: "src",
-		Config: map[string]interface{}{"path": srcPath, "format": "csv"},
+		Config: map[string]any{"path": srcPath, "format": "csv"},
 	}
 
 	const token = "whk_oracle_token_0123456789abcdef01234567"
@@ -210,11 +210,11 @@ func TestWebhookTrigger_PassesTypedParametersFromJSONBody(t *testing.T) {
 		WebhookToken: token,
 		Nodes: []models.Node{{
 			ID: "s1", Type: models.NodeTypeSourceFile, Name: "src",
-			Config: map[string]interface{}{"path": fixedPath, "format": "csv"},
+			Config: map[string]any{"path": fixedPath, "format": "csv"},
 		}},
-		Parameters: map[string]interface{}{
-			"region":    map[string]interface{}{"type": map[string]interface{}{"kind": "string"}, "required": true},
-			"threshold": map[string]interface{}{"type": map[string]interface{}{"kind": "float64"}, "required": false, "default": 0.5},
+		Parameters: map[string]any{
+			"region":    map[string]any{"type": map[string]any{"kind": "string"}, "required": true},
+			"threshold": map[string]any{"type": map[string]any{"kind": "float64"}, "required": false, "default": 0.5},
 		},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}); err != nil {
@@ -235,7 +235,7 @@ func TestWebhookTrigger_PassesTypedParametersFromJSONBody(t *testing.T) {
 		t.Fatalf("status = %d, want 200, body: %s", rec.Code, rec.Body.String())
 	}
 
-	var resp map[string]interface{}
+	var resp map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode response: %v body=%s", err, rec.Body.String())
 	}
@@ -278,7 +278,7 @@ func TestWebhookTrigger_EmptyBodyStillWorks(t *testing.T) {
 		WebhookToken: token,
 		Nodes: []models.Node{{
 			ID: "s1", Type: models.NodeTypeSourceFile, Name: "src",
-			Config: map[string]interface{}{"path": fixedPath, "format": "csv"},
+			Config: map[string]any{"path": fixedPath, "format": "csv"},
 		}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}); err != nil {
@@ -318,7 +318,7 @@ func TestWebhookTrigger_InvalidJSONBodyRejected(t *testing.T) {
 		WebhookToken: token,
 		Nodes: []models.Node{{
 			ID: "s1", Type: models.NodeTypeSourceFile, Name: "src",
-			Config: map[string]interface{}{"path": fixedPath, "format": "csv"},
+			Config: map[string]any{"path": fixedPath, "format": "csv"},
 		}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}); err != nil {
@@ -359,7 +359,7 @@ func TestWebhookTrigger_NonJSONContentTypeIgnoresBody(t *testing.T) {
 		WebhookToken: token,
 		Nodes: []models.Node{{
 			ID: "s1", Type: models.NodeTypeSourceFile, Name: "src",
-			Config: map[string]interface{}{"path": fixedPath, "format": "csv"},
+			Config: map[string]any{"path": fixedPath, "format": "csv"},
 		}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}); err != nil {
@@ -400,7 +400,7 @@ func TestWebhookTrigger_OversizedBodyRejected(t *testing.T) {
 		WebhookToken: token,
 		Nodes: []models.Node{{
 			ID: "s1", Type: models.NodeTypeSourceFile, Name: "src",
-			Config: map[string]interface{}{"path": fixedPath, "format": "csv"},
+			Config: map[string]any{"path": fixedPath, "format": "csv"},
 		}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}); err != nil {

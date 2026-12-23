@@ -98,8 +98,8 @@ func (r *Runner) invocationContext(ctx context.Context) (context.Context, contex
 // last state the plugin declared. Streams is populated by discover.
 // Status is populated by check/write.
 type RunResult struct {
-	Records []map[string]interface{}
-	State   map[string]interface{}
+	Records []map[string]any
+	State   map[string]any
 
 	// LastProgress is the most recent MsgProgress the plugin emitted,
 	// overwritten each time - the same last-one-wins semantics State
@@ -440,7 +440,7 @@ func (r *Runner) Discover(ctx context.Context, cfg Config) ([]Stream, error) {
 //
 // state is the stream's cursor, as for Read. The result holds the units and,
 // in State, the cursor to store once all of them have been read.
-func (r *Runner) Plan(ctx context.Context, cfg Config, stream string, state map[string]interface{}) (*RunResult, error) {
+func (r *Runner) Plan(ctx context.Context, cfg Config, stream string, state map[string]any) (*RunResult, error) {
 	payload, err := json.Marshal(PlanParams{Config: cfg, Stream: stream, State: state})
 	if err != nil {
 		return nil, fmt.Errorf("marshal plan params: %w", err)
@@ -452,7 +452,7 @@ func (r *Runner) Plan(ctx context.Context, cfg Config, stream string, state map[
 // state is the incremental cursor from the previous run (may be nil
 // for full refresh or first run). The returned RunResult's State field
 // holds the advanced cursor the caller should persist.
-func (r *Runner) Read(ctx context.Context, cfg Config, stream string, state map[string]interface{}) (*RunResult, error) {
+func (r *Runner) Read(ctx context.Context, cfg Config, stream string, state map[string]any) (*RunResult, error) {
 	payload, err := json.Marshal(ReadParams{Config: cfg, Stream: stream, State: state})
 	if err != nil {
 		return nil, fmt.Errorf("marshal read params: %w", err)
@@ -466,7 +466,7 @@ func (r *Runner) Read(ctx context.Context, cfg Config, stream string, state map[
 // kept as a separate method rather than adding a parameter to Read so
 // every existing caller of Read (today, every source/sink plugin
 // invocation in the codebase) is untouched by this addition.
-func (r *Runner) ReadUnit(ctx context.Context, cfg Config, stream string, state map[string]interface{}, unit map[string]interface{}) (*RunResult, error) {
+func (r *Runner) ReadUnit(ctx context.Context, cfg Config, stream string, state map[string]any, unit map[string]any) (*RunResult, error) {
 	payload, err := json.Marshal(ReadParams{Config: cfg, Stream: stream, State: state, Unit: unit})
 	if err != nil {
 		return nil, fmt.Errorf("marshal read params: %w", err)
@@ -479,7 +479,7 @@ func (r *Runner) ReadUnit(ctx context.Context, cfg Config, stream string, state 
 // The caller is responsible for converting their input DataSet to a
 // Message stream; this is the raw path that lets the node executor
 // push rows without loading them all into memory.
-func (r *Runner) Write(ctx context.Context, cfg Config, stream string, records []map[string]interface{}) error {
+func (r *Runner) Write(ctx context.Context, cfg Config, stream string, records []map[string]any) error {
 	header, err := json.Marshal(WriteParams{Config: cfg, Stream: stream})
 	if err != nil {
 		return fmt.Errorf("marshal write params: %w", err)

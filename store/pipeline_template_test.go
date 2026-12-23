@@ -95,7 +95,7 @@ func TestSQLiteStore_PipelineTemplate_CreateGetUpdateDelete(t *testing.T) {
 		Description: "a custom template",
 		Icon:        "file",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/tmp/in.csv"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/in.csv"}},
 		},
 		Edges:     []models.Edge{},
 		CreatedAt: now,

@@ -8,7 +8,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
-func timeDS(v interface{}) *common.DataSet {
+func timeDS(v any) *common.DataSet {
 	return &common.DataSet{Columns: []string{"when"}, Rows: []common.DataRow{{"when": v}}}
 }
 

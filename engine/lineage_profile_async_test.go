@@ -34,7 +34,7 @@ func TestSaveNodeProfile_PersistsWithoutBlockingNodeCompletion(t *testing.T) {
 			ID:     "source",
 			Type:   models.NodeTypeSourceFile,
 			Name:   "Source",
-			Config: map[string]interface{}{"path": csvPath, "format": "csv"},
+			Config: map[string]any{"path": csvPath, "format": "csv"},
 		}},
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),

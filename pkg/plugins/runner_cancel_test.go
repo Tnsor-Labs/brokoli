@@ -264,7 +264,7 @@ func TestManager_AttemptOwnsTheDeadline(t *testing.T) {
 	mgr.DefaultTimeout = 300 * time.Millisecond
 	run := func(ctx context.Context) error {
 		_, err := mgr.Execute(extensions.ExecutionContext{Context: ctx, NodeType: "source_slow",
-			Config: map[string]interface{}{"stream": "blocking"}})
+			Config: map[string]any{"stream": "blocking"}})
 		return err
 	}
 

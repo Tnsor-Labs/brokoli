@@ -97,19 +97,19 @@ func TestProjectNativeExpressions(t *testing.T) {
 	ds := &common.DataSet{
 		Columns: []string{"user", "metrics"},
 		Rows: []common.DataRow{
-			{"user": "Alice", "metrics": map[string]interface{}{"visits": float64(2)}},
-			{"user": "Bob", "metrics": map[string]interface{}{"visits": float64(3)}},
+			{"user": "Alice", "metrics": map[string]any{"visits": float64(2)}},
+			{"user": "Bob", "metrics": map[string]any{"visits": float64(3)}},
 		},
 	}
 	err := ApplyTransforms([]TransformRule{{
 		Type:              "project",
 		ExpressionVersion: 1,
 		Projections: []ProjectionField{
-			{Name: "name", Expr: map[string]interface{}{"op": "column", "path": []interface{}{"user"}}},
-			{Name: "score", Expr: map[string]interface{}{
+			{Name: "name", Expr: map[string]any{"op": "column", "path": []any{"user"}}},
+			{Name: "score", Expr: map[string]any{
 				"op":    "multiply",
-				"left":  map[string]interface{}{"op": "column", "path": []interface{}{"metrics", "visits"}},
-				"right": map[string]interface{}{"op": "literal", "value": float64(10)},
+				"left":  map[string]any{"op": "column", "path": []any{"metrics", "visits"}},
+				"right": map[string]any{"op": "literal", "value": float64(10)},
 			}},
 		},
 	}}, ds)
@@ -166,9 +166,9 @@ func TestAggregateKeysAndDistinctValuesAreTypedAndCollisionSafe(t *testing.T) {
 
 func TestProjectRejectsMalformedAndAmbiguousDefinitions(t *testing.T) {
 	tests := []TransformRule{
-		{Type: "project", ExpressionVersion: 0, Projections: []ProjectionField{{Name: "x", Expr: map[string]interface{}{"op": "literal", "value": 1}}}},
-		{Type: "project", ExpressionVersion: 1, Projections: []ProjectionField{{Name: "x", Expr: map[string]interface{}{"op": "literal", "value": 1}}, {Name: "x", Expr: map[string]interface{}{"op": "literal", "value": 2}}}},
-		{Type: "project", ExpressionVersion: 1, Projections: []ProjectionField{{Name: "x", Expr: map[string]interface{}{"op": "unknown"}}}},
+		{Type: "project", ExpressionVersion: 0, Projections: []ProjectionField{{Name: "x", Expr: map[string]any{"op": "literal", "value": 1}}}},
+		{Type: "project", ExpressionVersion: 1, Projections: []ProjectionField{{Name: "x", Expr: map[string]any{"op": "literal", "value": 1}}, {Name: "x", Expr: map[string]any{"op": "literal", "value": 2}}}},
+		{Type: "project", ExpressionVersion: 1, Projections: []ProjectionField{{Name: "x", Expr: map[string]any{"op": "unknown"}}}},
 	}
 	for i, rule := range tests {
 		ds := &common.DataSet{Columns: []string{"a"}, Rows: []common.DataRow{{"a": 1}}}
@@ -179,11 +179,11 @@ func TestProjectRejectsMalformedAndAmbiguousDefinitions(t *testing.T) {
 }
 
 func TestProjectNullAndNestedEdgeCases(t *testing.T) {
-	ds := &common.DataSet{Columns: []string{"payload"}, Rows: []common.DataRow{{"payload": nil}, {"payload": map[string]interface{}{"value": float64(4)}}}}
+	ds := &common.DataSet{Columns: []string{"payload"}, Rows: []common.DataRow{{"payload": nil}, {"payload": map[string]any{"value": float64(4)}}}}
 	err := ApplyTransforms([]TransformRule{{Type: "project", ExpressionVersion: 1, Projections: []ProjectionField{
-		{Name: "value", Expr: map[string]interface{}{"op": "coalesce", "args": []interface{}{
-			map[string]interface{}{"op": "column", "path": []interface{}{"payload", "value"}},
-			map[string]interface{}{"op": "literal", "value": float64(0)},
+		{Name: "value", Expr: map[string]any{"op": "coalesce", "args": []any{
+			map[string]any{"op": "column", "path": []any{"payload", "value"}},
+			map[string]any{"op": "literal", "value": float64(0)},
 		}}},
 	}}}, ds)
 	if err != nil {
@@ -199,10 +199,10 @@ func BenchmarkProjectNative(b *testing.B) {
 	for i := range ds.Rows {
 		ds.Rows[i] = common.DataRow{"amount": float64(i)}
 	}
-	expr := map[string]interface{}{
+	expr := map[string]any{
 		"op":    "multiply",
-		"left":  map[string]interface{}{"op": "column", "path": []interface{}{"amount"}},
-		"right": map[string]interface{}{"op": "literal", "value": float64(2)},
+		"left":  map[string]any{"op": "column", "path": []any{"amount"}},
+		"right": map[string]any{"op": "literal", "value": float64(2)},
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -659,7 +659,7 @@ func TestAddColumn_Arithmetic(t *testing.T) {
 
 	cases := []struct {
 		expr string
-		want interface{}
+		want any
 	}{
 		{"qty * price", float64(10)},
 		{"price / qty", 0.625},

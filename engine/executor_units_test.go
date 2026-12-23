@@ -128,10 +128,10 @@ func (f *unitsFixture) cursor() string {
 	return state
 }
 
-func (f *unitsFixture) pipeline(config map[string]interface{}) *models.Pipeline {
+func (f *unitsFixture) pipeline(config map[string]any) *models.Pipeline {
 	config["stream"] = "orders"
 	return chain("units", fileNode("src", "source_units", config),
-		fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": filepath.Join(f.dir, "out.csv")}))
+		fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": filepath.Join(f.dir, "out.csv")}))
 }
 
 func (f *unitsFixture) delivered() []string {
@@ -149,7 +149,7 @@ func (f *unitsFixture) delivered() []string {
 
 func TestASourceIsReadInTheUnitsItsPluginPlans(t *testing.T) {
 	f := newUnitsFixture(t, "a", "b", "c")
-	run, logs := f.run(t, f.pipeline(map[string]interface{}{}))
+	run, logs := f.run(t, f.pipeline(map[string]any{}))
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run %s\n%s", run.Status, logs)
 	}
@@ -196,7 +196,7 @@ func TestASourceIsReadInTheUnitsItsPluginPlans(t *testing.T) {
 
 func TestASourceWhosePluginPlansNothingIsReadInOneCall(t *testing.T) {
 	f := newSourceFixture(t, false, "a", "b")
-	run, logs := f.run(t, f.pipeline(map[string]interface{}{}))
+	run, logs := f.run(t, f.pipeline(map[string]any{}))
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run %s\n%s", run.Status, logs)
 	}
@@ -211,7 +211,7 @@ func TestASourceWhosePluginPlansNothingIsReadInOneCall(t *testing.T) {
 func TestARetryReadsOnlyTheUnitsThatFailed(t *testing.T) {
 	f := newUnitsFixture(t, "a", "b", "c")
 	f.write("fail-b", "")
-	run, logs := f.run(t, f.pipeline(map[string]interface{}{"max_retries": float64(1), "retry_delay": float64(1)}))
+	run, logs := f.run(t, f.pipeline(map[string]any{"max_retries": float64(1), "retry_delay": float64(1)}))
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run %s\n%s", run.Status, logs)
 	}
@@ -230,7 +230,7 @@ func TestAUnitThatFailsFailsTheNode(t *testing.T) {
 	f := newUnitsFixture(t, "a", "b", "c")
 	f.write("fail-b", "")
 	f.write("forever", "")
-	run, logs := f.run(t, f.pipeline(map[string]interface{}{}))
+	run, logs := f.run(t, f.pipeline(map[string]any{}))
 	if run.Status != models.RunStatusFailed || !strings.Contains(run.Error, "key:b") || !strings.Contains(run.Error, "read refused") {
 		t.Errorf("run %s: %s", run.Status, run.Error)
 	}
@@ -248,7 +248,7 @@ func TestAUnitThatFailsFailsTheNode(t *testing.T) {
 func TestUnitsAreReadTogetherWhenTheNodeAsks(t *testing.T) {
 	f := newUnitsFixture(t, "a", "b")
 	f.write("together", "") // each read waits for the other
-	run, logs := f.run(t, f.pipeline(map[string]interface{}{"execution": map[string]interface{}{"max_concurrency": float64(2)}}))
+	run, logs := f.run(t, f.pipeline(map[string]any{"execution": map[string]any{"max_concurrency": float64(2)}}))
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run %s\n%s", run.Status, logs)
 	}
@@ -261,7 +261,7 @@ func TestUnitPlansThatCannotBeRun(t *testing.T) {
 	line := func(unit string) string { return `{"type":"work_unit","work_unit":{` + unit + `}}` + "\n" }
 	for name, tc := range map[string]struct {
 		units  string
-		config map[string]interface{}
+		config map[string]any
 		env    map[string]string
 		want   string
 	}{
@@ -269,7 +269,7 @@ func TestUnitPlansThatCannotBeRun(t *testing.T) {
 		"repeated id":      {units: line(`"unit_id":"a","params":{"id":"a"}`) + line(`"unit_id":"a","params":{"id":"b"}`), want: `two units have the unit_id "a"`},
 		"no params":        {units: line(`"unit_id":"a"`), want: `unit "a" has no params`},
 		"too many":         {units: line(`"unit_id":"a","params":{"id":"a"}`) + line(`"unit_id":"b","params":{"id":"b"}`), env: map[string]string{envMapMaxItems: "1"}, want: "planned 2 units, above this server's ceiling of 1"},
-		"too many at once": {units: line(`"unit_id":"a","params":{"id":"a"}`), config: map[string]interface{}{"execution": map[string]interface{}{"max_concurrency": float64(3)}}, env: map[string]string{envMapMaxParallel: "2"}, want: "'execution.max_concurrency' is 3, above this server's ceiling of 2"},
+		"too many at once": {units: line(`"unit_id":"a","params":{"id":"a"}`), config: map[string]any{"execution": map[string]any{"max_concurrency": float64(3)}}, env: map[string]string{envMapMaxParallel: "2"}, want: "'execution.max_concurrency' is 3, above this server's ceiling of 2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for k, v := range tc.env {
@@ -278,7 +278,7 @@ func TestUnitPlansThatCannotBeRun(t *testing.T) {
 			f := newUnitsFixture(t)
 			f.write("units", tc.units)
 			if tc.config == nil {
-				tc.config = map[string]interface{}{}
+				tc.config = map[string]any{}
 			}
 			run, _ := f.run(t, f.pipeline(tc.config))
 			if run.Status != models.RunStatusFailed || !strings.Contains(run.Error, tc.want) {
@@ -298,7 +298,7 @@ func TestThePlanSaysASourceIsReadInUnits(t *testing.T) {
 		4:   {4, "4 at a time"},
 		1e6: {0, "its config is invalid"},
 	} {
-		plan, err := PlanPipeline(f.pipeline(map[string]interface{}{"execution": map[string]interface{}{"max_concurrency": limit}}), f.eng.Executors...)
+		plan, err := PlanPipeline(f.pipeline(map[string]any{"execution": map[string]any{"max_concurrency": limit}}), f.eng.Executors...)
 		if err != nil {
 			t.Fatal(err)
 		}

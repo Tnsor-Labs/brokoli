@@ -17,10 +17,10 @@ import (
 )
 
 func TestParseMigratePartitionConfig(t *testing.T) {
-	config, ranges, err := parseMigratePartitionConfig(map[string]interface{}{
+	config, ranges, err := parseMigratePartitionConfig(map[string]any{
 		"column":       "id",
 		"strategy":     "numeric",
-		"boundaries":   []interface{}{float64(0), float64(10), float64(20)},
+		"boundaries":   []any{float64(0), float64(10), float64(20)},
 		"max_parallel": float64(2),
 	})
 	if err != nil {
@@ -35,13 +35,13 @@ func TestParseMigratePartitionConfig(t *testing.T) {
 }
 
 func TestParseMigratePartitionConfigRejectsInvalidBoundaries(t *testing.T) {
-	for name, boundaries := range map[string]interface{}{
-		"not increasing": []interface{}{float64(2), float64(2)},
-		"too few":        []interface{}{float64(2)},
-		"wrong type":     []interface{}{float64(1), "2"},
+	for name, boundaries := range map[string]any{
+		"not increasing": []any{float64(2), float64(2)},
+		"too few":        []any{float64(2)},
+		"wrong type":     []any{float64(1), "2"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := parseMigratePartitionConfig(map[string]interface{}{
+			_, _, err := parseMigratePartitionConfig(map[string]any{
 				"column": "id", "strategy": "numeric", "boundaries": boundaries,
 			})
 			if err == nil {
@@ -52,13 +52,13 @@ func TestParseMigratePartitionConfigRejectsInvalidBoundaries(t *testing.T) {
 }
 
 func TestPartitionedMigrateRequiresPartitionColumnInKey(t *testing.T) {
-	node := models.Node{Type: models.NodeTypeMigrate, Name: "partitioned", Config: map[string]interface{}{
+	node := models.Node{Type: models.NodeTypeMigrate, Name: "partitioned", Config: map[string]any{
 		"source_uri": "postgres://source/db", "source_query": "SELECT id, payload FROM source",
 		"dest_uri": "postgres://dest/db", "dest_table": "dest", "mode": "upsert",
-		"key_columns": []interface{}{"id"},
-		"partition": map[string]interface{}{
+		"key_columns": []any{"id"},
+		"partition": map[string]any{
 			"column": "created_at", "strategy": "date",
-			"boundaries": []interface{}{"2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"},
+			"boundaries": []any{"2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"},
 		},
 	}}
 	result := NodeValidationResult{}
@@ -143,13 +143,13 @@ func TestMigratePartitionsPostgresEndToEnd(t *testing.T) {
 		ID: "partition-e2e-" + tag, Name: "partitioned migration e2e",
 		Nodes: []models.Node{{
 			ID: "migrate", Type: models.NodeTypeMigrate, Name: "Partitioned migrate",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"source_uri": uri, "source_query": "SELECT id, payload FROM " + sourceTable,
 				"dest_uri": uri, "dest_table": destTable, "mode": "upsert",
-				"key_columns": []interface{}{"id"}, "create_table": false, "chunk_size": 100,
-				"partition": map[string]interface{}{
+				"key_columns": []any{"id"}, "create_table": false, "chunk_size": 100,
+				"partition": map[string]any{
 					"column": "id", "strategy": "numeric",
-					"boundaries":   []interface{}{float64(0), float64(250), float64(500), float64(750), float64(1001), float64(2000)},
+					"boundaries":   []any{float64(0), float64(250), float64(500), float64(750), float64(1001), float64(2000)},
 					"max_parallel": float64(4),
 				},
 			},
@@ -264,18 +264,18 @@ func TestMigratePartitionsPostgresBenchmark(t *testing.T) {
 		}
 		t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE IF EXISTS ` + destTable) })
 
-		config := map[string]interface{}{
+		config := map[string]any{
 			"source_uri": uri, "source_query": "SELECT id, payload FROM " + sourceTable,
 			"dest_uri": uri, "dest_table": destTable, "mode": "upsert",
-			"key_columns": []interface{}{"id"}, "create_table": false, "chunk_size": 1000,
+			"key_columns": []any{"id"}, "create_table": false, "chunk_size": 1000,
 		}
 		if tc.partitions > 1 {
-			boundaries := make([]interface{}, tc.partitions+1)
+			boundaries := make([]any, tc.partitions+1)
 			for i := range boundaries {
 				boundaries[i] = float64(i * (rowCount / tc.partitions))
 			}
 			boundaries[len(boundaries)-1] = float64(rowCount + 1)
-			config["partition"] = map[string]interface{}{
+			config["partition"] = map[string]any{
 				"column": "id", "strategy": "numeric", "boundaries": boundaries,
 				"max_parallel": float64(tc.parallel),
 			}
@@ -372,18 +372,18 @@ func TestMigratePartitionsPostgresCrossDatabaseBenchmark(t *testing.T) {
 		if _, err := destDB.Exec(`CREATE TABLE ` + table + ` (id bigint PRIMARY KEY, payload text)`); err != nil {
 			t.Fatal(err)
 		}
-		config := map[string]interface{}{
+		config := map[string]any{
 			"source_uri": sourceURI, "source_query": "SELECT id, payload FROM source_rows",
 			"dest_uri": destURI, "dest_table": table, "mode": "upsert",
-			"key_columns": []interface{}{"id"}, "create_table": false, "chunk_size": 1000,
+			"key_columns": []any{"id"}, "create_table": false, "chunk_size": 1000,
 		}
 		if partitions > 1 {
-			boundaries := make([]interface{}, partitions+1)
+			boundaries := make([]any, partitions+1)
 			for i := range boundaries {
 				boundaries[i] = float64(i * (rowCount / partitions))
 			}
 			boundaries[len(boundaries)-1] = float64(rowCount + 1)
-			config["partition"] = map[string]interface{}{
+			config["partition"] = map[string]any{
 				"column": "id", "strategy": "numeric", "boundaries": boundaries,
 				"max_parallel": float64(partitions),
 			}

@@ -73,14 +73,14 @@ func newGCSFixture(t *testing.T) *gcsFixture {
 	return &gcsFixture{admin: admin, bucket: bucket, tokens: &recordingTokenSource{}}
 }
 
-func (f *gcsFixture) extra(overrides map[string]interface{}) string {
-	cfg := map[string]interface{}{"bucket": f.bucket, "auth_method": "oidc", "provider": gcsFixtureProvider}
+func (f *gcsFixture) extra(overrides map[string]any) string {
+	cfg := map[string]any{"bucket": f.bucket, "auth_method": "oidc", "provider": gcsFixtureProvider}
 	maps.Copy(cfg, overrides)
 	out, _ := json.Marshal(cfg)
 	return string(out)
 }
 
-func (f *gcsFixture) client(t *testing.T, overrides map[string]interface{}) *gcsFileClient {
+func (f *gcsFixture) client(t *testing.T, overrides map[string]any) *gcsFileClient {
 	t.Helper()
 	c, err := newGCSFileClient(context.Background(), &models.Connection{ID: "c-gcs", Extra: f.extra(overrides)},
 		googleAuth{tokens: f.tokens, request: identity.TokenRequest{SubjectKind: "connection", SubjectID: "c-gcs"}})
@@ -196,7 +196,7 @@ func TestGCSDownloadOverTheLimitIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	local := filepath.Join(t.TempDir(), "big.csv")
-	_, err := f.client(t, map[string]interface{}{"max_download_bytes": 10}).download(ctx, "big.csv", local)
+	_, err := f.client(t, map[string]any{"max_download_bytes": 10}).download(ctx, "big.csv", local)
 	if err == nil || !strings.Contains(err.Error(), "download limit") {
 		t.Fatalf("err = %v, want the limit named", err)
 	}
@@ -213,7 +213,7 @@ func TestGCSConnectionTestIsReal(t *testing.T) {
 	if err := TestGCSConnection(context.Background(), f.extra(nil), f.tokens, req); err != nil {
 		t.Fatalf("a reachable bucket failed the test: %v", err)
 	}
-	err := TestGCSConnection(context.Background(), f.extra(map[string]interface{}{"bucket": "no-such-bucket-brokoli"}), f.tokens, req)
+	err := TestGCSConnection(context.Background(), f.extra(map[string]any{"bucket": "no-such-bucket-brokoli"}), f.tokens, req)
 	if err == nil || !strings.Contains(err.Error(), "no-such-bucket-brokoli") {
 		t.Fatalf("a missing bucket: err = %v", err)
 	}
@@ -268,10 +268,10 @@ func TestGCSFileNodesRoundTripThroughRunner(t *testing.T) {
 				t.Fatal(err)
 			}
 			pipeline := chain("gcs-"+name,
-				fileNode("source", models.NodeTypeSourceFile, map[string]interface{}{
+				fileNode("source", models.NodeTypeSourceFile, map[string]any{
 					"path": "incoming/orders.csv", "format": "csv", "conn_id": "runner-gcs",
 				}),
-				fileNode("sink", models.NodeTypeSinkFile, map[string]interface{}{
+				fileNode("sink", models.NodeTypeSinkFile, map[string]any{
 					"path": "processed/orders.csv", "format": "csv", "conn_id": "runner-gcs",
 				}),
 			)

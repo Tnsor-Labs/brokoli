@@ -55,7 +55,7 @@ func (m *Manager) cursor(ctx extensions.ExecutionContext, stream string, log fun
 
 // load returns the cursor of the last successful run, or nil to read from
 // the start. A cursor stored under another config does not apply.
-func (c *cursor) load() map[string]interface{} {
+func (c *cursor) load() map[string]any {
 	if c.store == nil {
 		return nil
 	}
@@ -70,7 +70,7 @@ func (c *cursor) load() map[string]interface{} {
 		c.log(fmt.Sprintf("[info] node config changed since the last run; incremental state for stream %q is reset and this run reads from the start", c.stream))
 		return nil
 	}
-	var state map[string]interface{}
+	var state map[string]any
 	if err := json.Unmarshal([]byte(raw), &state); err != nil {
 		c.log(fmt.Sprintf("[warn] stored incremental state for stream %q is unreadable (%v); reading from the start", c.stream, err))
 		return nil
@@ -79,7 +79,7 @@ func (c *cursor) load() map[string]interface{} {
 }
 
 // stage keeps the cursor a read returned, to apply once the run succeeds.
-func (c *cursor) stage(plugin string, state map[string]interface{}) {
+func (c *cursor) stage(plugin string, state map[string]any) {
 	if len(state) == 0 {
 		return
 	}
@@ -101,7 +101,7 @@ func (c *cursor) stage(plugin string, state map[string]interface{}) {
 // configFingerprint returns a stable hash of a node's config, used to decide
 // whether a stored cursor still applies. encoding/json sorts map keys, so the
 // same config always hashes the same regardless of field order.
-func configFingerprint(config map[string]interface{}) (string, error) {
+func configFingerprint(config map[string]any) (string, error) {
 	b, err := json.Marshal(config)
 	if err != nil {
 		return "", err

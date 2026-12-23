@@ -25,7 +25,7 @@ func TestRunParametersSurviveCreateAndGet(t *testing.T) {
 
 	run := &models.Run{
 		ID: "run-params-1", PipelineID: "pipe-params", Status: models.RunStatusRunning, StartedAt: &now,
-		Parameters: map[string]interface{}{"threshold": 0.9, "region": "us-east"},
+		Parameters: map[string]any{"threshold": 0.9, "region": "us-east"},
 	}
 	if err := s.CreateRun(run); err != nil {
 		t.Fatalf("CreateRun: %v", err)

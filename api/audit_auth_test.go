@@ -59,7 +59,7 @@ func TestAuditAuthEventNoLoggerIsNoop(t *testing.T) {
 // into the entry alongside the success flag.
 func TestAuditAuthEventMergesExtra(t *testing.T) {
 	cap := installCaptureLogger(t)
-	AuditAuthEvent("mallory", "8.8.8.8", "auth.login", false, map[string]interface{}{"reason": "account_locked"})
+	AuditAuthEvent("mallory", "8.8.8.8", "auth.login", false, map[string]any{"reason": "account_locked"})
 	if len(cap.entries) != 1 {
 		t.Fatalf("entries = %d, want 1", len(cap.entries))
 	}

@@ -104,12 +104,12 @@ func TestDBTModelComposesWithASinkOnTheSameConnection(t *testing.T) {
 	p := &models.Pipeline{
 		ID: "dbt-ref", Name: "dbt ref", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "dbt", Type: models.NodeTypeDBT, Name: "Build", Config: map[string]interface{}{
+			{ID: "dbt", Type: models.NodeTypeDBT, Name: "Build", Config: map[string]any{
 				"command": "run", "project_dir": projectDir,
 				"conn_id": "wh", "target_schema": schema,
 				"select": "customers", "output_model": "customers",
 			}},
-			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: map[string]interface{}{
+			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: map[string]any{
 				"conn_id": "wh", "table": schema + ".sink", "mode": "append",
 			}},
 		},
@@ -205,7 +205,7 @@ func TestEphemeralModelIsRefusedByName(t *testing.T) {
 	p := &models.Pipeline{
 		ID: "dbt-ephem", Name: "ephemeral", Enabled: true,
 		Nodes: []models.Node{{
-			ID: "dbt", Type: models.NodeTypeDBT, Name: "Build", Config: map[string]interface{}{
+			ID: "dbt", Type: models.NodeTypeDBT, Name: "Build", Config: map[string]any{
 				"command": "run", "project_dir": projectDir,
 				"conn_id": "wh", "target_schema": schema,
 				"output_model": "inlined",
@@ -235,7 +235,7 @@ func TestOutputModelWithoutAConnectionIsRefused(t *testing.T) {
 	r := &Runner{}
 	_, err := r.dbtOutputTableRef(
 		r.ctx,
-		models.Node{ID: "dbt", Config: map[string]interface{}{"output_model": "customers"}},
+		models.Node{ID: "dbt", Config: map[string]any{"output_model": "customers"}},
 		"/nonexistent", nil, nil)
 	if err == nil {
 		t.Fatal("output_model without conn_id must be refused")
@@ -248,7 +248,7 @@ func TestOutputModelWithoutAConnectionIsRefused(t *testing.T) {
 // Not asking for a reference is the common case and must stay silent.
 func TestNoOutputModelIsNotAnError(t *testing.T) {
 	r := &Runner{}
-	ref, err := r.dbtOutputTableRef(r.ctx, models.Node{ID: "dbt", Config: map[string]interface{}{}}, "", nil, nil)
+	ref, err := r.dbtOutputTableRef(r.ctx, models.Node{ID: "dbt", Config: map[string]any{}}, "", nil, nil)
 	if err != nil {
 		t.Fatalf("a node that asks for nothing must not error: %v", err)
 	}

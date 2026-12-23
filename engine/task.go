@@ -137,12 +137,12 @@ func taskRuntimeCapabilities(manifest *taskbundlev2.Manifest) []string {
 // here, not just at validation, matching taskBundleReference's own
 // reasoning in engine/codenode.go: a run-time path is not gated by
 // validation for a pipeline that reached run time some other way.
-func taskBundleV2Reference(config map[string]interface{}) (digest string, err error) {
+func taskBundleV2Reference(config map[string]any) (digest string, err error) {
 	raw, present := config["task_bundle"]
 	if !present {
 		return "", fmt.Errorf("task node requires 'task_bundle' in config")
 	}
-	m, isMap := raw.(map[string]interface{})
+	m, isMap := raw.(map[string]any)
 	if !isMap {
 		return "", fmt.Errorf("task node 'task_bundle' must be an object with digest and format")
 	}
@@ -390,7 +390,7 @@ func runtimeVersionString(binPath string) (string, error) {
 // (remote) — see this file's own doc comment. runID/nodeID identify the
 // execution lineage a resolved execution record (ADR-033 section 4) is
 // pinned against.
-func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store, orgID, runID, nodeID, digest string, config, nodeInterface map[string]interface{}, runParams map[string]string, typedParams map[string]interface{}, input *common.DataSet, timeoutSec int, handlers taskharness.Handlers) (*common.DataSet, error) {
+func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store, orgID, runID, nodeID, digest string, config, nodeInterface map[string]any, runParams map[string]string, typedParams map[string]any, input *common.DataSet, timeoutSec int, handlers taskharness.Handlers) (*common.DataSet, error) {
 	manifest, bundleDir, err := materializeTaskBundleV2(s, orgID, digest)
 	if err != nil {
 		return nil, err
@@ -514,7 +514,7 @@ func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store,
 // when the port constrains nothing -- the harness then says
 // octet-stream, and artifactMediaType accepts it because an
 // unconstrained port accepts anything.
-func declaredOutputMediaType(nodeInterface map[string]interface{}) string {
+func declaredOutputMediaType(nodeInterface map[string]any) string {
 	pv, ok := portValueFromInterface(nodeInterface, "outputs", "result")
 	if !ok || len(pv.MediaTypes) == 0 {
 		return ""
@@ -537,7 +537,7 @@ func inputCodecFor(inputPath string) string {
 // declares no interface (absence stays honest -- the harness then uses
 // its inline scalar default rather than being told to produce something
 // nothing asked for).
-func declaredOutputKind(nodeInterface map[string]interface{}) string {
+func declaredOutputKind(nodeInterface map[string]any) string {
 	pv, ok := portValueFromInterface(nodeInterface, "outputs", "result")
 	if !ok {
 		return ""
@@ -601,7 +601,7 @@ var supportedTaskRuntimes = []string{taskbundlev2.RuntimePython, taskbundlev2.Ru
 // ownCopy is set when the task runs as another user than the server, which
 // cannot read the server's own harness cache: the JVM harness's classes
 // are then copied into the attempt folder.
-func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Manifest, bundleDir, attemptDir, invocationPath string, kwargs map[string]interface{}, nodeInterface map[string]interface{}, inputPath string, limits codeexec.Limits, ownCopy bool) ([]string, error) {
+func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Manifest, bundleDir, attemptDir, invocationPath string, kwargs map[string]any, nodeInterface map[string]any, inputPath string, limits codeexec.Limits, ownCopy bool) ([]string, error) {
 	outputKind := declaredOutputKind(nodeInterface)
 	outputMediaType := declaredOutputMediaType(nodeInterface)
 	switch payload.Runtime {
@@ -737,16 +737,16 @@ func (r *Runner) runTask(ctx context.Context, node models.Node, input *common.Da
 // parameters are never merged with the string ones (ADR-032, update of
 // 2026-09-08); a code node keeps them apart as `params` and `parameters`.
 // Nil when there are none.
-func taskKwargs(runParams map[string]string, typedParams map[string]interface{}) map[string]interface{} {
+func taskKwargs(runParams map[string]string, typedParams map[string]any) map[string]any {
 	if typedParams != nil {
-		kwargs := make(map[string]interface{}, len(typedParams))
+		kwargs := make(map[string]any, len(typedParams))
 		maps.Copy(kwargs, typedParams)
 		return kwargs
 	}
 	if len(runParams) == 0 {
 		return nil
 	}
-	kwargs := make(map[string]interface{}, len(runParams))
+	kwargs := make(map[string]any, len(runParams))
 	for k, v := range runParams {
 		kwargs[k] = v
 	}
@@ -757,11 +757,11 @@ func taskKwargs(runParams map[string]string, typedParams map[string]interface{})
 // typed parameters (taskinterface.ResolveParameters: validated, with
 // declared defaults, in the task interface's JSON form) when the pipeline
 // declares any, and otherwise the run's string parameters, as before.
-func (r *Runner) taskParameters() (map[string]string, map[string]interface{}) {
+func (r *Runner) taskParameters() (map[string]string, map[string]any) {
 	if r.pipe != nil && len(r.pipe.Parameters) > 0 {
 		typed := r.parameters
 		if typed == nil {
-			typed = map[string]interface{}{}
+			typed = map[string]any{}
 		}
 		return nil, typed
 	}
@@ -807,7 +807,7 @@ const maxInlineTaskInputRows = 10000
 // or nothing at all when the node declares no input port (a task that
 // consumes nothing must not have rows attached just because an edge
 // happens to feed it).
-func taskWorkOrderInput(node models.Node, input *common.DataSet) ([]string, []map[string]interface{}, error) {
+func taskWorkOrderInput(node models.Node, input *common.DataSet) ([]string, []map[string]any, error) {
 	if _, declaresInput := portValueFromInterface(effectiveNodeInterface(node), "inputs", "input"); !declaresInput {
 		return nil, nil, nil
 	}
@@ -820,9 +820,9 @@ func taskWorkOrderInput(node models.Node, input *common.DataSet) ([]string, []ma
 		// from "broken" is what lets that happen.
 		return nil, nil, errTaskInputTooLargeToInline
 	}
-	rows := make([]map[string]interface{}, 0, len(input.Rows))
+	rows := make([]map[string]any, 0, len(input.Rows))
 	for _, r := range input.Rows {
-		rows = append(rows, map[string]interface{}(r))
+		rows = append(rows, map[string]any(r))
 	}
 	return input.Columns, rows, nil
 }
@@ -1018,13 +1018,13 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 // requires).
 type taskOutputPort struct {
 	Kind      string           `json:"kind"`
-	Value     interface{}      `json:"value"`
+	Value     any              `json:"value"`
 	Path      string           `json:"path"`
 	Codec     string           `json:"codec"`
 	SizeBytes int64            `json:"size_bytes"`
 	Checksum  string           `json:"checksum"`
 	Items     []taskOutputPort `json:"items"`
-	ItemKey   interface{}      `json:"item_key"`
+	ItemKey   any              `json:"item_key"`
 }
 
 // readTaskResult reads and interprets a task-result-v1 candidate
@@ -1046,7 +1046,7 @@ type taskOutputPort struct {
 // collection output has nothing here to check against and is silently
 // skipped, exactly like effectiveNodeInterface's own "absence is honest"
 // rule for a genuinely unknown case.
-func readTaskResult(ctx context.Context, blobs artifact.Store, runID, resultPath, outputStagingDir, wantInterfaceDigest string, nodeInterface map[string]interface{}) (*common.DataSet, error) {
+func readTaskResult(ctx context.Context, blobs artifact.Store, runID, resultPath, outputStagingDir, wantInterfaceDigest string, nodeInterface map[string]any) (*common.DataSet, error) {
 	raw, err := os.ReadFile(resultPath) // #nosec G304 -- resultPath is this attempt's own worker-generated scratch path, not attacker-controlled
 	if err != nil {
 		return nil, fmt.Errorf("read task result: %w", err)

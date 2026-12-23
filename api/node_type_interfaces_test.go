@@ -20,7 +20,7 @@ func TestCapabilitiesHandlerExposesNodeTypeInterfaces(t *testing.T) {
 	rec := httptest.NewRecorder()
 	CapabilitiesHandler(rec, req)
 
-	var body map[string]interface{}
+	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestCapabilitiesHandlerExposesNodeTypeInterfaces(t *testing.T) {
 	if !ok {
 		t.Fatal("expected node_type_interfaces in the capabilities response")
 	}
-	table, ok := raw.(map[string]interface{})
+	table, ok := raw.(map[string]any)
 	if !ok || len(table) == 0 {
 		t.Fatalf("expected a non-empty node_type_interfaces object, got %#v", raw)
 	}

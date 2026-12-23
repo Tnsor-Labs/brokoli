@@ -70,8 +70,8 @@ func (h *RunHandler) TriggerRun(w http.ResponseWriter, r *http.Request) {
 	// override map; Parameters is the typed run-parameter payload validated
 	// against the pipeline's declarations (ADR-032 section 3).
 	var req struct {
-		Params     map[string]string      `json:"params"`
-		Parameters map[string]interface{} `json:"parameters"`
+		Params     map[string]string `json:"params"`
+		Parameters map[string]any    `json:"parameters"`
 	}
 	decodeJSON(w, r, &req) // ignore error — body may be empty
 
@@ -105,8 +105,8 @@ func (h *RunHandler) TriggerRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	AuditLog(r, "run", "pipeline", pipelineID, nil, map[string]interface{}{"run_id": runID})
-	writeJSON(w, http.StatusAccepted, map[string]interface{}{
+	AuditLog(r, "run", "pipeline", pipelineID, nil, map[string]any{"run_id": runID})
+	writeJSON(w, http.StatusAccepted, map[string]any{
 		"id":          runID,
 		"pipeline_id": pipelineID,
 		"status":      "pending",
@@ -494,7 +494,7 @@ func (h *RunHandler) Backfill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	AuditLog(r, "backfill", "pipeline", pipelineID, nil, map[string]interface{}{
+	AuditLog(r, "backfill", "pipeline", pipelineID, nil, map[string]any{
 		"intervals": plan.Intervals, "start": plan.First, "end": plan.Last,
 	})
 	writeJSON(w, http.StatusAccepted, plan)
@@ -514,13 +514,13 @@ func (h *RunHandler) DryRun(w http.ResponseWriter, r *http.Request) {
 	results, err := h.engine.DryRun(pipe, 10)
 	if err != nil {
 		// Still return partial results
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"error":   err.Error(),
 			"results": results,
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"results": results,
 	})
 }
@@ -575,19 +575,19 @@ func (h *RunHandler) TestConnection(w http.ResponseWriter, r *http.Request) {
 	// Try to open and ping
 	driver, dsn, err := engine.DetectDriver(req.URI)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+		writeJSON(w, http.StatusOK, map[string]any{"success": false, "error": err.Error()})
 		return
 	}
 
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+		writeJSON(w, http.StatusOK, map[string]any{"success": false, "error": err.Error()})
 		return
 	}
 	defer db.Close()
 
 	if err := db.Ping(); err != nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+		writeJSON(w, http.StatusOK, map[string]any{"success": false, "error": err.Error()})
 		return
 	}
 
@@ -596,11 +596,11 @@ func (h *RunHandler) TestConnection(w http.ResponseWriter, r *http.Request) {
 	// against this database, which is what a green test result claims.
 	var one int
 	if err := db.QueryRow("SELECT 1").Scan(&one); err != nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+		writeJSON(w, http.StatusOK, map[string]any{"success": false, "error": err.Error()})
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "driver": driver})
+	writeJSON(w, http.StatusOK, map[string]any{"success": true, "driver": driver})
 }
 
 func (h *RunHandler) GetNodeProfile(w http.ResponseWriter, r *http.Request) {
@@ -615,7 +615,7 @@ func (h *RunHandler) GetNodeProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "profile not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"profile": json.RawMessage(profile),
 		"schema":  json.RawMessage(schema),
 		"drift":   json.RawMessage(drift),
@@ -635,7 +635,7 @@ func (h *RunHandler) GetNodePreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no preview available")
 		return
 	}
-	body := map[string]interface{}{
+	body := map[string]any{
 		"columns":   preview.Columns,
 		"rows":      preview.Rows,
 		"truncated": preview.Truncated,
@@ -721,5 +721,5 @@ func (h *RunHandler) NodeStats(w http.ResponseWriter, r *http.Request) {
 		stat.P95 = sorted[p95idx]
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{"nodes": nodes})
+	writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes})
 }

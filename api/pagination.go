@@ -17,7 +17,7 @@ func ParsePageParams(r *http.Request) store.PageParams {
 
 // PaginateSlice applies offset/limit to a total count and returns a PageResult.
 // The caller is responsible for slicing the actual items before passing them in.
-func PaginateSlice(items interface{}, total int, params store.PageParams) store.PageResult {
+func PaginateSlice(items any, total int, params store.PageParams) store.PageResult {
 	return store.NewPageResult(items, total, params)
 }
 

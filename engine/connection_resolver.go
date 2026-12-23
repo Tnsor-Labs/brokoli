@@ -90,7 +90,7 @@ func NewConnectionResolver(s store.Store, sec *secrets.Chain) *ConnectionResolve
 // catalog, no driver compiled in) failed with an error naming neither
 // Oracle nor the connection, while the sentence that would have explained
 // it went to a log the author cannot see.
-func (cr *ConnectionResolver) ResolveWithWarnings(config map[string]interface{}, nodeType models.NodeType) (map[string]interface{}, []string, error) {
+func (cr *ConnectionResolver) ResolveWithWarnings(config map[string]any, nodeType models.NodeType) (map[string]any, []string, error) {
 	return cr.ResolveWithWarningsIn(config, nodeType, "")
 }
 
@@ -105,7 +105,7 @@ func (cr *ConnectionResolver) ResolveWithWarnings(config map[string]interface{},
 // node must not run: it would run with an empty or unresolved credential
 // and fail, if at all, with the target's authentication error instead of
 // the reason (#751).
-func (cr *ConnectionResolver) ResolveWithWarningsIn(config map[string]interface{}, nodeType models.NodeType, workspaceID string) (map[string]interface{}, []string, error) {
+func (cr *ConnectionResolver) ResolveWithWarningsIn(config map[string]any, nodeType models.NodeType, workspaceID string) (map[string]any, []string, error) {
 	return cr.ResolveWithWarningsScoped(config, nodeType, secrets.Scope{WorkspaceID: workspaceID})
 }
 
@@ -114,9 +114,9 @@ func (cr *ConnectionResolver) ResolveWithWarningsIn(config map[string]interface{
 // the run and node say whose work a reference is resolved for (ADR-041
 // section 5). Credentials resolved for a run are redacted from what the
 // run records.
-func (cr *ConnectionResolver) ResolveWithWarningsScoped(config map[string]interface{}, nodeType models.NodeType, scope secrets.Scope) (map[string]interface{}, []string, error) {
+func (cr *ConnectionResolver) ResolveWithWarningsScoped(config map[string]any, nodeType models.NodeType, scope secrets.Scope) (map[string]any, []string, error) {
 	var warnings []string
-	resolved, err := cr.resolve(config, nodeType, scope, func(format string, args ...interface{}) {
+	resolved, err := cr.resolve(config, nodeType, scope, func(format string, args ...any) {
 		warnings = append(warnings, fmt.Sprintf(format, args...))
 	})
 	return resolved, warnings, err
@@ -124,13 +124,13 @@ func (cr *ConnectionResolver) ResolveWithWarningsScoped(config map[string]interf
 
 // ResolveIn is Resolve for a pipeline in workspaceID; see
 // ResolveWithWarningsIn.
-func (cr *ConnectionResolver) ResolveIn(config map[string]interface{}, nodeType models.NodeType, workspaceID string) (map[string]interface{}, error) {
+func (cr *ConnectionResolver) ResolveIn(config map[string]any, nodeType models.NodeType, workspaceID string) (map[string]any, error) {
 	return cr.resolve(config, nodeType, secrets.Scope{WorkspaceID: workspaceID}, nil)
 }
 
 // ResolveScoped is ResolveIn for one node of one run; see
 // ResolveWithWarningsScoped.
-func (cr *ConnectionResolver) ResolveScoped(config map[string]interface{}, nodeType models.NodeType, scope secrets.Scope) (map[string]interface{}, error) {
+func (cr *ConnectionResolver) ResolveScoped(config map[string]any, nodeType models.NodeType, scope secrets.Scope) (map[string]any, error) {
 	return cr.resolve(config, nodeType, scope, nil)
 }
 
@@ -168,11 +168,11 @@ const notInWorkspace = "conn_id %q not found in this pipeline's workspace"
 // Returns the config unchanged if no conn_id is present (backward compatible).
 //
 // Callers that can reach the run's log should prefer ResolveWithWarnings.
-func (cr *ConnectionResolver) Resolve(config map[string]interface{}, nodeType models.NodeType) (map[string]interface{}, error) {
+func (cr *ConnectionResolver) Resolve(config map[string]any, nodeType models.NodeType) (map[string]any, error) {
 	return cr.resolve(config, nodeType, secrets.Scope{}, nil)
 }
 
-func (cr *ConnectionResolver) resolve(config map[string]interface{}, nodeType models.NodeType, scope secrets.Scope, warn func(string, ...interface{})) (map[string]interface{}, error) {
+func (cr *ConnectionResolver) resolve(config map[string]any, nodeType models.NodeType, scope secrets.Scope, warn func(string, ...any)) (map[string]any, error) {
 	workspaceID := scope.WorkspaceID
 	connID, ok := config["conn_id"].(string)
 	if !ok || connID == "" {
@@ -202,7 +202,7 @@ func (cr *ConnectionResolver) resolve(config map[string]interface{}, nodeType mo
 		// missing connection, because a node may carry inline fields as a
 		// fallback and that is the backward-compatible behaviour. It is
 		// wrong for a store that can never resolve one.
-		msg, args := "conn_id %q not found: %v", []interface{}{connID, err}
+		msg, args := "conn_id %q not found: %v", []any{connID, err}
 		if errors.Is(err, store.ErrUnsupported) {
 			msg = "conn_id %q cannot be resolved here: this worker has no access to stored connections, " +
 				"so the node would run without its credentials. Give the node inline connection fields, " +
@@ -233,7 +233,7 @@ func (cr *ConnectionResolver) resolve(config map[string]interface{}, nodeType mo
 	}
 
 	// Parse decrypted extra into a map
-	var extra map[string]interface{}
+	var extra map[string]any
 	if conn.Extra != "" {
 		if err := json.Unmarshal([]byte(conn.Extra), &extra); err != nil {
 			return config, fmt.Errorf("parse connection extra: %w", err)
@@ -241,7 +241,7 @@ func (cr *ConnectionResolver) resolve(config map[string]interface{}, nodeType mo
 	}
 
 	// Inject connection fields based on node type
-	resolved := make(map[string]interface{}, len(config))
+	resolved := make(map[string]any, len(config))
 	maps.Copy(resolved, config)
 
 	switch nodeType {
@@ -256,7 +256,7 @@ func (cr *ConnectionResolver) resolve(config map[string]interface{}, nodeType mo
 		// successful native run.
 		if !conn.IsDatabase() && !IsNativeADBCConnection(conn) {
 			msg := "conn_id %q is type %q, which has no database driver in this build; the node's own uri is used unchanged, and the run will fail against it if there is none"
-			args := []interface{}{connID, conn.Type}
+			args := []any{connID, conn.Type}
 			log.Printf("[conn-resolver] WARNING: "+msg, args...)
 			if warn != nil {
 				warn(msg, args...)
@@ -282,10 +282,10 @@ func (cr *ConnectionResolver) resolve(config map[string]interface{}, nodeType mo
 // no case here at all: a conn_id on a sink_api node silently injected
 // nothing, unlike every other node type that accepts one).
 func resolveAPIConnectionFields(
-	config map[string]interface{},
-	resolved map[string]interface{},
+	config map[string]any,
+	resolved map[string]any,
 	conn *models.Connection,
-	extra map[string]interface{},
+	extra map[string]any,
 ) {
 	baseURL := conn.BuildURI()
 	if path, ok := config["url"].(string); ok && path != "" && path[0] == '/' {
@@ -294,10 +294,10 @@ func resolveAPIConnectionFields(
 		resolved["url"] = baseURL
 	}
 	if extra != nil {
-		if connHeaders, ok := extra["headers"].(map[string]interface{}); ok {
-			merged := make(map[string]interface{})
+		if connHeaders, ok := extra["headers"].(map[string]any); ok {
+			merged := make(map[string]any)
 			maps.Copy(merged, connHeaders)
-			if nodeHeaders, ok := config["headers"].(map[string]interface{}); ok {
+			if nodeHeaders, ok := config["headers"].(map[string]any); ok {
 				maps.Copy(merged, nodeHeaders)
 			}
 			resolved["headers"] = merged
@@ -392,7 +392,7 @@ func (cr *ConnectionResolver) auditRunResolution(conn *models.Connection, scope 
 		Action:     "secret.connection_resolved",
 		Resource:   "connection",
 		ResourceID: conn.ConnID,
-		After: map[string]interface{}{
+		After: map[string]any{
 			"run_id":  scope.RunID,
 			"node_id": scope.NodeID,
 		},
@@ -403,7 +403,7 @@ func (cr *ConnectionResolver) auditRunResolution(conn *models.Connection, scope 
 	// separately. Any lookup failure must not fail the resolution, so the
 	// entry is still written, unattributed.
 	if run, err := cr.store.GetRun(scope.RunID); err == nil && run != nil && run.OrgID != "" {
-		entry.Metadata = map[string]interface{}{"org_id": run.OrgID}
+		entry.Metadata = map[string]any{"org_id": run.OrgID}
 	}
 	if attrs, err := cr.store.GetRunAttribution([]string{scope.RunID}); err == nil {
 		if a, ok := attrs[scope.RunID]; ok {
@@ -411,7 +411,7 @@ func (cr *ConnectionResolver) auditRunResolution(conn *models.Connection, scope 
 			entry.Username = a.UserName
 			if a.TokenName != "" {
 				if entry.Metadata == nil {
-					entry.Metadata = map[string]interface{}{}
+					entry.Metadata = map[string]any{}
 				}
 				entry.Metadata["token_name"] = a.TokenName
 			}
@@ -430,13 +430,13 @@ func (cr *ConnectionResolver) resolveExtraFieldRefs(ctx context.Context, conn *m
 	if !strings.Contains(conn.Extra, secretstore.Scheme+"://") {
 		return nil
 	}
-	var doc map[string]interface{}
+	var doc map[string]any
 	if err := json.Unmarshal([]byte(conn.Extra), &doc); err != nil {
 		return nil
 	}
 	changed := false
-	var walk func(m map[string]interface{}, prefix string) error
-	walk = func(m map[string]interface{}, prefix string) error {
+	var walk func(m map[string]any, prefix string) error
+	walk = func(m map[string]any, prefix string) error {
 		for key, raw := range m {
 			path := prefix + key
 			switch v := raw.(type) {
@@ -451,7 +451,7 @@ func (cr *ConnectionResolver) resolveExtraFieldRefs(ctx context.Context, conn *m
 				m[key] = plain
 				addRunSecret(scope.RunID, plain)
 				changed = true
-			case map[string]interface{}:
+			case map[string]any:
 				if err := walk(v, path+"."); err != nil {
 					return err
 				}

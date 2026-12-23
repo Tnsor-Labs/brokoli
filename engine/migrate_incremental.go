@@ -144,7 +144,7 @@ func (r *Runner) maxCursorValue(ctx context.Context, sourceURI, baseQuery, curso
 // watermarkString renders a cursor value to the canonical string stored and
 // later injected as a literal. Numbers and timestamps are rendered so they
 // compare correctly when the database casts the literal back.
-func watermarkString(v interface{}) string {
+func watermarkString(v any) string {
 	switch x := v.(type) {
 	case nil:
 		return ""

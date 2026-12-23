@@ -41,11 +41,11 @@ func TestRowLevelRulesKeepEveryType(t *testing.T) {
 }
 
 func TestDeclaredOutputSchemaPreservesDecimalPrecision(t *testing.T) {
-	schema, err := declaredOutputSchema(map[string]interface{}{
-		"output_schema": map[string]interface{}{
-			"columns": []interface{}{map[string]interface{}{
+	schema, err := declaredOutputSchema(map[string]any{
+		"output_schema": map[string]any{
+			"columns": []any{map[string]any{
 				"name": "amount",
-				"type": map[string]interface{}{"kind": "decimal", "precision": float64(18), "scale": float64(6)},
+				"type": map[string]any{"kind": "decimal", "precision": float64(18), "scale": float64(6)},
 			}},
 		},
 	})
@@ -87,8 +87,8 @@ func TestProjectSchemaInfersFieldExpressionTypes(t *testing.T) {
 	out := applyRuleToSchema(TransformRule{
 		Type: "project",
 		Projections: []ProjectionField{
-			{Name: "amount", Expr: map[string]interface{}{"op": "column", "path": []interface{}{"amount"}}},
-			{Name: "label", Expr: map[string]interface{}{"op": "concat", "left": map[string]interface{}{"op": "column", "path": []interface{}{"city"}}, "right": map[string]interface{}{"op": "literal", "value": "!"}}},
+			{Name: "amount", Expr: map[string]any{"op": "column", "path": []any{"amount"}}},
+			{Name: "label", Expr: map[string]any{"op": "concat", "left": map[string]any{"op": "column", "path": []any{"city"}}, "right": map[string]any{"op": "literal", "value": "!"}}},
 		},
 	}, srcSchema())
 	if got := out["amount"]; got.Class != dbdialect.TypeDecimal || got.Precision != 12 || got.Scale != 2 {
@@ -416,7 +416,7 @@ func TestCarriedAndInferredTypesMixInOneTable(t *testing.T) {
 // A pipeline with nothing that would use a schema must not pay for one.
 func TestSchemaWorkIsSkippedWhenNothingWouldUseIt(t *testing.T) {
 	sink := func(createTable bool) models.Node {
-		return models.Node{ID: "sink", Type: models.NodeTypeSinkDB, Config: map[string]interface{}{
+		return models.Node{ID: "sink", Type: models.NodeTypeSinkDB, Config: map[string]any{
 			"uri": "postgres://x/y", "table": "t", "create_table": createTable,
 		}}
 	}

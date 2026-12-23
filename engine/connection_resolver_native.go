@@ -150,7 +150,7 @@ func (cr *ConnectionResolver) PipelineRequiredCapabilities(pipe *models.Pipeline
 //
 // The decision is made from the stored connection named by conn_id and
 // nothing else in config.
-func (cr *ConnectionResolver) NativeSource(ctx context.Context, config map[string]interface{}, scope secrets.Scope) (*NativeADBCRequest, error) {
+func (cr *ConnectionResolver) NativeSource(ctx context.Context, config map[string]any, scope secrets.Scope) (*NativeADBCRequest, error) {
 	connID, _ := config["conn_id"].(string)
 	if connID == "" {
 		return nil, nil
@@ -187,7 +187,7 @@ func (cr *ConnectionResolver) NativeRequest(ctx context.Context, conn *models.Co
 	if err := cr.resolveCredentials(conn, scope); err != nil {
 		return nil, err
 	}
-	var extra map[string]interface{}
+	var extra map[string]any
 	if conn.Extra != "" {
 		if err := json.Unmarshal([]byte(conn.Extra), &extra); err != nil {
 			return nil, fmt.Errorf("parse connection extra: %w", err)
@@ -217,9 +217,9 @@ func (cr *ConnectionResolver) NativeRequest(ctx context.Context, conn *models.Co
 	return request, nil
 }
 
-func flightSQLHeaders(conn *models.Connection, extra map[string]interface{}) map[string]string {
+func flightSQLHeaders(conn *models.Connection, extra map[string]any) map[string]string {
 	headers := make(map[string]string)
-	if raw, ok := extra["headers"].(map[string]interface{}); ok {
+	if raw, ok := extra["headers"].(map[string]any); ok {
 		for name, value := range raw {
 			if text, ok := value.(string); ok {
 				headers[name] = text
@@ -238,9 +238,9 @@ func flightSQLHeaders(conn *models.Connection, extra map[string]interface{}) map
 
 // nativeADBCOptions carries only string driver options. The worker enforces
 // bounds again at its process boundary before passing them to drivermgr.
-func nativeADBCOptions(conn *models.Connection, extra map[string]interface{}) map[string]string {
+func nativeADBCOptions(conn *models.Connection, extra map[string]any) map[string]string {
 	options := make(map[string]string)
-	if raw, ok := extra["adbc_options"].(map[string]interface{}); ok {
+	if raw, ok := extra["adbc_options"].(map[string]any); ok {
 		for name, value := range raw {
 			if text, ok := value.(string); ok {
 				options[name] = text

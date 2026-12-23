@@ -63,10 +63,10 @@ func TestReconcileAddsMissingColumnPostgres(t *testing.T) {
 			Name: "reconcile additive drift e2e",
 			Nodes: []models.Node{{
 				ID: "migrate", Type: models.NodeTypeMigrate, Name: "Migrate",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"source_uri": uri, "source_query": query,
 					"dest_uri": uri, "dest_table": dst, "mode": "upsert",
-					"key_columns": []interface{}{"id"}, "create_table": true,
+					"key_columns": []any{"id"}, "create_table": true,
 				},
 			}},
 			CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

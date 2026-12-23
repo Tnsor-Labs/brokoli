@@ -56,7 +56,7 @@ func (s *ssmStore) Get(ctx context.Context, path, version string) (Secret, error
 		// SSM's own selector: name:version (a number) or name:label.
 		name = path + ":" + version
 	}
-	body, err := json.Marshal(map[string]interface{}{"Name": name, "WithDecryption": true})
+	body, err := json.Marshal(map[string]any{"Name": name, "WithDecryption": true})
 	if err != nil {
 		return Secret{}, err
 	}

@@ -52,7 +52,7 @@ func (h *AlertHandler) Assign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	AuditLog(r, "assign_alert", "alert", alertID, nil,
-		map[string]interface{}{"assignee_user_id": assignee})
+		map[string]any{"assignee_user_id": assignee})
 	w.WriteHeader(http.StatusNoContent)
 }
 

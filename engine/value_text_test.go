@@ -10,18 +10,18 @@ import (
 // text writers rendered them with %v, Go's own syntax (map[a:1 b:[2 3]]),
 // which nothing downstream can parse. They now write JSON.
 func TestNestedValuesAreWrittenAsJSON(t *testing.T) {
-	object := map[string]interface{}{"b": []interface{}{int64(2), "x<y & z"}, "a": int64(9007199254740993)}
+	object := map[string]any{"b": []any{int64(2), "x<y & z"}, "a": int64(9007199254740993)}
 	const wantObject = `{"a":9007199254740993,"b":[2,"x<y & z"]}`
-	array := []interface{}{map[string]interface{}{"k": true}, nil, 1.5}
+	array := []any{map[string]any{"k": true}, nil, 1.5}
 	const wantArray = `[{"k":true},null,1.5]`
 
-	writers := map[string]func(interface{}) string{
+	writers := map[string]func(any) string{
 		"postgres COPY":   copyEscape,
 		"mysql LOAD DATA": mysqlLoadEscape,
-		"csv": func(v interface{}) string {
+		"csv": func(v any) string {
 			return csvRecordFor(common.DataRow{"c": v}, []string{"c"})[0]
 		},
-		"postgres literal": func(v interface{}) string { return getDialect("postgres").formatValue(v) },
+		"postgres literal": func(v any) string { return getDialect("postgres").formatValue(v) },
 	}
 	for name, write := range writers {
 		gotObject, gotArray := write(object), write(array)
@@ -48,7 +48,7 @@ func unquote(t *testing.T, s string) string {
 // Only nested values change. Bytes stay text, scalars stay %v, and a value
 // JSON cannot hold falls back to %v rather than failing the write.
 func TestValueTextLeavesEverythingElseAlone(t *testing.T) {
-	for v, want := range map[interface{}]string{
+	for v, want := range map[any]string{
 		"plain": "plain", int64(7): "7", true: "true", 2.5: "2.5",
 	} {
 		if got := valueText(v); got != want {
@@ -58,7 +58,7 @@ func TestValueTextLeavesEverythingElseAlone(t *testing.T) {
 	if got := valueText([]byte("raw")); got != "[114 97 119]" {
 		t.Errorf("bytes became %q; valueText keeps %%v for them, the writers handle bytes first", got)
 	}
-	if _, ok := nestedJSON([]interface{}{func() {}}); ok {
+	if _, ok := nestedJSON([]any{func() {}}); ok {
 		t.Error("a value JSON cannot hold was reported as JSON")
 	}
 }

@@ -139,7 +139,7 @@ const alertIncidentColumns = `id, org_id, kind, severity, title, body, pipeline_
 func queryAlerts(db *sql.DB, dialect string, q AlertQuery) ([]models.Alert, error) {
 	ph := nextPlaceholder(dialect)
 	query := `SELECT ` + alertIncidentColumns + ` FROM alerts WHERE org_id = ` + ph() + ` AND dismissed_at IS NULL`
-	args := []interface{}{q.OrgID}
+	args := []any{q.OrgID}
 
 	query += stateClause(q.State)
 
@@ -223,7 +223,7 @@ func alertsReadBy(db *sql.DB, dialect, userID string, alertIDs []string) (map[st
 	}
 	ph := nextPlaceholder(dialect)
 	marks := make([]string, len(alertIDs))
-	args := []interface{}{userID}
+	args := []any{userID}
 	userMark := ph()
 	for i, id := range alertIDs {
 		marks[i] = ph()
@@ -238,7 +238,7 @@ func alertsReadBy(db *sql.DB, dialect, userID string, alertIDs []string) (map[st
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		var readAt interface{}
+		var readAt any
 		if err := rows.Scan(&id, &readAt); err != nil {
 			return nil, err
 		}
@@ -251,7 +251,7 @@ func alertsReadBy(db *sql.DB, dialect, userID string, alertIDs []string) (map[st
 
 // parseAlertTime reads a timestamp back in whichever shape the dialect
 // returns: Postgres hands back a time.Time, SQLite a string.
-func parseAlertTime(v interface{}, dialect string) (time.Time, bool) {
+func parseAlertTime(v any, dialect string) (time.Time, bool) {
 	switch t := v.(type) {
 	case nil:
 		return time.Time{}, false
@@ -276,7 +276,7 @@ func parseAlertTime(v interface{}, dialect string) (time.Time, bool) {
 // scanIncidentAlert reads one alert row including its incident fields.
 func scanIncidentAlert(sc interface{ Scan(...any) error }, dialect string) (*models.Alert, error) {
 	var a models.Alert
-	var createdAt, readAt, dismissedAt, ackAt, resolvedAt interface{}
+	var createdAt, readAt, dismissedAt, ackAt, resolvedAt any
 	if err := sc.Scan(&a.ID, &a.OrgID, &a.Kind, &a.Severity, &a.Title, &a.Body,
 		&a.PipelineID, &a.PipelineName, &a.RunID,
 		&createdAt, &readAt, &dismissedAt,
@@ -365,7 +365,7 @@ func resolveAlert(db *sql.DB, dialect, orgID, alertID, userID string, at time.Ti
 // to another tenant. Both are reported the same way, and as an error
 // rather than a silent success: telling the caller "assigned" when
 // nothing was assigned is the failure this returns instead of.
-func execAlertUpdate(db *sql.DB, alertID, query string, args ...interface{}) error {
+func execAlertUpdate(db *sql.DB, alertID, query string, args ...any) error {
 	res, err := db.Exec(query, args...)
 	if err != nil {
 		return fmt.Errorf("update alert %s: %w", alertID, err)
@@ -453,7 +453,7 @@ func countUnreadAlertsFor(db *sql.DB, dialect, orgID, userID string) (int, error
 
 // alertTimeArg renders a timestamp for whichever column type the dialect
 // uses: TIMESTAMPTZ on Postgres, formatTime's text on SQLite.
-func alertTimeArg(dialect string, t time.Time) interface{} {
+func alertTimeArg(dialect string, t time.Time) any {
 	if dialect == "postgres" {
 		return t.UTC()
 	}

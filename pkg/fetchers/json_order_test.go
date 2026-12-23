@@ -18,7 +18,7 @@ func TestAResponsesColumnsKeepItsKeyOrder(t *testing.T) {
 	defer srv.Close()
 	want := []string{"zeta", "alpha", "mid"}
 	for i := range 20 {
-		ds, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]interface{}{})
+		ds, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]any{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,8 +43,8 @@ func TestPaginatedColumnsKeepFirstAppearanceAcrossPages(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(pages[k]))
 		}))
-		ds, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]interface{}{
-			"pagination": map[string]interface{}{"strategy": "numbered", "total_pages_path": "total_pages"},
+		ds, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]any{
+			"pagination": map[string]any{"strategy": "numbered", "total_pages_path": "total_pages"},
 			"records":    "data",
 		})
 		srv.Close()

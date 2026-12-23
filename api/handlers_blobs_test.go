@@ -339,7 +339,7 @@ func TestBlobCreateAssignsTheObjectIDByContent(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
-	var got map[string]interface{}
+	var got map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -365,7 +365,7 @@ func TestBlobCreateAcceptsManyObjectsUnderOneGrant(t *testing.T) {
 		if w.Code != http.StatusCreated {
 			t.Fatalf("%q: status = %d, body = %s", body, w.Code, w.Body.String())
 		}
-		var got map[string]interface{}
+		var got map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &got)
 		ids[got["object_id"].(string)] = true
 	}

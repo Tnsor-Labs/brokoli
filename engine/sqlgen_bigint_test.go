@@ -17,16 +17,16 @@ import (
 func TestInferColumnTypeWidensPastInt32(t *testing.T) {
 	cases := []struct {
 		name string
-		vals []interface{}
+		vals []any
 		want string
 	}{
-		{"small ints stay INTEGER", []interface{}{1, 2, 3}, "INTEGER"},
-		{"int32 boundary stays INTEGER", []interface{}{math.MaxInt32, 1}, "INTEGER"},
-		{"one past int32 widens", []interface{}{int64(math.MaxInt32) + 1, 1}, "BIGINT"},
-		{"negative past int32 widens", []interface{}{int64(math.MinInt32) - 1, 1}, "BIGINT"},
-		{"past 2^53 widens", []interface{}{int64(9007199254740994), 1}, "BIGINT"},
-		{"floats are unaffected", []interface{}{1.5, 2.5}, "FLOAT"},
-		{"text is unaffected", []interface{}{"a", "b"}, "TEXT"},
+		{"small ints stay INTEGER", []any{1, 2, 3}, "INTEGER"},
+		{"int32 boundary stays INTEGER", []any{math.MaxInt32, 1}, "INTEGER"},
+		{"one past int32 widens", []any{int64(math.MaxInt32) + 1, 1}, "BIGINT"},
+		{"negative past int32 widens", []any{int64(math.MinInt32) - 1, 1}, "BIGINT"},
+		{"past 2^53 widens", []any{int64(9007199254740994), 1}, "BIGINT"},
+		{"floats are unaffected", []any{1.5, 2.5}, "FLOAT"},
+		{"text is unaffected", []any{"a", "b"}, "TEXT"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

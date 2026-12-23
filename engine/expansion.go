@@ -338,7 +338,7 @@ func parseExpansionConfig(node models.Node) (*expansionConfig, error) {
 	if !ok {
 		return nil, fmt.Errorf("node %s (%s) has no 'expansion' config", node.Name, node.ID)
 	}
-	expMap, ok := raw.(map[string]interface{})
+	expMap, ok := raw.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("node %s (%s): 'expansion' must be an object", node.Name, node.ID)
 	}
@@ -347,7 +347,7 @@ func parseExpansionConfig(node models.Node) (*expansionConfig, error) {
 	if !ok {
 		return nil, fmt.Errorf("node %s (%s): 'expansion.over' is required", node.Name, node.ID)
 	}
-	overMap, ok := overRaw.(map[string]interface{})
+	overMap, ok := overRaw.(map[string]any)
 	if !ok || len(overMap) == 0 {
 		return nil, fmt.Errorf("node %s (%s): 'expansion.over' must be a non-empty object mapping parameter name(s) to upstream node id(s)", node.Name, node.ID)
 	}
@@ -364,7 +364,7 @@ func parseExpansionConfig(node models.Node) (*expansionConfig, error) {
 	cfg := &expansionConfig{Over: over, MaxInstances: limits.DefaultItems, limits: limits}
 
 	if keyRaw, ok := expMap["key"]; ok {
-		keyMap, ok := keyRaw.(map[string]interface{})
+		keyMap, ok := keyRaw.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("node %s (%s): 'expansion.key' must be an object (a name/doc reference — see brokoli-sdk's _func_ref)", node.Name, node.ID)
 		}
@@ -392,7 +392,7 @@ func parseExpansionConfig(node models.Node) (*expansionConfig, error) {
 // parseMapConfig parses a node's `map` block (ADR-050).
 func parseMapConfig(node models.Node) (*expansionConfig, error) {
 	where := fmt.Sprintf("node %s (%s)", node.Name, node.ID)
-	block, ok := node.Config["map"].(map[string]interface{})
+	block, ok := node.Config["map"].(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("%s: 'map' must be an object", where)
 	}
@@ -411,7 +411,7 @@ func parseMapConfig(node models.Node) (*expansionConfig, error) {
 			return nil, fmt.Errorf("%s: 'map.over' must name an upstream node", where)
 		}
 		cfg.Over = map[string]string{"item": over}
-	case map[string]interface{}:
+	case map[string]any:
 		if len(over) == 0 {
 			return nil, fmt.Errorf("%s: 'map.over' must name an upstream node", where)
 		}
@@ -441,9 +441,9 @@ func parseMapConfig(node models.Node) (*expansionConfig, error) {
 			return nil, fmt.Errorf("%s: 'map.key' and 'map.group_by' cannot both be set: the group_by values are the key", where)
 		}
 		if column, ok := raw.(string); ok {
-			raw = []interface{}{column}
+			raw = []any{column}
 		}
-		columns, ok := raw.([]interface{})
+		columns, ok := raw.([]any)
 		if !ok || len(columns) == 0 {
 			return nil, fmt.Errorf("%s: 'map.group_by' must be a column name or a list of them", where)
 		}
@@ -732,7 +732,7 @@ func (r *Runner) runCodeExpansion(ctx context.Context, node models.Node, edgeInp
 	// Strip 'script' (avoid circular ref, matches runCode) and the fan-out
 	// block (engine-only dispatch metadata the per-item script has no use
 	// for) before handing config to the subprocess.
-	configForScript := make(map[string]interface{})
+	configForScript := make(map[string]any)
 	for k, v := range node.Config {
 		if k != "script" && k != "expansion" && k != "map" && k != "task_bundle" {
 			configForScript[k] = v
@@ -987,7 +987,7 @@ func columnsOf(row common.DataRow) []string {
 // store that doesn't implement store.ExpansionInstanceStore simply doesn't
 // get per-item durability — see that interface's doc comment — expansion
 // still executes either way).
-func (r *Runner) executeExpansionInstance(ctx context.Context, node models.Node, nodeAttempt, index int, instanceKey string, total int, itemDS *common.DataSet, script string, configForScript map[string]interface{}, runParams map[string]string, timeoutSec int) (*common.DataSet, error) {
+func (r *Runner) executeExpansionInstance(ctx context.Context, node models.Node, nodeAttempt, index int, instanceKey string, total int, itemDS *common.DataSet, script string, configForScript map[string]any, runParams map[string]string, timeoutSec int) (*common.DataSet, error) {
 	remote := r.instanceJobQueue != nil
 	return r.executeMappedInstance(ctx, node, nodeAttempt, index, instanceKey, total, timeoutSec, remote, func(ctx context.Context, fencingGen int64, dispatched bool) (*common.DataSet, string, error) {
 		if dispatched {
@@ -1220,10 +1220,10 @@ func (r *Runner) executeMappedInstance(ctx context.Context, node models.Node, no
 // instance-result endpoint reads FencingGeneration from the job row
 // rather than the worker for exactly this reason, so the two sides were
 // designed to click together without either changing.
-func (r *Runner) dispatchExpansionInstanceRemotely(node models.Node, nodeAttempt int, instanceKey string, execFencingGen int64, itemDS *common.DataSet, script string, configForScript map[string]interface{}, runParams map[string]string, timeoutSec int) (*common.DataSet, error) {
-	var itemRow map[string]interface{}
+func (r *Runner) dispatchExpansionInstanceRemotely(node models.Node, nodeAttempt int, instanceKey string, execFencingGen int64, itemDS *common.DataSet, script string, configForScript map[string]any, runParams map[string]string, timeoutSec int) (*common.DataSet, error) {
+	var itemRow map[string]any
 	if len(itemDS.Rows) > 0 {
-		itemRow = map[string]interface{}(itemDS.Rows[0])
+		itemRow = map[string]any(itemDS.Rows[0])
 	}
 	return r.dispatchInstanceWorkOrderRemotely(node.ID, nodeAttempt, instanceKey, execFencingGen, &extensions.InstanceWorkOrder{
 		NodeType: string(node.Type), Script: script, Config: configForScript,

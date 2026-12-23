@@ -107,10 +107,10 @@ func TestResolve_UnknownVar(t *testing.T) {
 
 func TestResolveConfig(t *testing.T) {
 	vc := NewVariableContext(map[string]string{"path": "/data"}, "run-1", time.Now())
-	config := map[string]interface{}{
+	config := map[string]any{
 		"path":  "${param.path}/input.csv",
 		"table": "users",
-		"nested": map[string]interface{}{
+		"nested": map[string]any{
 			"key": "${run.id}",
 		},
 	}
@@ -118,7 +118,7 @@ func TestResolveConfig(t *testing.T) {
 	if resolved["path"] != "/data/input.csv" {
 		t.Errorf("path = %q", resolved["path"])
 	}
-	nested := resolved["nested"].(map[string]interface{})
+	nested := resolved["nested"].(map[string]any)
 	if nested["key"] != "run-1" {
 		t.Errorf("nested key = %q", nested["key"])
 	}
@@ -304,7 +304,7 @@ func TestResolve_FilteredIntervalIsStillSliceScoped(t *testing.T) {
 	// into one backfill rejects.
 	p := &models.Pipeline{Nodes: []models.Node{{
 		ID: "deliver",
-		Config: map[string]interface{}{
+		Config: map[string]any{
 			"path": "orders-${interval.start|shift:-1d|date:YYYYMMDD}.csv",
 		},
 	}}}

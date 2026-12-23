@@ -28,8 +28,8 @@ func TestAJSONSourceWritesTheSameCSVHeaderEveryRun(t *testing.T) {
 	out := filepath.Join(dir, "out.csv")
 	p := &models.Pipeline{ID: "json-order", Name: "json-order", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "src", Name: "src", Type: models.NodeTypeSourceFile, Config: map[string]interface{}{"path": in}},
-			{ID: "out", Name: "out", Type: models.NodeTypeSinkFile, Config: map[string]interface{}{"path": out}},
+			{ID: "src", Name: "src", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": in}},
+			{ID: "out", Name: "out", Type: models.NodeTypeSinkFile, Config: map[string]any{"path": out}},
 		},
 		Edges: []models.Edge{{From: "src", To: "out"}}}
 	if err := st.CreatePipeline(p); err != nil {

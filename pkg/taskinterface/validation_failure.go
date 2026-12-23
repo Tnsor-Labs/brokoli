@@ -88,7 +88,7 @@ func (f *ValidationFailure) Unwrap() error { return f.cause }
 // returns nil if cause is nil, so a caller can write
 // `if err := ValidateValue(...); err != nil { return NewValidationFailure(...) }`
 // without a redundant nil check.
-func NewValidationFailure(direction Direction, name string, t Type, raw interface{}, cause error, path string, sensitive bool) *ValidationFailure {
+func NewValidationFailure(direction Direction, name string, t Type, raw any, cause error, path string, sensitive bool) *ValidationFailure {
 	if cause == nil {
 		return nil
 	}
@@ -140,7 +140,7 @@ func describeType(t Type) string {
 // content. Sizes are safe to report (they say nothing about what the
 // data contains) and are exactly what a caller needs to tell "empty
 // array" from "wrong element type" apart without seeing the array.
-func describeValueKind(raw interface{}) string {
+func describeValueKind(raw any) string {
 	switch v := raw.(type) {
 	case nil:
 		return "null"
@@ -150,9 +150,9 @@ func describeValueKind(raw interface{}) string {
 		return fmt.Sprintf("string(len=%d)", len(v))
 	case float64:
 		return "number"
-	case []interface{}:
+	case []any:
 		return fmt.Sprintf("array(len=%d)", len(v))
-	case map[string]interface{}:
+	case map[string]any:
 		return fmt.Sprintf("object(%d field(s))", len(v))
 	default:
 		return fmt.Sprintf("%T", v)

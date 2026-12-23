@@ -10,7 +10,7 @@ import (
 // encodeFrame renders v as one wire frame: a single-line JSON object
 // terminated by LF, per the framing doc. v must marshal to a JSON
 // object (every frame type in this package does).
-func encodeFrame(v interface{}) ([]byte, error) {
+func encodeFrame(v any) ([]byte, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
@@ -93,7 +93,7 @@ func frameType(fields map[string]json.RawMessage) (string, error) {
 // is not a hot data path, and it lets Run reuse ordinary Go struct tags
 // for every frame's non-"type" fields instead of hand-extracting each
 // one from the map.
-func decodeInto(fields map[string]json.RawMessage, v interface{}) error {
+func decodeInto(fields map[string]json.RawMessage, v any) error {
 	b, err := json.Marshal(fields)
 	if err != nil {
 		return err

@@ -23,7 +23,7 @@ var googleFederationEndpoints struct{ tokenURL, impersonationURL string }
 
 // googleOIDCCredentials builds Google credentials for a connection whose
 // settings say auth_method "oidc", from the deployment's token source.
-func googleOIDCCredentials(label string, settings map[string]interface{}, auth googleAuth, httpClient *http.Client) (*googleauth.Credentials, error) {
+func googleOIDCCredentials(label string, settings map[string]any, auth googleAuth, httpClient *http.Client) (*googleauth.Credentials, error) {
 	provider, _ := settings["provider"].(string)
 	if provider == "" {
 		return nil, fmt.Errorf("%s OIDC settings require provider", label)
@@ -57,7 +57,7 @@ func googleOIDCCredentials(label string, settings map[string]interface{}, auth g
 // file can make Google's library fetch any URL or run a command -- is
 // refused, never ignored. httpClient carries any token fetch.
 func googleCredentials(label string, auth googleAuth, httpClient *http.Client, scopes ...string) (*googleauth.Credentials, error) {
-	var raw map[string]interface{}
+	var raw map[string]any
 	if strings.TrimSpace(auth.settings) != "" {
 		if err := json.Unmarshal([]byte(auth.settings), &raw); err != nil {
 			return nil, fmt.Errorf("%s credentials/config are not valid JSON: %w", label, err)

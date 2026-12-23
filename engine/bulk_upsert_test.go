@@ -259,7 +259,7 @@ func runSourceToSinkUpsert(t *testing.T, uri, table string, keys []string) *mode
 	if _, err := db.Exec("INSERT INTO upsrc VALUES (5, 'c', 1, 'n')"); err != nil {
 		t.Fatal(err)
 	}
-	keyList := make([]interface{}, len(keys))
+	keyList := make([]any, len(keys))
 	for i, k := range keys {
 		keyList[i] = k
 	}
@@ -275,9 +275,9 @@ func runSourceToSinkUpsert(t *testing.T, uri, table string, keys []string) *mode
 		ID: "up-" + table, Name: table, Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceDB, Name: "S",
-				Config: map[string]interface{}{"uri": uri, "query": "SELECT id, city, amount, note FROM upsrc"}},
+				Config: map[string]any{"uri": uri, "query": "SELECT id, city, amount, note FROM upsrc"}},
 			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "K",
-				Config: map[string]interface{}{"uri": uri, "table": table, "mode": "upsert", "key_columns": keyList}},
+				Config: map[string]any{"uri": uri, "table": table, "mode": "upsert", "key_columns": keyList}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

@@ -183,7 +183,7 @@ func TestDatabricksSinkIsRefusedAtValidation(t *testing.T) {
 	uri := databricksTestURI("workspace.cloud.databricks.com", 0, "/sql/1.0/warehouses/wh")
 	p := &models.Pipeline{Name: "p", Nodes: []models.Node{{
 		ID: "sink", Name: "Write", Type: models.NodeTypeSinkDB,
-		Config: map[string]interface{}{"uri": uri, "table": "t", "mode": "append"},
+		Config: map[string]any{"uri": uri, "table": "t", "mode": "append"},
 	}}}
 	ve := ValidatePipeline(p)
 	if ve == nil || !strings.Contains(ve.Error(), "read-only") {

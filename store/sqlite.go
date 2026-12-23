@@ -838,8 +838,8 @@ func (s *SQLiteStore) ResolveDLQ(id string) error {
 	return wrapStoreErr("ResolveDLQ", id, err)
 }
 
-func (s *SQLiteStore) Close() error       { return s.db.Close() }
-func (s *SQLiteStore) RawDB() interface{} { return s.db }
+func (s *SQLiteStore) Close() error { return s.db.Close() }
+func (s *SQLiteStore) RawDB() any   { return s.db }
 
 // --- Pipelines ---
 
@@ -1246,7 +1246,7 @@ func (s *SQLiteStore) GetLatestRunsByPipelineIDs(ids []string) (map[string]*mode
 	}
 
 	placeholders := make([]string, len(uniq))
-	args := make([]interface{}, len(uniq))
+	args := make([]any, len(uniq))
 	for i, id := range uniq {
 		placeholders[i] = "?"
 		args[i] = id
@@ -1806,7 +1806,7 @@ func (s *SQLiteStore) GridNodeRuns(runIDs []string) (map[string][]models.NodeRun
 		return out, nil
 	}
 	placeholders := make([]string, len(runIDs))
-	args := make([]interface{}, len(runIDs))
+	args := make([]any, len(runIDs))
 	for i, id := range runIDs {
 		placeholders[i] = "?"
 		args[i] = id
@@ -1931,14 +1931,14 @@ func (s *SQLiteStore) ListExpansionInstancesByRun(runID string) ([]models.Expans
 // sqlExecer is satisfied by both *sql.DB and *sql.Tx, letting AppendEvent
 // and AppendEventTx share one implementation.
 type sqlExecer interface {
-	Exec(query string, args ...interface{}) (sql.Result, error)
+	Exec(query string, args ...any) (sql.Result, error)
 }
 
 // sqlExecQuerier is satisfied by both *sql.DB and *sql.Tx: the execution
 // attempt helpers run alone or inside a transaction with other writes.
 type sqlExecQuerier interface {
 	sqlExecer
-	QueryRow(query string, args ...interface{}) *sql.Row
+	QueryRow(query string, args ...any) *sql.Row
 }
 
 func (s *SQLiteStore) AppendEvent(e *models.RunEvent) error {
@@ -1962,11 +1962,11 @@ func sqliteAppendEvent(x sqlExecer, e *models.RunEvent) error {
 	}
 	e.CreatedAt = time.Now().UTC()
 
-	var nodeID interface{}
+	var nodeID any
 	if e.NodeID != "" {
 		nodeID = e.NodeID
 	}
-	var attempt interface{}
+	var attempt any
 	if e.Attempt != nil {
 		attempt = *e.Attempt
 	}
@@ -2317,7 +2317,7 @@ func scanExecutionAttempt(row scanner) (*models.ExecutionAttempt, error) {
 const sqliteInsertLog = `INSERT INTO logs (run_id, node_id, level, message, timestamp, trace_id, span_id, attempt, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // sqliteLogArgs are entry's values for sqliteInsertLog.
-func sqliteLogArgs(entry *models.LogEntry) ([]interface{}, error) {
+func sqliteLogArgs(entry *models.LogEntry) ([]any, error) {
 	metadata := "{}"
 	if entry.Metadata != nil {
 		metaBytes, err := json.Marshal(entry.Metadata)
@@ -2326,7 +2326,7 @@ func sqliteLogArgs(entry *models.LogEntry) ([]interface{}, error) {
 		}
 		metadata = string(metaBytes)
 	}
-	return []interface{}{entry.RunID, entry.NodeID, string(entry.Level), entry.Message, formatTime(entry.Timestamp),
+	return []any{entry.RunID, entry.NodeID, string(entry.Level), entry.Message, formatTime(entry.Timestamp),
 		entry.TraceID, entry.SpanID, entry.Attempt, metadata}, nil
 }
 
@@ -2558,7 +2558,7 @@ func (s *SQLiteStore) GetLatestNodeProfilesForPipelines(pipelineIDs []string) (m
 	}
 
 	placeholders := make([]string, len(uniq))
-	args := make([]interface{}, len(uniq))
+	args := make([]any, len(uniq))
 	for i, id := range uniq {
 		placeholders[i] = "?"
 		args[i] = id
@@ -2681,7 +2681,7 @@ func (s *SQLiteStore) ListRunIDsOlderThanByOrg(days int, orgID string) ([]string
 // queryRunIDs runs a "SELECT id FROM runs WHERE ..." query and collects the
 // results into a slice — shared by both SQLiteStore's and PostgresStore's
 // ListRunIDsOlderThan(By/Org), since both hold a *sql.DB via database/sql.
-func queryRunIDs(db *sql.DB, query string, args ...interface{}) ([]string, error) {
+func queryRunIDs(db *sql.DB, query string, args ...any) ([]string, error) {
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -2709,7 +2709,7 @@ func (s *SQLiteStore) GetDBSize() (int64, error) {
 // --- Helpers ---
 
 type scanner interface {
-	Scan(dest ...interface{}) error
+	Scan(dest ...any) error
 }
 
 func scanPipelineFromScanner(sc scanner) (*models.Pipeline, error) {
@@ -3181,7 +3181,7 @@ func (s *SQLiteStore) GetRunCalendarByOrg(days int, orgID string) ([]CalendarDay
 		SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) as failed,
 		SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) as running
 	 FROM runs WHERE started_at >= ?`
-	args := []interface{}{CalendarWindowStart(days)}
+	args := []any{CalendarWindowStart(days)}
 	if orgID != "" {
 		query += ` AND org_id = ?`
 		args = append(args, orgID)
@@ -3585,7 +3585,7 @@ func scanAlert(sc scanner) (*models.Alert, error) {
 }
 
 // nullableTime renders an optional timestamp for a nullable TEXT column.
-func nullableTime(t *time.Time) interface{} {
+func nullableTime(t *time.Time) any {
 	if t == nil {
 		return nil
 	}
@@ -3861,7 +3861,7 @@ func (s *SQLiteStore) SavePhysicalInstances(runID string, instances []models.Phy
 	}
 	return s.WithTx(func(tx *sql.Tx) error {
 		for _, in := range instances {
-			var startedAt interface{}
+			var startedAt any
 			if in.StartedAt != nil {
 				startedAt = formatTime(*in.StartedAt)
 			}

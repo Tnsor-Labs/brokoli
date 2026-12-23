@@ -35,10 +35,10 @@ func TestMigrateIncrementalReadsOnlyNewRows(t *testing.T) {
 		ID: "inc-1", Name: "inc", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "m", Type: models.NodeTypeMigrate, Name: "orders",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"source_uri": srcPath, "source_query": "SELECT * FROM t",
 				"dest_uri": dstPath, "dest_table": "t",
-				"mode": "upsert", "key_columns": []interface{}{"id"}, "create_table": true,
+				"mode": "upsert", "key_columns": []any{"id"}, "create_table": true,
 				"incremental": true, "cursor_column": "id",
 			},
 		}},
@@ -106,10 +106,10 @@ func TestIncrementalCursorNullPolicy(t *testing.T) {
 			ID: "inc-null-" + policy, Name: "inc", Enabled: true,
 			Nodes: []models.Node{{
 				ID: "m", Type: models.NodeTypeMigrate, Name: "orders",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"source_uri": srcPath, "source_query": "SELECT * FROM t", "source_table": "t",
 					"dest_uri": dstPath, "dest_table": "t",
-					"mode": "upsert", "key_columns": []interface{}{"id"}, "create_table": true,
+					"mode": "upsert", "key_columns": []any{"id"}, "create_table": true,
 					"incremental": true, "cursor_column": "ts", "cursor_null_policy": policy,
 				},
 			}},

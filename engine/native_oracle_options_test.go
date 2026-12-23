@@ -14,7 +14,7 @@ func TestNativeOracleReadsUnconstrainedNumbersExactly(t *testing.T) {
 	if got := nativeADBCOptions(conn, nil)["oracle.unconstrained_number"]; got != "string" {
 		t.Fatalf("default oracle.unconstrained_number = %q, want string", got)
 	}
-	extra := map[string]interface{}{"adbc_options": map[string]interface{}{"oracle.unconstrained_number": "float64"}}
+	extra := map[string]any{"adbc_options": map[string]any{"oracle.unconstrained_number": "float64"}}
 	if got := nativeADBCOptions(conn, extra)["oracle.unconstrained_number"]; got != "float64" {
 		t.Fatalf("connection's own choice replaced: got %q, want float64", got)
 	}

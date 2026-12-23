@@ -50,15 +50,15 @@ type Pipeline struct {
 	// engine.runPipelineAsync resolves a submitted run's typed parameters
 	// against this declaration via taskinterface.ResolveParameters before
 	// creating any run, and the resolved snapshot persists on Run.Parameters.
-	Parameters       map[string]interface{} `json:"parameters,omitempty"`
-	Tags             []string               `json:"tags"`                        // labels for filtering/grouping
-	Hooks            map[string]Hook        `json:"hooks,omitempty"`             // on_start, on_success, on_failure, on_node_failure
-	ScheduleTimezone string                 `json:"schedule_timezone,omitempty"` // e.g. "America/New_York", defaults to UTC
-	SLADeadline      string                 `json:"sla_deadline,omitempty"`      // "HH:MM" — must complete by this time daily
-	SLATimezone      string                 `json:"sla_timezone,omitempty"`      // e.g. "America/New_York", defaults to UTC
-	DependsOn        []string               `json:"depends_on,omitempty"`        // legacy: pipeline IDs that must succeed before this runs
-	DependencyRules  []DependencyRule       `json:"dependency_rules,omitempty"`  // rich cross-pipeline dependency rules
-	WebhookToken     string                 `json:"webhook_token,omitempty"`     // token for triggering via webhook
+	Parameters       map[string]any   `json:"parameters,omitempty"`
+	Tags             []string         `json:"tags"`                        // labels for filtering/grouping
+	Hooks            map[string]Hook  `json:"hooks,omitempty"`             // on_start, on_success, on_failure, on_node_failure
+	ScheduleTimezone string           `json:"schedule_timezone,omitempty"` // e.g. "America/New_York", defaults to UTC
+	SLADeadline      string           `json:"sla_deadline,omitempty"`      // "HH:MM" — must complete by this time daily
+	SLATimezone      string           `json:"sla_timezone,omitempty"`      // e.g. "America/New_York", defaults to UTC
+	DependsOn        []string         `json:"depends_on,omitempty"`        // legacy: pipeline IDs that must succeed before this runs
+	DependencyRules  []DependencyRule `json:"dependency_rules,omitempty"`  // rich cross-pipeline dependency rules
+	WebhookToken     string           `json:"webhook_token,omitempty"`     // token for triggering via webhook
 	// MaxInstances is the run-wide budget on mapped instances across every
 	// level of nesting (ADR-050 phase 2c, IR 2.3): a group mapped per table,
 	// each running a group mapped per partition, multiplies, so one counter
@@ -399,11 +399,11 @@ type Position struct {
 
 // Node represents a single processing step in a pipeline.
 type Node struct {
-	ID       string                 `json:"id"`
-	Type     NodeType               `json:"type"`
-	Name     string                 `json:"name"`
-	Config   map[string]interface{} `json:"config"`
-	Position Position               `json:"position"`
+	ID       string         `json:"id"`
+	Type     NodeType       `json:"type"`
+	Name     string         `json:"name"`
+	Config   map[string]any `json:"config"`
+	Position Position       `json:"position"`
 	// Interface is the node's ADR-032 task interface (named ports,
 	// cardinality, task-local parameters), when known
 	// (docs/schema/task-interface-v1.json#/$defs/task_interface). Additive
@@ -412,8 +412,8 @@ type Node struct {
 	// values for built-in node types -- this field is where a real,
 	// per-node value would live once something actually populates one
 	// (issue #439 step 2 remainder); nothing does yet.
-	Interface    map[string]interface{} `json:"interface,omitempty"`
-	Capabilities []string               `json:"capabilities,omitempty"` // e.g. ["source", "dataset-output"], ["sink"], ["compute"]; see CapabilitySource etc.
+	Interface    map[string]any `json:"interface,omitempty"`
+	Capabilities []string       `json:"capabilities,omitempty"` // e.g. ["source", "dataset-output"], ["sink"], ["compute"]; see CapabilitySource etc.
 
 	// Nodes and Edges are the inner subgraph of a NodeTypeGroup (ADR-050
 	// phase 2, IR 2.3). They are empty for every other node type. The

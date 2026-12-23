@@ -182,7 +182,7 @@ func logoutHandler(us *UserStore) http.HandlerFunc {
 			// entry learns here whose session it was.
 			r = r.WithContext(contextWithClaims(r.Context(), claims))
 		}
-		AuditLog(r, "auth.logout", "auth", "", nil, map[string]interface{}{"success": failed == nil})
+		AuditLog(r, "auth.logout", "auth", "", nil, map[string]any{"success": failed == nil})
 		if failed != nil {
 			log.Printf("logout: %v", failed)
 			writeError(w, http.StatusInternalServerError, "signed out in this browser, but the session could not be ended on the server")
@@ -227,13 +227,13 @@ func mayAdministerUser(w http.ResponseWriter, r *http.Request, us *UserStore, ac
 	}
 	role, _ := (*claims)["role"].(string)
 	if role != "admin" && role != "superadmin" {
-		AuditAuthzDenial(r, "authz.admin_denied", action, "", map[string]interface{}{"reason": "admin_role_required"})
+		AuditAuthzDenial(r, "authz.admin_denied", action, "", map[string]any{"reason": "admin_role_required"})
 		writeError(w, http.StatusForbidden, "admin role required")
 		return false
 	}
 	if role != "superadmin" {
 		if msg := userAdminRefusal(r, us, id); msg != "" {
-			AuditAuthzDenial(r, "authz.admin_denied", action, id, map[string]interface{}{"reason": "target_refused"})
+			AuditAuthzDenial(r, "authz.admin_denied", action, id, map[string]any{"reason": "target_refused"})
 			writeError(w, http.StatusForbidden, msg)
 			return false
 		}

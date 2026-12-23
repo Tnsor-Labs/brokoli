@@ -165,7 +165,7 @@ func TestSFTPMoves(t *testing.T) {
 	allowLoopback(t)
 	f := newSFTPFixture(t, false, nil)
 	r := NewRunner(f.st, nil, &models.Pipeline{ID: "p"}, nil, f.eng.ConnResolver, nil, nil, "", nil)
-	files, err := r.openFileTransport(t.Context(), models.Node{ID: "n", Config: map[string]interface{}{"conn_id": "partner"}})
+	files, err := r.openFileTransport(t.Context(), models.Node{ID: "n", Config: map[string]any{"conn_id": "partner"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ type archiveFixture struct {
 	*sftpFixture
 	t      *testing.T
 	root   string // where the files are, on this machine
-	source map[string]interface{}
+	source map[string]any
 }
 
 func newArchiveFixture(t *testing.T, remote, streamed bool) *archiveFixture {
@@ -189,14 +189,14 @@ func newArchiveFixture(t *testing.T, remote, streamed bool) *archiveFixture {
 	f.eng.ArtifactStore = NewLocalDiskArtifactStore(filepath.Join(f.dir, "artifacts"))
 	f.root = filepath.Join(f.dir, "files")
 	prefix := f.root + "/"
-	f.source = map[string]interface{}{}
+	f.source = map[string]any{}
 	if remote {
 		f.root, prefix = f.srv.Root, ""
 		f.source["conn_id"] = "partner"
 	}
 	f.source["path"] = prefix + "in/orders_*.csv"
 	f.source["pick"] = "newest"
-	f.source["after_read"] = map[string]interface{}{"move_to": prefix + "done"}
+	f.source["after_read"] = map[string]any{"move_to": prefix + "done"}
 	f.put("in/orders_1.csv", 9)
 	f.put("in/orders_2.csv", 5)
 	return f
@@ -236,7 +236,7 @@ func (f *archiveFixture) want(rels ...string) {
 
 func (f *archiveFixture) pipeline(id string, between ...models.Node) *models.Pipeline {
 	nodes := append([]models.Node{fileNode("src", models.NodeTypeSourceFile, f.source)}, between...)
-	return chain(id, append(nodes, fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": filepath.Join(f.dir, "out", id+".csv")}))...)
+	return chain(id, append(nodes, fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": filepath.Join(f.dir, "out", id+".csv")}))...)
 }
 
 func TestAFileMovesOnceTheRunHasDeliveredIt(t *testing.T) {
@@ -323,7 +323,7 @@ func TestTheFileOfTheLastAttemptMoves(t *testing.T) {
 
 func TestAFileReplacedWhileTheRunWentOnStays(t *testing.T) {
 	f := newArchiveFixture(t, false, false)
-	run, logs := f.run(t, f.pipeline("p", models.Node{ID: "slow", Name: "slow", Type: models.NodeTypeCode, Config: map[string]interface{}{
+	run, logs := f.run(t, f.pipeline("p", models.Node{ID: "slow", Name: "slow", Type: models.NodeTypeCode, Config: map[string]any{
 		"script": "open('" + f.root + "/in/orders_2.csv', 'w').write('file\\nnot read yet\\n')\noutput_data = {'columns': columns, 'rows': rows}",
 	}}))
 	if run.Status != models.RunStatusSuccess {
@@ -414,20 +414,20 @@ func TestAWorkerThatCannotReadEventsMovesWhatItRead(t *testing.T) {
 func TestValidationOfAfterRead(t *testing.T) {
 	for _, tc := range []struct {
 		path  string
-		after interface{}
+		after any
 		want  string
 	}{
-		{"in/a.csv", map[string]interface{}{"move_to": "done/"}, ""},
-		{"in/a.csv", map[string]interface{}{"move_to": "in/done"}, ""},
-		{"in/${date}.csv", map[string]interface{}{"move_to": "in/${date}"}, ""},
+		{"in/a.csv", map[string]any{"move_to": "done/"}, ""},
+		{"in/a.csv", map[string]any{"move_to": "in/done"}, ""},
+		{"in/${date}.csv", map[string]any{"move_to": "in/${date}"}, ""},
 		{"in/a.csv", "done/", "must be an object"},
-		{"in/a.csv", map[string]interface{}{}, "must name the directory"},
-		{"in/a.csv", map[string]interface{}{"move_to": " "}, "must name the directory"},
-		{"in/a.csv", map[string]interface{}{"delete": true}, "after_read.delete is not supported"},
-		{"in/a.csv", map[string]interface{}{"move_to": "in/../../done"}, "'..' is not allowed"},
-		{"in/a.csv", map[string]interface{}{"move_to": "./in/"}, "is the directory the file is read from"},
+		{"in/a.csv", map[string]any{}, "must name the directory"},
+		{"in/a.csv", map[string]any{"move_to": " "}, "must name the directory"},
+		{"in/a.csv", map[string]any{"delete": true}, "after_read.delete is not supported"},
+		{"in/a.csv", map[string]any{"move_to": "in/../../done"}, "'..' is not allowed"},
+		{"in/a.csv", map[string]any{"move_to": "./in/"}, "is the directory the file is read from"},
 	} {
-		node := fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": tc.path, "after_read": tc.after})
+		node := fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": tc.path, "after_read": tc.after})
 		var brief ValidationError
 		validateNodeConfig(node, &brief)
 		var detailed NodeValidationResult
@@ -440,9 +440,9 @@ func TestValidationOfAfterRead(t *testing.T) {
 	}
 
 	group := models.Node{ID: "g", Name: "g", Type: models.NodeTypeGroup, Collect: models.CollectNone,
-		Config: map[string]interface{}{"map": map[string]interface{}{"over": "x"}},
-		Nodes: []models.Node{fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{
-			"path": "in/a.csv", "after_read": map[string]interface{}{"move_to": "done"}})}}
+		Config: map[string]any{"map": map[string]any{"over": "x"}},
+		Nodes: []models.Node{fileNode("src", models.NodeTypeSourceFile, map[string]any{
+			"path": "in/a.csv", "after_read": map[string]any{"move_to": "done"}})}}
 	if got := strings.Join(mappedGroupErrors(group), "; "); !strings.Contains(got, "its items would each move the file") {
 		t.Errorf("a group whose items would each move the file: %q", got)
 	}

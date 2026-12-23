@@ -154,13 +154,13 @@ func refuseNativeDatabase(uri, operation string) error {
 // QueryDatabase opens a connection, runs a query, and returns a DataSet.
 // QueryDatabase runs a query and reads its whole result. args are bound to
 // the query's placeholders (see bindSQLParams).
-func QueryDatabase(uri, query string, args ...interface{}) (*common.DataSet, error) {
+func QueryDatabase(uri, query string, args ...any) (*common.DataSet, error) {
 	return QueryDatabaseContext(context.Background(), uri, query, args...)
 }
 
 // QueryDatabaseContext is QueryDatabase bounded by ctx as well as its own
 // five-minute ceiling, so a node's read stops when its attempt does.
-func QueryDatabaseContext(ctx context.Context, uri, query string, args ...interface{}) (*common.DataSet, error) {
+func QueryDatabaseContext(ctx context.Context, uri, query string, args ...any) (*common.DataSet, error) {
 	if err := refuseNativeDatabase(uri, "query"); err != nil {
 		return nil, err
 	}
@@ -354,10 +354,10 @@ func validateMySQLUpsertKey(ctx context.Context, uri, table string, keyCols []st
 		FROM information_schema.statistics
 		WHERE table_schema = DATABASE() AND table_name = ? AND non_unique = 0
 		ORDER BY index_name, seq_in_index`
-	args := []interface{}{tbl}
+	args := []any{tbl}
 	if schema != "" {
 		query = strings.Replace(query, "DATABASE()", "?", 1)
-		args = []interface{}{schema, tbl}
+		args = []any{schema, tbl}
 	}
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -534,11 +534,11 @@ func humanBytes(n int64) string {
 // is invisible until someone diffs two loads of the same table.
 type rowScanner struct {
 	columns []string
-	values  []interface{}
-	ptrs    []interface{}
+	values  []any
+	ptrs    []any
 	// decode, when set, converts a column's scanned value; nil entries
 	// keep the value as scanned.
-	decode []func(interface{}) interface{}
+	decode []func(any) any
 }
 
 // newRowScannerFor is newRowScanner plus the conversions one driver needs.
@@ -559,7 +559,7 @@ func newRowScannerFor(driver string, rows *sql.Rows, columns []string) (*rowScan
 	for i, ct := range types {
 		if i < len(columns) && ct.DatabaseTypeName() == "NUMBER" {
 			if s.decode == nil {
-				s.decode = make([]func(interface{}) interface{}, len(columns))
+				s.decode = make([]func(any) any, len(columns))
 			}
 			s.decode[i] = decodeDecimalText
 		}
@@ -576,7 +576,7 @@ func newRowScannerFor(driver string, rows *sql.Rows, columns []string) (*rowScan
 //     round-trips any 15-digit decimal to the same text;
 //   - anything longer (NUMBER holds 38 digits) stays text, the one form that
 //     keeps every digit.
-func decodeDecimalText(v interface{}) interface{} {
+func decodeDecimalText(v any) any {
 	text, ok := v.(string)
 	if !ok {
 		return v
@@ -650,8 +650,8 @@ func RedactDSNError(err error, dsn string) error {
 func newRowScanner(columns []string) *rowScanner {
 	s := &rowScanner{
 		columns: columns,
-		values:  make([]interface{}, len(columns)),
-		ptrs:    make([]interface{}, len(columns)),
+		values:  make([]any, len(columns)),
+		ptrs:    make([]any, len(columns)),
 	}
 	for i := range s.values {
 		s.ptrs[i] = &s.values[i]
@@ -697,7 +697,7 @@ func StreamQueryDatabase(ctx context.Context, uri, query string, batchSize int, 
 
 // streamQueryDatabase is StreamQueryDatabase with args bound to the query's
 // placeholders (see bindSQLParams).
-func streamQueryDatabase(ctx context.Context, uri, query string, args []interface{}, batchSize int, emit func(*common.DataSet) error) ([]string, int64, error) {
+func streamQueryDatabase(ctx context.Context, uri, query string, args []any, batchSize int, emit func(*common.DataSet) error) ([]string, int64, error) {
 	if err := refuseNativeDatabase(uri, "streaming query"); err != nil {
 		return nil, 0, err
 	}

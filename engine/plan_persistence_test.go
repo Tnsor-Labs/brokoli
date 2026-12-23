@@ -32,8 +32,8 @@ func TestRunPersistsPhysicalPlanMatchingPlanner(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "plan-e2e", Name: "plan e2e",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": csv, "format": "csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": out, "format": "csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": csv, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": out, "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -92,8 +92,8 @@ func TestRunPersistsDurablePhysicalInstances(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "inst-e2e", Name: "inst e2e",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": csv, "format": "csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": out, "format": "csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": csv, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": out, "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

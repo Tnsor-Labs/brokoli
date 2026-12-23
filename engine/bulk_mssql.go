@@ -96,7 +96,7 @@ func copyBatchesToSQLServer(ctx context.Context, uri string, cfg SQLGenConfig, c
 			continue
 		}
 		for _, row := range batch.Rows {
-			values := make([]interface{}, len(columns))
+			values := make([]any, len(columns))
 			for i, column := range columns {
 				v, err := sqlServerBulkValue(row[column], destination[i].typ)
 				if err != nil {

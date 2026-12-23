@@ -94,7 +94,7 @@ func TestS3FileProviderCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BROKOLI_TEST_S3_PATH_STYLE: %v", err)
 	}
-	config := map[string]interface{}{
+	config := map[string]any{
 		"bucket":         bucket,
 		"region":         getenvDefault("BROKOLI_TEST_S3_REGION", "us-east-1"),
 		"access_key":     getenvDefault("BROKOLI_TEST_S3_ACCESS_KEY", ""),
@@ -150,7 +150,7 @@ func TestS3FileNodesRoundTripThroughRunner(t *testing.T) {
 	accessKey := getenvDefault("BROKOLI_TEST_S3_ACCESS_KEY", "brokoli-test")
 	secretKey := getenvDefault("BROKOLI_TEST_S3_SECRET_KEY", "brokoli-test-secret")
 	bucket := "brokoli-runner-" + shortHash(t.Name())
-	config := map[string]interface{}{
+	config := map[string]any{
 		"bucket": bucket, "region": "us-east-1", "access_key": accessKey,
 		"secret_key": secretKey, "endpoint": endpoint, "use_path_style": true,
 	}
@@ -193,10 +193,10 @@ func TestS3FileNodesRoundTripThroughRunner(t *testing.T) {
 	}
 
 	pipeline := chain("s3-runner-round-trip",
-		fileNode("source", models.NodeTypeSourceFile, map[string]interface{}{
+		fileNode("source", models.NodeTypeSourceFile, map[string]any{
 			"path": "incoming/orders.csv", "format": "csv", "conn_id": "runner-s3",
 		}),
-		fileNode("sink", models.NodeTypeSinkFile, map[string]interface{}{
+		fileNode("sink", models.NodeTypeSinkFile, map[string]any{
 			"path": "processed/orders.csv", "format": "csv", "conn_id": "runner-s3",
 		}),
 	)

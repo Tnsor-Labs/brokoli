@@ -19,14 +19,14 @@ func decodePreviewRows(raw []byte) ([]common.DataRow, error) {
 	if decoded == nil {
 		return nil, nil
 	}
-	list, ok := decoded.([]interface{})
+	list, ok := decoded.([]any)
 	if !ok {
 		return nil, fmt.Errorf("unmarshal rows: stored preview rows are a %T, not a list", decoded)
 	}
 	rows := make([]common.DataRow, len(list))
 	for i, item := range list {
 		switch row := item.(type) {
-		case map[string]interface{}:
+		case map[string]any:
 			rows[i] = row
 		case nil:
 		default:

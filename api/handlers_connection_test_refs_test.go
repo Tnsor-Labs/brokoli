@@ -12,7 +12,7 @@ import (
 // connection whose credentials are references was tested with none. It
 // now resolves them the way a run does.
 
-func testConnection(t *testing.T, body map[string]interface{}) map[string]interface{} {
+func testConnection(t *testing.T, body map[string]any) map[string]any {
 	t.Helper()
 	h, _ := connRoundTripEnv(t)
 	r := routeConn(h)
@@ -22,7 +22,7 @@ func testConnection(t *testing.T, body map[string]interface{}) map[string]interf
 		t.Fatalf("create %s: %d %s", id, w.Code, w.Body.String())
 	}
 	w := doJSON(t, r, "POST", "/api/connections/"+id+"/test", nil)
-	var out map[string]interface{}
+	var out map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatalf("test %s: %v (%s)", id, err, w.Body.String())
 	}
@@ -31,7 +31,7 @@ func testConnection(t *testing.T, body map[string]interface{}) map[string]interf
 
 func TestConnectionTestFailsOnAnUnresolvableReference(t *testing.T) {
 	t.Setenv(secrets.EnvRefAllowEnv, "BROKOLI_TEST_752_MISSING")
-	out := testConnection(t, map[string]interface{}{
+	out := testConnection(t, map[string]any{
 		"conn_id": "api", "type": "http", "host": "10.20.0.1", "port": 80, "login": "u",
 		"password_ref": "env://BROKOLI_TEST_752_MISSING",
 	})
@@ -56,7 +56,7 @@ func TestConnectionTestSaysWhereReferencesWereResolved(t *testing.T) {
 	t.Setenv("BROKOLI_TEST_752_PASSWORD", "from-the-environment")
 	// A private address the default outbound policy refuses: the test
 	// fails without any network, and the note must be there regardless.
-	withRef := testConnection(t, map[string]interface{}{
+	withRef := testConnection(t, map[string]any{
 		"conn_id": "by-ref", "type": "http", "host": "10.20.0.1", "port": 80, "login": "u",
 		"password_ref": "env://BROKOLI_TEST_752_PASSWORD",
 	})
@@ -67,7 +67,7 @@ func TestConnectionTestSaysWhereReferencesWereResolved(t *testing.T) {
 		t.Errorf("a resolvable reference failed to resolve: %s", msg)
 	}
 
-	stored := testConnection(t, map[string]interface{}{
+	stored := testConnection(t, map[string]any{
 		"conn_id": "stored", "type": "http", "host": "10.20.0.1", "port": 80, "login": "u",
 		"password": "kept-in-brokoli",
 	})

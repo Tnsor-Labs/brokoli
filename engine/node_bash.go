@@ -302,9 +302,9 @@ func (w *bashLineWriter) tailText() string {
 	return strings.Join(w.last, "\n")
 }
 
-func bashEnvironment(raw interface{}) map[string]string {
+func bashEnvironment(raw any) map[string]string {
 	out := map[string]string{}
-	values, ok := raw.(map[string]interface{})
+	values, ok := raw.(map[string]any)
 	if !ok {
 		return out
 	}
@@ -336,7 +336,7 @@ func validBashEnvName(name string) bool {
 	return true
 }
 
-func bashConfigErrors(config map[string]interface{}) []string {
+func bashConfigErrors(config map[string]any) []string {
 	var errors []string
 	command, _ := config["command"].(string)
 	if strings.TrimSpace(command) == "" {
@@ -356,7 +356,7 @@ func bashConfigErrors(config map[string]interface{}) []string {
 		}
 	}
 	if value, ok := config["env"]; ok {
-		values, ok := value.(map[string]interface{})
+		values, ok := value.(map[string]any)
 		if !ok {
 			errors = append(errors, "'env' must be an object of string values")
 		} else {

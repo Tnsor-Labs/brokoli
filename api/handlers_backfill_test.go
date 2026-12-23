@@ -28,7 +28,7 @@ func TestBackfillHandler_DateCompatAndPlan(t *testing.T) {
 	pipe := createOrgPipe(t, s, "bf-pipe", "BF Pipeline", "org-a", nil)
 	pipe.Schedule = "0 * * * *"
 	pipe.Nodes = []models.Node{{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-		Config: map[string]interface{}{"path": "in-${interval.start}.csv", "format": "csv"}}}
+		Config: map[string]any{"path": "in-${interval.start}.csv", "format": "csv"}}}
 	if err := s.UpdatePipeline(pipe); err != nil {
 		t.Fatal(err)
 	}
@@ -36,12 +36,12 @@ func TestBackfillHandler_DateCompatAndPlan(t *testing.T) {
 	router := chi.NewRouter()
 	router.Post("/pipelines/{id}/backfill", h.Backfill)
 
-	post := func(body string) (*httptest.ResponseRecorder, map[string]interface{}) {
+	post := func(body string) (*httptest.ResponseRecorder, map[string]any) {
 		t.Helper()
 		req := reqWithOrg("POST", "/pipelines/"+pipe.ID+"/backfill", []byte(body), "org-a")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
-		var out map[string]interface{}
+		var out map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		return rec, out
 	}

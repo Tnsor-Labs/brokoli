@@ -15,9 +15,9 @@ import (
 func bigRowServer(t *testing.T, n, cellBytes int) *httptest.Server {
 	t.Helper()
 	pad := strings.Repeat("y", cellBytes)
-	items := make([]map[string]interface{}, n)
+	items := make([]map[string]any, n)
 	for i := range items {
-		items[i] = map[string]interface{}{"id": i, "payload": pad}
+		items[i] = map[string]any{"id": i, "payload": pad}
 	}
 	body, err := json.Marshal(items)
 	if err != nil {
@@ -45,10 +45,10 @@ func TestPipeline_LargeOutputSpillsWithoutChangingResults(t *testing.T) {
 		ID: "p-spill", Name: "Spill", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Big Source",
-				Config: map[string]interface{}{"url": srv.URL}},
+				Config: map[string]any{"url": srv.URL}},
 			{ID: "keep", Type: models.NodeTypeTransform, Name: "Passthrough",
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"type": "add_column", "name": "tag", "expression": "'seen'"},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"type": "add_column", "name": "tag", "expression": "'seen'"},
 				}}},
 		},
 		Edges: []models.Edge{{From: "source", To: "keep"}},
@@ -97,10 +97,10 @@ func TestPipeline_SpillDisabledProducesSameResult(t *testing.T) {
 		ID: "p-spill-disabled", Name: "Spill Disabled", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Source",
-				Config: map[string]interface{}{"url": srv.URL}},
+				Config: map[string]any{"url": srv.URL}},
 			{ID: "keep", Type: models.NodeTypeTransform, Name: "Passthrough",
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"type": "add_column", "name": "tag", "expression": "'seen'"},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"type": "add_column", "name": "tag", "expression": "'seen'"},
 				}}},
 		},
 		Edges: []models.Edge{{From: "source", To: "keep"}},
@@ -138,14 +138,14 @@ func TestPipeline_SpilledOutputFeedsMultipleConsumers(t *testing.T) {
 		ID: "p-spill-fanout", Name: "Spill Fan-out", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Source",
-				Config: map[string]interface{}{"url": srv.URL}},
+				Config: map[string]any{"url": srv.URL}},
 			{ID: "a", Type: models.NodeTypeTransform, Name: "A",
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"type": "add_column", "name": "branch", "expression": "'a'"},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"type": "add_column", "name": "branch", "expression": "'a'"},
 				}}},
 			{ID: "b", Type: models.NodeTypeTransform, Name: "B",
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"type": "add_column", "name": "branch", "expression": "'b'"},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"type": "add_column", "name": "branch", "expression": "'b'"},
 				}}},
 		},
 		Edges: []models.Edge{{From: "source", To: "a"}, {From: "source", To: "b"}},
@@ -184,7 +184,7 @@ func TestPipeline_SpilledOutputsPurgedWithTheRun(t *testing.T) {
 		ID: "p-spill-purge", Name: "Spill Purge", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Source",
-				Config: map[string]interface{}{"url": srv.URL}},
+				Config: map[string]any{"url": srv.URL}},
 		},
 	}
 	if err := s.CreatePipeline(pipeline); err != nil {

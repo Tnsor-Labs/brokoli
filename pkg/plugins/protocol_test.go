@@ -88,7 +88,7 @@ func TestProgress_RoundTrip(t *testing.T) {
 func TestWorkUnit_RoundTrip(t *testing.T) {
 	in := WorkUnit{
 		UnitID: "page-6",
-		Params: map[string]interface{}{"offset": float64(3000), "limit": float64(500)},
+		Params: map[string]any{"offset": float64(3000), "limit": float64(500)},
 		Label:  "page 6 of ~unknown",
 	}
 

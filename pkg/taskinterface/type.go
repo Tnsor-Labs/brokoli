@@ -130,8 +130,8 @@ type PortValue struct {
 // document that already passed that schema and returns an error only on
 // a shape this package cannot make sense of (defensive, not a second
 // validator).
-func ParseType(raw interface{}) (Type, error) {
-	m, ok := raw.(map[string]interface{})
+func ParseType(raw any) (Type, error) {
+	m, ok := raw.(map[string]any)
 	if !ok {
 		return Type{}, fmt.Errorf("taskinterface: type descriptor is not an object: %T", raw)
 	}
@@ -167,9 +167,9 @@ func ParseType(raw interface{}) (Type, error) {
 			}
 		}
 	case KindRecord:
-		fieldsRaw, _ := m["fields"].([]interface{})
+		fieldsRaw, _ := m["fields"].([]any)
 		for _, fr := range fieldsRaw {
-			fm, ok := fr.(map[string]interface{})
+			fm, ok := fr.(map[string]any)
 			if !ok {
 				return Type{}, fmt.Errorf("taskinterface: record field is not an object")
 			}
@@ -185,7 +185,7 @@ func ParseType(raw interface{}) (Type, error) {
 			t.AdditionalFields = additional
 		}
 	case KindEnum:
-		valuesRaw, _ := m["values"].([]interface{})
+		valuesRaw, _ := m["values"].([]any)
 		for _, v := range valuesRaw {
 			if s, ok := v.(string); ok {
 				t.Values = append(t.Values, s)
@@ -194,9 +194,9 @@ func ParseType(raw interface{}) (Type, error) {
 	case KindUnion:
 		t.TagField, _ = m["tag_field"].(string)
 		t.ValueField, _ = m["value_field"].(string)
-		variantsRaw, _ := m["variants"].([]interface{})
+		variantsRaw, _ := m["variants"].([]any)
 		for _, vr := range variantsRaw {
-			vm, ok := vr.(map[string]interface{})
+			vm, ok := vr.(map[string]any)
 			if !ok {
 				return Type{}, fmt.Errorf("taskinterface: union variant is not an object")
 			}
@@ -228,8 +228,8 @@ func ParseType(raw interface{}) (Type, error) {
 }
 
 // ParsePortValue decodes a value_contract JSON object into a PortValue.
-func ParsePortValue(raw interface{}) (PortValue, error) {
-	m, ok := raw.(map[string]interface{})
+func ParsePortValue(raw any) (PortValue, error) {
+	m, ok := raw.(map[string]any)
 	if !ok {
 		return PortValue{}, fmt.Errorf("taskinterface: port value is not an object: %T", raw)
 	}
@@ -255,7 +255,7 @@ func ParsePortValue(raw interface{}) (PortValue, error) {
 		}
 		pv.ScalarType = &scalarType
 	case ValueArtifact:
-		mediaTypesRaw, _ := m["media_types"].([]interface{})
+		mediaTypesRaw, _ := m["media_types"].([]any)
 		for _, mt := range mediaTypesRaw {
 			if s, ok := mt.(string); ok {
 				pv.MediaTypes = append(pv.MediaTypes, s)
@@ -290,7 +290,7 @@ func ParsePortValue(raw interface{}) (PortValue, error) {
 	return pv, nil
 }
 
-func parseIntPtr(v interface{}) *int {
+func parseIntPtr(v any) *int {
 	f, ok := v.(float64) // encoding/json decodes JSON numbers as float64
 	if !ok {
 		return nil
@@ -299,7 +299,7 @@ func parseIntPtr(v interface{}) *int {
 	return &i
 }
 
-func parseStringPtr(v interface{}) *string {
+func parseStringPtr(v any) *string {
 	s, ok := v.(string)
 	if !ok {
 		return nil
@@ -307,7 +307,7 @@ func parseStringPtr(v interface{}) *string {
 	return &s
 }
 
-func parseFloatPtr(v interface{}) *float64 {
+func parseFloatPtr(v any) *float64 {
 	f, ok := v.(float64)
 	if !ok {
 		return nil

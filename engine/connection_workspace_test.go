@@ -50,7 +50,7 @@ func TestAConnectionServesOnlyItsOwnWorkspace(t *testing.T) {
 		t.Fatalf("unscoped: %v", err)
 	}
 
-	cfg, warnings, err := cr.ResolveWithWarningsIn(map[string]interface{}{"conn_id": "wh-b"}, models.NodeTypeSourceDB, "ws-a")
+	cfg, warnings, err := cr.ResolveWithWarningsIn(map[string]any{"conn_id": "wh-b"}, models.NodeTypeSourceDB, "ws-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,14 +60,14 @@ func TestAConnectionServesOnlyItsOwnWorkspace(t *testing.T) {
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "not found in this pipeline's workspace") {
 		t.Fatalf("warnings = %v", warnings)
 	}
-	cfg, _, err = cr.ResolveWithWarningsIn(map[string]interface{}{"conn_id": "wh-b"}, models.NodeTypeSourceDB, "ws-b")
+	cfg, _, err = cr.ResolveWithWarningsIn(map[string]any{"conn_id": "wh-b"}, models.NodeTypeSourceDB, "ws-b")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if uri, _ := cfg["uri"].(string); !strings.Contains(uri, "b.example") {
 		t.Fatalf("own workspace: uri = %q", uri)
 	}
-	if cfg, err := cr.ResolveIn(map[string]interface{}{"conn_id": "wh-a"}, models.NodeTypeSinkDB, "ws-b"); err != nil || cfg["uri"] != nil {
+	if cfg, err := cr.ResolveIn(map[string]any{"conn_id": "wh-a"}, models.NodeTypeSinkDB, "ws-b"); err != nil || cfg["uri"] != nil {
 		t.Fatalf("ResolveIn injected another workspace's credentials")
 	}
 }
@@ -83,8 +83,8 @@ func TestARunCannotUseAnotherWorkspacesConnection(t *testing.T) {
 		want      models.RunStatus
 	}{{"ws-other", models.RunStatusFailed}, {models.DefaultWorkspaceID, models.RunStatusSuccess}} {
 		p := chain("ws-"+tc.workspace,
-			fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": in}),
-			fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": "orders-" + tc.workspace + ".csv", "conn_id": "partner"}),
+			fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": in}),
+			fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": "orders-" + tc.workspace + ".csv", "conn_id": "partner"}),
 		)
 		p.WorkspaceID = tc.workspace
 		before := f.srv.Accepted()
@@ -143,7 +143,7 @@ func TestADatabaseNodeCannotUseAnotherWorkspacesConnection(t *testing.T) {
 	eng.ConnResolver = NewConnectionResolver(st, nil)
 	p := &models.Pipeline{ID: "ws-db", Name: "ws-db", Enabled: true, WorkspaceID: "ws-a",
 		Nodes: []models.Node{{ID: "q", Name: "q", Type: models.NodeTypeSourceDB,
-			Config: map[string]interface{}{"conn_id": "wh-b", "query": "select 1"}}}}
+			Config: map[string]any{"conn_id": "wh-b", "query": "select 1"}}}}
 	if err := st.CreatePipeline(p); err != nil {
 		t.Fatal(err)
 	}

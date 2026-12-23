@@ -52,7 +52,7 @@ func bigQueryStore(t *testing.T) *store.SQLiteStore {
 func TestABigQueryNodeConfigCarriesNoCredential(t *testing.T) {
 	cr := NewConnectionResolver(bigQueryStore(t), nil)
 	for _, nodeType := range []models.NodeType{models.NodeTypeSourceDB, models.NodeTypeSinkDB} {
-		resolved, _, err := cr.ResolveWithWarningsIn(map[string]interface{}{"conn_id": "warehouse", "query": "SELECT 1"}, nodeType, "ws-a")
+		resolved, _, err := cr.ResolveWithWarningsIn(map[string]any{"conn_id": "warehouse", "query": "SELECT 1"}, nodeType, "ws-a")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,27 +78,27 @@ func bigQueryRunner(st store.Store, workspace string) *Runner {
 func TestBigQuerySettingsAreResolvedWhereTheNodeRuns(t *testing.T) {
 	st := bigQueryStore(t)
 
-	got, err := bigQueryRunner(st, "ws-a").bigQuerySettings(map[string]interface{}{"conn_id": "warehouse"}, "node")
+	got, err := bigQueryRunner(st, "ws-a").bigQuerySettings(map[string]any{"conn_id": "warehouse"}, "node")
 	if err != nil || got.settings != bigQueryTestKey {
 		t.Fatalf("own workspace: settings %q, err %v", got.settings, err)
 	}
 
-	if _, err := bigQueryRunner(st, "ws-b").bigQuerySettings(map[string]interface{}{"conn_id": "warehouse"}, "node"); err == nil ||
+	if _, err := bigQueryRunner(st, "ws-b").bigQuerySettings(map[string]any{"conn_id": "warehouse"}, "node"); err == nil ||
 		!strings.Contains(err.Error(), "not found in this pipeline's workspace") {
 		t.Fatalf("another workspace's connection: err = %v", err)
 	}
 
-	if _, err := bigQueryRunner(st, "ws-a").bigQuerySettings(map[string]interface{}{"conn_id": "pg"}, "node"); err == nil ||
+	if _, err := bigQueryRunner(st, "ws-a").bigQuerySettings(map[string]any{"conn_id": "pg"}, "node"); err == nil ||
 		!strings.Contains(err.Error(), "not bigquery") {
 		t.Fatalf("a non-BigQuery connection: err = %v", err)
 	}
 
-	if got, err := bigQueryRunner(st, "ws-a").bigQuerySettings(map[string]interface{}{}, "node"); err != nil || got.settings != "" {
+	if got, err := bigQueryRunner(st, "ws-a").bigQuerySettings(map[string]any{}, "node"); err != nil || got.settings != "" {
 		t.Fatalf("no conn_id: settings %q, err %v; want none, for the machine's identity", got.settings, err)
 	}
 
 	r := &Runner{pipe: &models.Pipeline{WorkspaceID: "ws-a"}}
-	if _, err := r.bigQuerySettings(map[string]interface{}{"conn_id": "warehouse"}, "node"); err == nil {
+	if _, err := r.bigQuerySettings(map[string]any{"conn_id": "warehouse"}, "node"); err == nil {
 		t.Fatal("a runner with no resolver produced settings")
 	}
 }
@@ -211,11 +211,11 @@ func TestBigQueryOIDCExchangesATokenForTheRun(t *testing.T) {
 	cr.SetTokenSource(tokens)
 	r := &Runner{connResolver: cr, pipe: &models.Pipeline{WorkspaceID: "ws-a"}, run: &models.Run{ID: "run-9"}}
 
-	auth, err := r.bigQuerySettings(map[string]interface{}{"conn_id": "warehouse-oidc"}, "node-3")
+	auth, err := r.bigQuerySettings(map[string]any{"conn_id": "warehouse-oidc"}, "node-3")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var raw map[string]interface{}
+	var raw map[string]any
 	if err := json.Unmarshal([]byte(auth.settings), &raw); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestBigQueryOIDCExchangesATokenForTheRun(t *testing.T) {
 func TestBigQueryOIDCUsesAConfiguredTokenAudience(t *testing.T) {
 	fakeGoogleFederation(t)
 	tokens := &recordingTokenSource{}
-	raw := map[string]interface{}{"auth_method": "oidc", "provider": bigQueryTestProvider, "token_audience": "brokoli-runs"}
+	raw := map[string]any{"auth_method": "oidc", "provider": bigQueryTestProvider, "token_audience": "brokoli-runs"}
 	creds, err := googleOIDCCredentials("BigQuery", raw, googleAuth{tokens: tokens}, netguard.Policy{AllowLoopback: true}.Client(10*time.Second))
 	if err != nil {
 		t.Fatal(err)

@@ -447,7 +447,7 @@ func (s *pgCDCSource) Drop(ctx context.Context) error {
 // decodePGValue coerces a pgoutput text value to a Go type by the column's type
 // OID, so an int lands as an int (not the string "5") for both the upsert render
 // and the delete bind. Unknown types stay as the text string.
-func decodePGValue(oid uint32, data []byte) interface{} {
+func decodePGValue(oid uint32, data []byte) any {
 	s := string(data)
 	switch oid {
 	case 20, 21, 23: // int8, int2, int4

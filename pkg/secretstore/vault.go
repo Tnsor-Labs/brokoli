@@ -161,7 +161,7 @@ type vaultError struct {
 	Errors []string `json:"errors"`
 }
 
-func (c *vaultClient) do(ctx context.Context, method, path string, query url.Values, body interface{}) (int, []byte, error) {
+func (c *vaultClient) do(ctx context.Context, method, path string, query url.Values, body any) (int, []byte, error) {
 	u := *c.addr
 	u.Path = c.addr.Path + "/v1/" + path
 	u.RawQuery = query.Encode()
@@ -293,7 +293,7 @@ func (c *vaultClient) Get(ctx context.Context, path, version string) (Secret, er
 	}
 	var out struct {
 		Data struct {
-			Data     map[string]interface{} `json:"data"`
+			Data     map[string]any `json:"data"`
 			Metadata struct {
 				Version int `json:"version"`
 			} `json:"metadata"`

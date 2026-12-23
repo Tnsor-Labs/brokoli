@@ -41,7 +41,7 @@ func validateDatasetFixture(t *testing.T, sch *jsonschema.Schema, path string, n
 		t.Fatalf("read %s: %v", path, err)
 	}
 	if negative {
-		var document map[string]interface{}
+		var document map[string]any
 		if err := json.Unmarshal(data, &document); err != nil {
 			t.Fatalf("%s: unmarshal negative fixture: %v", path, err)
 		}

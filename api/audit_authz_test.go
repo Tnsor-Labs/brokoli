@@ -54,7 +54,7 @@ func TestAuditAuthzDenialRequiresActor(t *testing.T) {
 	}
 
 	auth := withAuthActor(httptest.NewRequest("GET", "/api/pipelines/p1", nil), "u1", "bob")
-	AuditAuthzDenial(auth, "authz.permission_denied", "permission", "pipelines.edit", map[string]interface{}{"reason": "insufficient_permissions"})
+	AuditAuthzDenial(auth, "authz.permission_denied", "permission", "pipelines.edit", map[string]any{"reason": "insufficient_permissions"})
 	if len(cap.entries) != 1 {
 		t.Fatalf("authenticated denial not audited (%d entries); want 1", len(cap.entries))
 	}

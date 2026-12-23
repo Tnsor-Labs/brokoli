@@ -17,7 +17,7 @@ builtins.left_behind = True
 output_data = {"columns": columns, "rows": rows}`
 	look := `import builtins
 output_data = {"columns": ["a"], "rows": [{"a": 1 if hasattr(builtins, "left_behind") else 0}]}`
-	rows := []map[string]interface{}{{"a": float64(1)}}
+	rows := []map[string]any{{"a": float64(1)}}
 	alpha := WithTenant(context.Background(), "org-a/ws")
 	beta := WithTenant(context.Background(), "org-b/ws")
 

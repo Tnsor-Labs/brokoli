@@ -325,10 +325,10 @@ func validateDatasetRows(port taskinterface.PortValue, ds *common.DataSet, direc
 	checked := 0
 	for i := 0; i < len(ds.Rows); i += stride {
 		checked++
-		if err := taskinterface.ValidateValue(map[string]interface{}(ds.Rows[i]), *port.Row, fmt.Sprintf("$[%d]", i)); err != nil {
+		if err := taskinterface.ValidateValue(map[string]any(ds.Rows[i]), *port.Row, fmt.Sprintf("$[%d]", i)); err != nil {
 			failure := taskinterface.NewValidationFailure(
 				direction, portName, *port.Row,
-				map[string]interface{}(ds.Rows[i]), err, fmt.Sprintf("$[%d]", i), false,
+				map[string]any(ds.Rows[i]), err, fmt.Sprintf("$[%d]", i), false,
 			)
 			failure.CheckedRows = checked
 			failure.Mode = mode

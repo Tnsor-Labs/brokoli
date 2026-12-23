@@ -152,7 +152,7 @@ func TestEngineClose_DrainsTriggerModeFanOut(t *testing.T) {
 	t.Cleanup(srv.Close)
 	node := []models.Node{{
 		ID: "s1", Type: models.NodeTypeSourceAPI, Name: "Source",
-		Config: map[string]interface{}{"url": srv.URL},
+		Config: map[string]any{"url": srv.URL},
 	}}
 
 	if err := s.CreatePipeline(&models.Pipeline{

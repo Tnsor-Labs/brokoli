@@ -63,7 +63,7 @@ func runMigrate(t *testing.T, srcURI, srcQuery, destURI, destTable string) *mode
 		ID: "mig-" + destTable, Name: destTable, Enabled: true,
 		Nodes: []models.Node{{
 			ID: "mig", Type: models.NodeTypeMigrate, Name: "Mig",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"source_uri": srcURI, "source_query": srcQuery,
 				"dest_uri": destURI, "dest_table": destTable,
 				"create_table": true, "mode": "append",
@@ -117,8 +117,8 @@ func TestMigrationCarriesIntegerWidth(t *testing.T) {
 	}
 
 	var col, typ string
-	var rest [10]interface{}
-	ptrs := []interface{}{&col, &typ}
+	var rest [10]any
+	ptrs := []any{&col, &typ}
 	for i := range rest {
 		ptrs = append(ptrs, &rest[i])
 	}
@@ -130,8 +130,8 @@ func TestMigrationCarriesIntegerWidth(t *testing.T) {
 	cols, _ := rows.Columns()
 	seen := map[string]string{}
 	for rows.Next() {
-		vals := make([]interface{}, len(cols))
-		p := make([]interface{}, len(cols))
+		vals := make([]any, len(cols))
+		p := make([]any, len(cols))
 		for i := range vals {
 			p[i] = &vals[i]
 		}

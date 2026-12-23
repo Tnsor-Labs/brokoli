@@ -470,7 +470,7 @@ func formatProgress(p Progress) string {
 // Column order is stable: first-row key order, then keys seen later,
 // appended in the order they show up. Later records with missing keys
 // produce nil cells for those columns so the dataset stays rectangular.
-func recordsToDataSet(records []map[string]interface{}) *common.DataSet {
+func recordsToDataSet(records []map[string]any) *common.DataSet {
 	ds := &common.DataSet{}
 	if len(records) == 0 {
 		return ds
@@ -500,12 +500,12 @@ func recordsToDataSet(records []map[string]interface{}) *common.DataSet {
 }
 
 // dataSetToRecords converts a DataSet back into flat record form for
-// sink plugins. Each row becomes a map[string]interface{} with the
+// sink plugins. Each row becomes a map[string]any with the
 // declared columns.
-func dataSetToRecords(ds *common.DataSet) []map[string]interface{} {
-	out := make([]map[string]interface{}, 0, len(ds.Rows))
+func dataSetToRecords(ds *common.DataSet) []map[string]any {
+	out := make([]map[string]any, 0, len(ds.Rows))
 	for _, row := range ds.Rows {
-		rec := make(map[string]interface{}, len(ds.Columns))
+		rec := make(map[string]any, len(ds.Columns))
 		for _, col := range ds.Columns {
 			rec[col] = row[col]
 		}

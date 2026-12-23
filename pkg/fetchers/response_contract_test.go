@@ -27,7 +27,7 @@ func TestRESTFetcher_Records_ExtractsNestedArray(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
 		"response": "dataset",
 		"records":  "results",
 	})
@@ -61,7 +61,7 @@ func TestRESTFetcher_Records_NestedDotPath(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
 		"records": "data.items",
 	})
 	if err != nil {
@@ -82,7 +82,7 @@ func TestRESTFetcher_Scalar_ExtractsValuePath(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
 		"response":   "scalar",
 		"value_path": "meta.total_count",
 	})
@@ -107,7 +107,7 @@ func TestRESTFetcher_Scalar_MissingPathErrors(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	_, err := f.Fetch(server.URL, map[string]interface{}{
+	_, err := f.Fetch(server.URL, map[string]any{
 		"response":   "scalar",
 		"value_path": "meta.does_not_exist",
 	})
@@ -124,7 +124,7 @@ func TestRESTFetcher_Artifact_ReturnsRawBody(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
 		"response": "artifact",
 	})
 	if err != nil {
@@ -157,7 +157,7 @@ func TestRESTFetcher_NoNewFields_PinsAutoDetectBehavior(t *testing.T) {
 
 	f := &RESTFetcher{}
 
-	ds, err := f.Fetch(server.URL+"/array", map[string]interface{}{})
+	ds, err := f.Fetch(server.URL+"/array", map[string]any{})
 	if err != nil {
 		t.Fatalf("Fetch() error = %v", err)
 	}
@@ -165,7 +165,7 @@ func TestRESTFetcher_NoNewFields_PinsAutoDetectBehavior(t *testing.T) {
 		t.Fatalf("expected 2 rows for array auto-detect, got %d", len(ds.Rows))
 	}
 
-	ds, err = f.Fetch(server.URL+"/envelope", map[string]interface{}{})
+	ds, err = f.Fetch(server.URL+"/envelope", map[string]any{})
 	if err != nil {
 		t.Fatalf("Fetch() error = %v", err)
 	}
@@ -189,8 +189,8 @@ func TestRESTFetcher_Params_AppendedToURL(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	_, err := f.Fetch(server.URL, map[string]interface{}{
-		"params": map[string]interface{}{
+	_, err := f.Fetch(server.URL, map[string]any{
+		"params": map[string]any{
 			"hasCoordinate":    true,
 			"occurrenceStatus": "PRESENT",
 		},
@@ -220,8 +220,8 @@ func TestRESTFetcher_Params_MergedWithExistingURLQuery(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	_, err := f.Fetch(server.URL+"?existing=1", map[string]interface{}{
-		"params": map[string]interface{}{"extra": "2"},
+	_, err := f.Fetch(server.URL+"?existing=1", map[string]any{
+		"params": map[string]any{"extra": "2"},
 	})
 	if err != nil {
 		t.Fatalf("Fetch() error = %v", err)
@@ -259,9 +259,9 @@ func TestRESTFetcher_Pagination_Offset(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
 		"records": "results",
-		"pagination": map[string]interface{}{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": float64(2),
 			"end_flag":  "endOfRecords",
@@ -297,9 +297,9 @@ func TestRESTFetcher_Pagination_Offset_MaxRecords(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
 		"records": "results",
-		"pagination": map[string]interface{}{
+		"pagination": map[string]any{
 			"strategy":    "offset",
 			"page_size":   float64(3),
 			"max_records": float64(4),
@@ -331,9 +331,9 @@ func TestRESTFetcher_Pagination_Numbered(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
 		"records": "items",
-		"pagination": map[string]interface{}{
+		"pagination": map[string]any{
 			"strategy":         "numbered",
 			"page_param":       "page",
 			"total_pages_path": "total_pages",
@@ -365,9 +365,9 @@ func TestRESTFetcher_Pagination_Cursor(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
 		"records": "data",
-		"pagination": map[string]interface{}{
+		"pagination": map[string]any{
 			"strategy":     "cursor",
 			"cursor_path":  "meta.next_cursor",
 			"cursor_param": "cursor",
@@ -399,9 +399,9 @@ func TestRESTFetcher_Pagination_NextLink(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL+"/page1", map[string]interface{}{
+	ds, err := f.Fetch(server.URL+"/page1", map[string]any{
 		"records": "data",
-		"pagination": map[string]interface{}{
+		"pagination": map[string]any{
 			"strategy":  "next_link",
 			"next_path": "paging.next",
 		},
@@ -433,8 +433,8 @@ func TestRESTFetcher_Pagination_LinkHeader(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL+"/page1", map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.Fetch(server.URL+"/page1", map[string]any{
+		"pagination": map[string]any{
 			"strategy": "link_header",
 			"rel":      "next",
 		},
@@ -470,9 +470,9 @@ func TestRESTFetcher_Pagination_PageRetry_SucceedsAfterTransientFailure(t *testi
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
 		"records": "results",
-		"pagination": map[string]interface{}{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": float64(10),
 			"end_flag":  "endOfRecords",
@@ -502,10 +502,10 @@ func TestRESTFetcher_Pagination_PageRetry_FailsPastRetryLimit(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	_, err := f.Fetch(server.URL, map[string]interface{}{
+	_, err := f.Fetch(server.URL, map[string]any{
 		"records":     "results",
 		"max_retries": float64(1),
-		"pagination": map[string]interface{}{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": float64(10),
 			"end_flag":  "endOfRecords",

@@ -33,15 +33,15 @@ output_data = {"columns": ["path", "n", "seen"], "rows": [{"path": rows[0]["path
 func groupPipeline(t *testing.T, id, filesCSV, outPath, collect string) *models.Pipeline {
 	t.Helper()
 	inner := []models.Node{
-		{ID: "dbl", Type: models.NodeTypeCode, Name: "Double", Config: map[string]interface{}{"script": groupDoubleScript, "timeout": float64(60)}},
-		{ID: "mark", Type: models.NodeTypeCode, Name: "Mark", Config: map[string]interface{}{"script": groupMarkScript, "timeout": float64(60)}},
+		{ID: "dbl", Type: models.NodeTypeCode, Name: "Double", Config: map[string]any{"script": groupDoubleScript, "timeout": float64(60)}},
+		{ID: "mark", Type: models.NodeTypeCode, Name: "Mark", Config: map[string]any{"script": groupMarkScript, "timeout": float64(60)}},
 	}
 	innerEdges := []models.Edge{{From: "dbl", To: "mark"}}
 	nodes := []models.Node{
-		{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": filesCSV, "format": "csv"}},
+		{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": filesCSV, "format": "csv"}},
 		{
 			ID: "grp", Type: models.NodeTypeGroup, Name: "Per row",
-			Config:  map[string]interface{}{"map": map[string]interface{}{"over": "files", "key": "path"}},
+			Config:  map[string]any{"map": map[string]any{"over": "files", "key": "path"}},
 			Collect: collect,
 			Nodes:   inner,
 			Edges:   innerEdges,
@@ -49,7 +49,7 @@ func groupPipeline(t *testing.T, id, filesCSV, outPath, collect string) *models.
 	}
 	edges := []models.Edge{{From: "files", To: "grp"}}
 	if outPath != "" {
-		nodes = append(nodes, models.Node{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": outPath, "format": "csv"}})
+		nodes = append(nodes, models.Node{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": outPath, "format": "csv"}})
 		edges = append(edges, models.Edge{From: "grp", To: "sink"})
 	}
 	return &models.Pipeline{ID: id, Name: id, IRVersion: models.IRGroupsVersion, Nodes: nodes, Edges: edges, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
@@ -133,11 +133,11 @@ func TestGroupValidationAcceptsSoundAndRefusesUnsupported(t *testing.T) {
 	sound := func() models.Node {
 		return models.Node{
 			ID: "grp", Type: models.NodeTypeGroup, Name: "G",
-			Config:  map[string]interface{}{"map": map[string]interface{}{"over": "src"}},
+			Config:  map[string]any{"map": map[string]any{"over": "src"}},
 			Collect: models.CollectUnion,
 			Nodes: []models.Node{
-				{ID: "a", Type: models.NodeTypeCode, Name: "A", Config: map[string]interface{}{"script": "x"}},
-				{ID: "b", Type: models.NodeTypeCode, Name: "B", Config: map[string]interface{}{"script": "x"}},
+				{ID: "a", Type: models.NodeTypeCode, Name: "A", Config: map[string]any{"script": "x"}},
+				{ID: "b", Type: models.NodeTypeCode, Name: "B", Config: map[string]any{"script": "x"}},
 			},
 			Edges: []models.Edge{{From: "a", To: "b"}},
 		}
@@ -154,13 +154,13 @@ func TestGroupValidationAcceptsSoundAndRefusesUnsupported(t *testing.T) {
 	tru, fls := true, false
 	conditional := models.Node{
 		ID: "grp", Type: models.NodeTypeGroup, Name: "G",
-		Config:  map[string]interface{}{"map": map[string]interface{}{"over": "src"}},
+		Config:  map[string]any{"map": map[string]any{"over": "src"}},
 		Collect: models.CollectUnion,
 		Nodes: []models.Node{
-			{ID: "chk", Type: models.NodeTypeCondition, Name: "Chk", Config: map[string]interface{}{"expression": "always_true"}},
-			{ID: "hi", Type: models.NodeTypeCode, Name: "Hi", Config: map[string]interface{}{"script": "x"}},
-			{ID: "lo", Type: models.NodeTypeCode, Name: "Lo", Config: map[string]interface{}{"script": "x"}},
-			{ID: "merge", Type: models.NodeTypeCode, Name: "Merge", Config: map[string]interface{}{"script": "x"}},
+			{ID: "chk", Type: models.NodeTypeCondition, Name: "Chk", Config: map[string]any{"expression": "always_true"}},
+			{ID: "hi", Type: models.NodeTypeCode, Name: "Hi", Config: map[string]any{"script": "x"}},
+			{ID: "lo", Type: models.NodeTypeCode, Name: "Lo", Config: map[string]any{"script": "x"}},
+			{ID: "merge", Type: models.NodeTypeCode, Name: "Merge", Config: map[string]any{"script": "x"}},
 		},
 		Edges: []models.Edge{
 			{From: "chk", To: "hi", Condition: &tru},
@@ -178,15 +178,15 @@ func TestGroupValidationAcceptsSoundAndRefusesUnsupported(t *testing.T) {
 	// is validated by the same rules, recursively.
 	nested := models.Node{
 		ID: "outer", Type: models.NodeTypeGroup, Name: "Outer",
-		Config:  map[string]interface{}{"map": map[string]interface{}{"over": "src"}},
+		Config:  map[string]any{"map": map[string]any{"over": "src"}},
 		Collect: models.CollectList,
 		Nodes: []models.Node{
-			{ID: "entry", Type: models.NodeTypeCode, Name: "Entry", Config: map[string]interface{}{"script": "x"}},
+			{ID: "entry", Type: models.NodeTypeCode, Name: "Entry", Config: map[string]any{"script": "x"}},
 			{
 				ID: "inner", Type: models.NodeTypeGroup, Name: "Inner",
-				Config:  map[string]interface{}{"map": map[string]interface{}{"over": "entry"}},
+				Config:  map[string]any{"map": map[string]any{"over": "entry"}},
 				Collect: models.CollectUnion,
-				Nodes:   []models.Node{{ID: "w", Type: models.NodeTypeCode, Name: "W", Config: map[string]interface{}{"script": "x"}}},
+				Nodes:   []models.Node{{ID: "w", Type: models.NodeTypeCode, Name: "W", Config: map[string]any{"script": "x"}}},
 			},
 		},
 		Edges: []models.Edge{{From: "entry", To: "inner"}},
@@ -210,7 +210,7 @@ func TestGroupValidationAcceptsSoundAndRefusesUnsupported(t *testing.T) {
 		// under the outer group's name, however deep it is.
 		"malformed nested group": {func(n *models.Node) { n.Nodes[1].Type = models.NodeTypeGroup }, "Node \"G\" > Node \"B\""},
 		"inner leaf maps": {func(n *models.Node) {
-			n.Nodes[1].Config = map[string]interface{}{"map": map[string]interface{}{"over": "a"}}
+			n.Nodes[1].Config = map[string]any{"map": map[string]any{"over": "a"}}
 		}, "only an inner group maps"},
 		"unknown inner edge": {func(n *models.Node) { n.Edges = []models.Edge{{From: "a", To: "ghost"}} }, "unknown node"},
 		"two terminals":      {func(n *models.Node) { n.Edges = nil }, "exactly one terminal"},
@@ -241,15 +241,15 @@ output_data = {"columns": ["path", "n", "branch"], "rows": rows}
 func condGroupPipeline(t *testing.T, id, filesCSV, outPath string, inner []models.Node, innerEdges []models.Edge) *models.Pipeline {
 	t.Helper()
 	nodes := []models.Node{
-		{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": filesCSV, "format": "csv"}},
+		{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": filesCSV, "format": "csv"}},
 		{
 			ID: "grp", Type: models.NodeTypeGroup, Name: "Route per row",
-			Config:  map[string]interface{}{"map": map[string]interface{}{"over": "files", "key": "path"}},
+			Config:  map[string]any{"map": map[string]any{"over": "files", "key": "path"}},
 			Collect: models.CollectUnion,
 			Nodes:   inner,
 			Edges:   innerEdges,
 		},
-		{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": outPath, "format": "csv"}},
+		{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": outPath, "format": "csv"}},
 	}
 	edges := []models.Edge{{From: "files", To: "grp"}, {From: "grp", To: "sink"}}
 	return &models.Pipeline{ID: id, Name: id, IRVersion: models.IRGroupsVersion, Nodes: nodes, Edges: edges, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
@@ -266,10 +266,10 @@ func TestGroupConditionRoutesEachItemAndReconverges(t *testing.T) {
 	outPath := filepath.Join(dir, "out.csv")
 	tru, fls := true, false
 	inner := []models.Node{
-		{ID: "chk", Type: models.NodeTypeCondition, Name: "n>=3?", Config: map[string]interface{}{"expression": `max("n") >= 3`}},
-		{ID: "hi", Type: models.NodeTypeCode, Name: "Hi", Config: map[string]interface{}{"script": groupBranchHi, "timeout": float64(60)}},
-		{ID: "lo", Type: models.NodeTypeCode, Name: "Lo", Config: map[string]interface{}{"script": groupBranchLo, "timeout": float64(60)}},
-		{ID: "merge", Type: models.NodeTypeCode, Name: "Merge", Config: map[string]interface{}{"script": groupPassThrough, "timeout": float64(60)}},
+		{ID: "chk", Type: models.NodeTypeCondition, Name: "n>=3?", Config: map[string]any{"expression": `max("n") >= 3`}},
+		{ID: "hi", Type: models.NodeTypeCode, Name: "Hi", Config: map[string]any{"script": groupBranchHi, "timeout": float64(60)}},
+		{ID: "lo", Type: models.NodeTypeCode, Name: "Lo", Config: map[string]any{"script": groupBranchLo, "timeout": float64(60)}},
+		{ID: "merge", Type: models.NodeTypeCode, Name: "Merge", Config: map[string]any{"script": groupPassThrough, "timeout": float64(60)}},
 	}
 	innerEdges := []models.Edge{
 		{From: "chk", To: "hi", Condition: &tru},
@@ -316,8 +316,8 @@ func TestGroupConditionFiltersItemsWhenTerminalIsSkipped(t *testing.T) {
 	outPath := filepath.Join(dir, "out.csv")
 	tru := true
 	inner := []models.Node{
-		{ID: "gate", Type: models.NodeTypeCondition, Name: "keep n>=3?", Config: map[string]interface{}{"expression": `max("n") >= 3`}},
-		{ID: "keep", Type: models.NodeTypeCode, Name: "Keep", Config: map[string]interface{}{"script": groupBranchHi, "timeout": float64(60)}},
+		{ID: "gate", Type: models.NodeTypeCondition, Name: "keep n>=3?", Config: map[string]any{"expression": `max("n") >= 3`}},
+		{ID: "keep", Type: models.NodeTypeCode, Name: "Keep", Config: map[string]any{"script": groupBranchHi, "timeout": float64(60)}},
 	}
 	innerEdges := []models.Edge{{From: "gate", To: "keep", Condition: &tru}}
 	p := condGroupPipeline(t, "group-filter", filesCSV, outPath, inner, innerEdges)
@@ -376,26 +376,26 @@ func TestGroupNestedMappingMapsInnerPerOuterItem(t *testing.T) {
 
 	innerGroup := models.Node{
 		ID: "perpart", Type: models.NodeTypeGroup, Name: "Per partition",
-		Config:  map[string]interface{}{"map": map[string]interface{}{"over": "parts", "key": "p"}},
+		Config:  map[string]any{"map": map[string]any{"over": "parts", "key": "p"}},
 		Collect: models.CollectUnion,
-		Nodes:   []models.Node{{ID: "tag", Type: models.NodeTypeCode, Name: "Tag", Config: map[string]interface{}{"script": groupTagScript, "timeout": float64(60)}}},
+		Nodes:   []models.Node{{ID: "tag", Type: models.NodeTypeCode, Name: "Tag", Config: map[string]any{"script": groupTagScript, "timeout": float64(60)}}},
 	}
 	outerInner := []models.Node{
-		{ID: "parts", Type: models.NodeTypeCode, Name: "Partitions", Config: map[string]interface{}{"script": groupPartitionsScript, "timeout": float64(60)}},
+		{ID: "parts", Type: models.NodeTypeCode, Name: "Partitions", Config: map[string]any{"script": groupPartitionsScript, "timeout": float64(60)}},
 		innerGroup,
 	}
 	outerInnerEdges := []models.Edge{{From: "parts", To: "perpart"}}
 
 	nodes := []models.Node{
-		{ID: "regions", Type: models.NodeTypeSourceFile, Name: "Regions", Config: map[string]interface{}{"path": regionsCSV, "format": "csv"}},
+		{ID: "regions", Type: models.NodeTypeSourceFile, Name: "Regions", Config: map[string]any{"path": regionsCSV, "format": "csv"}},
 		{
 			ID: "perregion", Type: models.NodeTypeGroup, Name: "Per region",
-			Config:  map[string]interface{}{"map": map[string]interface{}{"over": "regions", "key": "r"}},
+			Config:  map[string]any{"map": map[string]any{"over": "regions", "key": "r"}},
 			Collect: models.CollectUnion,
 			Nodes:   outerInner,
 			Edges:   outerInnerEdges,
 		},
-		{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": outPath, "format": "csv"}},
+		{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": outPath, "format": "csv"}},
 	}
 	edges := []models.Edge{{From: "regions", To: "perregion"}, {From: "perregion", To: "sink"}}
 	p := &models.Pipeline{ID: "group-nested", Name: "group-nested", IRVersion: models.IRGroupsVersion, Nodes: nodes, Edges: edges, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
@@ -444,21 +444,21 @@ func TestGroupCollectListIsReMappableByALaterGroup(t *testing.T) {
 
 	groupA := models.Node{
 		ID: "doubled", Type: models.NodeTypeGroup, Name: "Double each",
-		Config:  map[string]interface{}{"map": map[string]interface{}{"over": "files", "key": "path"}},
+		Config:  map[string]any{"map": map[string]any{"over": "files", "key": "path"}},
 		Collect: models.CollectList,
-		Nodes:   []models.Node{{ID: "dbl", Type: models.NodeTypeCode, Name: "Double", Config: map[string]interface{}{"script": groupDoubleNScript, "timeout": float64(60)}}},
+		Nodes:   []models.Node{{ID: "dbl", Type: models.NodeTypeCode, Name: "Double", Config: map[string]any{"script": groupDoubleNScript, "timeout": float64(60)}}},
 	}
 	groupB := models.Node{
 		ID: "remap", Type: models.NodeTypeGroup, Name: "Re-map list",
-		Config:  map[string]interface{}{"map": map[string]interface{}{"over": "doubled", "key": "key"}},
+		Config:  map[string]any{"map": map[string]any{"over": "doubled", "key": "key"}},
 		Collect: models.CollectUnion,
-		Nodes:   []models.Node{{ID: "pull", Type: models.NodeTypeCode, Name: "Pull", Config: map[string]interface{}{"script": groupPullNestedScript, "timeout": float64(60)}}},
+		Nodes:   []models.Node{{ID: "pull", Type: models.NodeTypeCode, Name: "Pull", Config: map[string]any{"script": groupPullNestedScript, "timeout": float64(60)}}},
 	}
 	nodes := []models.Node{
-		{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": filesCSV, "format": "csv"}},
+		{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": filesCSV, "format": "csv"}},
 		groupA,
 		groupB,
-		{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": outPath, "format": "csv"}},
+		{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": outPath, "format": "csv"}},
 	}
 	edges := []models.Edge{{From: "files", To: "doubled"}, {From: "doubled", To: "remap"}, {From: "remap", To: "sink"}}
 	p := &models.Pipeline{ID: "group-list", Name: "group-list", IRVersion: models.IRGroupsVersion, Nodes: nodes, Edges: edges, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
@@ -550,7 +550,7 @@ func TestGroupRefusedBelowIR23(t *testing.T) {
 	}
 }
 
-func toStr(v interface{}) string { return fmt.Sprintf("%v", v) }
+func toStr(v any) string { return fmt.Sprintf("%v", v) }
 
 func containsSubstr(errs []string, want string) bool {
 	for _, e := range errs {
@@ -567,15 +567,15 @@ func containsSubstr(errs []string, want string) bool {
 // after another or together, and so must two groups that name their inner
 // group alike.
 func TestNestedGroupsKeepEachOuterItemsResults(t *testing.T) {
-	inner := func(over map[string]interface{}) []models.Node {
+	inner := func(over map[string]any) []models.Node {
 		return []models.Node{
-			{ID: "parts", Type: models.NodeTypeCode, Name: "Partitions", Config: map[string]interface{}{"script": `
+			{ID: "parts", Type: models.NodeTypeCode, Name: "Partitions", Config: map[string]any{"script": `
 output_data = {"columns": ["r", "n"], "rows": [{"r": rows[0]["r"], "n": 1}, {"r": rows[0]["r"], "n": 2}]}
 `, "timeout": float64(60)}},
 			{
 				ID: "perpart", Type: models.NodeTypeGroup, Name: "Per partition", Collect: models.CollectUnion,
-				Config: map[string]interface{}{"map": over},
-				Nodes: []models.Node{{ID: "tag", Type: models.NodeTypeCode, Name: "Tag", Config: map[string]interface{}{"script": `
+				Config: map[string]any{"map": over},
+				Nodes: []models.Node{{ID: "tag", Type: models.NodeTypeCode, Name: "Tag", Config: map[string]any{"script": `
 output_data = {"columns": ["p"], "rows": [{"p": f"{rows[0]['r']}{rows[0]['n']}"}]}
 `, "timeout": float64(60)}}},
 			},
@@ -583,11 +583,11 @@ output_data = {"columns": ["p"], "rows": [{"p": f"{rows[0]['r']}{rows[0]['n']}"}
 	}
 	for name, tc := range map[string]struct {
 		outerParallel float64
-		inner         map[string]interface{}
+		inner         map[string]any
 	}{
-		"index keys, one outer item at a time": {1, map[string]interface{}{"over": "parts"}},
-		"index keys, outer items together":     {4, map[string]interface{}{"over": "parts"}},
-		"key column repeating per outer item":  {1, map[string]interface{}{"over": "parts", "key": "n"}},
+		"index keys, one outer item at a time": {1, map[string]any{"over": "parts"}},
+		"index keys, outer items together":     {4, map[string]any{"over": "parts"}},
+		"key column repeating per outer item":  {1, map[string]any{"over": "parts", "key": "n"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newExpansionTestStore(t, "nested-keys").(*store.SQLiteStore)
@@ -596,13 +596,13 @@ output_data = {"columns": ["p"], "rows": [{"p": f"{rows[0]['r']}{rows[0]['n']}"}
 			want := map[string][]string{"first": {"a1", "a2", "b1", "b2"}, "second": {"c1", "c2", "d1", "d2"}}
 			for group, regions := range map[string]string{"first": "r\na\nb\n", "second": "r\nc\nd\n"} {
 				p.Nodes = append(p.Nodes,
-					models.Node{ID: group + "-src", Type: models.NodeTypeSourceFile, Name: "Regions", Config: map[string]interface{}{"path": writeCSV(t, dir, group+"-in.csv", regions), "format": "csv"}},
+					models.Node{ID: group + "-src", Type: models.NodeTypeSourceFile, Name: "Regions", Config: map[string]any{"path": writeCSV(t, dir, group+"-in.csv", regions), "format": "csv"}},
 					models.Node{
 						ID: group, Type: models.NodeTypeGroup, Name: group, Collect: models.CollectUnion,
-						Config: map[string]interface{}{"map": map[string]interface{}{"over": group + "-src", "max_parallel": tc.outerParallel}},
+						Config: map[string]any{"map": map[string]any{"over": group + "-src", "max_parallel": tc.outerParallel}},
 						Nodes:  inner(tc.inner), Edges: []models.Edge{{From: "parts", To: "perpart"}},
 					},
-					models.Node{ID: group + "-out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": filepath.Join(dir, group+".csv"), "format": "csv"}},
+					models.Node{ID: group + "-out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": filepath.Join(dir, group+".csv"), "format": "csv"}},
 				)
 				p.Edges = append(p.Edges, models.Edge{From: group + "-src", To: group}, models.Edge{From: group, To: group + "-out"})
 			}
@@ -636,22 +636,22 @@ func TestNestedListGroupKeepsItsItemsOwnKeys(t *testing.T) {
 	s := newExpansionTestStore(t, "nested-list").(*store.SQLiteStore)
 	dir := t.TempDir()
 	out := filepath.Join(dir, "out.csv")
-	script := func(body string) map[string]interface{} {
-		return map[string]interface{}{"script": body, "timeout": float64(60)}
+	script := func(body string) map[string]any {
+		return map[string]any{"script": body, "timeout": float64(60)}
 	}
 	p := &models.Pipeline{ID: "nested-list", Name: "nested-list", IRVersion: models.IRGroupsVersion, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Regions", Config: map[string]interface{}{"path": writeCSV(t, dir, "in.csv", "r\na\n"), "format": "csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Regions", Config: map[string]any{"path": writeCSV(t, dir, "in.csv", "r\na\n"), "format": "csv"}},
 			{
 				ID: "outer", Type: models.NodeTypeGroup, Name: "Outer", Collect: models.CollectUnion,
-				Config: map[string]interface{}{"map": map[string]interface{}{"over": "src", "key": "r"}},
+				Config: map[string]any{"map": map[string]any{"over": "src", "key": "r"}},
 				Edges:  []models.Edge{{From: "parts", To: "inner"}, {From: "inner", To: "keys"}},
 				Nodes: []models.Node{
 					{ID: "parts", Type: models.NodeTypeCode, Name: "Partitions", Config: script(`
 output_data = {"columns": ["n"], "rows": [{"n": "x"}, {"n": "y"}]}
 `)},
 					{ID: "inner", Type: models.NodeTypeGroup, Name: "Inner", Collect: models.CollectList,
-						Config: map[string]interface{}{"map": map[string]interface{}{"over": "parts", "key": "n"}},
+						Config: map[string]any{"map": map[string]any{"over": "parts", "key": "n"}},
 						Nodes: []models.Node{{ID: "pass", Type: models.NodeTypeCode, Name: "Pass", Config: script(`
 output_data = {"columns": ["n"], "rows": rows}
 `)}}},
@@ -660,7 +660,7 @@ output_data = {"columns": ["keys"], "rows": [{"keys": " ".join(r["key"] for r in
 `)},
 				},
 			},
-			{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": out, "format": "csv"}},
+			{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": out, "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "src", To: "outer"}, {From: "outer", To: "out"}},
 	}

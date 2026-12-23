@@ -48,7 +48,7 @@ seen = [n for n in names if os.environ.get(n)]
 output_data = {"columns": ["seen"], "rows": [{"seen": ",".join(seen)}]}
 `
 	out, _, err := ExecuteCodeNode(script, &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}},
-		map[string]interface{}{}, nil, nil, 60)
+		map[string]any{}, nil, nil, 60)
 	if err != nil {
 		t.Fatalf("code node failed: %v", err)
 	}
@@ -72,7 +72,7 @@ import os
 output_data = {"columns": ["has_path"], "rows": [{"has_path": bool(os.environ.get("PATH"))}]}
 `
 	out, _, err := ExecuteCodeNode(script, &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}},
-		map[string]interface{}{}, nil, nil, 60)
+		map[string]any{}, nil, nil, 60)
 	if err != nil {
 		t.Fatalf("code node failed: %v", err)
 	}
@@ -98,7 +98,7 @@ import os
 output_data = {"columns": ["v"], "rows": [{"v": os.environ.get("MY_PIPELINE_SETTING", "")}]}
 `
 	out, _, err := ExecuteCodeNode(script, &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}},
-		map[string]interface{}{}, nil, nil, 60)
+		map[string]any{}, nil, nil, 60)
 	if err != nil {
 		t.Fatalf("code node failed: %v", err)
 	}

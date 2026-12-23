@@ -221,13 +221,13 @@ func dedicatedOperatorColumns(req ColumnLineageRequest) ColumnLineage {
 	synthetic := req.Node
 	originalType := req.Node.Type
 	synthetic.Type = models.NodeTypeTransform
-	synthetic.Config = map[string]interface{}{"rules": []interface{}{synthetic.Config}}
+	synthetic.Config = map[string]any{"rules": []any{synthetic.Config}}
 	// The original node type selects the rule shape; preserve it before
 	// replacing the type for the shared lineage walker.
 	if originalType == models.NodeTypeProject {
-		synthetic.Config["rules"] = []interface{}{map[string]interface{}{"type": "project", "expression_version": req.Node.Config["expression_version"], "projections": req.Node.Config["projections"]}}
+		synthetic.Config["rules"] = []any{map[string]any{"type": "project", "expression_version": req.Node.Config["expression_version"], "projections": req.Node.Config["projections"]}}
 	} else {
-		synthetic.Config["rules"] = []interface{}{map[string]interface{}{"type": "aggregate", "group_by": req.Node.Config["group_by"], "agg_fields": req.Node.Config["agg_fields"]}}
+		synthetic.Config["rules"] = []any{map[string]any{"type": "aggregate", "group_by": req.Node.Config["group_by"], "agg_fields": req.Node.Config["agg_fields"]}}
 	}
 	return transformColumns(ColumnLineageRequest{Node: synthetic, Inputs: req.Inputs})
 }
@@ -479,13 +479,13 @@ func normaliseTransformType(t string) string {
 	}
 }
 
-func resolveNativeExpressionColumns(expr map[string]interface{}, origin map[string][]ColumnRef) []ColumnRef {
+func resolveNativeExpressionColumns(expr map[string]any, origin map[string][]ColumnRef) []ColumnRef {
 	var refs []ColumnRef
 	seen := map[string]bool{}
-	var visit func(map[string]interface{})
-	visit = func(node map[string]interface{}) {
+	var visit func(map[string]any)
+	visit = func(node map[string]any) {
 		if node["op"] == "column" {
-			path, _ := node["path"].([]interface{})
+			path, _ := node["path"].([]any)
 			if len(path) > 0 {
 				if name, ok := path[0].(string); ok && !seen[name] {
 					seen[name] = true
@@ -494,13 +494,13 @@ func resolveNativeExpressionColumns(expr map[string]interface{}, origin map[stri
 			}
 		}
 		for _, key := range []string{"left", "right"} {
-			if child, ok := node[key].(map[string]interface{}); ok {
+			if child, ok := node[key].(map[string]any); ok {
 				visit(child)
 			}
 		}
-		if args, ok := node["args"].([]interface{}); ok {
+		if args, ok := node["args"].([]any); ok {
 			for _, raw := range args {
-				if child, ok := raw.(map[string]interface{}); ok {
+				if child, ok := raw.(map[string]any); ok {
 					visit(child)
 				}
 			}

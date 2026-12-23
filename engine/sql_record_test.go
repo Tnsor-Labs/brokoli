@@ -96,7 +96,7 @@ func TestRecordedSQL_RecordsTheRenderedQueryNotTheTemplate(t *testing.T) {
 
 	run, st := runSQLRecordPipeline(t, []models.Node{
 		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src",
-			Config: map[string]interface{}{"uri": uri, "query": template}},
+			Config: map[string]any{"uri": uri, "query": template}},
 	}, nil)
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run status = %q, want success (error: %s)", run.Status, run.Error)
@@ -149,7 +149,7 @@ func assertFailedStatementRecordedWithoutCredential(t *testing.T, tweaks ...func
 
 	run, st := runSQLRecordPipeline(t, []models.Node{
 		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src",
-			Config: map[string]interface{}{"uri": uri, "query": "SELECT 1 AS one"}},
+			Config: map[string]any{"uri": uri, "query": "SELECT 1 AS one"}},
 	}, nil, tweaks...)
 	if run.Status != models.RunStatusFailed {
 		t.Fatalf("run status = %q, want failed (this test needs the connection to be refused)", run.Status)
@@ -180,7 +180,7 @@ func assertFailedStatementRecordedWithoutCredential(t *testing.T, tweaks ...func
 // point being that a retried node shows what it ran each time, not once.
 func TestRecordedSQL_OneEventPerAttempt(t *testing.T) {
 	run, st := runSQLRecordPipeline(t, []models.Node{
-		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]interface{}{
+		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]any{
 			"uri": "postgres://brokoli:pw@127.0.0.1:1/brokoli", "query": "SELECT 1 AS one",
 			"max_retries": float64(2), "retry_delay": float64(10), "retry_backoff": "fixed",
 		}},
@@ -225,7 +225,7 @@ func TestRecordedSQL_TruncatesALargeStatementVisibly(t *testing.T) {
 
 	run, st := runSQLRecordPipeline(t, []models.Node{
 		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src",
-			Config: map[string]interface{}{"uri": uri, "query": query}},
+			Config: map[string]any{"uri": uri, "query": query}},
 	}, nil)
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run status = %q, want success (error: %s)", run.Status, run.Error)
@@ -259,7 +259,7 @@ func TestRecordedSQL_MasksASubstitutedSecret(t *testing.T) {
 	uri := sqlRecordSourceDB(t, 3)
 
 	run, st := runSQLRecordPipeline(t, []models.Node{
-		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]interface{}{
+		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]any{
 			"uri": uri, "query": "SELECT id FROM t WHERE name = '${secret.token}'"}},
 	}, nil)
 	if run.Status != models.RunStatusSuccess {
@@ -285,7 +285,7 @@ func TestRecordedSQL_RefusesWhenASecretIsTooShortToMask(t *testing.T) {
 	uri := sqlRecordSourceDB(t, 3)
 
 	run, st := runSQLRecordPipeline(t, []models.Node{
-		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]interface{}{
+		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]any{
 			"uri": uri, "query": "SELECT id FROM t WHERE name = '${secret.token}'"}},
 	}, nil)
 	if run.Status != models.RunStatusSuccess {
@@ -310,7 +310,7 @@ func TestRecordedSQL_ProjectionIsUnaffectedByQueryEvents(t *testing.T) {
 
 	run, st := runSQLRecordPipeline(t, []models.Node{
 		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src",
-			Config: map[string]interface{}{"uri": uri, "query": "SELECT id, name FROM t"}},
+			Config: map[string]any{"uri": uri, "query": "SELECT id, name FROM t"}},
 	}, nil)
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run status = %q, want success (error: %s)", run.Status, run.Error)
@@ -432,9 +432,9 @@ func assertBulkWriteRecordsNote(t *testing.T, table string, tweaks ...func(*Engi
 	src := sqlRecordSourceDB(t, 10)
 	run, st := runSQLRecordPipeline(t, []models.Node{
 		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src",
-			Config: map[string]interface{}{"uri": src, "query": "SELECT id, name FROM t"}},
+			Config: map[string]any{"uri": src, "query": "SELECT id, name FROM t"}},
 		{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink",
-			Config: map[string]interface{}{"uri": pg, "table": table, "mode": "append"}},
+			Config: map[string]any{"uri": pg, "table": table, "mode": "append"}},
 	}, []models.Edge{{From: "src", To: "sink"}}, tweaks...)
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run status = %q, want success (error: %s)", run.Status, run.Error)
@@ -579,7 +579,7 @@ func TestRecordedSQLSecrets_EncryptedVariablesOnly(t *testing.T) {
 		},
 		pipe: &models.Pipeline{Nodes: []models.Node{{
 			ID: "src",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"query": "SELECT ${var.secret_one}, ${var.plain_one}, ${secret.token} FROM t",
 			},
 		}}},
@@ -640,17 +640,17 @@ func TestRecordedSQL_PushdownRecordsItsComposedStatement(t *testing.T) {
 	// before #667 it recorded two statements.
 	for _, tc := range []struct {
 		name   string
-		config map[string]interface{}
+		config map[string]any
 	}{
-		{"append", map[string]interface{}{"mode": "append"}},
-		{"overwrite-delete", map[string]interface{}{"mode": "overwrite"}},
-		{"overwrite-truncate", map[string]interface{}{"mode": "overwrite", "truncate": true}},
+		{"append", map[string]any{"mode": "append"}},
+		{"overwrite-delete", map[string]any{"mode": "overwrite"}},
+		{"overwrite-truncate", map[string]any{"mode": "overwrite", "truncate": true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sinkCfg := map[string]interface{}{"uri": pg, "table": "brokoli_sqlrec_dst"}
+			sinkCfg := map[string]any{"uri": pg, "table": "brokoli_sqlrec_dst"}
 			maps.Copy(sinkCfg, tc.config)
 			run, st := runSQLRecordPipeline(t, []models.Node{
-				{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]interface{}{
+				{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]any{
 					"uri": pg, "query": "SELECT id, city FROM brokoli_sqlrec_src"}},
 				{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: sinkCfg},
 			}, []models.Edge{{From: "src", To: "sink"}})
@@ -693,9 +693,9 @@ func TestRecordedSQL_GeneratedSinkWriteRecordsANoteNotTheStatement(t *testing.T)
 
 	run, st := runSQLRecordPipeline(t, []models.Node{
 		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src",
-			Config: map[string]interface{}{"uri": uri, "query": "SELECT id, name FROM t"}},
+			Config: map[string]any{"uri": uri, "query": "SELECT id, name FROM t"}},
 		{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink",
-			Config: map[string]interface{}{"uri": uri, "table": "dest", "create_table": true}},
+			Config: map[string]any{"uri": uri, "table": "dest", "create_table": true}},
 	}, []models.Edge{{From: "src", To: "sink"}}, forceBatch)
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run status = %q, want success (error: %s)", run.Status, run.Error)
@@ -742,11 +742,11 @@ func TestRecordedSQL_SQLGenerateOutputIsRecordedAtTheSink(t *testing.T) {
 
 	run, st := runSQLRecordPipeline(t, []models.Node{
 		{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src",
-			Config: map[string]interface{}{"uri": uri, "query": "SELECT id, name FROM t"}},
+			Config: map[string]any{"uri": uri, "query": "SELECT id, name FROM t"}},
 		{ID: "gen", Type: models.NodeTypeSQLGenerate, Name: "Gen",
-			Config: map[string]interface{}{"dialect": "sqlite", "table": "gen_dest", "create_table": true}},
+			Config: map[string]any{"dialect": "sqlite", "table": "gen_dest", "create_table": true}},
 		{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink",
-			Config: map[string]interface{}{"uri": uri, "table": "gen_dest"}},
+			Config: map[string]any{"uri": uri, "table": "gen_dest"}},
 	}, []models.Edge{{From: "src", To: "gen"}, {From: "gen", To: "sink"}}, forceBatch)
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run status = %q, want success (error: %s)", run.Status, run.Error)

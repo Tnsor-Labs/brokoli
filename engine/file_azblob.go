@@ -61,7 +61,7 @@ type AzureBlobFileConfig struct {
 // AzureBlobFileConfigFromExtra parses and validates the extra JSON of an
 // azure_blob connection.
 func AzureBlobFileConfigFromExtra(extra string) (AzureBlobFileConfig, error) {
-	var raw map[string]interface{}
+	var raw map[string]any
 	if strings.TrimSpace(extra) == "" {
 		return AzureBlobFileConfig{}, fmt.Errorf("Azure Blob extra config is required")
 	}
@@ -201,7 +201,7 @@ func newAzureBlobFileClient(conn *models.Connection) (*azureBlobFileClient, erro
 // TestAzureBlobConnection authenticates for real and lists the configured
 // container, through the same client file nodes use at runtime. A
 // connection test that only checked the fields would pass a wrong key.
-func TestAzureBlobConnection(ctx context.Context, extra map[string]interface{}) error {
+func TestAzureBlobConnection(ctx context.Context, extra map[string]any) error {
 	encoded, err := json.Marshal(extra)
 	if err != nil {
 		return fmt.Errorf("encode Azure Blob config: %w", err)

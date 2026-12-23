@@ -23,9 +23,9 @@ func TestGridHandler(t *testing.T) {
 	pipe := createOrgPipe(t, s, "grid-pipe", "Grid Pipeline", "org-a", nil)
 	// Authored deliberately out of dependency order: c, a, b for a -> b -> c.
 	pipe.Nodes = []models.Node{
-		{ID: "c", Type: models.NodeTypeSinkFile, Name: "C", Config: map[string]interface{}{"path": "/o.csv", "format": "csv"}},
-		{ID: "a", Type: models.NodeTypeSourceFile, Name: "A", Config: map[string]interface{}{"path": "/i.csv", "format": "csv"}},
-		{ID: "b", Type: models.NodeTypeTransform, Name: "B", Config: map[string]interface{}{}},
+		{ID: "c", Type: models.NodeTypeSinkFile, Name: "C", Config: map[string]any{"path": "/o.csv", "format": "csv"}},
+		{ID: "a", Type: models.NodeTypeSourceFile, Name: "A", Config: map[string]any{"path": "/i.csv", "format": "csv"}},
+		{ID: "b", Type: models.NodeTypeTransform, Name: "B", Config: map[string]any{}},
 	}
 	pipe.Edges = []models.Edge{{From: "a", To: "b"}, {From: "b", To: "c"}}
 	if err := s.UpdatePipeline(pipe); err != nil {

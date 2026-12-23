@@ -180,21 +180,21 @@ func enumerateIntervals(sched interface {
 // refusal, and the phase-3 landing spot for the validation warning phase 1
 // deferred.
 func pipelineReferencesInterval(p *models.Pipeline) bool {
-	var walk func(v interface{}) bool
-	walk = func(v interface{}) bool {
+	var walk func(v any) bool
+	walk = func(v any) bool {
 		switch t := v.(type) {
 		case string:
 			// ${param.date} is the pre-ADR-028 backfill convention,
 			// grandfathered: those pipelines ARE slice-scoped, by the
 			// param the dispatch loop still injects.
 			return strings.Contains(t, "${interval.") || strings.Contains(t, "${param.date}")
-		case map[string]interface{}:
+		case map[string]any:
 			for _, vv := range t {
 				if walk(vv) {
 					return true
 				}
 			}
-		case []interface{}:
+		case []any:
 			if slices.ContainsFunc(t, walk) {
 				return true
 			}
@@ -202,7 +202,7 @@ func pipelineReferencesInterval(p *models.Pipeline) bool {
 		return false
 	}
 	for _, n := range p.Nodes {
-		if walk(map[string]interface{}(n.Config)) {
+		if walk(map[string]any(n.Config)) {
 			return true
 		}
 	}

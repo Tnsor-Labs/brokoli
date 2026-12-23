@@ -29,7 +29,7 @@ func nodeErrors(t *testing.T, n models.Node) []string {
 
 // The headline, and the exact production case.
 func TestSortWithoutColumnsIsRejectedAtSaveTime(t *testing.T) {
-	errs := nodeErrors(t, transformNode(map[string]interface{}{"type": "sort"}))
+	errs := nodeErrors(t, transformNode(map[string]any{"type": "sort"}))
 
 	if len(errs) == 0 {
 		t.Fatal("a sort with no columns saved cleanly; it cannot run under any input")
@@ -45,7 +45,7 @@ func TestSortWithoutColumnsIsRejectedAtSaveTime(t *testing.T) {
 // It has to be an error. A warning leaves the pipeline saveable and the
 // run just as doomed.
 func TestAnUnrunnableRuleIsAnErrorNotAWarning(t *testing.T) {
-	n := transformNode(map[string]interface{}{"type": "aggregate"})
+	n := transformNode(map[string]any{"type": "aggregate"})
 	results := ValidateNodes([]models.Node{n})
 	if len(results) == 0 {
 		t.Fatal("no validation result at all")
@@ -112,7 +112,7 @@ func TestEveryDeclaredRuleTypeIsDispatchable(t *testing.T) {
 
 // A typo in a rule type is caught when the pipeline is saved.
 func TestAnUnknownRuleTypeIsRejectedAtSaveTime(t *testing.T) {
-	errs := nodeErrors(t, transformNode(map[string]interface{}{"type": "sorrt", "columns": []interface{}{"id"}}))
+	errs := nodeErrors(t, transformNode(map[string]any{"type": "sorrt", "columns": []any{"id"}}))
 	if len(errs) == 0 {
 		t.Fatal("a misspelled rule type saved cleanly")
 	}
@@ -125,10 +125,10 @@ func TestAnUnknownRuleTypeIsRejectedAtSaveTime(t *testing.T) {
 // just refusing everything.
 func TestWellFormedRulesValidateCleanly(t *testing.T) {
 	errs := nodeErrors(t, transformNode(
-		map[string]interface{}{"type": "sort", "columns": []interface{}{"id"}},
-		map[string]interface{}{"type": "drop_columns", "columns": []interface{}{"tmp"}},
-		map[string]interface{}{"type": "add_column", "name": "total", "expression": "a+b"},
-		map[string]interface{}{"type": "rename_columns", "mapping": map[string]interface{}{"a": "b"}},
+		map[string]any{"type": "sort", "columns": []any{"id"}},
+		map[string]any{"type": "drop_columns", "columns": []any{"tmp"}},
+		map[string]any{"type": "add_column", "name": "total", "expression": "a+b"},
+		map[string]any{"type": "rename_columns", "mapping": map[string]any{"a": "b"}},
 	))
 	if len(errs) != 0 {
 		t.Errorf("valid rules were rejected: %v", errs)
@@ -138,10 +138,10 @@ func TestWellFormedRulesValidateCleanly(t *testing.T) {
 // aggregate accepts "aggregations" as an alias for "agg_fields". The
 // requirement has to know that, or it rejects a rule the engine runs.
 func TestAggregateAcceptsTheAggregationsAlias(t *testing.T) {
-	errs := nodeErrors(t, transformNode(map[string]interface{}{
+	errs := nodeErrors(t, transformNode(map[string]any{
 		"type":         "aggregate",
-		"group_by":     []interface{}{"dept"},
-		"aggregations": []interface{}{map[string]interface{}{"column": "pay", "function": "sum"}},
+		"group_by":     []any{"dept"},
+		"aggregations": []any{map[string]any{"column": "pay", "function": "sum"}},
 	}))
 	if len(errs) != 0 {
 		t.Errorf("a rule using the aggregations alias was rejected: %v", errs)
@@ -153,8 +153,8 @@ func TestAggregateAcceptsTheAggregationsAlias(t *testing.T) {
 // execution time -- a validator that guessed would reject pipelines that
 // work, since the incoming columns are not knowable at save time.
 func TestValidationDoesNotGuessAtTheData(t *testing.T) {
-	errs := nodeErrors(t, transformNode(map[string]interface{}{
-		"type": "sort", "columns": []interface{}{"a_column_that_may_or_may_not_exist"},
+	errs := nodeErrors(t, transformNode(map[string]any{
+		"type": "sort", "columns": []any{"a_column_that_may_or_may_not_exist"},
 	}))
 	if len(errs) != 0 {
 		t.Errorf("validation rejected a well-formed rule over a column it cannot know about: %v", errs)
@@ -164,7 +164,7 @@ func TestValidationDoesNotGuessAtTheData(t *testing.T) {
 // A rule with no type at all gets a message about that, rather than
 // "unsupported transform type: ".
 func TestARuleWithNoTypeSaysSo(t *testing.T) {
-	errs := nodeErrors(t, transformNode(map[string]interface{}{"columns": []interface{}{"id"}}))
+	errs := nodeErrors(t, transformNode(map[string]any{"columns": []any{"id"}}))
 	if len(errs) == 0 {
 		t.Fatal("a rule with no type saved cleanly")
 	}

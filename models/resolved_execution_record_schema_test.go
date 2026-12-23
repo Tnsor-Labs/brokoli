@@ -40,7 +40,7 @@ func validateResolvedExecutionRecordFixture(t *testing.T, sch *jsonschema.Schema
 		t.Fatalf("read %s: %v", path, err)
 	}
 	if stripViolationField {
-		var m map[string]interface{}
+		var m map[string]any
 		if err := json.Unmarshal(data, &m); err != nil {
 			t.Fatalf("%s: unmarshal for _violation strip: %v", path, err)
 		}

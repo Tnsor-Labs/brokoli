@@ -11,20 +11,20 @@ import (
 // compileNativePredicateToSQL accepts only predicate forms whose SQL WHERE
 // behavior is equivalent to the native evaluator. In particular, `not` is
 // refused because SQL NULL semantics differ from native false-on-null logic.
-func compileNativePredicateToSQL(expr map[string]interface{}, cols map[string]sqlColumnRef, d dbdialect.Dialect) (string, bool) {
+func compileNativePredicateToSQL(expr map[string]any, cols map[string]sqlColumnRef, d dbdialect.Dialect) (string, bool) {
 	op, ok := expr["op"].(string)
 	if !ok {
 		return "", false
 	}
 	switch op {
 	case "and", "or":
-		rawArgs, ok := expr["args"].([]interface{})
+		rawArgs, ok := expr["args"].([]any)
 		if !ok || len(rawArgs) == 0 {
 			return "", false
 		}
 		parts := make([]string, 0, len(rawArgs))
 		for _, raw := range rawArgs {
-			child, ok := raw.(map[string]interface{})
+			child, ok := raw.(map[string]any)
 			if !ok {
 				return "", false
 			}
@@ -36,7 +36,7 @@ func compileNativePredicateToSQL(expr map[string]interface{}, cols map[string]sq
 		}
 		return strings.Join(parts, " "+strings.ToUpper(op)+" "), true
 	case "is_null":
-		arg, ok := expr["arg"].(map[string]interface{})
+		arg, ok := expr["arg"].(map[string]any)
 		if !ok {
 			return "", false
 		}
@@ -75,17 +75,17 @@ func compileNativePredicateToSQL(expr map[string]interface{}, cols map[string]sq
 	}
 }
 
-func nativeBinaryOperands(expr map[string]interface{}) (map[string]interface{}, map[string]interface{}, bool) {
-	left, lok := expr["left"].(map[string]interface{})
-	right, rok := expr["right"].(map[string]interface{})
+func nativeBinaryOperands(expr map[string]any) (map[string]any, map[string]any, bool) {
+	left, lok := expr["left"].(map[string]any)
+	right, rok := expr["right"].(map[string]any)
 	return left, right, lok && rok
 }
 
-func nativeColumnRef(expr map[string]interface{}, cols map[string]sqlColumnRef) (sqlColumnRef, bool) {
+func nativeColumnRef(expr map[string]any, cols map[string]sqlColumnRef) (sqlColumnRef, bool) {
 	if expr["op"] != "column" {
 		return sqlColumnRef{}, false
 	}
-	path, ok := expr["path"].([]interface{})
+	path, ok := expr["path"].([]any)
 	if !ok || len(path) != 1 {
 		return sqlColumnRef{}, false
 	}
@@ -97,7 +97,7 @@ func nativeColumnRef(expr map[string]interface{}, cols map[string]sqlColumnRef) 
 	return ref, ok && ref.Kind != kindUnclassified
 }
 
-func nativeColumnLiteral(left, right map[string]interface{}, cols map[string]sqlColumnRef) (map[string]interface{}, map[string]interface{}, bool, bool) {
+func nativeColumnLiteral(left, right map[string]any, cols map[string]sqlColumnRef) (map[string]any, map[string]any, bool, bool) {
 	if _, ok := nativeColumnRef(left, cols); ok {
 		return left, right, true, true
 	}
@@ -107,7 +107,7 @@ func nativeColumnLiteral(left, right map[string]interface{}, cols map[string]sql
 	return nil, nil, false, false
 }
 
-func nativeComparisonSQL(op string, ref sqlColumnRef, value interface{}, literalSQL string, d dbdialect.Dialect) (string, bool) {
+func nativeComparisonSQL(op string, ref sqlColumnRef, value any, literalSQL string, d dbdialect.Dialect) (string, bool) {
 	operator := map[string]string{"eq": "=", "neq": "<>", "lt": "<", "lte": "<=", "gt": ">", "gte": ">="}[op]
 	if operator == "" {
 		return "", false
@@ -131,14 +131,14 @@ func nativeComparisonSQL(op string, ref sqlColumnRef, value interface{}, literal
 	return "", false
 }
 
-func nativeLiteral(expr map[string]interface{}) (interface{}, bool) {
+func nativeLiteral(expr map[string]any) (any, bool) {
 	if expr["op"] != "literal" {
 		return nil, false
 	}
 	return expr["value"], true
 }
 
-func nativeLiteralSQL(value interface{}, d dbdialect.Dialect) (string, bool) {
+func nativeLiteralSQL(value any, d dbdialect.Dialect) (string, bool) {
 	if f, ok := expressionFloat(value); ok {
 		return strconv.FormatFloat(f, 'g', -1, 64), true
 	}

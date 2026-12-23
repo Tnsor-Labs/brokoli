@@ -192,7 +192,7 @@ func TestRealCompileErrorIsClassified(t *testing.T) {
 		ID: "dbt-compile", Name: "compile", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "dbt", Type: models.NodeTypeDBT, Name: "Build",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"command": "build", "project_dir": projectDir, "profiles_dir": profilesDir,
 			},
 		}},
@@ -243,7 +243,7 @@ func TestRealModelFailureIsClassified(t *testing.T) {
 		ID: "dbt-modelfail", Name: "modelfail", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "dbt", Type: models.NodeTypeDBT, Name: "Build",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"command": "build", "project_dir": projectDir, "profiles_dir": profilesDir,
 			},
 		}},

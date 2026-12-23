@@ -45,7 +45,7 @@ func runFailingPipeline(t *testing.T) (store.Store, *models.Run) {
 		ID: "p-fail", PipelineID: "p-fail", Name: "p-fail", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "s1", Name: "Fetch Orders", Type: models.NodeTypeSourceAPI,
-			Config: map[string]interface{}{"url": "http://127.0.0.1:1/never"},
+			Config: map[string]any{"url": "http://127.0.0.1:1/never"},
 		}},
 		CreatedAt: now, UpdatedAt: now,
 	}
@@ -153,7 +153,7 @@ func TestCancelledRunPersistsThatItWasCancelled(t *testing.T) {
 		ID: "p-cancel", PipelineID: "p-cancel", Name: "p-cancel", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "s1", Name: "Source", Type: models.NodeTypeSourceAPI,
-			Config: map[string]interface{}{"url": "http://127.0.0.1:1/never"},
+			Config: map[string]any{"url": "http://127.0.0.1:1/never"},
 		}},
 		CreatedAt: now, UpdatedAt: now,
 	}
@@ -203,7 +203,7 @@ func TestSuccessfulRunPersistsNoError(t *testing.T) {
 		ID: "p-ok", PipelineID: "p-ok", Name: "p-ok", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "s1", Name: "Source", Type: models.NodeTypeSourceFile,
-			Config: map[string]interface{}{"path": csv, "format": "csv"},
+			Config: map[string]any{"path": csv, "format": "csv"},
 		}},
 		CreatedAt: now, UpdatedAt: now,
 	}

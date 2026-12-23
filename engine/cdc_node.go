@@ -216,7 +216,7 @@ func (cr *ConnectionResolver) releaseCapture(ctx context.Context, pipe *models.P
 	}
 	uri := getStr(node.Config, "source_uri")
 	if connID := getStr(node.Config, "source_conn_id"); connID != "" {
-		resolved, err := cr.ResolveScoped(map[string]interface{}{"conn_id": connID}, models.NodeTypeSourceDB,
+		resolved, err := cr.ResolveScoped(map[string]any{"conn_id": connID}, models.NodeTypeSourceDB,
 			secrets.Scope{WorkspaceID: pipe.WorkspaceID, NodeID: node.ID})
 		if err != nil {
 			return fmt.Errorf("source: %w", err)

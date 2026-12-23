@@ -56,7 +56,7 @@ func TestAPreviewReadsTheFirstRowsOfACSV(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := previewOne(t, models.Node{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-		Config: map[string]interface{}{"path": path, "format": "csv"}})
+		Config: map[string]any{"path": path, "format": "csv"}})
 	if n.Status != string(models.RunStatusSuccess) || len(n.Rows) != 5 || len(n.Columns) != 2 {
 		t.Fatalf("csv preview = %+v", n)
 	}
@@ -69,7 +69,7 @@ func TestAPreviewStopsADatabaseQuery(t *testing.T) {
 	query := `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100000)
 SELECT i, CASE WHEN i > 20 THEN abs(-9223372036854775807 - 1) ELSE i END AS v FROM n`
 	n := previewOne(t, models.Node{ID: "src", Type: models.NodeTypeSourceDB, Name: "Q",
-		Config: map[string]interface{}{"uri": "sqlite://" + db, "query": query}})
+		Config: map[string]any{"uri": "sqlite://" + db, "query": query}})
 	if n.Status != string(models.RunStatusSuccess) || len(n.Rows) != 5 {
 		t.Fatalf("db preview = %+v", n)
 	}
@@ -83,7 +83,7 @@ func TestAPreviewStopsAScriptThatEmits(t *testing.T) {
 			start := time.Now()
 			n := previewOne(t, models.Node{ID: "gen", Type: models.NodeTypeCode, Name: "Gen",
 				Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-				Config:       map[string]interface{}{"language": "python", "script": script, "timeout": 30}})
+				Config:       map[string]any{"language": "python", "script": script, "timeout": 30}})
 			if n.Status != string(models.RunStatusSuccess) || len(n.Rows) != 5 {
 				t.Fatalf("emit preview = %+v", n)
 			}
@@ -101,17 +101,17 @@ func TestAPreviewFetchesOnlyThePagesItNeeds(t *testing.T) {
 		pages.Add(1)
 		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		items := []map[string]interface{}{}
+		items := []map[string]any{}
 		for i := offset; i < offset+limit; i++ {
-			items = append(items, map[string]interface{}{"id": i})
+			items = append(items, map[string]any{"id": i})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"items": items, "end_flag": false}) // never ends
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": items, "end_flag": false}) // never ends
 	}))
 	defer srv.Close()
 	n := previewOne(t, models.Node{ID: "api", Type: models.NodeTypeSourceAPI, Name: "A",
-		Config: map[string]interface{}{"url": srv.URL, "records": "items",
-			"pagination": map[string]interface{}{"strategy": "offset", "page_size": 2, "end_flag": "end_flag"}}})
+		Config: map[string]any{"url": srv.URL, "records": "items",
+			"pagination": map[string]any{"strategy": "offset", "page_size": 2, "end_flag": "end_flag"}}})
 	if n.Status != string(models.RunStatusSuccess) || len(n.Rows) != 5 {
 		t.Fatalf("api preview = %+v", n)
 	}
@@ -122,18 +122,18 @@ func TestAPreviewFetchesOnlyThePagesItNeeds(t *testing.T) {
 
 // The preview's limits are on a copy: the pipeline's own config is untouched.
 func TestPreviewNodeLeavesThePipelineAlone(t *testing.T) {
-	pag := map[string]interface{}{"strategy": "offset", "max_records": float64(1000)}
-	api := models.Node{Type: models.NodeTypeSourceAPI, Config: map[string]interface{}{"pagination": pag}}
+	pag := map[string]any{"strategy": "offset", "max_records": float64(1000)}
+	api := models.Node{Type: models.NodeTypeSourceAPI, Config: map[string]any{"pagination": pag}}
 	got := previewNode(api, 10)
-	if got.Config["pagination"].(map[string]interface{})["max_records"] != 10 || pag["max_records"] != float64(1000) {
+	if got.Config["pagination"].(map[string]any)["max_records"] != 10 || pag["max_records"] != float64(1000) {
 		t.Fatalf("preview api config %v, original %v", got.Config, pag)
 	}
-	small := previewNode(models.Node{Type: models.NodeTypeSourceAPI, Config: map[string]interface{}{
-		"pagination": map[string]interface{}{"max_records": float64(3)}}}, 10)
-	if small.Config["pagination"].(map[string]interface{})["max_records"] != float64(3) {
+	small := previewNode(models.Node{Type: models.NodeTypeSourceAPI, Config: map[string]any{
+		"pagination": map[string]any{"max_records": float64(3)}}}, 10)
+	if small.Config["pagination"].(map[string]any)["max_records"] != float64(3) {
 		t.Fatalf("a smaller max_records was raised: %v", small.Config)
 	}
-	code := models.Node{Type: models.NodeTypeCode, Config: map[string]interface{}{"script": "x"}}
+	code := models.Node{Type: models.NodeTypeCode, Config: map[string]any{"script": "x"}}
 	if previewNode(code, 10).Config[previewRowsKey] != 10 || code.Config[previewRowsKey] != nil {
 		t.Fatalf("code config changed in place: %v", code.Config)
 	}

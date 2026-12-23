@@ -54,13 +54,13 @@ func offsetPageServer(t *testing.T, totalRecords int, tracker *concurrencyTracke
 		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 
-		items := []map[string]interface{}{}
+		items := []map[string]any{}
 		for i := offset; i < offset+limit && i < totalRecords; i++ {
-			items = append(items, map[string]interface{}{"id": i})
+			items = append(items, map[string]any{"id": i})
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"items":    items,
 			"end_flag": offset+limit >= totalRecords,
 		})
@@ -76,13 +76,13 @@ func numberedPageServer(t *testing.T, totalRecords, pageSize, totalPages int, tr
 		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 		offset := (page - 1) * pageSize
 
-		data := []map[string]interface{}{}
+		data := []map[string]any{}
 		for i := offset; i < offset+pageSize && i < totalRecords; i++ {
-			data = append(data, map[string]interface{}{"id": i})
+			data = append(data, map[string]any{"id": i})
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"data":        data,
 			"total_pages": totalPages,
 		})
@@ -113,8 +113,8 @@ func TestFetchPaginated_Offset_SequentialByDefault(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": 2,
 			"end_flag":  "end_flag",
@@ -147,13 +147,13 @@ func TestFetchPaginated_Offset_BoundedConcurrency(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": 2,
 			"end_flag":  "end_flag",
 		},
-		"execution": map[string]interface{}{
+		"execution": map[string]any{
 			"max_concurrency": 3,
 		},
 		"records": "items",
@@ -198,13 +198,13 @@ func TestFetchPaginated_Offset_MaxRecordsTruncatesMidBatch(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":    "offset",
 			"page_size":   2,
 			"max_records": 5,
 		},
-		"execution": map[string]interface{}{
+		"execution": map[string]any{
 			"max_concurrency": 3,
 		},
 		"records": "items",
@@ -238,12 +238,12 @@ func TestFetchPaginated_Numbered_BoundedConcurrency(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":         "numbered",
 			"total_pages_path": "total_pages",
 		},
-		"execution": map[string]interface{}{
+		"execution": map[string]any{
 			"max_concurrency": 4,
 		},
 		"records": "data",
@@ -276,7 +276,7 @@ func TestFetchPaginated_Numbered_BoundedConcurrency(t *testing.T) {
 
 func TestFetchPaginated_CursorStrategy_IgnoresMaxConcurrency(t *testing.T) {
 	tracker := &concurrencyTracker{}
-	pages := [][]map[string]interface{}{
+	pages := [][]map[string]any{
 		{{"id": 0}, {"id": 1}},
 		{{"id": 2}, {"id": 3}},
 		{},
@@ -291,7 +291,7 @@ func TestFetchPaginated_CursorStrategy_IgnoresMaxConcurrency(t *testing.T) {
 			n, _ := strconv.Atoi(cursor)
 			idx = n
 		}
-		body := map[string]interface{}{"items": pages[idx]}
+		body := map[string]any{"items": pages[idx]}
 		if idx < len(pages)-1 {
 			body["next_cursor"] = strconv.Itoa(idx + 1)
 		}
@@ -301,13 +301,13 @@ func TestFetchPaginated_CursorStrategy_IgnoresMaxConcurrency(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":     "cursor",
 			"cursor_path":  "next_cursor",
 			"cursor_param": "cursor",
 		},
-		"execution": map[string]interface{}{
+		"execution": map[string]any{
 			// Deliberately set on a strategy that can't use it — must be a
 			// no-op, not an error, and must not change the sequential
 			// fetch order (each request depends on the previous response).
@@ -338,13 +338,13 @@ func TestFetchPaginated_ConcurrencyWithRateLimit(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	ds, err := f.Fetch(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.Fetch(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": 2,
 			"end_flag":  "end_flag",
 		},
-		"execution": map[string]interface{}{
+		"execution": map[string]any{
 			"max_concurrency":     3,
 			"requests_per_second": 50.0,
 		},

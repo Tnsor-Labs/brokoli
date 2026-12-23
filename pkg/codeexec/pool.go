@@ -342,6 +342,6 @@ func (p *Pool) Close() {
 	_ = os.RemoveAll(p.sockDir)
 }
 
-func unmarshalStrictEnough(payload []byte, v interface{}) error {
+func unmarshalStrictEnough(payload []byte, v any) error {
 	return json.Unmarshal(payload, v)
 }

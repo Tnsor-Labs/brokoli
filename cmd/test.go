@@ -31,7 +31,7 @@ var testCmd = &cobra.Command{
 
 		jsonOut, _ := cmd.Flags().GetBool("json")
 		if jsonOut {
-			result := map[string]interface{}{
+			result := map[string]any{
 				"valid":    !ve.HasErrors(),
 				"pipeline": p.Name,
 				"nodes":    len(p.Nodes),

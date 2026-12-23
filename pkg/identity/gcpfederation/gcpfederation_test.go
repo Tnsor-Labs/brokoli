@@ -43,7 +43,7 @@ func (g *fakeGoogle) handler(t *testing.T) http.Handler {
 		}
 		g.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token":      "federated-access-token",
 			"issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
 			"token_type":        "Bearer",
@@ -56,7 +56,7 @@ func (g *fakeGoogle) handler(t *testing.T) http.Handler {
 		g.impersonateTo = r.URL.Path
 		g.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"accessToken": "impersonated-access-token",
 			"expireTime":  time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
 		})

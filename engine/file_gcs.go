@@ -38,7 +38,7 @@ type GCSFileConfig struct {
 // "credentials", auth_method "oidc", or the machine's own identity where
 // ambient identity is allowed.
 func GCSFileConfigFromExtra(extra string) (GCSFileConfig, error) {
-	var raw map[string]interface{}
+	var raw map[string]any
 	if strings.TrimSpace(extra) == "" {
 		return GCSFileConfig{}, fmt.Errorf("GCS extra config is required")
 	}

@@ -128,7 +128,7 @@ func TestDBTRunsOnClickHouse(t *testing.T) {
 		ID: "dbt-ch", Name: "dbt ch", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "dbt", Type: models.NodeTypeDBT, Name: "Build",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"command": "run", "project_dir": projectDir,
 				"conn_id": "ch", "target_schema": "dbt_ch_e2e",
 			},

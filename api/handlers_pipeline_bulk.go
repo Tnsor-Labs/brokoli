@@ -88,7 +88,7 @@ func (h *PipelineHandler) bulk(w http.ResponseWriter, r *http.Request, req bulkR
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"action":    req.Action,
 		"succeeded": len(succeeded),
 		"failed":    len(failed),

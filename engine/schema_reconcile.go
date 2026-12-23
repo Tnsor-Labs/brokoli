@@ -389,7 +389,7 @@ func sameColumnSet(a, b map[string]bool) bool {
 	return true
 }
 
-func asInt64(v interface{}) int64 {
+func asInt64(v any) int64 {
 	switch x := v.(type) {
 	case int64:
 		return x
@@ -408,7 +408,7 @@ func asInt64(v interface{}) int64 {
 	}
 }
 
-func asString(v interface{}) string {
+func asString(v any) string {
 	switch x := v.(type) {
 	case nil:
 		return ""

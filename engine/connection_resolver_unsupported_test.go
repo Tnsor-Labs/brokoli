@@ -28,7 +28,7 @@ func resolveWith(t *testing.T, err error) []string {
 	t.Helper()
 	cr := &ConnectionResolver{store: &connStore{err: err}}
 	_, warnings, rerr := cr.ResolveWithWarnings(
-		map[string]interface{}{"conn_id": "prod-warehouse"}, models.NodeTypeSourceDB)
+		map[string]any{"conn_id": "prod-warehouse"}, models.NodeTypeSourceDB)
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
@@ -71,7 +71,7 @@ func TestResolverStopsTheNodeWhenTheStoreCouldNotResolveCredentials(t *testing.T
 	reason := "password: could not resolve env://WAREHOUSE_PW: not listed in BROKOLI_SECRET_ENV_ALLOW"
 	cr := &ConnectionResolver{store: &connStore{err: fmt.Errorf("apistore: the control plane could not resolve the credentials of connection %q: %s: %w",
 		"prod-warehouse", reason, store.ErrCredentialsUnresolved)}}
-	_, warnings, err := cr.ResolveWithWarnings(map[string]interface{}{"conn_id": "prod-warehouse"}, models.NodeTypeSourceDB)
+	_, warnings, err := cr.ResolveWithWarnings(map[string]any{"conn_id": "prod-warehouse"}, models.NodeTypeSourceDB)
 	if err == nil {
 		t.Fatalf("resolution failure on the store's side did not stop the node; warnings: %v", warnings)
 	}

@@ -65,7 +65,7 @@ func compileSchema(t *testing.T) *jsonschema.Schema {
 	return sch
 }
 
-func validate(t *testing.T, sch *jsonschema.Schema, v interface{}) error {
+func validate(t *testing.T, sch *jsonschema.Schema, v any) error {
 	t.Helper()
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -91,21 +91,21 @@ func fullyPopulatedPipeline() *models.Pipeline {
 		Nodes: []models.Node{
 			{
 				ID: "src", Type: models.NodeTypeSourceFile, Name: "Source",
-				Config:       map[string]interface{}{"path": "/tmp/in.csv", "custom_key": 1},
+				Config:       map[string]any{"path": "/tmp/in.csv", "custom_key": 1},
 				Position:     models.Position{X: 50, Y: 200},
 				Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-				Interface: map[string]interface{}{
+				Interface: map[string]any{
 					"contract": "brokoli.task-interface/v1",
-					"inputs":   map[string]interface{}{},
-					"outputs": map[string]interface{}{
-						"result": map[string]interface{}{"value": map[string]interface{}{"kind": "dataset"}},
+					"inputs":   map[string]any{},
+					"outputs": map[string]any{
+						"result": map[string]any{"value": map[string]any{"kind": "dataset"}},
 					},
 				},
 			},
 			{ID: "gate", Type: models.NodeTypeCondition, Name: "Gate",
-				Config: map[string]interface{}{"expression": "row_count > 0"}},
-			{ID: "yes", Type: models.NodeTypeNotify, Name: "Yes", Config: map[string]interface{}{}},
-			{ID: "no", Type: models.NodeTypeNotify, Name: "No", Config: map[string]interface{}{}},
+				Config: map[string]any{"expression": "row_count > 0"}},
+			{ID: "yes", Type: models.NodeTypeNotify, Name: "Yes", Config: map[string]any{}},
+			{ID: "no", Type: models.NodeTypeNotify, Name: "No", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{
 			{From: "src", To: "gate"},
@@ -116,9 +116,9 @@ func fullyPopulatedPipeline() *models.Pipeline {
 		ScheduleTimezone: "America/New_York",
 		WebhookURL:       "https://hooks.example/x",
 		Params:           map[string]string{"limit": "10"},
-		Parameters: map[string]interface{}{
-			"threshold": map[string]interface{}{
-				"type": map[string]interface{}{"kind": "float64"}, "required": false, "default": 0.5,
+		Parameters: map[string]any{
+			"threshold": map[string]any{
+				"type": map[string]any{"kind": "float64"}, "required": false, "default": 0.5,
 			},
 		},
 		Tags: []string{"etl"},
@@ -201,44 +201,44 @@ func TestEverySeededTemplateMatchesSchema(t *testing.T) {
 
 func TestSchemaRejectsContractViolations(t *testing.T) {
 	sch := compileSchema(t)
-	base := func() map[string]interface{} {
+	base := func() map[string]any {
 		data, _ := json.Marshal(fullyPopulatedPipeline())
-		var m map[string]interface{}
+		var m map[string]any
 		_ = json.Unmarshal(data, &m)
 		return m
 	}
 
 	cases := []struct {
 		name   string
-		mutate func(m map[string]interface{})
+		mutate func(m map[string]any)
 	}{
-		{"unknown top-level field", func(m map[string]interface{}) { m["surprise"] = 1 }},
-		{"unknown edge field", func(m map[string]interface{}) {
-			m["edges"].([]interface{})[0].(map[string]interface{})["branch"] = "yes"
+		{"unknown top-level field", func(m map[string]any) { m["surprise"] = 1 }},
+		{"unknown edge field", func(m map[string]any) {
+			m["edges"].([]any)[0].(map[string]any)["branch"] = "yes"
 		}},
-		{"string edge condition", func(m map[string]interface{}) {
-			m["edges"].([]interface{})[1].(map[string]interface{})["condition"] = "true"
+		{"string edge condition", func(m map[string]any) {
+			m["edges"].([]any)[1].(map[string]any)["condition"] = "true"
 		}},
-		{"node missing id", func(m map[string]interface{}) {
-			delete(m["nodes"].([]interface{})[0].(map[string]interface{}), "id")
+		{"node missing id", func(m map[string]any) {
+			delete(m["nodes"].([]any)[0].(map[string]any), "id")
 		}},
-		{"bad hook type", func(m map[string]interface{}) {
-			m["hooks"].(map[string]interface{})["on_failure"].(map[string]interface{})["type"] = "carrier-pigeon"
+		{"bad hook type", func(m map[string]any) {
+			m["hooks"].(map[string]any)["on_failure"].(map[string]any)["type"] = "carrier-pigeon"
 		}},
-		{"unknown hook event", func(m map[string]interface{}) {
-			m["hooks"].(map[string]interface{})["on_teardown"] = map[string]interface{}{
+		{"unknown hook event", func(m map[string]any) {
+			m["hooks"].(map[string]any)["on_teardown"] = map[string]any{
 				"type": "webhook", "url": "https://x",
 			}
 		}},
-		{"bad ir_version", func(m map[string]interface{}) { m["ir_version"] = "3.0" }},
-		{"bad capability", func(m map[string]interface{}) {
-			m["nodes"].([]interface{})[0].(map[string]interface{})["capabilities"] = []interface{}{"quantum"}
+		{"bad ir_version", func(m map[string]any) { m["ir_version"] = "3.0" }},
+		{"bad capability", func(m map[string]any) {
+			m["nodes"].([]any)[0].(map[string]any)["capabilities"] = []any{"quantum"}
 		}},
-		{"node interface with the wrong contract string", func(m map[string]interface{}) {
-			m["nodes"].([]interface{})[0].(map[string]interface{})["interface"].(map[string]interface{})["contract"] = "not-the-right-contract-string"
+		{"node interface with the wrong contract string", func(m map[string]any) {
+			m["nodes"].([]any)[0].(map[string]any)["interface"].(map[string]any)["contract"] = "not-the-right-contract-string"
 		}},
-		{"pipeline parameter with both required:true and a default", func(m map[string]interface{}) {
-			m["parameters"].(map[string]interface{})["threshold"].(map[string]interface{})["required"] = true
+		{"pipeline parameter with both required:true and a default", func(m map[string]any) {
+			m["parameters"].(map[string]any)["threshold"].(map[string]any)["required"] = true
 		}},
 	}
 	for _, tc := range cases {
@@ -315,8 +315,8 @@ func topLevelSchemaProperties(t *testing.T) map[string]bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := raw.(map[string]interface{})
-	props := doc["properties"].(map[string]interface{})
+	doc := raw.(map[string]any)
+	props := doc["properties"].(map[string]any)
 	out := map[string]bool{}
 	for name := range props {
 		out[name] = true
@@ -330,13 +330,13 @@ func defSchemaProperties(t *testing.T, defName string) map[string]bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := raw.(map[string]interface{})
-	defs := doc["$defs"].(map[string]interface{})
-	def, ok := defs[defName].(map[string]interface{})
+	doc := raw.(map[string]any)
+	defs := doc["$defs"].(map[string]any)
+	def, ok := defs[defName].(map[string]any)
 	if !ok {
 		t.Fatalf("schema has no $defs.%s", defName)
 	}
-	props := def["properties"].(map[string]interface{})
+	props := def["properties"].(map[string]any)
 	out := map[string]bool{}
 	for name := range props {
 		out[name] = true

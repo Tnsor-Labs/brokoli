@@ -95,7 +95,7 @@ func (v *VaultResolver) Resolve(ctx context.Context, _ Scope, ref string) (strin
 
 	var result struct {
 		Data struct {
-			Data map[string]interface{} `json:"data"`
+			Data map[string]any `json:"data"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {

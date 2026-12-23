@@ -64,7 +64,7 @@ func checkPreviewIntegersExact(t *testing.T, s previewStore) {
 	}
 	rows := []common.DataRow{
 		{"id": int64(9007199254740993), "max": int64(9223372036854775807), "min": int64(-9223372036854775808)},
-		{"id": int64(1), "ratio": 1.5, "nested": map[string]interface{}{"ids": []interface{}{int64(9007199254740995)}}},
+		{"id": int64(1), "ratio": 1.5, "nested": map[string]any{"ids": []any{int64(9007199254740995)}}},
 	}
 	if err := s.SaveNodePreview(run.ID, "n1", NodePreview{Columns: []string{"id", "max", "min"}, Rows: rows}); err != nil {
 		t.Fatalf("SaveNodePreview: %v", err)

@@ -103,9 +103,9 @@ func emitTestPipeline(t *testing.T, failing bool) (*store.SQLiteStore, *models.P
 		ID: "emit-1", Name: "emitting pipeline",
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "src",
-				Config: map[string]interface{}{"path": in, "format": "csv"}},
+				Config: map[string]any{"path": in, "format": "csv"}},
 			{ID: "dst", Type: models.NodeTypeSinkFile, Name: "dst",
-				Config: map[string]interface{}{"path": out, "format": "csv"}},
+				Config: map[string]any{"path": out, "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "dst"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -258,7 +258,7 @@ func TestAnUnnameableAssetIsSkipped(t *testing.T) {
 		ID: "p", Name: "p",
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "src",
-				Config: map[string]interface{}{"format": "csv"}}, // no path
+				Config: map[string]any{"format": "csv"}}, // no path
 		},
 	}
 	inputs, outputs := PipelineAssets(p)
@@ -278,9 +278,9 @@ func TestRepeatedAssetsAreDeduplicated(t *testing.T) {
 		ID: "p", Name: "p",
 		Nodes: []models.Node{
 			{ID: "a", Type: models.NodeTypeSourceFile, Name: "a",
-				Config: map[string]interface{}{"path": same, "format": "csv"}},
+				Config: map[string]any{"path": same, "format": "csv"}},
 			{ID: "b", Type: models.NodeTypeSourceFile, Name: "b",
-				Config: map[string]interface{}{"path": same, "format": "csv"}},
+				Config: map[string]any{"path": same, "format": "csv"}},
 		},
 	}
 	inputs, _ := PipelineAssets(p)

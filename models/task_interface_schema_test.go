@@ -41,7 +41,7 @@ func validateTaskInterfaceFixture(t *testing.T, sch *jsonschema.Schema, path str
 		t.Fatalf("read %s: %v", path, err)
 	}
 	if stripViolationField {
-		var m map[string]interface{}
+		var m map[string]any
 		if err := json.Unmarshal(data, &m); err != nil {
 			t.Fatalf("%s: unmarshal for _violation strip: %v", path, err)
 		}
@@ -112,14 +112,14 @@ func TestTaskInterfaceNegativeFixturesAreRejected(t *testing.T) {
 // inline cases exercising one JSON Schema mechanism at a time.
 func TestTaskInterfaceSchemaStructuralCases(t *testing.T) {
 	sch := compileTaskInterfaceSchema(t)
-	base := func() map[string]interface{} {
-		return map[string]interface{}{
+	base := func() map[string]any {
+		return map[string]any{
 			"contract": "brokoli.task-interface/v1",
-			"inputs":   map[string]interface{}{},
-			"outputs":  map[string]interface{}{},
+			"inputs":   map[string]any{},
+			"outputs":  map[string]any{},
 		}
 	}
-	validate := func(t *testing.T, m map[string]interface{}) error {
+	validate := func(t *testing.T, m map[string]any) error {
 		t.Helper()
 		data, err := json.Marshal(m)
 		if err != nil {
@@ -134,8 +134,8 @@ func TestTaskInterfaceSchemaStructuralCases(t *testing.T) {
 
 	t.Run("required:false with default is fine", func(t *testing.T) {
 		m := base()
-		m["parameters"] = map[string]interface{}{
-			"x": map[string]interface{}{"type": map[string]interface{}{"kind": "int64"}, "required": false, "default": 1},
+		m["parameters"] = map[string]any{
+			"x": map[string]any{"type": map[string]any{"kind": "int64"}, "required": false, "default": 1},
 		}
 		if err := validate(t, m); err != nil {
 			t.Fatalf("required:false with default should be accepted: %v", err)
@@ -144,8 +144,8 @@ func TestTaskInterfaceSchemaStructuralCases(t *testing.T) {
 
 	t.Run("required:true without default is fine", func(t *testing.T) {
 		m := base()
-		m["parameters"] = map[string]interface{}{
-			"x": map[string]interface{}{"type": map[string]interface{}{"kind": "int64"}, "required": true},
+		m["parameters"] = map[string]any{
+			"x": map[string]any{"type": map[string]any{"kind": "int64"}, "required": true},
 		}
 		if err := validate(t, m); err != nil {
 			t.Fatalf("required:true without default should be accepted: %v", err)
@@ -162,8 +162,8 @@ func TestTaskInterfaceSchemaStructuralCases(t *testing.T) {
 
 	t.Run("dataset row may be entirely absent (unknown row shape)", func(t *testing.T) {
 		m := base()
-		m["outputs"] = map[string]interface{}{
-			"result": map[string]interface{}{"value": map[string]interface{}{"kind": "dataset"}},
+		m["outputs"] = map[string]any{
+			"result": map[string]any{"value": map[string]any{"kind": "dataset"}},
 		}
 		if err := validate(t, m); err != nil {
 			t.Fatalf("a dataset port with no 'row' should be accepted (unknown, not an error): %v", err)
@@ -172,9 +172,9 @@ func TestTaskInterfaceSchemaStructuralCases(t *testing.T) {
 
 	t.Run("cardinality outside the closed enum is rejected", func(t *testing.T) {
 		m := base()
-		m["outputs"] = map[string]interface{}{
-			"result": map[string]interface{}{
-				"value":       map[string]interface{}{"kind": "scalar", "type": map[string]interface{}{"kind": "int64"}},
+		m["outputs"] = map[string]any{
+			"result": map[string]any{
+				"value":       map[string]any{"kind": "scalar", "type": map[string]any{"kind": "int64"}},
 				"cardinality": "all",
 			},
 		}

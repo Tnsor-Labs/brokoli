@@ -218,7 +218,7 @@ func (h *agentsAPI) create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	AuditLog(r, "create", "agent", a.ID, nil, map[string]interface{}{"name": a.Name, "role": a.Role, "owner_id": a.OwnerID})
+	AuditLog(r, "create", "agent", a.ID, nil, map[string]any{"name": a.Name, "role": a.Role, "owner_id": a.OwnerID})
 	writeJSON(w, http.StatusCreated, a)
 }
 
@@ -258,7 +258,7 @@ func (h *agentsAPI) update(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Role == nil && req.Description == nil {
 			updated, _ := h.users.GetAgent(a.ID)
-			AuditLog(r, "update", "agent", a.ID, map[string]interface{}{"avatar": a.Avatar}, map[string]interface{}{"avatar": *req.Avatar})
+			AuditLog(r, "update", "agent", a.ID, map[string]any{"avatar": a.Avatar}, map[string]any{"avatar": *req.Avatar})
 			writeJSON(w, http.StatusOK, updated)
 			return
 		}
@@ -286,7 +286,7 @@ func (h *agentsAPI) update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	AuditLog(r, "update", "agent", a.ID, map[string]interface{}{"role": a.Role}, map[string]interface{}{"role": role})
+	AuditLog(r, "update", "agent", a.ID, map[string]any{"role": a.Role}, map[string]any{"role": role})
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -302,7 +302,7 @@ func (h *agentsAPI) disable(w http.ResponseWriter, r *http.Request) {
 	if AgentHooks.Disabled != nil {
 		AgentHooks.Disabled(r, a)
 	}
-	AuditLog(r, "disable", "agent", a.ID, nil, map[string]interface{}{"name": a.Name})
+	AuditLog(r, "disable", "agent", a.ID, nil, map[string]any{"name": a.Name})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -346,8 +346,8 @@ func (h *agentsAPI) createToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	AuditLog(r, "create_token", "agent", a.ID, nil, map[string]interface{}{"token_id": rec.ID, "name": rec.Name, "expires_at": rec.ExpiresAt})
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
+	AuditLog(r, "create_token", "agent", a.ID, nil, map[string]any{"token_id": rec.ID, "name": rec.Name, "expires_at": rec.ExpiresAt})
+	writeJSON(w, http.StatusCreated, map[string]any{
 		"token": token, "record": rec,
 		"note": "This is the only time the token is shown. Store it where the agent reads its credentials.",
 	})
@@ -363,6 +363,6 @@ func (h *agentsAPI) revokeToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, ErrTokenNotFound.Error())
 		return
 	}
-	AuditLog(r, "revoke_token", "agent", a.ID, nil, map[string]interface{}{"token_id": tokenID})
+	AuditLog(r, "revoke_token", "agent", a.ID, nil, map[string]any{"token_id": tokenID})
 	w.WriteHeader(http.StatusNoContent)
 }

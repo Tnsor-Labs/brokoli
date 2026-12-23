@@ -51,7 +51,7 @@ func TestAPipelineThatStopsCapturingReleasesItsCapture(t *testing.T) {
 				{ID: "parent", Name: "parent"},
 				{ID: "child", Name: "child", DependsOn: []string{"parent"}, Nodes: []models.Node{{
 					ID: "n", Type: models.NodeTypeMigrate, Name: "n",
-					Config: map[string]interface{}{"cdc": true, "source_uri": "/tmp/s.db", "source_table": "t"},
+					Config: map[string]any{"cdc": true, "source_uri": "/tmp/s.db", "source_table": "t"},
 				}}},
 			} {
 				p.CreatedAt, p.UpdatedAt = now, now

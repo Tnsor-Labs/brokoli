@@ -83,7 +83,7 @@ output_data = {"columns": ["uid", "pid", "secret", "server_binary", "peer_file",
 }]}
 `
 
-func probeUserCode(t *testing.T, tenant string, config map[string]interface{}) common.DataRow {
+func probeUserCode(t *testing.T, tenant string, config map[string]any) common.DataRow {
 	t.Helper()
 	ctx := runas.WithTenant(context.Background(), tenant)
 	ds, stderr, err := ExecuteCodeNodeContext(ctx, isolationProbe, nil, config, nil, nil, 30)
@@ -116,7 +116,7 @@ func TestUserCodeRunsAsItsTenantsOwnUser(t *testing.T) {
 		t.Run("pool="+pool, func(t *testing.T) {
 			t.Setenv("BROKOLI_CODE_POOL", pool)
 			secret, binary := rootOnlyFile(t), serverBinary(t)
-			config := map[string]interface{}{"secret": secret, "server_binary": binary}
+			config := map[string]any{"secret": secret, "server_binary": binary}
 
 			// The control: without the setting the code is root, and the
 			// probe can tell -- otherwise "no" below would prove nothing.
@@ -176,7 +176,7 @@ output_data = {"columns": ["dir", "file", "pid"], "rows": [{"dir": d, "file": p,
 		_ = os.RemoveAll(fmt.Sprint(left["dir"]))
 	})
 
-	peer := map[string]interface{}{"secret": rootOnlyFile(t), "server_binary": serverBinary(t),
+	peer := map[string]any{"secret": rootOnlyFile(t), "server_binary": serverBinary(t),
 		"peer_file": left["file"], "peer_pid": fmt.Sprint(left["pid"])}
 	// The control: tenant A reaches both, so "no" below means isolation.
 	same := probeUserCode(t, "orgA/ws1", peer)
@@ -218,7 +218,7 @@ atexit.register(plant)
 `
 	leaked := func() (bool, error) {
 		ctx := runas.WithTenant(context.Background(), "orgA/ws1")
-		ds, _, err := ExecuteCodeNodeContext(ctx, script, input, map[string]interface{}{"secret": secret}, nil, nil, 30)
+		ds, _, err := ExecuteCodeNodeContext(ctx, script, input, map[string]any{"secret": secret}, nil, nil, 30)
 		if err != nil {
 			return false, err
 		}
@@ -253,7 +253,7 @@ func TestBashRunsAsItsTenantsOwnUser(t *testing.T) {
 	want, _ := runas.For("orgA/ws1")
 	r := newUnitTestRunner(t)
 	ctx := runas.WithTenant(context.Background(), "orgA/ws1")
-	node := models.Node{ID: "bash", Config: map[string]interface{}{
+	node := models.Node{ID: "bash", Config: map[string]any{
 		"command": fmt.Sprintf(`echo "uid=$(id -u)"; if cat %q >/dev/null 2>&1; then echo secret=yes; else echo secret=no; fi; echo "home=$HOME"; touch "$HOME/x"`, secret),
 	}}
 	if _, err := r.runBash(ctx, node, nil); err != nil {

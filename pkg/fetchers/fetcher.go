@@ -20,14 +20,14 @@ var fetcherFactories = map[string]func() Fetcher{
 }
 
 type Fetcher interface {
-	Fetch(source string, options map[string]interface{}) (*common.DataSet, error)
+	Fetch(source string, options map[string]any) (*common.DataSet, error)
 }
 
 // ContextFetcher is a Fetcher that can be bounded by a context. The engine
 // uses it when a fetcher offers it, so a node's deadline reaches the
 // request; a Fetcher without it still works, without that bound.
 type ContextFetcher interface {
-	FetchContext(ctx context.Context, source string, options map[string]interface{}) (*common.DataSet, error)
+	FetchContext(ctx context.Context, source string, options map[string]any) (*common.DataSet, error)
 }
 
 func GetFetcher(sourceType string) (Fetcher, error) {

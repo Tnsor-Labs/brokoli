@@ -9,13 +9,13 @@ import (
 	"time"
 )
 
-func preview(t *testing.T, body string) (int, map[string]interface{}) {
+func preview(t *testing.T, body string) (int, map[string]any) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/schedule/preview", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	SchedulePreview(rec, req)
 
-	var out map[string]interface{}
+	var out map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("response is not JSON (%d): %s", rec.Code, rec.Body.String())
 	}
@@ -37,7 +37,7 @@ func TestSchedulePreviewCompilesAPhrase(t *testing.T) {
 		t.Errorf("description = %v", out["description"])
 	}
 
-	next, _ := out["next"].([]interface{})
+	next, _ := out["next"].([]any)
 	if len(next) != 3 {
 		t.Fatalf("next has %d entries, want 3", len(next))
 	}
@@ -115,14 +115,14 @@ func TestSchedulePreviewLeavesUnknownShapesUndescribed(t *testing.T) {
 	if out["description"] != "" {
 		t.Errorf("description = %q, want empty rather than a guess", out["description"])
 	}
-	if next, _ := out["next"].([]interface{}); len(next) == 0 {
+	if next, _ := out["next"].([]any); len(next) == 0 {
 		t.Error("valid cron must still get occurrences")
 	}
 }
 
 func TestSchedulePreviewClampsCount(t *testing.T) {
 	_, out := preview(t, `{"input":"every hour","count":500}`)
-	next, _ := out["next"].([]interface{})
+	next, _ := out["next"].([]any)
 	if len(next) > 10 {
 		t.Errorf("count was not clamped: got %d occurrences", len(next))
 	}

@@ -122,14 +122,14 @@ func runCredentialedPages(t *testing.T, workerHasResolver bool, connWorkspace, p
 		ID: "remote-pages-credentials", Name: "Remote pages with a connection", Enabled: true,
 		WorkspaceID: pipelineWorkspace, CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Source", Config: map[string]interface{}{
+			{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Source", Config: map[string]any{
 				// An absolute URL is kept by connection resolution, which
 				// still adds the connection's Basic Auth and headers.
 				"url": srv.URL, "conn_id": "partner-api", "records": "results", "max_retries": float64(0),
-				"pagination": map[string]interface{}{"strategy": "offset", "page_size": float64(2)},
-				"execution":  map[string]interface{}{"max_concurrency": float64(2), "page_max_retries": float64(0)},
+				"pagination": map[string]any{"strategy": "offset", "page_size": float64(2)},
+				"execution":  map[string]any{"max_concurrency": float64(2), "page_max_retries": float64(0)},
 			}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": outPath, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": outPath, "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "source", To: "sink"}},
 	}
@@ -221,7 +221,7 @@ func TestARemotePageWithAMissingConnectionFails(t *testing.T) {
 	cr := NewConnectionResolver(s, nil)
 	_, err := ExecuteInstanceWorkOrderResolving(context.Background(), &extensions.InstanceWorkOrder{
 		NodeType: string(models.NodeTypeSourceAPI),
-		Config:   map[string]interface{}{"conn_id": "no-such-connection", "url": "/v1/items"},
+		Config:   map[string]any{"conn_id": "no-such-connection", "url": "/v1/items"},
 	}, cr)
 	if err == nil || !strings.Contains(err.Error(), "no-such-connection") {
 		t.Fatalf("err = %v, want the missing connection named", err)

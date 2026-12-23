@@ -26,7 +26,7 @@ import (
 // stubExecutor answers for one node type with whatever it is told to.
 type stubExecutor struct {
 	handles string
-	output  interface{}
+	output  any
 	logs    []string
 }
 
@@ -64,7 +64,7 @@ func onePipeline(nodeID string, nodeType models.NodeType, caps ...string) *model
 			ID:           nodeID,
 			Type:         nodeType,
 			Name:         nodeID,
-			Config:       map[string]interface{}{},
+			Config:       map[string]any{},
 			Capabilities: caps,
 		}},
 	}

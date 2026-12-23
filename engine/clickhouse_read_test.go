@@ -59,9 +59,9 @@ func TestClickHouseSourceDBReads(t *testing.T) {
 		ID: "ch-read", Name: "ch read", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceDB, Name: "S",
-				Config: map[string]interface{}{"uri": dsn, "query": "SELECT id, city, amount, flag FROM phase1_src ORDER BY id"}},
+				Config: map[string]any{"uri": dsn, "query": "SELECT id, city, amount, flag FROM phase1_src ORDER BY id"}},
 			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "F",
-				Config: map[string]interface{}{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
+				Config: map[string]any{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -177,15 +177,15 @@ func TestClickHouseWriteModesAreGatedByName(t *testing.T) {
 		}
 		t.Cleanup(func() { st.Close() })
 		eng := drainEngineOnCleanup(t, NewEngine(st))
-		cfg := map[string]interface{}{"uri": dsn, "table": "ch_gate_dst", "mode": mode, "create_table": createTable}
+		cfg := map[string]any{"uri": dsn, "table": "ch_gate_dst", "mode": mode, "create_table": createTable}
 		if mode == "upsert" {
-			cfg["key_columns"] = []interface{}{"id"}
+			cfg["key_columns"] = []any{"id"}
 		}
 		p := &models.Pipeline{
 			ID: "chg-" + mode, Name: mode, Enabled: true,
 			Nodes: []models.Node{
 				{ID: "src", Type: models.NodeTypeSourceDB, Name: "S",
-					Config: map[string]interface{}{"uri": pg, "query": "SELECT id FROM ch_gate_src"}},
+					Config: map[string]any{"uri": pg, "query": "SELECT id FROM ch_gate_src"}},
 				{ID: "sink", Type: models.NodeTypeSinkDB, Name: "K", Config: cfg},
 			},
 			Edges:     []models.Edge{{From: "src", To: "sink"}},

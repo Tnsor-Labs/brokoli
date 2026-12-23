@@ -26,7 +26,7 @@ func TestRunPipeline_BlockedByUnsatisfiedDep(t *testing.T) {
 	now := time.Now().UTC()
 	srcNode := models.Node{
 		ID: "src", Type: models.NodeTypeSourceFile, Name: "csv",
-		Config: map[string]interface{}{"path": "/tmp/nonexistent.csv"},
+		Config: map[string]any{"path": "/tmp/nonexistent.csv"},
 	}
 	up := &models.Pipeline{
 		ID: "up", Name: "Upstream",

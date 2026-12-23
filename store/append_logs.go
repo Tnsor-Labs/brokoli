@@ -9,7 +9,7 @@ import (
 
 // appendLogsTx inserts entries in order in one transaction, through one
 // prepared statement: all of them or, on any error, none.
-func appendLogsTx(db *sql.DB, insert string, entries []*models.LogEntry, argsOf func(*models.LogEntry) ([]interface{}, error)) (err error) {
+func appendLogsTx(db *sql.DB, insert string, entries []*models.LogEntry, argsOf func(*models.LogEntry) ([]any, error)) (err error) {
 	if len(entries) == 0 {
 		return nil
 	}

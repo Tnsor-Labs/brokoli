@@ -17,10 +17,10 @@ import (
 func attestationGraph(t *testing.T, qcNode models.Node, qcInputs []models.Edge, prov *models.NodeProvenance) *LineageGraph {
 	t.Helper()
 	nodes := []models.Node{
-		{ID: "src", Type: models.NodeTypeSourceFile, Config: map[string]interface{}{"path": "/in.csv"}},
-		{ID: "src2", Type: models.NodeTypeSourceFile, Config: map[string]interface{}{"path": "/in2.csv"}},
+		{ID: "src", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": "/in.csv"}},
+		{ID: "src2", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": "/in2.csv"}},
 		qcNode,
-		{ID: "dst", Type: models.NodeTypeSinkFile, Config: map[string]interface{}{"path": "/out.csv"}},
+		{ID: "dst", Type: models.NodeTypeSinkFile, Config: map[string]any{"path": "/out.csv"}},
 	}
 	edges := append(append([]models.Edge{}, qcInputs...), models.Edge{From: qcNode.ID, To: "dst"})
 	profiles := map[string]LineageProfile{
@@ -91,7 +91,7 @@ func TestAnythingShortOfProofStaysDeclared(t *testing.T) {
 		// case only the single-input rule refuses; a union's would also be
 		// refused by the identity rule and could hide its absence.
 		{"two inputs, a join", models.Node{ID: "qc", Type: models.NodeTypeJoin,
-			Config: map[string]interface{}{"left_key": "id"}},
+			Config: map[string]any{"left_key": "id"}},
 			[]models.Edge{{From: "src", To: "qc"}, {From: "src2", To: "qc"}},
 			record([]models.DatasetFact{{Node: "src", Digest: "sha256:a"}, {Node: "src2", Digest: "sha256:c"}}, "sha256:a")},
 		{"two inputs, a union", models.Node{ID: "qc", Type: models.NodeTypeUnion},
@@ -121,8 +121,8 @@ func TestARenamedColumnIsNeverAttested(t *testing.T) {
 	// rename changes the header, so the digests could not match. The rule
 	// is still what keeps an attested edge meaning "the same column,
 	// untouched", whatever a record claims.
-	tf := models.Node{ID: "qc", Type: models.NodeTypeTransform, Config: map[string]interface{}{
-		"rules": []interface{}{map[string]interface{}{"type": "rename", "mapping": map[string]interface{}{"amount": "total"}}},
+	tf := models.Node{ID: "qc", Type: models.NodeTypeTransform, Config: map[string]any{
+		"rules": []any{map[string]any{"type": "rename", "mapping": map[string]any{"amount": "total"}}},
 	}}
 	g := attestationGraph(t, tf, []models.Edge{{From: "src", To: "qc"}},
 		record([]models.DatasetFact{{Node: "src", Digest: "sha256:a"}}, "sha256:a"))
@@ -142,8 +142,8 @@ func TestARenamedColumnIsNeverAttested(t *testing.T) {
 }
 
 func TestADerivedColumnIsNeverAttested(t *testing.T) {
-	tf := models.Node{ID: "qc", Type: models.NodeTypeTransform, Config: map[string]interface{}{
-		"rules": []interface{}{map[string]interface{}{"type": "add_column", "name": "total", "expression": "amount * id"}},
+	tf := models.Node{ID: "qc", Type: models.NodeTypeTransform, Config: map[string]any{
+		"rules": []any{map[string]any{"type": "add_column", "name": "total", "expression": "amount * id"}},
 	}}
 	// Contrived: equal digests on a node that declares a derived column.
 	// The digest claim is about bytes; the edge claim is about columns, and

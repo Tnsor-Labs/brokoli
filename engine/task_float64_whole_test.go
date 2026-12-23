@@ -18,15 +18,15 @@ func TestNodeTaskReturningAWholeFloat64PassesItsOutputContract(t *testing.T) {
 	digest := e.nodeBundle(t, "export function run() {\n  return [{ score: 5.0 }, { score: 0.5 }];\n}\n")
 	p := &models.Pipeline{
 		ID: "p-node-whole-float", Name: "p-node-whole-float", Enabled: true, OrgID: taskOrg,
-		Nodes: []models.Node{{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]interface{}{
-			"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
-		}, Interface: map[string]interface{}{
+		Nodes: []models.Node{{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]any{
+			"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
+		}, Interface: map[string]any{
 			"contract": "brokoli.task-interface/v1",
-			"inputs":   map[string]interface{}{},
-			"outputs": map[string]interface{}{"result": map[string]interface{}{"value": map[string]interface{}{
+			"inputs":   map[string]any{},
+			"outputs": map[string]any{"result": map[string]any{"value": map[string]any{
 				"kind": "dataset",
-				"row": map[string]interface{}{"kind": "record", "fields": []interface{}{
-					map[string]interface{}{"name": "score", "type": map[string]interface{}{"kind": "float64"}, "required": true},
+				"row": map[string]any{"kind": "record", "fields": []any{
+					map[string]any{"name": "score", "type": map[string]any{"kind": "float64"}, "required": true},
 				}},
 			}}},
 		}}},

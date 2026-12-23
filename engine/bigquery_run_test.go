@@ -29,7 +29,7 @@ func TestBigQuerySourceAndSinkInARun(t *testing.T) {
 	const uri = "bigquery://test/brokoli_test"
 	const rows = 2*streamBatchRows + 500
 	from, to := fmt.Sprintf("run_from_%d", time.Now().UnixNano()), fmt.Sprintf("run_to_%d", time.Now().UnixNano())
-	config, auth := map[string]interface{}{}, googleAuth{}
+	config, auth := map[string]any{}, googleAuth{}
 	query := func(q string) *common.DataSet {
 		t.Helper()
 		ds, err := QueryBigQuery(t.Context(), uri, q, config, auth)
@@ -59,10 +59,10 @@ func TestBigQuerySourceAndSinkInARun(t *testing.T) {
 	now := time.Now().UTC()
 	p := &models.Pipeline{ID: "bq-run", Name: "bq", Enabled: true, CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "Read-Orders", Type: models.NodeTypeSourceDB, Name: "read", Config: map[string]interface{}{
+			{ID: "Read-Orders", Type: models.NodeTypeSourceDB, Name: "read", Config: map[string]any{
 				"uri": uri, "query": "SELECT id, name FROM " + from + " ORDER BY id"}},
-			{ID: "load", Type: models.NodeTypeSinkDB, Name: "load", Config: map[string]interface{}{"uri": uri, "table": to}},
-			{ID: "file", Type: models.NodeTypeSinkFile, Name: "file", Config: map[string]interface{}{"path": out, "format": "csv"}},
+			{ID: "load", Type: models.NodeTypeSinkDB, Name: "load", Config: map[string]any{"uri": uri, "table": to}},
+			{ID: "file", Type: models.NodeTypeSinkFile, Name: "file", Config: map[string]any{"path": out, "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "Read-Orders", To: "load"}, {From: "Read-Orders", To: "file"}},
 	}
@@ -101,7 +101,7 @@ func TestBigQueryValues(t *testing.T) {
 	for name, tc := range map[string]struct {
 		in    bigquery.Value
 		field *bigquery.FieldSchema
-		want  interface{}
+		want  any
 	}{
 		"null":           {nil, field(bigquery.NumericFieldType), nil},
 		"int":            {int64(1) << 60, field(bigquery.IntegerFieldType), int64(1) << 60},
@@ -112,10 +112,10 @@ func TestBigQueryValues(t *testing.T) {
 		"date":           {civil.DateOf(day), field(bigquery.DateFieldType), day},
 		"datetime":       {civil.DateTimeOf(day.Add(90 * time.Minute)), field(bigquery.DateTimeFieldType), day.Add(90 * time.Minute)},
 		"time":           {civil.Time{Hour: 5, Minute: 6, Second: 7}, field(bigquery.TimeFieldType), "05:06:07"},
-		"unbounded date": {&bigquery.RangeValue{Start: civil.DateOf(day)}, field(bigquery.RangeFieldType), map[string]interface{}{"start": day, "end": nil}},
+		"unbounded date": {&bigquery.RangeValue{Start: civil.DateOf(day)}, field(bigquery.RangeFieldType), map[string]any{"start": day, "end": nil}},
 		"array of records": {
 			[]bigquery.Value{[]bigquery.Value{"a", rat("0.5")}, []bigquery.Value{"b", nil}}, record,
-			[]interface{}{map[string]interface{}{"sku": "a", "price": 0.5}, map[string]interface{}{"sku": "b", "price": nil}},
+			[]any{map[string]any{"sku": "a", "price": 0.5}, map[string]any{"sku": "b", "price": nil}},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

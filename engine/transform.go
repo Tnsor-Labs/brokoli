@@ -24,18 +24,18 @@ type TransformRule struct {
 	Condition  string            `json:"condition,omitempty"`
 	Ascending  bool              `json:"ascending,omitempty"`
 	// Aggregate fields
-	GroupBy           []string               `json:"group_by,omitempty"`     // columns to group by
-	AggFields         []AggField             `json:"agg_fields,omitempty"`   // aggregation definitions
-	Aggregations      []AggField             `json:"aggregations,omitempty"` // alias for agg_fields (template compat)
-	Projections       []ProjectionField      `json:"projections,omitempty"`
-	ExpressionVersion int                    `json:"expression_version,omitempty"`
-	Predicate         map[string]interface{} `json:"predicate,omitempty"`
+	GroupBy           []string          `json:"group_by,omitempty"`     // columns to group by
+	AggFields         []AggField        `json:"agg_fields,omitempty"`   // aggregation definitions
+	Aggregations      []AggField        `json:"aggregations,omitempty"` // alias for agg_fields (template compat)
+	Projections       []ProjectionField `json:"projections,omitempty"`
+	ExpressionVersion int               `json:"expression_version,omitempty"`
+	Predicate         map[string]any    `json:"predicate,omitempty"`
 }
 
 // ProjectionField is a named output expression in a native project rule.
 type ProjectionField struct {
-	Name string                 `json:"name"`
-	Expr map[string]interface{} `json:"expr"`
+	Name string         `json:"name"`
+	Expr map[string]any `json:"expr"`
 }
 
 // AggField defines an aggregation operation on a column.
@@ -352,7 +352,7 @@ func newConditionMatcher(cond string) (conditionMatcher, error) {
 // exactly, and parsing a decimal integer rounds as converting it does.
 // float32 is not among them, because its %v is shortest for 32 bits and
 // parses back as a different float64.
-func cellNumber(v interface{}) (float64, bool) {
+func cellNumber(v any) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
 		return n, true
@@ -367,7 +367,7 @@ func cellNumber(v interface{}) (float64, bool) {
 
 // cellText is a cell as the condition compares it: its %v rendering,
 // without the formatting call for the common case of a string.
-func cellText(v interface{}) string {
+func cellText(v any) string {
 	if s, ok := v.(string); ok {
 		return s
 	}
@@ -536,7 +536,7 @@ const maxExactInt = 1 << 53
 // and that rounding preserves order), an integer within 2^53, text that is
 // exactly one of those, and a short plain decimal (see shortDecimal). Anything else that reads as a number keeps the
 // exact big.Float, as every number did before.
-func sortKeyOf(v interface{}) sortKey {
+func sortKeyOf(v any) sortKey {
 	switch n := v.(type) {
 	case nil:
 		return sortKey{class: sortClassNull}
@@ -686,7 +686,7 @@ func compareSortKeys(a, b sortKey) int {
 func deduplicate(r TransformRule, ds *common.DataSet) error {
 	seen := make(map[string]bool)
 	var kept []common.DataRow
-	parts := make([]interface{}, len(r.Columns))
+	parts := make([]any, len(r.Columns))
 	for _, row := range ds.Rows {
 		for i, col := range r.Columns {
 			parts[i] = row[col]
@@ -711,7 +711,7 @@ func aggregate(r TransformRule, ds *common.DataSet) error {
 	return nil
 }
 
-func toAggFloat(v interface{}) (float64, bool) {
+func toAggFloat(v any) (float64, bool) {
 	if v == nil {
 		return 0, false
 	}

@@ -181,9 +181,9 @@ func TestCrashRecoveryBaselineProcess(t *testing.T) {
 		ID: "crash-harness", Name: "Crash Harness", Enabled: true,
 		CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": inputPath}},
-			{ID: "condition", Type: models.NodeTypeCondition, Name: "Condition", Config: map[string]interface{}{}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": outputPath, "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": inputPath}},
+			{ID: "condition", Type: models.NodeTypeCondition, Name: "Condition", Config: map[string]any{}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": outputPath, "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "source", To: "condition"}, {From: "condition", To: "sink"}},
 	}

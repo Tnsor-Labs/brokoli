@@ -107,7 +107,7 @@ func (h *triggersAPI) feed(w http.ResponseWriter, r *http.Request) {
 		}
 		events = append(events, json.RawMessage(d.payload))
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"events": events, "cursor": cursor.String()})
+	writeJSON(w, http.StatusOK, map[string]any{"events": events, "cursor": cursor.String()})
 }
 
 // feedRefusal is why d may not be read by its agent now, or "".
@@ -151,7 +151,7 @@ func (h *triggersAPI) test(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not queue the test event")
 		return
 	}
-	AuditLog(r, "test_trigger", "agent", a.ID, nil, map[string]interface{}{"trigger_id": t.ID, "delivery_id": del.ID})
+	AuditLog(r, "test_trigger", "agent", a.ID, nil, map[string]any{"trigger_id": t.ID, "delivery_id": del.ID})
 	writeJSON(w, http.StatusAccepted, map[string]string{"delivery_id": del.ID, "pipeline_id": p.ID,
 		"note": "Queued; it is sent within a few seconds. The event carries \"test\": true."})
 }
@@ -205,7 +205,7 @@ func (h *triggersAPI) redeliver(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, ErrDeliveryNotFound.Error())
 		return
 	}
-	AuditLog(r, "redeliver_trigger_event", "agent", a.ID, nil, map[string]interface{}{"trigger_id": t.ID, "delivery_id": id})
+	AuditLog(r, "redeliver_trigger_event", "agent", a.ID, nil, map[string]any{"trigger_id": t.ID, "delivery_id": id})
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": DeliveryPending, "note": "Queued; it is sent within a few seconds."})
 }
 
@@ -295,17 +295,17 @@ func (h *triggersAPI) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	AuditLog(r, "create_trigger", "agent", a.ID, nil, map[string]interface{}{
+	AuditLog(r, "create_trigger", "agent", a.ID, nil, map[string]any{
 		"trigger_id": t.ID, "events": t.Events, "pipeline_id": t.PipelineID, "url": t.URL,
 	})
 	if t.Delivery == DeliveryFeed {
-		writeJSON(w, http.StatusCreated, map[string]interface{}{
+		writeJSON(w, http.StatusCreated, map[string]any{
 			"trigger": t,
 			"note":    "The agent reads its events with its own token: GET /api/agents/me/events, or the next_events MCP tool.",
 		})
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
+	writeJSON(w, http.StatusCreated, map[string]any{
 		"trigger": t, "secret": secret,
 		"note": "This is the only time the signing secret is shown. The receiver verifies deliveries with it (Standard Webhooks).",
 	})
@@ -324,7 +324,7 @@ func (h *triggersAPI) update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a trigger's delivery cannot change; make a new trigger and remove this one")
 		return
 	}
-	before := map[string]interface{}{"events": t.Events, "pipeline_id": t.PipelineID, "url": t.URL,
+	before := map[string]any{"events": t.Events, "pipeline_id": t.PipelineID, "url": t.URL,
 		"cooldown_seconds": t.CooldownSeconds, "enabled": t.Enabled}
 	if in.Events != nil {
 		t.Events = in.Events
@@ -349,7 +349,7 @@ func (h *triggersAPI) update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not update the trigger")
 		return
 	}
-	AuditLog(r, "update_trigger", "agent", a.ID, before, map[string]interface{}{"trigger_id": t.ID, "events": t.Events,
+	AuditLog(r, "update_trigger", "agent", a.ID, before, map[string]any{"trigger_id": t.ID, "events": t.Events,
 		"pipeline_id": t.PipelineID, "url": t.URL, "cooldown_seconds": t.CooldownSeconds, "enabled": t.Enabled})
 	writeJSON(w, http.StatusOK, t)
 }
@@ -363,7 +363,7 @@ func (h *triggersAPI) remove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not remove the trigger")
 		return
 	}
-	AuditLog(r, "delete_trigger", "agent", a.ID, map[string]interface{}{"trigger_id": t.ID}, nil)
+	AuditLog(r, "delete_trigger", "agent", a.ID, map[string]any{"trigger_id": t.ID}, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -385,8 +385,8 @@ func (h *triggersAPI) rotate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	AuditLog(r, "rotate_trigger_secret", "agent", a.ID, nil, map[string]interface{}{"trigger_id": t.ID})
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	AuditLog(r, "rotate_trigger_secret", "agent", a.ID, nil, map[string]any{"trigger_id": t.ID})
+	writeJSON(w, http.StatusOK, map[string]any{
 		"secret": secret,
 		"note":   "This is the only time the new secret is shown. For 24 hours deliveries are signed with both the old and the new secret.",
 	})

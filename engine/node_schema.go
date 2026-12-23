@@ -12,27 +12,27 @@ import (
 // declaredOutputSchema converts the validated BPTD output contract into the
 // engine's compact runtime type map. Unknown/container types stay unknown but
 // the declared column names remain available to downstream nodes.
-func declaredOutputSchema(config map[string]interface{}) (columnSchema, error) {
+func declaredOutputSchema(config map[string]any) (columnSchema, error) {
 	raw, ok := config["output_schema"]
 	if !ok {
 		return nil, nil
 	}
-	schema, ok := raw.(map[string]interface{})
+	schema, ok := raw.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("output_schema must be an object")
 	}
-	columns, ok := schema["columns"].([]interface{})
+	columns, ok := schema["columns"].([]any)
 	if !ok {
 		return nil, fmt.Errorf("output_schema columns must be an array")
 	}
 	out := make(columnSchema, len(columns))
 	for _, rawColumn := range columns {
-		column, ok := rawColumn.(map[string]interface{})
+		column, ok := rawColumn.(map[string]any)
 		if !ok {
 			continue
 		}
 		name, _ := column["name"].(string)
-		typ, _ := column["type"].(map[string]interface{})
+		typ, _ := column["type"].(map[string]any)
 		kind, _ := typ["kind"].(string)
 		if name == "" {
 			continue
@@ -61,7 +61,7 @@ func declaredOutputSchema(config map[string]interface{}) (columnSchema, error) {
 	return out, nil
 }
 
-func declaredSchemaInt(typ map[string]interface{}, key string) int {
+func declaredSchemaInt(typ map[string]any, key string) int {
 	switch value := typ[key].(type) {
 	case int:
 		return value
@@ -273,12 +273,12 @@ func applyRuleToSchema(rule TransformRule, in columnSchema) columnSchema {
 	}
 }
 
-func expressionColumnType(expr map[string]interface{}, in columnSchema) dbdialect.ColumnType {
+func expressionColumnType(expr map[string]any, in columnSchema) dbdialect.ColumnType {
 	unknown := dbdialect.ColumnType{Class: dbdialect.TypeUnknown, Nullable: true}
 	op, _ := expr["op"].(string)
 	switch op {
 	case "column":
-		path, _ := expr["path"].([]interface{})
+		path, _ := expr["path"].([]any)
 		if len(path) == 1 {
 			name, _ := path[0].(string)
 			if ct, ok := in[name]; ok {
@@ -317,9 +317,9 @@ func expressionColumnType(expr map[string]interface{}, in columnSchema) dbdialec
 		}
 		return unknown
 	case "coalesce":
-		args, _ := expr["args"].([]interface{})
+		args, _ := expr["args"].([]any)
 		for _, raw := range args {
-			if child, ok := raw.(map[string]interface{}); ok {
+			if child, ok := raw.(map[string]any); ok {
 				ct := expressionColumnType(child, in)
 				if ct.Class != dbdialect.TypeUnknown {
 					return ct
@@ -327,10 +327,10 @@ func expressionColumnType(expr map[string]interface{}, in columnSchema) dbdialec
 			}
 		}
 	case "case_when":
-		branches, _ := expr["branches"].([]interface{})
+		branches, _ := expr["branches"].([]any)
 		var result dbdialect.ColumnType
 		for _, raw := range branches {
-			branch, _ := raw.(map[string]interface{})
+			branch, _ := raw.(map[string]any)
 			ct := expressionColumnType(expressionChild(branch, "then"), in)
 			if ct.Class == dbdialect.TypeUnknown {
 				return unknown
@@ -349,8 +349,8 @@ func expressionColumnType(expr map[string]interface{}, in columnSchema) dbdialec
 	return unknown
 }
 
-func expressionChild(expr map[string]interface{}, key string) map[string]interface{} {
-	child, _ := expr[key].(map[string]interface{})
+func expressionChild(expr map[string]any, key string) map[string]any {
+	child, _ := expr[key].(map[string]any)
 	return child
 }
 

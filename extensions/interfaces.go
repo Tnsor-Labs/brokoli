@@ -45,16 +45,16 @@ type AuditLogger interface {
 
 // AuditEntry represents a single auditable action.
 type AuditEntry struct {
-	ID         string                 `json:"id"`
-	Timestamp  time.Time              `json:"timestamp"`
-	UserID     string                 `json:"user_id"`
-	Username   string                 `json:"username"`
-	Action     string                 `json:"action"`   // create, update, delete, run, cancel, login
-	Resource   string                 `json:"resource"` // pipeline, connection, variable, user
-	ResourceID string                 `json:"resource_id"`
-	Before     map[string]interface{} `json:"before,omitempty"` // state before change
-	After      map[string]interface{} `json:"after,omitempty"`  // state after change
-	IP         string                 `json:"ip"`
+	ID         string         `json:"id"`
+	Timestamp  time.Time      `json:"timestamp"`
+	UserID     string         `json:"user_id"`
+	Username   string         `json:"username"`
+	Action     string         `json:"action"`   // create, update, delete, run, cancel, login
+	Resource   string         `json:"resource"` // pipeline, connection, variable, user
+	ResourceID string         `json:"resource_id"`
+	Before     map[string]any `json:"before,omitempty"` // state before change
+	After      map[string]any `json:"after,omitempty"`  // state after change
+	IP         string         `json:"ip"`
 
 	// Metadata carries contextual fields that do not warrant their own
 	// column — today, the tenant the action happened in.
@@ -65,7 +65,7 @@ type AuditEntry struct {
 	// variables, runs) had nowhere to put a tenant, so it all
 	// disappeared from the audit view — on a live instance, 66 of 67
 	// stored entries could not be read back.
-	Metadata map[string]interface{} `json:"metadata,omitempty"`
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 // AuditFilter for querying audit logs.
@@ -136,8 +136,8 @@ type UnitPlan struct {
 	Units []Unit
 	// State is the cursor the units start from, NextState the one that
 	// holds once all of them have been read.
-	State     map[string]interface{}
-	NextState map[string]interface{}
+	State     map[string]any
+	NextState map[string]any
 	Logs      []string
 }
 
@@ -148,7 +148,7 @@ type Unit struct {
 	// Label describes it to a person, and may be empty.
 	Label string
 	// Params is what the source needs to read this unit.
-	Params map[string]interface{}
+	Params map[string]any
 }
 
 // ExecutionContext passed to a NodeExecutor.
@@ -168,8 +168,8 @@ type ExecutionContext struct {
 	NodeID     string
 	NodeType   string
 	NodeName   string
-	Config     map[string]interface{}
-	InputData  interface{} // *common.DataSet
+	Config     map[string]any
+	InputData  any // *common.DataSet
 	PipelineID string
 
 	// Attempt mirrors models.NodeRun.Attempt / models.ExecutionAttempt.Attempt:
@@ -204,7 +204,7 @@ type ExecutionContext struct {
 
 // ExecutionResult from a NodeExecutor.
 type ExecutionResult struct {
-	OutputData interface{} // *common.DataSet
+	OutputData any // *common.DataSet
 	RowCount   int
 	DurationMs int64
 	Logs       []string
@@ -327,7 +327,7 @@ type PlatformProvider interface {
 	// The crypto config is there so a provider that stores a secret of
 	// its own encrypts it with the same key core uses, rather than
 	// re-deriving one from the environment and silently disagreeing.
-	RegisterRoutes(r interface{}, s interface{}, userStore interface{}, engine ...interface{})
+	RegisterRoutes(r any, s any, userStore any, engine ...any)
 
 	// StartServices starts background services (trial checker, etc).
 	//
@@ -343,13 +343,13 @@ type PlatformProvider interface {
 	// recovery-related off the engine and installs it only in
 	// RegisterRoutes is therefore absent from the exact process doing the
 	// recovering, and absent silently.
-	StartServices(s interface{}, engine ...interface{})
+	StartServices(s any, engine ...any)
 
 	// StopServices stops background services.
 	StopServices()
 
 	// MigrateDB runs platform-specific database migrations.
-	MigrateDB(db interface{})
+	MigrateDB(db any)
 }
 
 // TeamProvider handles team-tier features.
@@ -360,13 +360,13 @@ type TeamProvider interface {
 	Enabled() bool
 
 	// RegisterRoutes adds team-specific API routes (workspaces, roles, alerts config, etc).
-	RegisterRoutes(r interface{}, s interface{})
+	RegisterRoutes(r any, s any)
 
 	// PermissionMiddleware returns middleware that checks permissions (no-op in free tier).
-	PermissionMiddleware(permission string) interface{}
+	PermissionMiddleware(permission string) any
 
 	// MigrateDB runs team-specific database migrations.
-	MigrateDB(db interface{})
+	MigrateDB(db any)
 }
 
 // ── Distributed Infrastructure ──
@@ -587,7 +587,7 @@ type RunJob struct {
 // ItemColumns/ItemRow inline common.DataSet's shape as plain JSON-safe
 // types rather than importing pkg/common here: this package deliberately
 // stays import-light (see ExecutionContext.InputData's own
-// interface{} // *common.DataSet convention above) since it's a low-level
+// any // *common.DataSet convention above) since it's a low-level
 // interface package many others import.
 type InstanceWorkOrder struct {
 	// NodeType is the work unit's node type (e.g. "code") — a remote
@@ -613,7 +613,7 @@ type InstanceWorkOrder struct {
 	// Config is the node-specific execution config. Code expansion dispatch
 	// strips script/expansion metadata before populating it; source_api page
 	// dispatch carries the request/response config needed to parse one page.
-	Config map[string]interface{} `json:"config,omitempty"`
+	Config map[string]any `json:"config,omitempty"`
 	// InputColumns/InputRows carry a task node's whole input dataset
 	// (ADR-033 phase 5b), as opposed to ItemColumns/ItemRow above, which
 	// carry ONE expansion item. Inline like every other WorkOrder field
@@ -623,8 +623,8 @@ type InstanceWorkOrder struct {
 	// dataset too big to inline needs. Until then a task whose input
 	// exceeds the cap is refused by name rather than silently producing
 	// an enormous job payload.
-	InputColumns []string                 `json:"input_columns,omitempty"`
-	InputRows    []map[string]interface{} `json:"input_rows,omitempty"`
+	InputColumns []string         `json:"input_columns,omitempty"`
+	InputRows    []map[string]any `json:"input_rows,omitempty"`
 	// NodeInterface is the node's own ADR-032 Interface (models.Node.Interface),
 	// carried alongside Config for ADR-033's task-node dispatch: a remote
 	// claimant validates the task's returned value against its declared
@@ -632,11 +632,11 @@ type InstanceWorkOrder struct {
 	// does, rather than trusting a remote harness's claim uncritically.
 	// nil when the node carries no explicit interface -- absence is honest
 	// (ADR-032 section 6), and validation is skipped rather than guessed.
-	NodeInterface map[string]interface{} `json:"node_interface,omitempty"`
+	NodeInterface map[string]any `json:"node_interface,omitempty"`
 	// ItemColumns/ItemRow is this instance's one-row input dataset (a
 	// dynamic-expansion item).
-	ItemColumns []string               `json:"item_columns,omitempty"`
-	ItemRow     map[string]interface{} `json:"item_row,omitempty"`
+	ItemColumns []string       `json:"item_columns,omitempty"`
+	ItemRow     map[string]any `json:"item_row,omitempty"`
 	// RunParams carries the run's own params (${param.x} interpolation),
 	// mirroring RunJob.Params.
 	RunParams map[string]string `json:"run_params,omitempty"`
@@ -686,7 +686,7 @@ type InstanceWorkOrder struct {
 	// a declared float would arrive as "0.9" -- a wrong type rather than a
 	// missing one. Additive and omitempty, so an older claimant ignores it
 	// and reads RunParams exactly as before.
-	TypedParams map[string]interface{} `json:"typed_params,omitempty"`
+	TypedParams map[string]any `json:"typed_params,omitempty"`
 	// TimeoutSeconds bounds this instance's execution — mirrors
 	// executeExpansionInstance's timeoutSec parameter, and is what a
 	// remote claimant's own lease duration should be derived from (see
@@ -715,19 +715,19 @@ type InstanceWorkOrder struct {
 
 // MigrateWorkOrder is the credential-free payload for one migrate partition.
 type MigrateWorkOrder struct {
-	SourceConnID   string                 `json:"source_conn_id,omitempty"`
-	DestConnID     string                 `json:"dest_conn_id,omitempty"`
-	SourceURI      string                 `json:"source_uri,omitempty"`
-	DestURI        string                 `json:"dest_uri,omitempty"`
-	SourceQuery    string                 `json:"source_query"`
-	DestTable      string                 `json:"dest_table"`
-	Dialect        string                 `json:"dialect,omitempty"`
-	Mode           string                 `json:"mode,omitempty"`
-	KeyColumns     []string               `json:"key_columns,omitempty"`
-	ChunkSize      int                    `json:"chunk_size,omitempty"`
-	CreateTable    bool                   `json:"create_table,omitempty"`
-	Partition      map[string]interface{} `json:"partition"`
-	PartitionIndex int                    `json:"partition_index"`
+	SourceConnID   string         `json:"source_conn_id,omitempty"`
+	DestConnID     string         `json:"dest_conn_id,omitempty"`
+	SourceURI      string         `json:"source_uri,omitempty"`
+	DestURI        string         `json:"dest_uri,omitempty"`
+	SourceQuery    string         `json:"source_query"`
+	DestTable      string         `json:"dest_table"`
+	Dialect        string         `json:"dialect,omitempty"`
+	Mode           string         `json:"mode,omitempty"`
+	KeyColumns     []string       `json:"key_columns,omitempty"`
+	ChunkSize      int            `json:"chunk_size,omitempty"`
+	CreateTable    bool           `json:"create_table,omitempty"`
+	Partition      map[string]any `json:"partition"`
+	PartitionIndex int            `json:"partition_index"`
 }
 
 // ErrQueueClosed is returned by Dequeue when the queue is shut down.
@@ -792,12 +792,12 @@ type PIIDetection struct {
 
 // DataContractProvider validates data contracts.
 type DataContractProvider interface {
-	Validate(contract DataContract, columns []string, rows []map[string]interface{}) []ContractViolation
+	Validate(contract DataContract, columns []string, rows []map[string]any) []ContractViolation
 }
 
 // PIIDetector scans data for PII.
 type PIIDetector interface {
-	Scan(columns []string, rows []map[string]interface{}, sampleSize int) []PIIDetection
+	Scan(columns []string, rows []map[string]any, sampleSize int) []PIIDetection
 }
 
 // LineageDataset is one external dataset a run read or wrote.

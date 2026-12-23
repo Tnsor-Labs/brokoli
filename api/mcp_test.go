@@ -103,14 +103,14 @@ func seedOrders(t *testing.T, s store.Store) *models.Pipeline {
 	p := &models.Pipeline{
 		ID: "p-orders", PipelineID: "orders", Name: "Orders", Enabled: true, WorkspaceID: models.DefaultWorkspaceID, WebhookToken: "whk-very-secret",
 		Nodes: []models.Node{
-			{ID: "fetch", Type: "source_api", Name: "Fetch orders", Position: models.Position{X: 10, Y: 20}, Config: map[string]interface{}{
+			{ID: "fetch", Type: "source_api", Name: "Fetch orders", Position: models.Position{X: 10, Y: 20}, Config: map[string]any{
 				"url":      "https://shop.example.com/v2/orders",
-				"headers":  map[string]interface{}{"Authorization": "Bearer abcdefghijklmnop", "Accept": "application/json"},
+				"headers":  map[string]any{"Authorization": "Bearer abcdefghijklmnop", "Accept": "application/json"},
 				"password": "hunter2",
 				"dsn":      "postgres://shop:pa55word@db.example.com/shop",
 				"api_key":  "{{ secret.shop_key }}",
 			}},
-			{ID: "clean", Type: "transform", Name: "Clean", Config: map[string]interface{}{}},
+			{ID: "clean", Type: "transform", Name: "Clean", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{{From: "fetch", To: "clean"}},
 	}

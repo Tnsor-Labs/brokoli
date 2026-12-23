@@ -389,22 +389,22 @@ func refuseFilter(key, reason string) string {
 }
 
 // ResolveConfig deep-resolves all string values in a config map.
-func (vc *VariableContext) ResolveConfig(config map[string]interface{}) map[string]interface{} {
-	resolved := make(map[string]interface{}, len(config))
+func (vc *VariableContext) ResolveConfig(config map[string]any) map[string]any {
+	resolved := make(map[string]any, len(config))
 	for k, v := range config {
 		resolved[k] = vc.resolveValue(v)
 	}
 	return resolved
 }
 
-func (vc *VariableContext) resolveValue(v interface{}) interface{} {
+func (vc *VariableContext) resolveValue(v any) any {
 	switch val := v.(type) {
 	case string:
 		return vc.Resolve(val)
-	case map[string]interface{}:
+	case map[string]any:
 		return vc.ResolveConfig(val)
-	case []interface{}:
-		result := make([]interface{}, len(val))
+	case []any:
+		result := make([]any, len(val))
 		for i, item := range val {
 			result[i] = vc.resolveValue(item)
 		}

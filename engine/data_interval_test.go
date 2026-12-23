@@ -35,9 +35,9 @@ func TestRunPipelineOptsStampsAndResolvesTheInterval(t *testing.T) {
 		ID: "ivp", Name: "ivp", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-				Config: map[string]interface{}{"path": csv, "format": "csv"}},
+				Config: map[string]any{"path": csv, "format": "csv"}},
 			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "K",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"path":   filepath.Join(dir, "out-${interval.end}.csv"),
 					"format": "csv"}},
 		},
@@ -217,9 +217,9 @@ func TestResumedRunKeepsItsInterval(t *testing.T) {
 		ID: "rvp", Name: "rvp", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-				Config: map[string]interface{}{"path": csv, "format": "csv"}},
+				Config: map[string]any{"path": csv, "format": "csv"}},
 			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "K",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"path":   filepath.Join(blocked, "out-${interval.start}.csv"),
 					"format": "csv"}},
 		},

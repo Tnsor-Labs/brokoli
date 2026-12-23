@@ -602,11 +602,11 @@ func TestATrimTheDatabaseWouldMisreadRunsInTheEngine(t *testing.T) {
 	trim := TransformRule{Type: "apply_function", Column: "v", Function: "trim"}
 	count := TransformRule{Type: "aggregate", GroupBy: []string{"v"}, AggFields: []AggField{{Function: "count", Column: "v", Alias: "n"}}}
 	pushed := func(uri string, rules ...TransformRule) bool {
-		maps := make([]interface{}, len(rules))
+		maps := make([]any, len(rules))
 		for i, rule := range rules {
 			maps[i] = transformRuleToMap(rule)
 		}
-		transform := models.Node{ID: "clean", Type: models.NodeTypeTransform, Config: map[string]interface{}{"rules": maps}}
+		transform := models.Node{ID: "clean", Type: models.NodeTypeTransform, Config: map[string]any{"rules": maps}}
 		r := &Runner{ctx: context.Background(), pipe: &models.Pipeline{
 			Nodes: []models.Node{transform, {ID: "save", Type: models.NodeTypeSinkDB}},
 			Edges: []models.Edge{{From: "clean", To: "save"}},

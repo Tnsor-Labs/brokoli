@@ -93,7 +93,7 @@ func TestDecodeFrameLineAcceptsEveryPositiveFixture(t *testing.T) {
 		// Fixtures are pretty-printed multi-line JSON; the wire format is
 		// one line, so compact it first the same way a real harness's
 		// json.Marshal output would already be.
-		var v interface{}
+		var v any
 		if err := json.Unmarshal(data, &v); err != nil {
 			t.Fatalf("%s: unmarshal: %v", e.Name(), err)
 		}

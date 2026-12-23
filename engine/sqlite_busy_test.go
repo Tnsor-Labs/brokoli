@@ -130,13 +130,13 @@ func TestMigratePartitionsSQLiteTargetInParallel(t *testing.T) {
 			ID: fmt.Sprintf("sqlite-partition-%d", run), Name: "partitioned migrate into sqlite",
 			Nodes: []models.Node{{
 				ID: "migrate", Type: models.NodeTypeMigrate, Name: "Partitioned migrate",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"source_uri": "sqlite://" + sourcePath, "source_query": "SELECT id, payload FROM events",
 					"dest_uri": "sqlite://" + destPath, "dest_table": "events", "mode": "upsert",
-					"key_columns": []interface{}{"id"}, "create_table": false, "chunk_size": 100,
-					"partition": map[string]interface{}{
+					"key_columns": []any{"id"}, "create_table": false, "chunk_size": 100,
+					"partition": map[string]any{
 						"column": "id", "strategy": "numeric",
-						"boundaries": []interface{}{float64(0), float64(501), float64(1001), float64(1501),
+						"boundaries": []any{float64(0), float64(501), float64(1001), float64(1501),
 							float64(2001), float64(2501), float64(3001)},
 						"max_parallel": float64(6),
 					},

@@ -9,7 +9,7 @@ import (
 
 func mustType(t *testing.T, doc string) Type {
 	t.Helper()
-	var raw interface{}
+	var raw any
 	if err := json.Unmarshal([]byte(doc), &raw); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
@@ -22,7 +22,7 @@ func mustType(t *testing.T, doc string) Type {
 
 func mustPortValue(t *testing.T, doc string) PortValue {
 	t.Helper()
-	var raw interface{}
+	var raw any
 	if err := json.Unmarshal([]byte(doc), &raw); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
@@ -426,17 +426,17 @@ func TestParsePortValue_AgainstRealFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read %s: %v", path, err)
 			}
-			var doc map[string]interface{}
+			var doc map[string]any
 			if err := json.Unmarshal(data, &doc); err != nil {
 				t.Fatalf("unmarshal %s: %v", path, err)
 			}
-			for portGroup, ports := range map[string]interface{}{"inputs": doc["inputs"], "outputs": doc["outputs"]} {
-				portsMap, ok := ports.(map[string]interface{})
+			for portGroup, ports := range map[string]any{"inputs": doc["inputs"], "outputs": doc["outputs"]} {
+				portsMap, ok := ports.(map[string]any)
 				if !ok {
 					continue
 				}
 				for name, p := range portsMap {
-					pm := p.(map[string]interface{})
+					pm := p.(map[string]any)
 					if _, err := ParsePortValue(pm["value"]); err != nil {
 						t.Errorf("%s.%s.%s: ParsePortValue: %v", path, portGroup, name, err)
 					}

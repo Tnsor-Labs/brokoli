@@ -5,27 +5,27 @@ import (
 	"strings"
 )
 
-func validateDatasetSchemaColumnsFromConfig(config map[string]interface{}, actual []string) error {
+func validateDatasetSchemaColumnsFromConfig(config map[string]any, actual []string) error {
 	rawSchema, present := config["schema"]
 	if !present || rawSchema == nil {
 		return nil
 	}
-	schema, ok := rawSchema.(map[string]interface{})
+	schema, ok := rawSchema.(map[string]any)
 	if !ok {
 		return fmt.Errorf("dataset schema must be an object")
 	}
 	return validateDatasetSchemaColumns(schema, actual)
 }
 
-func validateDatasetSchemaColumns(schema map[string]interface{}, actual []string) error {
-	rawColumns, ok := schema["columns"].([]interface{})
+func validateDatasetSchemaColumns(schema map[string]any, actual []string) error {
+	rawColumns, ok := schema["columns"].([]any)
 	if !ok {
 		return fmt.Errorf("dataset schema columns must be an array")
 	}
 	declared := make([]string, 0, len(rawColumns))
 	declaredSet := make(map[string]bool, len(rawColumns))
 	for index, rawColumn := range rawColumns {
-		column, ok := rawColumn.(map[string]interface{})
+		column, ok := rawColumn.(map[string]any)
 		if !ok {
 			return fmt.Errorf("dataset schema column %d must be an object", index)
 		}

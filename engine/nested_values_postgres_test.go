@@ -32,8 +32,8 @@ func TestNestedValuesRoundTripThroughPostgresAsJSON(t *testing.T) {
 	t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE IF EXISTS ` + table) })
 
 	row := func(id int64) common.DataRow {
-		return common.DataRow{"id": id, "payload": map[string]interface{}{
-			"tags": []interface{}{"a", "x<y & z"}, "big": int64(9007199254740993),
+		return common.DataRow{"id": id, "payload": map[string]any{
+			"tags": []any{"a", "x<y & z"}, "big": int64(9007199254740993),
 		}}
 	}
 	cols := []string{"id", "payload"}

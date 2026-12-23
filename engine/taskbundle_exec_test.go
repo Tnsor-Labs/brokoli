@@ -61,19 +61,19 @@ func (e *tbTestEngine) bundle(t *testing.T, mult int) string {
 // the run it produced and any execution error. A node failing under test is
 // NOT a harness failure: RunPipeline reports it as an error, which the
 // failure-path tests assert on.
-func (e *tbTestEngine) runPipeline(t *testing.T, id, digest string, nodeOverrides map[string]interface{}) (*models.Run, error) {
+func (e *tbTestEngine) runPipeline(t *testing.T, id, digest string, nodeOverrides map[string]any) (*models.Run, error) {
 	t.Helper()
 	dsDir := t.TempDir()
 	in := writeCSV(t, dsDir, "in.csv", "v\n2\n")
 
-	codeConfig := map[string]interface{}{
-		"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundle.Format},
+	codeConfig := map[string]any{
+		"task_bundle": map[string]any{"digest": digest, "format": taskbundle.Format},
 	}
 	maps.Copy(codeConfig, nodeOverrides)
 	pipeline := &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: tbOrg,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": in, "format": "csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": in, "format": "csv"}},
 			{ID: "code", Type: models.NodeTypeCode, Name: "Code", Config: codeConfig},
 		},
 		Edges: []models.Edge{{From: "src", To: "code"}},
@@ -86,7 +86,7 @@ func (e *tbTestEngine) runPipeline(t *testing.T, id, digest string, nodeOverride
 
 // firstCodeRow recovers the code node's expected output row from the run's
 // node runs, reading the artifact the engine persisted.
-func (e *tbTestEngine) firstCodeRow(t *testing.T, run *models.Run) map[string]interface{} {
+func (e *tbTestEngine) firstCodeRow(t *testing.T, run *models.Run) map[string]any {
 	t.Helper()
 	ds, err := e.eng.ArtifactStore.ReadArtifact(run.ID, "code", "")
 	if err != nil {
@@ -95,12 +95,12 @@ func (e *tbTestEngine) firstCodeRow(t *testing.T, run *models.Run) map[string]in
 	if len(ds.Rows) == 0 {
 		t.Fatalf("code node produced no rows (cols %v)", ds.Columns)
 	}
-	return map[string]interface{}(ds.Rows[0])
+	return map[string]any(ds.Rows[0])
 }
 
 // toF64 tolerates the numeric widths produced by the streamed (int64) and
 // batch (float64) code paths.
-func toF64(v interface{}) float64 {
+func toF64(v any) float64 {
 	switch n := v.(type) {
 	case int:
 		return float64(n)
@@ -113,7 +113,7 @@ func toF64(v interface{}) float64 {
 	}
 }
 
-func wantV(t *testing.T, row map[string]interface{}, want float64) {
+func wantV(t *testing.T, row map[string]any, want float64) {
 	t.Helper()
 	if got := toF64(row["v"]); got != want {
 		t.Fatalf("code output v = %v (type %T), want %v", row["v"], row["v"], want)
@@ -213,22 +213,22 @@ func TestTaskBundleHelpersDoNotLeakStateAcrossRuns(t *testing.T) {
 // item now runs through the bundle, with map and with the older expansion
 // block alike, and the node's output is every item's in order.
 func TestTaskBundleRunsOncePerMappedItem(t *testing.T) {
-	for name, block := range map[string]map[string]interface{}{
-		"map":       {"map": map[string]interface{}{"over": "src", "key": "v", "max_parallel": float64(2)}},
-		"expansion": {"expansion": map[string]interface{}{"over": map[string]interface{}{"item": "src"}}},
+	for name, block := range map[string]map[string]any{
+		"map":       {"map": map[string]any{"over": "src", "key": "v", "max_parallel": float64(2)}},
+		"expansion": {"expansion": map[string]any{"over": map[string]any{"item": "src"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newTBEngine(t)
 			digest := e.bundle(t, 2)
 			in := writeCSV(t, t.TempDir(), "in.csv", "v\n2\n3\n4\n")
-			codeConfig := map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundle.Format},
+			codeConfig := map[string]any{
+				"task_bundle": map[string]any{"digest": digest, "format": taskbundle.Format},
 			}
 			maps.Copy(codeConfig, block)
 			pipeline := &models.Pipeline{
 				ID: "p-tb-map-" + name, Name: name, Enabled: true, OrgID: tbOrg,
 				Nodes: []models.Node{
-					{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": in, "format": "csv"}},
+					{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": in, "format": "csv"}},
 					{ID: "code", Type: models.NodeTypeCode, Name: "Code", Config: codeConfig},
 				},
 				Edges: []models.Edge{{From: "src", To: "code"}},

@@ -23,7 +23,7 @@ func TestConnectionSaveRefusesBadReferences(t *testing.T) {
 		"store reference, malformed": {"password_ref", "secret://Vault_Prod/x#pw", `not a valid store name`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			w := doJSON(t, r, "POST", "/api/connections", map[string]interface{}{
+			w := doJSON(t, r, "POST", "/api/connections", map[string]any{
 				"conn_id": "bad-ref", "type": "postgres", "host": "db.example.com", "port": 5432, "login": "u",
 				tc.field: tc.ref,
 			})
@@ -42,7 +42,7 @@ func TestConnectionSaveRefusesBadReferences(t *testing.T) {
 
 	// The control: a well-formed reference is saved, without the variable
 	// existing or being allowed on this server -- a worker may resolve it.
-	w := doJSON(t, r, "POST", "/api/connections", map[string]interface{}{
+	w := doJSON(t, r, "POST", "/api/connections", map[string]any{
 		"conn_id": "good-ref", "type": "postgres", "host": "db.example.com", "port": 5432, "login": "u",
 		"password_ref": "env://WAREHOUSE_PASSWORD_NOT_SET", "extra_ref": "vault://secret/data/prod/wh#extra",
 	})
@@ -51,7 +51,7 @@ func TestConnectionSaveRefusesBadReferences(t *testing.T) {
 	}
 
 	// An update with a bad new reference is refused, and the stored one kept.
-	put := doJSON(t, r, "PUT", "/api/connections/good-ref", map[string]interface{}{
+	put := doJSON(t, r, "PUT", "/api/connections/good-ref", map[string]any{
 		"type": "postgres", "host": "db.example.com", "port": 5432, "login": "u",
 		"password_ref": "k8s://only",
 	})
@@ -69,7 +69,7 @@ func TestConnectionSaveRefusesBadReferences(t *testing.T) {
 func TestConnectionUpdateKeepsAStoredReferenceUnchecked(t *testing.T) {
 	h, s := connRoundTripEnv(t)
 	r := routeConn(h)
-	if w := doJSON(t, r, "POST", "/api/connections", map[string]interface{}{
+	if w := doJSON(t, r, "POST", "/api/connections", map[string]any{
 		"conn_id": "legacy", "type": "postgres", "host": "db.example.com", "port": 5432, "login": "u",
 		"password_ref": "env://WAREHOUSE_PASSWORD",
 	}); w.Code != http.StatusCreated {
@@ -84,7 +84,7 @@ func TestConnectionUpdateKeepsAStoredReferenceUnchecked(t *testing.T) {
 	if err := s.UpdateConnection(c); err != nil {
 		t.Fatal(err)
 	}
-	put := doJSON(t, r, "PUT", "/api/connections/legacy", map[string]interface{}{
+	put := doJSON(t, r, "PUT", "/api/connections/legacy", map[string]any{
 		"type": "postgres", "host": "db.example.com", "port": 5432, "login": "u", "description": "renamed",
 		"password_ref": "env://OLD-STYLE-NAME",
 	})
@@ -98,7 +98,7 @@ func TestConnectionUpdateKeepsAStoredReferenceUnchecked(t *testing.T) {
 func TestConnectionAPIShowsLocationsAndHidesCiphertext(t *testing.T) {
 	h, _ := connRoundTripEnv(t)
 	r := routeConn(h)
-	for id, body := range map[string]map[string]interface{}{
+	for id, body := range map[string]map[string]any{
 		"by-env":   {"password_ref": "env://WAREHOUSE_PASSWORD", "extra_ref": "k8s://brokoli/wh/extra"},
 		"by-vault": {"password_ref": "vault://secret/data/prod/wh#password"},
 		"stored":   {"password": "kept-in-brokoli", "extra": `{"sslmode":"require"}`},
@@ -109,9 +109,9 @@ func TestConnectionAPIShowsLocationsAndHidesCiphertext(t *testing.T) {
 			t.Fatalf("create %s: %d %s", id, w.Code, w.Body.String())
 		}
 	}
-	get := func(id string) map[string]interface{} {
+	get := func(id string) map[string]any {
 		w := doJSON(t, r, "GET", "/api/connections/"+id, nil)
-		var out map[string]interface{}
+		var out map[string]any
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}

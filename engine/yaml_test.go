@@ -138,7 +138,7 @@ func TestYAMLRoundTrip_PreservesIRV2CodeSourceCapabilities(t *testing.T) {
 			ID:   "source",
 			Type: models.NodeTypeCode,
 			Name: "SDK Source",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"script": "output_data = {'columns': [], 'rows': []}",
 			},
 			Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
@@ -260,7 +260,7 @@ func TestYAMLExport_StripsInternalKeys(t *testing.T) {
 		Name: "test",
 		Nodes: []models.Node{{
 			ID: "n1", Type: models.NodeTypeSourceAPI, Name: "API",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"url":          "/api/data",
 				"_schema_hint": "api_response",
 				"method":       "GET",
@@ -284,7 +284,7 @@ func TestYAMLExport_StripsInternalKeys(t *testing.T) {
 func TestYAMLExport_IncludesVersion(t *testing.T) {
 	p := &models.Pipeline{
 		Name:  "test",
-		Nodes: []models.Node{{ID: "n1", Type: models.NodeTypeSourceFile, Name: "F", Config: map[string]interface{}{"path": "/tmp/x"}}},
+		Nodes: []models.Node{{ID: "n1", Type: models.NodeTypeSourceFile, Name: "F", Config: map[string]any{"path": "/tmp/x"}}},
 		Edges: []models.Edge{},
 	}
 	data, err := ExportPipelineYAML(p)
@@ -335,10 +335,10 @@ func TestYAMLRoundTrip_CustomExecutorOwnedType(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "custom round trip",
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/tmp/input.csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/input.csv"}},
 			{
 				ID: "custom", Type: "custom_yaml", Name: "Custom",
-				Config:       map[string]interface{}{"setting": "value"},
+				Config:       map[string]any{"setting": "value"},
 				Capabilities: []string{models.CapabilityCompute, models.CapabilityDatasetOutput},
 			},
 		},

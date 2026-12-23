@@ -80,7 +80,7 @@ func TestDBTRecordsAnOutcomePerModel(t *testing.T) {
 		ID: "dbt-outcomes", Name: "dbt outcomes", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "dbt", Type: models.NodeTypeDBT, Name: "Build",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"command": "build", "project_dir": projectDir, "profiles_dir": profilesDir,
 			},
 		}},

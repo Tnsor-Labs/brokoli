@@ -23,10 +23,10 @@ func TestFetchContextStopsRetryingWhenTheContextEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1600*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := (&RESTFetcher{}).FetchContext(ctx, srv.URL, map[string]interface{}{
+	_, err := (&RESTFetcher{}).FetchContext(ctx, srv.URL, map[string]any{
 		"records":    "data",
-		"pagination": map[string]interface{}{"strategy": "cursor", "cursor_path": "next", "cursor_param": "cursor"},
-		"execution":  map[string]interface{}{"page_max_retries": float64(20), "page_retry_backoff": "exponential"},
+		"pagination": map[string]any{"strategy": "cursor", "cursor_path": "next", "cursor_param": "cursor"},
+		"execution":  map[string]any{"page_max_retries": float64(20), "page_retry_backoff": "exponential"},
 	})
 	if err == nil {
 		t.Fatal("the fetch succeeded against an endpoint that always fails")

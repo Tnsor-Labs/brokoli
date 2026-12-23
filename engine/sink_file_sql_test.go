@@ -25,7 +25,7 @@ import (
 
 // runSQLSinkPipeline writes a small CSV, runs source_file -> sink_file
 // with format "sql", and returns what landed in the output file.
-func runSQLSinkPipeline(t *testing.T, outName string, sinkCfg map[string]interface{}) string {
+func runSQLSinkPipeline(t *testing.T, outName string, sinkCfg map[string]any) string {
 	t.Helper()
 	dir := t.TempDir()
 
@@ -42,7 +42,7 @@ func runSQLSinkPipeline(t *testing.T, outName string, sinkCfg map[string]interfa
 	t.Cleanup(func() { _ = st.Close() })
 	eng := drainEngineOnCleanup(t, NewEngine(st))
 
-	cfg := map[string]interface{}{"path": out, "format": "sql"}
+	cfg := map[string]any{"path": out, "format": "sql"}
 	maps.Copy(cfg, sinkCfg)
 
 	id := fmt.Sprintf("sqlsink-%d", time.Now().UnixNano())
@@ -50,7 +50,7 @@ func runSQLSinkPipeline(t *testing.T, outName string, sinkCfg map[string]interfa
 		ID: id, Name: id, Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-				Config: map[string]interface{}{"path": src, "format": "csv"}},
+				Config: map[string]any{"path": src, "format": "csv"}},
 			{ID: "out", Type: models.NodeTypeSinkFile, Name: "O", Config: cfg},
 		},
 		Edges:     []models.Edge{{From: "src", To: "out"}},
@@ -75,7 +75,7 @@ func runSQLSinkPipeline(t *testing.T, outName string, sinkCfg map[string]interfa
 }
 
 func TestSinkFileSQLWritesStatementsNotJSON(t *testing.T) {
-	out := runSQLSinkPipeline(t, "customers.sql", map[string]interface{}{"table": "customers"})
+	out := runSQLSinkPipeline(t, "customers.sql", map[string]any{"table": "customers"})
 
 	if strings.HasPrefix(strings.TrimSpace(out), "[") {
 		t.Fatalf("sink_file wrote JSON for format=sql:\n%s", out)
@@ -93,7 +93,7 @@ func TestSinkFileSQLWritesStatementsNotJSON(t *testing.T) {
 // reason this goes through GenerateSQL and pkg/dbdialect instead.
 func TestSinkFileSQLEscapesValues(t *testing.T) {
 	out := runSQLSinkPipeline(t, "customers.sql",
-		map[string]interface{}{"table": "customers", "dialect": "postgres"})
+		map[string]any{"table": "customers", "dialect": "postgres"})
 
 	if !strings.Contains(out, "O''Brien") {
 		t.Fatalf("a single quote in a value was not doubled for postgres:\n%s", out)
@@ -102,12 +102,12 @@ func TestSinkFileSQLEscapesValues(t *testing.T) {
 
 func TestSinkFileSQLHonoursCreateTable(t *testing.T) {
 	with := runSQLSinkPipeline(t, "customers.sql",
-		map[string]interface{}{"table": "customers", "create_table": true})
+		map[string]any{"table": "customers", "create_table": true})
 	if !strings.Contains(strings.ToUpper(with), "CREATE TABLE") {
 		t.Fatalf("create_table was requested but no DDL was emitted:\n%s", with)
 	}
 
-	without := runSQLSinkPipeline(t, "customers.sql", map[string]interface{}{"table": "customers"})
+	without := runSQLSinkPipeline(t, "customers.sql", map[string]any{"table": "customers"})
 	if strings.Contains(strings.ToUpper(without), "CREATE TABLE") {
 		t.Fatalf("DDL was emitted without create_table being asked for:\n%s", without)
 	}
@@ -117,9 +117,9 @@ func TestSinkFileSQLHonoursCreateTable(t *testing.T) {
 // quoted for whatever the default happens to be.
 func TestSinkFileSQLHonoursDialect(t *testing.T) {
 	pg := runSQLSinkPipeline(t, "customers.sql",
-		map[string]interface{}{"table": "customers", "dialect": "postgres", "create_table": true})
+		map[string]any{"table": "customers", "dialect": "postgres", "create_table": true})
 	my := runSQLSinkPipeline(t, "customers.sql",
-		map[string]interface{}{"table": "customers", "dialect": "mysql", "create_table": true})
+		map[string]any{"table": "customers", "dialect": "mysql", "create_table": true})
 
 	if pg == my {
 		t.Fatal("postgres and mysql produced byte-identical scripts; the dialect is not reaching GenerateSQL")
@@ -135,7 +135,7 @@ func TestSinkFileSQLHonoursDialect(t *testing.T) {
 // An unset table falls back to the output file's stem, so writing
 // customers.sql produces a customers table rather than one called "data".
 func TestSinkFileSQLDerivesTableFromFilename(t *testing.T) {
-	out := runSQLSinkPipeline(t, "customers.sql", map[string]interface{}{})
+	out := runSQLSinkPipeline(t, "customers.sql", map[string]any{})
 	if !strings.Contains(out, "customers") {
 		t.Fatalf("the table name was not derived from customers.sql:\n%s", out)
 	}

@@ -43,7 +43,7 @@ func TestSourceDBTimeoutCancelsTheQuery(t *testing.T) {
 	defer s.Close()
 	now := time.Now().UTC()
 	pipe := &models.Pipeline{ID: "source-timeout", Name: "source timeout", CreatedAt: now, UpdatedAt: now,
-		Nodes: []models.Node{{ID: "src", Type: models.NodeTypeSourceDB, Name: "src", Config: map[string]interface{}{
+		Nodes: []models.Node{{ID: "src", Type: models.NodeTypeSourceDB, Name: "src", Config: map[string]any{
 			"uri": uri, "query": "SELECT id FROM " + table + " /* " + marker + " */", "timeout": float64(2),
 		}}},
 	}

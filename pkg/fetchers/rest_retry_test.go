@@ -25,9 +25,9 @@ func statusServer(t *testing.T, status int, header http.Header) (*httptest.Serve
 }
 
 func fetchPaged(url string, retries int) error {
-	_, err := (&RESTFetcher{}).Fetch(url, map[string]interface{}{
-		"pagination": map[string]interface{}{"strategy": "offset", "page_size": 2},
-		"execution":  map[string]interface{}{"page_max_retries": retries},
+	_, err := (&RESTFetcher{}).Fetch(url, map[string]any{
+		"pagination": map[string]any{"strategy": "offset", "page_size": 2},
+		"execution":  map[string]any{"page_max_retries": retries},
 	})
 	return err
 }

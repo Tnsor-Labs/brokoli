@@ -789,7 +789,7 @@ type RunOptions struct {
 	// TypedParams is the ADR-032 typed run-parameter submission,
 	// validated against the pipeline's declarations. Nil for a pipeline
 	// that declares none.
-	TypedParams map[string]interface{}
+	TypedParams map[string]any
 	// RunID is the ID the run is created with, instead of a generated
 	// one, for a process executing a run another process already
 	// created and refers to by that ID. RunPipelineOpts only; the run
@@ -886,7 +886,7 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 	// ADR-032: resolve typed parameters on the sync path too (webhook and
 	// other RunPipelineOpts callers). Same short-circuit as runPipelineAsync:
 	// a pipeline that declares none never pays for or is affected by this.
-	var resolvedParams map[string]interface{}
+	var resolvedParams map[string]any
 	if len(pipe.Parameters) > 0 {
 		resolvedParams, err = taskinterface.ResolveParameters(pipe.Parameters, opts.TypedParams)
 		if err != nil {
@@ -1104,7 +1104,7 @@ func (e *Engine) RunPipelineAsync(pipelineID string, params ...map[string]string
 // differently-typed variadic parameter isn't expressible in Go, and a
 // positional non-variadic parameter would break every existing caller
 // of the four RunPipelineAsync* methods.
-func (e *Engine) RunPipelineAsyncWithParameters(pipelineID string, legacyParams map[string]string, typedParams map[string]interface{}) (string, error) {
+func (e *Engine) RunPipelineAsyncWithParameters(pipelineID string, legacyParams map[string]string, typedParams map[string]any) (string, error) {
 	return e.runPipelineAsync(true, pipelineID, nil, typedParams, legacyParams)
 }
 
@@ -1165,7 +1165,7 @@ func (e *Engine) RunPipelineAsyncOpts(pipelineID string, opts RunOptions) (strin
 	return e.runPipelineAsyncOpts(true, pipelineID, nil, opts)
 }
 
-func (e *Engine) runPipelineAsync(useJobQueue bool, pipelineID string, requiredCapabilities []string, typedParams map[string]interface{}, params ...map[string]string) (string, error) {
+func (e *Engine) runPipelineAsync(useJobQueue bool, pipelineID string, requiredCapabilities []string, typedParams map[string]any, params ...map[string]string) (string, error) {
 	opts := RunOptions{TypedParams: typedParams}
 	if len(params) > 0 && params[0] != nil {
 		opts.Params = params[0]
@@ -1208,7 +1208,7 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 	// created (ADR-032 section 3 rule 4). len(pipe.Parameters) == 0 skips
 	// this entirely -- a pipeline that declares no typed parameters never
 	// pays for or is affected by this check, and resolvedParams stays nil.
-	var resolvedParams map[string]interface{}
+	var resolvedParams map[string]any
 	if len(pipe.Parameters) > 0 {
 		resolvedParams, err = taskinterface.ResolveParameters(pipe.Parameters, typedParams)
 		if err != nil {
@@ -1659,12 +1659,12 @@ func (e *Engine) DryRun(p *models.Pipeline, maxRows int) (map[string]*DryRunNode
 
 // DryRunNodeResult contains the preview data for one node.
 type DryRunNodeResult struct {
-	NodeID  string                   `json:"node_id"`
-	Name    string                   `json:"name"`
-	Status  string                   `json:"status"`
-	Columns []string                 `json:"columns"`
-	Rows    []map[string]interface{} `json:"rows"`
-	Error   string                   `json:"error,omitempty"`
+	NodeID  string           `json:"node_id"`
+	Name    string           `json:"name"`
+	Status  string           `json:"status"`
+	Columns []string         `json:"columns"`
+	Rows    []map[string]any `json:"rows"`
+	Error   string           `json:"error,omitempty"`
 	// Reason says why the preview did not run the node (status "held" or
 	// "not_run").
 	Reason string `json:"reason,omitempty"`

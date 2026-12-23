@@ -34,7 +34,7 @@ func secretHandler(t *testing.T) (*VariableHandler, *crypto.Config, store.Store)
 	return NewVariableHandler(s, c), c, s
 }
 
-func saveVariable(t *testing.T, h *VariableHandler, v map[string]interface{}) *httptest.ResponseRecorder {
+func saveVariable(t *testing.T, h *VariableHandler, v map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
 	body, _ := json.Marshal(v)
 	req := httptest.NewRequest(http.MethodPost, "/api/variables", bytes.NewReader(body))
@@ -46,7 +46,7 @@ func saveVariable(t *testing.T, h *VariableHandler, v map[string]interface{}) *h
 func TestSecretSurvivesASaveThatDoesNotRetypeIt(t *testing.T) {
 	h, c, s := secretHandler(t)
 
-	if rec := saveVariable(t, h, map[string]interface{}{
+	if rec := saveVariable(t, h, map[string]any{
 		"key": "api_token", "value": "the-real-secret", "type": string(models.VarTypeSecret),
 	}); rec.Code >= 400 {
 		t.Fatalf("first save: %d %s", rec.Code, rec.Body.String())
@@ -54,7 +54,7 @@ func TestSecretSurvivesASaveThatDoesNotRetypeIt(t *testing.T) {
 
 	// Save again the way an editor does when only the description changed:
 	// the value comes back masked because that is what the read returned.
-	if rec := saveVariable(t, h, map[string]interface{}{
+	if rec := saveVariable(t, h, map[string]any{
 		"key": "api_token", "value": "********", "type": string(models.VarTypeSecret),
 		"description": "now with a description",
 	}); rec.Code >= 400 {
@@ -79,10 +79,10 @@ func TestSecretSurvivesASaveThatDoesNotRetypeIt(t *testing.T) {
 // omits the field entirely.
 func TestSecretSurvivesASaveWithNoValueField(t *testing.T) {
 	h, c, s := secretHandler(t)
-	saveVariable(t, h, map[string]interface{}{
+	saveVariable(t, h, map[string]any{
 		"key": "db_password", "value": "hunter2", "type": string(models.VarTypeSecret),
 	})
-	saveVariable(t, h, map[string]interface{}{
+	saveVariable(t, h, map[string]any{
 		"key": "db_password", "type": string(models.VarTypeSecret), "description": "d",
 	})
 
@@ -97,10 +97,10 @@ func TestSecretSurvivesASaveWithNoValueField(t *testing.T) {
 // traded a double encryption for a plaintext secret at rest.
 func TestARetypedSecretIsStillEncrypted(t *testing.T) {
 	h, c, s := secretHandler(t)
-	saveVariable(t, h, map[string]interface{}{
+	saveVariable(t, h, map[string]any{
 		"key": "rotating", "value": "first", "type": string(models.VarTypeSecret),
 	})
-	saveVariable(t, h, map[string]interface{}{
+	saveVariable(t, h, map[string]any{
 		"key": "rotating", "value": "second", "type": string(models.VarTypeSecret),
 	})
 

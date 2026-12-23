@@ -49,12 +49,12 @@ func TestDashboardRecentRunsCarryWhoStartedThem(t *testing.T) {
 	}
 
 	d := getDashboard(t, s)
-	recent, _ := d["recent_runs"].([]interface{})
+	recent, _ := d["recent_runs"].([]any)
 	if len(recent) != 1 {
 		t.Fatalf("recent_runs = %d, want 1", len(recent))
 	}
-	row, _ := recent[0].(map[string]interface{})
-	by, ok := row["triggered_by"].(map[string]interface{})
+	row, _ := recent[0].(map[string]any)
+	by, ok := row["triggered_by"].(map[string]any)
 	if !ok {
 		t.Fatalf("recent_runs[0] has no triggered_by: %+v", row)
 	}
@@ -71,8 +71,8 @@ func TestDashboardRecentRunsOmitAbsentAttribution(t *testing.T) {
 		time.Now().UTC().Add(-time.Hour), time.Second)
 
 	d := getDashboard(t, s)
-	recent, _ := d["recent_runs"].([]interface{})
-	row, _ := recent[0].(map[string]interface{})
+	recent, _ := d["recent_runs"].([]any)
+	row, _ := recent[0].(map[string]any)
 	if _, present := row["triggered_by"]; present {
 		t.Errorf("an unattributed run carries triggered_by: %+v", row)
 	}

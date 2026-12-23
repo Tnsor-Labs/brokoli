@@ -74,7 +74,7 @@ func TestGenerateSQLHonoursTruncate(t *testing.T) {
 }
 
 func TestSinkStreamConfigCarriesTruncate(t *testing.T) {
-	node := models.Node{Type: models.NodeTypeSinkDB, Config: map[string]interface{}{
+	node := models.Node{Type: models.NodeTypeSinkDB, Config: map[string]any{
 		"uri": "postgres://u:p@h/db", "table": "t", "mode": "overwrite", "truncate": true,
 	}}
 	_, cfg, ok := sinkStreamConfig(node)

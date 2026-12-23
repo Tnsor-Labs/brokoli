@@ -20,15 +20,15 @@ import (
 type Request struct {
 	Language string // "python" (default) | "typescript"
 	Script   string
-	Config   map[string]interface{}
+	Config   map[string]any
 	Params   map[string]string
 	// TaskParams are the run's resolved ADR-032 declared parameters,
 	// delivered to the script as its own `parameters` binding.
-	TaskParams      map[string]interface{}
+	TaskParams      map[string]any
 	Timeout         time.Duration
 	Interpreter     string // resolved python; required
 	Limits          Limits
-	InlineRows      []map[string]interface{}
+	InlineRows      []map[string]any
 	InputColumns    []string
 	InputNDJSON     string
 	OutputNDJSON    string // where file-mode output should land; required
@@ -63,7 +63,7 @@ type ExecMeta struct {
 type Result struct {
 	// Inline output (small results, zero-emit) …
 	Columns []string
-	Rows    []map[string]interface{}
+	Rows    []map[string]any
 	// … or a written NDJSON file.
 	Path        string
 	RowsWritten int64

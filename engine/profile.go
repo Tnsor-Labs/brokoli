@@ -174,7 +174,7 @@ func profileColumn(name string, rows []common.DataRow) ColumnProfile {
 	return p
 }
 
-func toFloat64(v interface{}) (float64, error) {
+func toFloat64(v any) (float64, error) {
 	switch n := v.(type) {
 	case float64:
 		return n, nil

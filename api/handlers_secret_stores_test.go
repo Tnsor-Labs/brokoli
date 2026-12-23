@@ -22,10 +22,10 @@ import (
 func secretStoreEnv(t *testing.T) (*chi.Mux, store.Store, *secretstoretest.Provider) {
 	t.Helper()
 	ch, s := connRoundTripEnv(t)
-	kv := secretstoretest.New("fakekv", secretstore.ShapeMap, map[string]interface{}{
+	kv := secretstoretest.New("fakekv", secretstore.ShapeMap, map[string]any{
 		"warehouse": map[string]string{"password": "pw-from-store-0123", "user": "loader"},
 	})
-	ssm := secretstoretest.New("fakessm", secretstore.ShapeString, map[string]interface{}{"/p": "v"})
+	ssm := secretstoretest.New("fakessm", secretstore.ShapeString, map[string]any{"/p": "v"})
 	enc := secrets.NewEncryptedResolver(ch.crypto)
 	res := engine.NewSecretStoreResolver(s.(store.SecretStoreStore), secretstore.NewRegistry(kv, ssm), secrets.NewChain(enc, enc))
 	ch.useSecretStores(res)
@@ -52,9 +52,9 @@ func errOf(b []byte) string {
 	return m.Error
 }
 
-func decodeMap(t *testing.T, b []byte) map[string]interface{} {
+func decodeMap(t *testing.T, b []byte) map[string]any {
 	t.Helper()
-	var m map[string]interface{}
+	var m map[string]any
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatalf("decode %s: %v", b, err)
 	}
@@ -63,7 +63,7 @@ func decodeMap(t *testing.T, b []byte) map[string]interface{} {
 
 func TestSecretStoreCRUDNeverReturnsTheCredential(t *testing.T) {
 	r, s, _ := secretStoreEnv(t)
-	w := doJSON(t, r, "POST", "/api/secret-stores", map[string]interface{}{
+	w := doJSON(t, r, "POST", "/api/secret-stores", map[string]any{
 		"name": "vault-prod", "provider": "fakekv", "settings": map[string]string{"address": "https://vault"},
 		"auth_method": "token", "credential": "good-token",
 	})
@@ -90,13 +90,13 @@ func TestSecretStoreCRUDNeverReturnsTheCredential(t *testing.T) {
 	}
 	// An update without a credential keeps it; one that moves the store to
 	// another address drops it, so a token never follows to a new target.
-	u := doJSON(t, r, "PUT", "/api/secret-stores/"+id, map[string]interface{}{
+	u := doJSON(t, r, "PUT", "/api/secret-stores/"+id, map[string]any{
 		"name": "vault-prod", "provider": "fakekv", "settings": map[string]string{"address": "https://vault"}, "auth_method": "token",
 	})
 	if u.Code != http.StatusOK || decodeMap(t, u.Body.Bytes())["has_credential"] != true {
 		t.Fatalf("update keeping the token: %d %s", u.Code, u.Body.String())
 	}
-	moved := doJSON(t, r, "PUT", "/api/secret-stores/"+id, map[string]interface{}{
+	moved := doJSON(t, r, "PUT", "/api/secret-stores/"+id, map[string]any{
 		"name": "vault-prod", "provider": "fakekv", "settings": map[string]string{"address": "https://elsewhere"}, "auth_method": "token",
 	})
 	if moved.Code != http.StatusBadRequest || !strings.Contains(moved.Body.String(), "needs a credential") {
@@ -107,15 +107,15 @@ func TestSecretStoreCRUDNeverReturnsTheCredential(t *testing.T) {
 func TestSecretStoreValidation(t *testing.T) {
 	r, _, _ := secretStoreEnv(t)
 	for name, tc := range map[string]struct {
-		body map[string]interface{}
+		body map[string]any
 		want string
 	}{
-		"bad name":            {map[string]interface{}{"name": "Vault_Prod", "provider": "fakekv", "auth_method": "ambient", "settings": map[string]string{"address": "a"}}, "is invalid"},
-		"unknown provider":    {map[string]interface{}{"name": "v", "provider": "nope", "auth_method": "ambient"}, `provider "nope" is not available`},
-		"unknown auth":        {map[string]interface{}{"name": "v", "provider": "fakekv", "auth_method": "password", "settings": map[string]string{"address": "a"}}, `auth_method "password" is not supported`},
-		"provider settings":   {map[string]interface{}{"name": "v", "provider": "fakekv", "auth_method": "ambient"}, "settings.address is required"},
-		"token without value": {map[string]interface{}{"name": "v", "provider": "fakekv", "auth_method": "token", "settings": map[string]string{"address": "a"}}, "needs a credential"},
-		"credential not used": {map[string]interface{}{"name": "v", "provider": "fakekv", "auth_method": "ambient", "settings": map[string]string{"address": "a"}, "credential": "x"}, `only for auth_method "token"`},
+		"bad name":            {map[string]any{"name": "Vault_Prod", "provider": "fakekv", "auth_method": "ambient", "settings": map[string]string{"address": "a"}}, "is invalid"},
+		"unknown provider":    {map[string]any{"name": "v", "provider": "nope", "auth_method": "ambient"}, `provider "nope" is not available`},
+		"unknown auth":        {map[string]any{"name": "v", "provider": "fakekv", "auth_method": "password", "settings": map[string]string{"address": "a"}}, `auth_method "password" is not supported`},
+		"provider settings":   {map[string]any{"name": "v", "provider": "fakekv", "auth_method": "ambient"}, "settings.address is required"},
+		"token without value": {map[string]any{"name": "v", "provider": "fakekv", "auth_method": "token", "settings": map[string]string{"address": "a"}}, "needs a credential"},
+		"credential not used": {map[string]any{"name": "v", "provider": "fakekv", "auth_method": "ambient", "settings": map[string]string{"address": "a"}, "credential": "x"}, `only for auth_method "token"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := doJSON(t, r, "POST", "/api/secret-stores", tc.body)
@@ -124,7 +124,7 @@ func TestSecretStoreValidation(t *testing.T) {
 			}
 		})
 	}
-	ok := map[string]interface{}{"name": "dup", "provider": "fakekv", "auth_method": "ambient", "settings": map[string]string{"address": "a"}}
+	ok := map[string]any{"name": "dup", "provider": "fakekv", "auth_method": "ambient", "settings": map[string]string{"address": "a"}}
 	if w := doJSON(t, r, "POST", "/api/secret-stores", ok); w.Code != http.StatusCreated {
 		t.Fatalf("control: %d %s", w.Code, w.Body.String())
 	}
@@ -138,22 +138,22 @@ func TestSecretStoreValidation(t *testing.T) {
 // renamed; the connection test resolves through it.
 func TestConnectionsUseSecretStores(t *testing.T) {
 	r, _, _ := secretStoreEnv(t)
-	w := doJSON(t, r, "POST", "/api/secret-stores", map[string]interface{}{
+	w := doJSON(t, r, "POST", "/api/secret-stores", map[string]any{
 		"name": "vault-prod", "provider": "fakekv", "settings": map[string]string{"address": "https://vault"},
 		"auth_method": "token", "credential": "good-token",
 	})
 	id := decodeMap(t, w.Body.Bytes())["id"].(string)
 
 	for name, tc := range map[string]struct {
-		body map[string]interface{}
+		body map[string]any
 		want string
 	}{
-		"unknown store":   {map[string]interface{}{"password_ref": "secret://nope/warehouse#password"}, `password_ref: secret://nope/warehouse#password: no secret store named "nope"`},
-		"map needs field": {map[string]interface{}{"password_ref": "secret://vault-prod/warehouse"}, "name one with #<field>"},
-		"field in extra":  {map[string]interface{}{"extra": `{"secret_key":"secret://nope/x#y"}`}, "extra.secret_key:"},
+		"unknown store":   {map[string]any{"password_ref": "secret://nope/warehouse#password"}, `password_ref: secret://nope/warehouse#password: no secret store named "nope"`},
+		"map needs field": {map[string]any{"password_ref": "secret://vault-prod/warehouse"}, "name one with #<field>"},
+		"field in extra":  {map[string]any{"extra": `{"secret_key":"secret://nope/x#y"}`}, "extra.secret_key:"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			body := map[string]interface{}{"conn_id": "pg-" + strings.ReplaceAll(name, " ", "-"), "type": "postgres", "host": "db.invalid", "port": 5432, "login": "u"}
+			body := map[string]any{"conn_id": "pg-" + strings.ReplaceAll(name, " ", "-"), "type": "postgres", "host": "db.invalid", "port": 5432, "login": "u"}
 			maps.Copy(body, tc.body)
 			got := doJSON(t, r, "POST", "/api/connections", body)
 			if got.Code != http.StatusBadRequest || !strings.Contains(errOf(got.Body.Bytes()), tc.want) {
@@ -161,7 +161,7 @@ func TestConnectionsUseSecretStores(t *testing.T) {
 			}
 		})
 	}
-	if c := doJSON(t, r, "POST", "/api/connections", map[string]interface{}{
+	if c := doJSON(t, r, "POST", "/api/connections", map[string]any{
 		"conn_id": "pg-store", "type": "postgres", "host": "db.invalid", "port": 5432, "login": "loader",
 		"password_ref": "secret://vault-prod/warehouse#password",
 	}); c.Code != http.StatusCreated {
@@ -172,7 +172,7 @@ func TestConnectionsUseSecretStores(t *testing.T) {
 	if d := doJSON(t, r, "DELETE", "/api/secret-stores/"+id, nil); d.Code != http.StatusConflict || !strings.Contains(d.Body.String(), "pg-store") {
 		t.Fatalf("delete of a referenced store: %d %s", d.Code, d.Body.String())
 	}
-	if u := doJSON(t, r, "PUT", "/api/secret-stores/"+id, map[string]interface{}{
+	if u := doJSON(t, r, "PUT", "/api/secret-stores/"+id, map[string]any{
 		"name": "vault-new", "provider": "fakekv", "settings": map[string]string{"address": "https://vault"}, "auth_method": "token",
 	}); u.Code != http.StatusConflict {
 		t.Fatalf("rename of a referenced store: %d %s", u.Code, u.Body.String())
@@ -189,7 +189,7 @@ func TestConnectionsUseSecretStores(t *testing.T) {
 // The store test reports the version and field names, never the value.
 func TestSecretStoreTestNeverReturnsTheValue(t *testing.T) {
 	r, _, _ := secretStoreEnv(t)
-	w := doJSON(t, r, "POST", "/api/secret-stores", map[string]interface{}{
+	w := doJSON(t, r, "POST", "/api/secret-stores", map[string]any{
 		"name": "vault-prod", "provider": "fakekv", "settings": map[string]string{"address": "https://vault"},
 		"auth_method": "token", "credential": "good-token",
 	})
@@ -199,14 +199,14 @@ func TestSecretStoreTestNeverReturnsTheValue(t *testing.T) {
 	if out["success"] != true || out["shape"] != "map" || strings.Contains(got.Body.String(), "pw-from-store") {
 		t.Fatalf("test: %s", got.Body.String())
 	}
-	if fields, _ := out["fields"].([]interface{}); len(fields) != 2 {
+	if fields, _ := out["fields"].([]any); len(fields) != 2 {
 		t.Fatalf("fields = %v", out["fields"])
 	}
 	missing := decodeMap(t, doJSON(t, r, "POST", "/api/secret-stores/"+id+"/test", map[string]string{"path": "nope"}).Body.Bytes())
 	if missing["success"] != false || !strings.Contains(missing["error"].(string), "secret not found") {
 		t.Fatalf("a missing path: %v", missing)
 	}
-	bad := doJSON(t, r, "POST", "/api/secret-stores", map[string]interface{}{
+	bad := doJSON(t, r, "POST", "/api/secret-stores", map[string]any{
 		"name": "vault-bad", "provider": "fakekv", "settings": map[string]string{"address": "https://vault"},
 		"auth_method": "token", "credential": "wrong-token",
 	})

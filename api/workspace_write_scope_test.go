@@ -76,7 +76,7 @@ func TestConnectionCreateRefusesAnotherWorkspace(t *testing.T) {
 	h, s := connRoundTripEnv(t)
 
 	create := func(connID, ws string) int {
-		raw, _ := json.Marshal(map[string]interface{}{"conn_id": connID, "type": "postgres", "host": "db.internal", "port": 5432, "workspace_id": ws})
+		raw, _ := json.Marshal(map[string]any{"conn_id": connID, "type": "postgres", "host": "db.internal", "port": 5432, "workspace_id": ws})
 		rec := httptest.NewRecorder()
 		h.Create(rec, request("POST", "/api/connections", "", "alice", wsAlpha, raw))
 		return rec.Code
@@ -116,7 +116,7 @@ func TestCreateWithNoWorkspaceIsRefused(t *testing.T) {
 	}
 
 	ch, cs := connRoundTripEnv(t)
-	raw, _ = json.Marshal(map[string]interface{}{"conn_id": "stray", "type": "postgres", "host": "h", "port": 5432})
+	raw, _ = json.Marshal(map[string]any{"conn_id": "stray", "type": "postgres", "host": "h", "port": 5432})
 	rec = httptest.NewRecorder()
 	ch.Create(rec, request("POST", "/api/connections", "", "nobody", "", raw))
 	if rec.Code != http.StatusForbidden {

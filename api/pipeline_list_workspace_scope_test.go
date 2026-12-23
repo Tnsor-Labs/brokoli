@@ -168,7 +168,7 @@ func TestPipelineList_CommunityModeUnaffected(t *testing.T) {
 		ID: "solo", PipelineID: "solo", Name: "solo",
 		WorkspaceID: models.DefaultWorkspaceID, Enabled: true,
 		Nodes: []models.Node{{ID: "src", Type: models.NodeTypeSourceAPI, Name: "src",
-			Config: map[string]interface{}{"url": "/api/samples/data/employees.json", "method": "GET"}}},
+			Config: map[string]any{"url": "/api/samples/data/employees.json", "method": "GET"}}},
 		Edges: []models.Edge{},
 	}
 	if err := s.CreatePipeline(p); err != nil {

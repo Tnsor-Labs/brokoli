@@ -75,7 +75,7 @@ func TestAuditEntryKeepsItsOtherFields(t *testing.T) {
 	defer func() { auditLogger = prev }()
 
 	AuditLog(requestWithOrgAndUser("org-1"), "update", "connection", "shop_pg",
-		map[string]interface{}{"host": "old"}, map[string]interface{}{"host": "new"})
+		map[string]any{"host": "old"}, map[string]any{"host": "new"})
 
 	e := cap.entries[0]
 	if e.Action != "update" || e.Resource != "connection" || e.ResourceID != "shop_pg" {

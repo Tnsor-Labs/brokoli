@@ -27,7 +27,7 @@ func TestRESTFetcher_BasicAuth_AppliedOnReads(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	ds, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]interface{}{
+	ds, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]any{
 		"auth_user":     "svc-reader",
 		"auth_password": "s3cret",
 	})
@@ -56,7 +56,7 @@ func TestRESTFetcher_BasicAuth_EmptyPasswordStillSent(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	if _, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]interface{}{
+	if _, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]any{
 		"auth_user": "token-as-user",
 	}); err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestRESTFetcher_BasicAuth_AbsentWhenNotConfigured(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	if _, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]interface{}{}); err != nil {
+	if _, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]any{}); err != nil {
 		t.Fatal(err)
 	}
 	if authHeader != "" {
@@ -96,10 +96,10 @@ func TestRESTFetcher_BasicAuth_WinsOverExplicitHeader(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	if _, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]interface{}{
+	if _, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]any{
 		"auth_user":     "from-connection",
 		"auth_password": "pw",
-		"headers":       map[string]interface{}{"Authorization": "Bearer handwritten"},
+		"headers":       map[string]any{"Authorization": "Bearer handwritten"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -128,23 +128,23 @@ func TestRESTFetcher_BasicAuth_AppliedToEveryPaginatedPage(t *testing.T) {
 		mu.Unlock()
 
 		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-		items := []map[string]interface{}{}
+		items := []map[string]any{}
 		for i := offset; i < offset+pageSize && i < total; i++ {
-			items = append(items, map[string]interface{}{"id": i})
+			items = append(items, map[string]any{"id": i})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"items":    items,
 			"end_flag": offset+pageSize >= total,
 		})
 	}))
 	t.Cleanup(srv.Close)
 
-	ds, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]interface{}{
+	ds, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]any{
 		"auth_user":     "pager",
 		"auth_password": "pw",
 		"records":       "items",
-		"pagination": map[string]interface{}{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": float64(pageSize),
 			"end_flag":  "end_flag",

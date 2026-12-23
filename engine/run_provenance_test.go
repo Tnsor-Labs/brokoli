@@ -39,13 +39,13 @@ func provenanceTestEngine(t *testing.T) (*Engine, store.Store, string) {
 		ID: "p-prov", Name: "p-prov", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "orders",
-				Config: map[string]interface{}{"path": in, "format": "csv"}},
+				Config: map[string]any{"path": in, "format": "csv"}},
 			{ID: "tf", Type: models.NodeTypeTransform, Name: "total",
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"type": "add_column", "name": "total", "expression": "price * qty"},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"type": "add_column", "name": "total", "expression": "price * qty"},
 				}}},
 			{ID: "dst", Type: models.NodeTypeSinkFile, Name: "out",
-				Config: map[string]interface{}{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
+				Config: map[string]any{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "tf"}, {From: "tf", To: "dst"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -199,8 +199,8 @@ func TestASkippedBranchIsNotRecordedAsAnInput(t *testing.T) {
 	executor := newRoutingTestExecutor()
 	pipeline := basicConditionalPipeline("always_true")
 	pipeline.Nodes = append(pipeline.Nodes,
-		models.Node{ID: "inactive-tail", Type: routingTestNode, Name: "Inactive Tail", Config: map[string]interface{}{}},
-		models.Node{ID: "merge", Type: routingTestNode, Name: "Merge", Config: map[string]interface{}{}},
+		models.Node{ID: "inactive-tail", Type: routingTestNode, Name: "Inactive Tail", Config: map[string]any{}},
+		models.Node{ID: "merge", Type: routingTestNode, Name: "Merge", Config: map[string]any{}},
 	)
 	pipeline.Edges = append(pipeline.Edges,
 		models.Edge{From: "no", To: "inactive-tail"},
@@ -330,12 +330,12 @@ func TestAFailedNodeRecordsNoProvenance(t *testing.T) {
 		ID: "p-fail", Name: "p-fail", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile,
-				Config: map[string]interface{}{"path": in, "format": "csv"}},
+				Config: map[string]any{"path": in, "format": "csv"}},
 			// A node that accepts input and fails during execution: a
 			// blocking check on a column the dataset does not have.
 			{ID: "boom", Type: models.NodeTypeQualityCheck,
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"column": "no_such_column", "rule": "not_null", "on_failure": "block"},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"column": "no_such_column", "rule": "not_null", "on_failure": "block"},
 				}}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "boom"}},

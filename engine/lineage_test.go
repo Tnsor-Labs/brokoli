@@ -13,9 +13,9 @@ func TestLineage_WalksDAGEdges(t *testing.T) {
 		ID:   "p1",
 		Name: "Test Pipeline",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "Input", Config: map[string]interface{}{"path": "/data/in.csv"}},
-			{ID: "t1", Type: models.NodeTypeTransform, Name: "Transform", Config: map[string]interface{}{}},
-			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Output", Config: map[string]interface{}{"path": "/data/out.csv"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "Input", Config: map[string]any{"path": "/data/in.csv"}},
+			{ID: "t1", Type: models.NodeTypeTransform, Name: "Transform", Config: map[string]any{}},
+			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Output", Config: map[string]any{"path": "/data/out.csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "s1", To: "t1"},
@@ -42,10 +42,10 @@ func TestLineage_NoCartesianProduct(t *testing.T) {
 		ID:   "p1",
 		Name: "Multi",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "A", Config: map[string]interface{}{"path": "/a.csv"}},
-			{ID: "s2", Type: models.NodeTypeSourceFile, Name: "B", Config: map[string]interface{}{"path": "/b.csv"}},
-			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "X", Config: map[string]interface{}{"path": "/x.csv"}},
-			{ID: "o2", Type: models.NodeTypeSinkFile, Name: "Y", Config: map[string]interface{}{"path": "/y.csv"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "A", Config: map[string]any{"path": "/a.csv"}},
+			{ID: "s2", Type: models.NodeTypeSourceFile, Name: "B", Config: map[string]any{"path": "/b.csv"}},
+			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "X", Config: map[string]any{"path": "/x.csv"}},
+			{ID: "o2", Type: models.NodeTypeSinkFile, Name: "Y", Config: map[string]any{"path": "/y.csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "s1", To: "o1"}, // A -> X
@@ -66,10 +66,10 @@ func TestLineage_ProcessingNodes(t *testing.T) {
 		ID:   "p1",
 		Name: "ETL",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "Input", Config: map[string]interface{}{"path": "/in.csv"}},
-			{ID: "c1", Type: models.NodeTypeCode, Name: "Process", Config: map[string]interface{}{"script": "pass"}},
-			{ID: "q1", Type: models.NodeTypeQualityCheck, Name: "Check", Config: map[string]interface{}{}},
-			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Output", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "Input", Config: map[string]any{"path": "/in.csv"}},
+			{ID: "c1", Type: models.NodeTypeCode, Name: "Process", Config: map[string]any{"script": "pass"}},
+			{ID: "q1", Type: models.NodeTypeQualityCheck, Name: "Check", Config: map[string]any{}},
+			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Output", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "s1", To: "c1"},
@@ -110,8 +110,8 @@ func TestLineage_CrossPipelineViaSharedAsset(t *testing.T) {
 		ID:   "p1",
 		Name: "Writer",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{"path": "/raw.csv"}},
-			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/shared.csv"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{"path": "/raw.csv"}},
+			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/shared.csv"}},
 		},
 		Edges: []models.Edge{{From: "s1", To: "o1"}},
 	}
@@ -119,8 +119,8 @@ func TestLineage_CrossPipelineViaSharedAsset(t *testing.T) {
 		ID:   "p2",
 		Name: "Reader",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{"path": "/shared.csv"}},
-			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/final.csv"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{"path": "/shared.csv"}},
+			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/final.csv"}},
 		},
 		Edges: []models.Edge{{From: "s1", To: "o1"}},
 	}
@@ -163,8 +163,8 @@ func TestLineage_VariableResolution(t *testing.T) {
 		ID:   "p1",
 		Name: "Vars",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{"path": "${env.TEST_PATH}"}},
-			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{"path": "${env.TEST_PATH}"}},
+			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{{From: "s1", To: "o1"}},
 	}
@@ -191,8 +191,8 @@ func TestLineage_SQLGenerateCreatesTableAsset(t *testing.T) {
 		ID:   "p1",
 		Name: "SQL",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{"path": "/in.csv"}},
-			{ID: "g1", Type: models.NodeTypeSQLGenerate, Name: "Gen SQL", Config: map[string]interface{}{"table": "users", "dialect": "postgres"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{"path": "/in.csv"}},
+			{ID: "g1", Type: models.NodeTypeSQLGenerate, Name: "Gen SQL", Config: map[string]any{"table": "users", "dialect": "postgres"}},
 		},
 		Edges: []models.Edge{{From: "s1", To: "g1"}},
 	}
@@ -216,9 +216,9 @@ func TestLineage_SinkDBUsesUpstreamTableName(t *testing.T) {
 		ID:   "p1",
 		Name: "DB Pipeline",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{"path": "/in.csv"}},
-			{ID: "g1", Type: models.NodeTypeSQLGenerate, Name: "Gen", Config: map[string]interface{}{"table": "orders"}},
-			{ID: "d1", Type: models.NodeTypeSinkDB, Name: "Write DB", Config: map[string]interface{}{"uri": "postgres://localhost/mydb"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{"path": "/in.csv"}},
+			{ID: "g1", Type: models.NodeTypeSQLGenerate, Name: "Gen", Config: map[string]any{"table": "orders"}},
+			{ID: "d1", Type: models.NodeTypeSinkDB, Name: "Write DB", Config: map[string]any{"uri": "postgres://localhost/mydb"}},
 		},
 		Edges: []models.Edge{
 			{From: "s1", To: "g1"},
@@ -249,8 +249,8 @@ func TestLineage_EdgeDeduplication(t *testing.T) {
 		ID:   "p1",
 		Name: "Test",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{"path": "/in.csv"}},
-			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{"path": "/in.csv"}},
+			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{{From: "s1", To: "o1"}},
 	}
@@ -293,8 +293,8 @@ func TestBuildLineageGraphWithProfiles_PicksMostRecentBySharedAsset(t *testing.T
 		ID:   "p1",
 		Name: "Writer",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{"path": "/raw.csv"}},
-			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/shared.csv"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{"path": "/raw.csv"}},
+			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/shared.csv"}},
 		},
 		Edges: []models.Edge{{From: "s1", To: "o1"}},
 	}
@@ -302,8 +302,8 @@ func TestBuildLineageGraphWithProfiles_PicksMostRecentBySharedAsset(t *testing.T
 		ID:   "p2",
 		Name: "Rewriter",
 		Nodes: []models.Node{
-			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{"path": "/other.csv"}},
-			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/shared.csv"}},
+			{ID: "s1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{"path": "/other.csv"}},
+			{ID: "o1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/shared.csv"}},
 		},
 		Edges: []models.Edge{{From: "s1", To: "o1"}},
 	}
@@ -355,7 +355,7 @@ func TestLineageColumn_NullPctZeroSurvivesJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded map[string]interface{}
+	var decoded map[string]any
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		t.Fatal(err)
 	}

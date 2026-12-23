@@ -206,7 +206,7 @@ func (e *arrowStreamEncoder) appendValue(i int, col string, row common.DataRow) 
 // unfindable in a stream that may be millions long, and it names the
 // escape hatch because the operator's realistic next move is to stop
 // choosing arrow for this pipeline rather than to fix the source.
-func (e *arrowStreamEncoder) driftError(col, want string, got interface{}) error {
+func (e *arrowStreamEncoder) driftError(col, want string, got any) error {
 	return fmt.Errorf(
 		"arrow stream: column %q was %s in the first batch and is %T at row %d; "+
 			"an arrow stream cannot widen a column once its schema is written. "+

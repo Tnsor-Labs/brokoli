@@ -51,11 +51,11 @@ func newStoreFixture(t *testing.T) *storeFixture {
 	}
 	t.Cleanup(func() { st.Close() })
 	key := testKey(5)
-	kv := secretstoretest.New("fakekv", secretstore.ShapeMap, map[string]interface{}{
+	kv := secretstoretest.New("fakekv", secretstore.ShapeMap, map[string]any{
 		"warehouse/loader": map[string]string{"password": "warehouse-pw-0123", "user": "loader"},
 		"aws/prod":         map[string]string{"secret_key": "aws-secret-key-0123"},
 	})
-	ssm := secretstoretest.New("fakessm", secretstore.ShapeString, map[string]interface{}{
+	ssm := secretstoretest.New("fakessm", secretstore.ShapeString, map[string]any{
 		"/prod/api-token": "api-token-value-0123",
 	})
 	enc := secrets.NewEncryptedResolver(key)
@@ -194,7 +194,7 @@ func TestSecretStoreValuesAreCachedPerRun(t *testing.T) {
 func TestExtraFieldReferencesResolve(t *testing.T) {
 	f := newStoreFixture(t)
 	now := time.Now().UTC()
-	extra, _ := json.Marshal(map[string]interface{}{"bucket": "exports", "access_key": "AKIAPLAIN",
+	extra, _ := json.Marshal(map[string]any{"bucket": "exports", "access_key": "AKIAPLAIN",
 		"secret_key": "secret://vault-prod/aws/prod#secret_key"})
 	sealed, _ := f.key.Encrypt(string(extra))
 	bad, _ := f.key.Encrypt(`{"bucket":"b","secret_key":"secret://vault-prod/aws/prod#missing"}`)
@@ -214,7 +214,7 @@ func TestExtraFieldReferencesResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got map[string]interface{}
+	var got map[string]any
 	_ = json.Unmarshal([]byte(conn.Extra), &got)
 	if got["secret_key"] != "aws-secret-key-0123" || got["access_key"] != "AKIAPLAIN" || got["bucket"] != "exports" {
 		t.Fatalf("extra = %v", got)
@@ -240,7 +240,7 @@ func TestRunResolvesSecretStoreReferences(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Cleanup(netguard.SetOutboundForTesting(netguard.Policy{AllowLoopback: true}))
 	now := time.Now().UTC()
-	extra, _ := json.Marshal(map[string]interface{}{"headers": map[string]string{"X-Api-Token": "secret://ssm//prod/api-token"}})
+	extra, _ := json.Marshal(map[string]any{"headers": map[string]string{"X-Api-Token": "secret://ssm//prod/api-token"}})
 	sealed, _ := f.key.Encrypt(string(extra))
 	if err := f.st.CreateConnection(&models.Connection{ID: "c-api", ConnID: "store-api", Type: models.ConnTypeHTTP, Host: "unused",
 		WorkspaceID: "ws-a", Extra: sealed, ExtraRef: "encrypted://" + sealed, CreatedAt: now, UpdatedAt: now}); err != nil {
@@ -248,7 +248,7 @@ func TestRunResolvesSecretStoreReferences(t *testing.T) {
 	}
 	pipe := &models.Pipeline{ID: "store-run", Name: "store-run", Enabled: true, WorkspaceID: "ws-a",
 		Nodes: []models.Node{{ID: "api", Type: models.NodeTypeSourceAPI, Name: "API",
-			Config: map[string]interface{}{"conn_id": "store-api", "url": srv.URL, "method": "GET"}}},
+			Config: map[string]any{"conn_id": "store-api", "url": srv.URL, "method": "GET"}}},
 		CreatedAt: now, UpdatedAt: now}
 	if err := f.st.CreatePipeline(pipe); err != nil {
 		t.Fatal(err)

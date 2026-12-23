@@ -33,22 +33,22 @@ func waitTestEngine(t *testing.T) (*store.SQLiteStore, *Engine, string) {
 
 // mkWaitPipeline: src -> wait(file_exists: gate) -> sink, so the wake has
 // upstream output to restore and downstream work to prove it continued.
-func mkWaitPipeline(t *testing.T, st store.Store, dir, id, gate string, extra map[string]interface{}) {
+func mkWaitPipeline(t *testing.T, st store.Store, dir, id, gate string, extra map[string]any) {
 	t.Helper()
 	csv := filepath.Join(dir, "in-"+id+".csv")
 	if err := os.WriteFile(csv, []byte("id\n7\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := map[string]interface{}{"condition": "file_exists", "path": gate}
+	cfg := map[string]any{"condition": "file_exists", "path": gate}
 	maps.Copy(cfg, extra)
 	p := &models.Pipeline{
 		ID: id, Name: id, Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-				Config: map[string]interface{}{"path": csv, "format": "csv"}},
+				Config: map[string]any{"path": csv, "format": "csv"}},
 			{ID: "gate", Type: models.NodeTypeWait, Name: "G", Config: cfg},
 			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "K",
-				Config: map[string]interface{}{"path": filepath.Join(dir, "out-"+id+".csv"), "format": "csv"}},
+				Config: map[string]any{"path": filepath.Join(dir, "out-"+id+".csv"), "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "gate"}, {From: "gate", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -81,7 +81,7 @@ func awaitNoActiveRuns(t *testing.T, eng *Engine) {
 func TestWaitNodeParksAndWatcherWakesTheSameRun(t *testing.T) {
 	st, eng, dir := waitTestEngine(t)
 	gate := filepath.Join(dir, "ready.flag")
-	mkWaitPipeline(t, st, dir, "wp", gate, map[string]interface{}{"poll_interval": "50ms"})
+	mkWaitPipeline(t, st, dir, "wp", gate, map[string]any{"poll_interval": "50ms"})
 
 	run, err := eng.RunPipeline("wp")
 	if err != nil {
@@ -134,7 +134,7 @@ func TestParkedWaitSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate := filepath.Join(dir, "ready.flag")
-	mkWaitPipeline(t, st, dir, "rp", gate, map[string]interface{}{"poll_interval": "50ms"})
+	mkWaitPipeline(t, st, dir, "rp", gate, map[string]any{"poll_interval": "50ms"})
 
 	eng := NewEngine(st)
 	run, err := eng.RunPipeline("rp")
@@ -173,7 +173,7 @@ func TestParkedWaitSurvivesRestart(t *testing.T) {
 func TestParkedWaitTimesOutNamingTheCondition(t *testing.T) {
 	st, eng, dir := waitTestEngine(t)
 	mkWaitPipeline(t, st, dir, "tp", filepath.Join(dir, "never.flag"),
-		map[string]interface{}{"timeout": "1ms", "poll_interval": "10ms"})
+		map[string]any{"timeout": "1ms", "poll_interval": "10ms"})
 
 	run, err := eng.RunPipeline("tp")
 	if err != nil || run.Status != models.RunStatusWaiting {
@@ -251,9 +251,9 @@ func TestThousandParkedWaitsHoldNothing(t *testing.T) {
 			ID: fmt.Sprintf("w%03d", i), Name: fmt.Sprintf("w%03d", i), Enabled: true,
 			Nodes: []models.Node{
 				{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-					Config: map[string]interface{}{"path": csv, "format": "csv"}},
+					Config: map[string]any{"path": csv, "format": "csv"}},
 				{ID: "gate", Type: models.NodeTypeWait, Name: "G",
-					Config: map[string]interface{}{"condition": "file_exists", "path": gate}}},
+					Config: map[string]any{"condition": "file_exists", "path": gate}}},
 			Edges:     []models.Edge{{From: "src", To: "gate"}},
 			CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 		}
@@ -353,8 +353,8 @@ func TestWaitPipelineConditionStaysInsideTheOrganization(t *testing.T) {
 		now := time.Now().UTC()
 		if err := st.CreatePipeline(&models.Pipeline{ID: id, Name: id, Enabled: true, OrgID: "org-acme",
 			Nodes: []models.Node{
-				{ID: "src", Type: models.NodeTypeSourceFile, Name: "S", Config: map[string]interface{}{"path": csv, "format": "csv"}},
-				{ID: "gate", Type: models.NodeTypeWait, Name: "G", Config: map[string]interface{}{"condition": "pipeline", "pipeline_id": target}},
+				{ID: "src", Type: models.NodeTypeSourceFile, Name: "S", Config: map[string]any{"path": csv, "format": "csv"}},
+				{ID: "gate", Type: models.NodeTypeWait, Name: "G", Config: map[string]any{"condition": "pipeline", "pipeline_id": target}},
 			},
 			Edges: []models.Edge{{From: "src", To: "gate"}}, CreatedAt: now, UpdatedAt: now}); err != nil {
 			t.Fatal(err)
@@ -376,7 +376,7 @@ func TestWaitPipelineConditionStaysInsideTheOrganization(t *testing.T) {
 // reported as delivered and the run would stay waiting.
 func TestCancellingAParkedRunWhileItsRunnerIsStillRegistered(t *testing.T) {
 	st, eng, dir := waitTestEngine(t)
-	mkWaitPipeline(t, st, dir, "cancel-race", filepath.Join(dir, "never.flag"), map[string]interface{}{"poll_interval": "50ms"})
+	mkWaitPipeline(t, st, dir, "cancel-race", filepath.Join(dir, "never.flag"), map[string]any{"poll_interval": "50ms"})
 	run, err := eng.RunPipeline("cancel-race")
 	if err != nil || run.Status != models.RunStatusWaiting {
 		t.Fatalf("run = %+v, err %v; want waiting", run, err)
@@ -411,7 +411,7 @@ func TestCancellingAParkedRunWhileItsRunnerIsStillRegistered(t *testing.T) {
 func TestCancellingAParkedRun(t *testing.T) {
 	st, eng, dir := waitTestEngine(t)
 	gate := filepath.Join(dir, "never.flag")
-	mkWaitPipeline(t, st, dir, "cancel-me", gate, map[string]interface{}{"poll_interval": "50ms"})
+	mkWaitPipeline(t, st, dir, "cancel-me", gate, map[string]any{"poll_interval": "50ms"})
 	run, err := eng.RunPipeline("cancel-me")
 	if err != nil || run.Status != models.RunStatusWaiting {
 		t.Fatalf("run = %+v, err %v; want waiting", run, err)
@@ -505,7 +505,7 @@ func awaitRunStatus(t *testing.T, st store.Store, runID string, want models.RunS
 func TestWaitInPlaceKeepsTheRunAndFinishesWhenTheConditionComesTrue(t *testing.T) {
 	st, eng, dir := waitInPlaceEngine(t)
 	gate := filepath.Join(dir, "ready.flag")
-	mkWaitPipeline(t, st, dir, "wip", gate, map[string]interface{}{"poll_interval": "50ms"})
+	mkWaitPipeline(t, st, dir, "wip", gate, map[string]any{"poll_interval": "50ms"})
 
 	runID, err := eng.RunPipelineAsync("wip")
 	if err != nil {
@@ -537,7 +537,7 @@ func TestWaitInPlaceKeepsTheRunAndFinishesWhenTheConditionComesTrue(t *testing.T
 func TestWaitInPlaceTimesOutWithTheParkedWaitMessage(t *testing.T) {
 	st, eng, dir := waitInPlaceEngine(t)
 	mkWaitPipeline(t, st, dir, "wto", filepath.Join(dir, "never.flag"),
-		map[string]interface{}{"poll_interval": "50ms", "timeout": "300ms"})
+		map[string]any{"poll_interval": "50ms", "timeout": "300ms"})
 
 	start := time.Now()
 	run, _ := eng.RunPipeline("wto") // a failed run returns its error too
@@ -558,7 +558,7 @@ func TestWaitInPlaceTimesOutWithTheParkedWaitMessage(t *testing.T) {
 func TestWaitInPlaceRetryKeepsTheFirstDeadline(t *testing.T) {
 	st, eng, dir := waitInPlaceEngine(t)
 	mkWaitPipeline(t, st, dir, "wrt", filepath.Join(dir, "never.flag"),
-		map[string]interface{}{"poll_interval": "50ms", "timeout": "400ms", "max_retries": float64(3),
+		map[string]any{"poll_interval": "50ms", "timeout": "400ms", "max_retries": float64(3),
 			"retry_delay": float64(10), "retry_backoff": "fixed"})
 
 	run, _ := eng.RunPipeline("wrt")
@@ -588,7 +588,7 @@ func TestWaitInPlaceRetryKeepsTheFirstDeadline(t *testing.T) {
 func TestWaitInPlaceStopsWhenTheRunIsCancelled(t *testing.T) {
 	st, eng, dir := waitInPlaceEngine(t)
 	mkWaitPipeline(t, st, dir, "wcx", filepath.Join(dir, "never.flag"),
-		map[string]interface{}{"poll_interval": "50ms"})
+		map[string]any{"poll_interval": "50ms"})
 
 	runID, err := eng.RunPipelineAsync("wcx")
 	if err != nil {
@@ -668,7 +668,7 @@ func TestWaitInPlaceIsNotCutOffByTheDefaultNodeTimeout(t *testing.T) {
 
 	st, eng, dir := waitInPlaceEngine(t)
 	gate := filepath.Join(dir, "late.flag")
-	mkWaitPipeline(t, st, dir, "wlong", gate, map[string]interface{}{"poll_interval": "50ms", "timeout": "5s"})
+	mkWaitPipeline(t, st, dir, "wlong", gate, map[string]any{"poll_interval": "50ms", "timeout": "5s"})
 	// Only the wait may rely on the shrunk default: the source and sink
 	// get their own attempt timeout, or a slow machine times them out.
 	p, err := st.GetPipeline("wlong")
@@ -703,7 +703,7 @@ func TestWaitInPlaceIsNotCutOffByTheDefaultNodeTimeout(t *testing.T) {
 func TestARunWithAGivenIDCanBeCancelledByItWhileWaitingInPlace(t *testing.T) {
 	st, eng, dir := waitInPlaceEngine(t)
 	mkWaitPipeline(t, st, dir, "wid", filepath.Join(dir, "never.flag"),
-		map[string]interface{}{"poll_interval": "50ms"})
+		map[string]any{"poll_interval": "50ms"})
 
 	const runID = "run-created-elsewhere"
 	done := make(chan *models.Run, 1)

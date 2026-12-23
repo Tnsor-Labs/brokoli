@@ -22,7 +22,7 @@ func referenceSort(rows []common.DataRow, col string, ascending bool) []common.D
 		num   *big.Float
 		text  string
 	}
-	keyOf := func(v interface{}) key {
+	keyOf := func(v any) key {
 		if v == nil {
 			return key{class: sortClassNull}
 		}
@@ -64,22 +64,22 @@ func referenceSort(rows []common.DataRow, col string, ascending bool) []common.D
 }
 
 func TestSortOrdersExactlyAsTheDecimalComparison(t *testing.T) {
-	fast := []interface{}{
+	fast := []any{
 		0.1, 0.2, 0.30000000000000004, 1e21, 1e-7, 12.5, math.Copysign(0, -1), 0.0,
 		int64(-3), int64(9007199254740991), int64(1 << 52), 7, -7,
 		"0.1", "12.5", "100", "-3", "1e+21", "007", "+5", "-0",
 		"12.50", "0.10", "1234567", "5.", ".5", "-0.0", "000.1", "123456789012345", "1234567890123456",
 	}
-	slow := []interface{}{
+	slow := []any{
 		"0.10000000000000000001", "0.3000000000000001", "1e3", "9007199254740993", "1e-320",
 		int64(9007199254740993), int64(math.MaxInt64), int64(math.MinInt64), float32(0.1),
 		json.Number("0.1000"), math.Inf(1), math.Inf(-1), "Inf", "-inf", "+Inf",
 	}
-	text := []interface{}{math.NaN(), "NaN", "abc", "", "Infinity", "0x10", "1_000", " 5", "5 ", "-", ".", nil, true}
+	text := []any{math.NaN(), "NaN", "abc", "", "Infinity", "0x10", "1_000", " 5", "5 ", "-", ".", nil, true}
 
 	// Values packed where rounding is tight: floats, their neighbours, and
 	// decimals of every length around them, some with a trailing zero.
-	var near []interface{}
+	var near []any
 	for _, b := range []float64{0.1, 0.3, 1.0 / 3, 123456.789, 1e15 / 3, 9007199254740990, 2.5e-300} {
 		for _, f := range []float64{b, math.Nextafter(b, 0), math.Nextafter(b, math.Inf(1))} {
 			near = append(near, f)
@@ -101,7 +101,7 @@ func TestSortOrdersExactlyAsTheDecimalComparison(t *testing.T) {
 	// than the decimals, and plain decimals among the subnormals. A column
 	// of these and fast values alone is where a too-generous float64 form
 	// shows, since any other exact-only value would upgrade the column.
-	var tight []interface{}
+	var tight []any
 	for k := 1; k <= 6; k++ {
 		tight = append(tight, fmt.Sprintf("9.00000000000000%d", k), fmt.Sprintf("8.50000000000000%d", k))
 	}
@@ -110,15 +110,15 @@ func TestSortOrdersExactlyAsTheDecimalComparison(t *testing.T) {
 	}
 
 	rng := rand.New(rand.NewSource(1))
-	pick := func(pool []interface{}, n int) []interface{} {
-		out := make([]interface{}, n)
+	pick := func(pool []any, n int) []any {
+		out := make([]any, n)
 		for i := range out {
 			out[i] = pool[rng.Intn(len(pool))]
 		}
 		return out
 	}
 	for trial := range 2000 {
-		var values []interface{}
+		var values []any
 		switch trial % 3 {
 		case 0:
 			values = append(pick(fast, 6), pick(near, 10)...)

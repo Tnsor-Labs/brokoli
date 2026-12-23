@@ -152,13 +152,13 @@ func TestPipelineMaxOfADateColumn(t *testing.T) {
 			pipe := &models.Pipeline{
 				ID: "p-max-date", Name: "p-max-date", Enabled: true,
 				Nodes: []models.Node{
-					{ID: "src", Type: models.NodeTypeSourceFile, Config: map[string]interface{}{"path": in, "format": "csv"}},
-					{ID: "agg", Type: models.NodeTypeTransform, Config: map[string]interface{}{"rules": []interface{}{
-						map[string]interface{}{"type": "aggregate", "group_by": []interface{}{"customer"}, "agg_fields": []interface{}{
-							map[string]interface{}{"column": "ordered_on", "function": "max", "alias": "last_order_on"},
+					{ID: "src", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": in, "format": "csv"}},
+					{ID: "agg", Type: models.NodeTypeTransform, Config: map[string]any{"rules": []any{
+						map[string]any{"type": "aggregate", "group_by": []any{"customer"}, "agg_fields": []any{
+							map[string]any{"column": "ordered_on", "function": "max", "alias": "last_order_on"},
 						}},
 					}}},
-					{ID: "dst", Type: models.NodeTypeSinkFile, Config: map[string]interface{}{"path": out, "format": "csv"}},
+					{ID: "dst", Type: models.NodeTypeSinkFile, Config: map[string]any{"path": out, "format": "csv"}},
 				},
 				Edges:     []models.Edge{{From: "src", To: "agg"}, {From: "agg", To: "dst"}},
 				CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

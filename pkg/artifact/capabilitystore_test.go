@@ -73,7 +73,7 @@ func (f *fakeControlPlane) handler() http.Handler {
 			}
 			f.objects[checksum] = string(raw)
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			_ = json.NewEncoder(w).Encode(map[string]any{
 				"object_id":  checksum,
 				"size_bytes": len(raw),
 				"checksum":   checksum,

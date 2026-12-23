@@ -316,7 +316,7 @@ const (
 // only as far as it can match: a number starts with a digit, a sign, a
 // point, or the i or n of inf and nan; a boolean is four or five bytes; a
 // date is at least ten bytes and starts with a digit (see dateFormats).
-func inferKind(val interface{}) (int, int64) {
+func inferKind(val any) (int, int64) {
 	var s string
 	switch v := val.(type) {
 	case int64:
@@ -575,7 +575,7 @@ func validateIdentifier(s string) error {
 // Quoting a string is safe for non-text targets: every dialect here
 // coerces a quoted literal into a numeric, boolean or date column. The
 // reverse — emitting a bare token into a text column — is what breaks.
-func (d dialect) formatValue(v interface{}) string {
+func (d dialect) formatValue(v any) string {
 	switch t := v.(type) {
 	case nil:
 		return "NULL"

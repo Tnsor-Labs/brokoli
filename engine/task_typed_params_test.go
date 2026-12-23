@@ -24,21 +24,21 @@ import (
 const typedParamsTask = "def run(threshold, amount, big):\n" +
 	"    return f'{type(threshold).__name__}:{threshold}|{type(amount).__name__}:{amount}|{big}'\n"
 
-func typedParamsDeclarations() map[string]interface{} {
-	return map[string]interface{}{
-		"threshold": map[string]interface{}{"type": map[string]interface{}{"kind": "float64"}, "default": 0.5},
-		"amount": map[string]interface{}{"type": map[string]interface{}{"kind": "decimal"},
-			"default": map[string]interface{}{"$bptd": "decimal", "value": "12.50"}},
-		"big": map[string]interface{}{"type": map[string]interface{}{"kind": "int64"},
-			"default": map[string]interface{}{"$bptd": "int64", "value": "9007199254740993"}},
+func typedParamsDeclarations() map[string]any {
+	return map[string]any{
+		"threshold": map[string]any{"type": map[string]any{"kind": "float64"}, "default": 0.5},
+		"amount": map[string]any{"type": map[string]any{"kind": "decimal"},
+			"default": map[string]any{"$bptd": "decimal", "value": "12.50"}},
+		"big": map[string]any{"type": map[string]any{"kind": "int64"},
+			"default": map[string]any{"$bptd": "int64", "value": "9007199254740993"}},
 	}
 }
 
-func typedParamsPipeline(id, orgID, digest string, declarations map[string]interface{}) *models.Pipeline {
+func typedParamsPipeline(id, orgID, digest string, declarations map[string]any) *models.Pipeline {
 	return &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: orgID, Parameters: declarations,
-		Nodes: []models.Node{{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]interface{}{
-			"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
+		Nodes: []models.Node{{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]any{
+			"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
 		}}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
@@ -87,7 +87,7 @@ func TestTaskReceivesTypedParametersWithTheirDefaults(t *testing.T) {
 		t.Fatalf("with a string threshold the task got %q, want the typed default %q", got, typedParamsDefaults)
 	}
 
-	run, err = e.eng.RunPipelineOpts(p.ID, RunOptions{TypedParams: map[string]interface{}{"threshold": 0.75}})
+	run, err = e.eng.RunPipelineOpts(p.ID, RunOptions{TypedParams: map[string]any{"threshold": 0.75}})
 	if err != nil || run.Status != models.RunStatusSuccess {
 		t.Fatalf("run = %+v, err = %v", run, err)
 	}
@@ -157,8 +157,8 @@ func TestRemoteTaskOfADeclaringPipelineGetsNoStringParameters(t *testing.T) {
 	skipIfNoPython3(t)
 	real := newExpansionTestStore(t, "task-typed-params-none").(*store.SQLiteStore)
 	digest := seedRemoteTaskBundle(t, real, "def run(**kwargs):\n    return ','.join(sorted(kwargs)) or 'none'\n")
-	p := typedParamsPipeline("task-typed-params-none", taskRemoteOrg, digest, map[string]interface{}{
-		"limit": map[string]interface{}{"type": map[string]interface{}{"kind": "int64"}, "required": false},
+	p := typedParamsPipeline("task-typed-params-none", taskRemoteOrg, digest, map[string]any{
+		"limit": map[string]any{"type": map[string]any{"kind": "int64"}, "required": false},
 	})
 	if err := real.CreatePipeline(p); err != nil {
 		t.Fatal(err)

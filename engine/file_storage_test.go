@@ -100,12 +100,12 @@ func TestMissingFileDiagnosis(t *testing.T) {
 
 func sourceFileNode(id, path string) models.Node {
 	return models.Node{ID: id, Name: id, Type: models.NodeTypeSourceFile,
-		Config: map[string]interface{}{"path": path}}
+		Config: map[string]any{"path": path}}
 }
 
 func sinkFileNode(id, path string) models.Node {
 	return models.Node{ID: id, Name: id, Type: models.NodeTypeSinkFile,
-		Config: map[string]interface{}{"path": path}}
+		Config: map[string]any{"path": path}}
 }
 
 func fileStorageWarningsFor(nodes []models.Node) map[string]string {

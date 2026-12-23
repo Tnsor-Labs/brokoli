@@ -31,7 +31,7 @@ const attemptWiringInstanceID = "test-instance"
 // Engine.RunPipeline's pre-flight "must have a real source node type"
 // validation, which routingTestNode intentionally isn't — the same reason
 // that existing helper uses this lower-level path instead of RunPipeline.
-func newAttemptWiringTestPipeline(t *testing.T, config map[string]interface{}, executor extensions.NodeExecutor) (*models.Run, *store.SQLiteStore) {
+func newAttemptWiringTestPipeline(t *testing.T, config map[string]any, executor extensions.NodeExecutor) (*models.Run, *store.SQLiteStore) {
 	t.Helper()
 	dir := t.TempDir()
 	s, err := storetest.NewSQLiteStore(filepath.Join(dir, "attempts.db"))
@@ -66,7 +66,7 @@ func newAttemptWiringTestPipeline(t *testing.T, config map[string]interface{}, e
 // Runner's instanceID, and settled to AttemptStatusCompleted by the time
 // the run finishes.
 func TestExecuteNode_ClaimsAndCompletesExecutionAttempt(t *testing.T) {
-	run, s := newAttemptWiringTestPipeline(t, map[string]interface{}{"source": true}, newRoutingTestExecutor())
+	run, s := newAttemptWiringTestPipeline(t, map[string]any{"source": true}, newRoutingTestExecutor())
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run status = %s, want success", run.Status)
 	}
@@ -92,7 +92,7 @@ func TestExecuteNode_ClaimsAndCompletesExecutionAttempt(t *testing.T) {
 // settles to AttemptStatusFailed rather than being overwritten or left
 // dangling once the retry claims attempt 1.
 func TestExecuteNode_FailedThenRetried_TwoExecutionAttempts(t *testing.T) {
-	config := map[string]interface{}{
+	config := map[string]any{
 		"source":      true,
 		"fail_once":   true,
 		"max_retries": float64(1),
@@ -149,7 +149,7 @@ func TestExecuteNode_StoreWithoutExecutionAttemptStore_Unaffected(t *testing.T) 
 		ID: "attempt-wiring", Name: "Attempt Wiring", Enabled: true,
 		CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "n", Type: routingTestNode, Name: "N", Config: map[string]interface{}{"source": true}},
+			{ID: "n", Type: routingTestNode, Name: "N", Config: map[string]any{"source": true}},
 		},
 	}
 	if err := real.CreatePipeline(pipeline); err != nil {

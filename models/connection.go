@@ -156,7 +156,7 @@ func (c *Connection) driverOptions() url.Values {
 	if len(allowed) == 0 || strings.TrimSpace(c.Extra) == "" {
 		return nil
 	}
-	var extra map[string]interface{}
+	var extra map[string]any
 	if err := json.Unmarshal([]byte(c.Extra), &extra); err != nil {
 		return nil
 	}
@@ -411,7 +411,7 @@ func (c *Connection) BuildURI() string {
 		if dataset != "" {
 			u.Path = "/" + dataset
 		}
-		var extra map[string]interface{}
+		var extra map[string]any
 		if json.Unmarshal([]byte(c.Extra), &extra) == nil {
 			q := url.Values{}
 			for _, key := range []string{"location", "billing_project"} {

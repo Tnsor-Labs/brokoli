@@ -62,7 +62,7 @@ func TestRange_Pass(t *testing.T) {
 		Columns: []string{"amount"},
 		Rows:    []common.DataRow{{"amount": 50.0}, {"amount": 100.0}},
 	}
-	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]interface{}{"min": 0.0, "max": 200.0}}
+	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]any{"min": 0.0, "max": 200.0}}
 	result := RunCheck(check, ds)
 	if !result.Passed {
 		t.Errorf("expected pass for values in range, got: %s", result.Message)
@@ -71,7 +71,7 @@ func TestRange_Pass(t *testing.T) {
 
 func TestRange_Fail(t *testing.T) {
 	ds := testDataset()
-	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]interface{}{"min": 0.0, "max": 1000.0}}
+	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]any{"min": 0.0, "max": 1000.0}}
 	result := RunCheck(check, ds)
 	if result.Passed {
 		t.Error("expected fail for negative amount")
@@ -83,7 +83,7 @@ func TestRegex_Pass(t *testing.T) {
 		Columns: []string{"email"},
 		Rows:    []common.DataRow{{"email": "a@b.com"}, {"email": "c@d.org"}},
 	}
-	check := Check{Column: "email", Rule: RuleRegex, Params: map[string]interface{}{"pattern": `.+@.+\..+`}}
+	check := Check{Column: "email", Rule: RuleRegex, Params: map[string]any{"pattern": `.+@.+\..+`}}
 	result := RunCheck(check, ds)
 	if !result.Passed {
 		t.Errorf("expected pass for valid emails, got: %s", result.Message)
@@ -92,7 +92,7 @@ func TestRegex_Pass(t *testing.T) {
 
 func TestRegex_Fail(t *testing.T) {
 	ds := testDataset()
-	check := Check{Column: "email", Rule: RuleRegex, Params: map[string]interface{}{"pattern": `.+@.+\..+`}}
+	check := Check{Column: "email", Rule: RuleRegex, Params: map[string]any{"pattern": `.+@.+\..+`}}
 	result := RunCheck(check, ds)
 	if result.Passed {
 		t.Error("expected fail for 'invalid' email")
@@ -103,14 +103,14 @@ func TestRowCount(t *testing.T) {
 	ds := testDataset()
 
 	// Min check
-	check := Check{Rule: RuleRowCount, Params: map[string]interface{}{"min": 1.0, "max": 10.0}}
+	check := Check{Rule: RuleRowCount, Params: map[string]any{"min": 1.0, "max": 10.0}}
 	result := RunCheck(check, ds)
 	if !result.Passed {
 		t.Errorf("expected pass for row count in range, got: %s", result.Message)
 	}
 
 	// Below min
-	check = Check{Rule: RuleRowCount, Params: map[string]interface{}{"min": 100.0}}
+	check = Check{Rule: RuleRowCount, Params: map[string]any{"min": 100.0}}
 	result = RunCheck(check, ds)
 	if result.Passed {
 		t.Error("expected fail for row count below min")

@@ -21,16 +21,16 @@ import (
 
 // CodeNodeInput is the JSON structure passed to the Python script via stdin (small datasets).
 type CodeNodeInput struct {
-	Columns []string                 `json:"columns"`
-	Rows    []map[string]interface{} `json:"rows"`
-	Config  map[string]interface{}   `json:"config"`
-	Params  map[string]string        `json:"params"`
+	Columns []string          `json:"columns"`
+	Rows    []map[string]any  `json:"rows"`
+	Config  map[string]any    `json:"config"`
+	Params  map[string]string `json:"params"`
 }
 
 // CodeNodeOutput is the JSON structure expected from the Python script on stdout.
 type CodeNodeOutput struct {
-	Columns []string                 `json:"columns"`
-	Rows    []map[string]interface{} `json:"rows"`
+	Columns []string         `json:"columns"`
+	Rows    []map[string]any `json:"rows"`
 }
 
 // Threshold: above this many rows, use file-based transfer instead of stdin/stdout.
@@ -39,21 +39,21 @@ const fileModeThreshold = 10000
 // ExecuteCodeNode runs a Python script with the given input data.
 // For datasets > 10K rows, uses CSV temp files instead of JSON stdin/stdout for 5-10x speed.
 // Auto-detects pyarrow/pandas for even faster transfers.
-func ExecuteCodeNode(script string, input *common.DataSet, nodeConfig map[string]interface{}, runParams map[string]string, taskParams map[string]interface{}, timeoutSec int) (*common.DataSet, string, error) {
+func ExecuteCodeNode(script string, input *common.DataSet, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int) (*common.DataSet, string, error) {
 	return ExecuteCodeNodeContext(context.Background(), script, input, nodeConfig, runParams, taskParams, timeoutSec)
 }
 
 // ExecuteCodeNodeContext is ExecuteCodeNode with caller-controlled cancellation.
 // The context is combined with the node's own timeout so remote workers can
 // terminate an in-flight code WorkOrder when its run is cancelled.
-func ExecuteCodeNodeContext(parent context.Context, script string, input *common.DataSet, nodeConfig map[string]interface{}, runParams map[string]string, taskParams map[string]interface{}, timeoutSec int) (*common.DataSet, string, error) {
+func ExecuteCodeNodeContext(parent context.Context, script string, input *common.DataSet, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int) (*common.DataSet, string, error) {
 	return ExecuteCodeNodeProgress(parent, script, input, nodeConfig, runParams, taskParams, timeoutSec, nil)
 }
 
 // ExecuteCodeNodeProgress additionally consumes the script's typed
 // progress reports (ADR-029; pool path only — the legacy transport
 // emitted #PROGRESS: markers on stderr and always discarded them).
-func ExecuteCodeNodeProgress(parent context.Context, script string, input *common.DataSet, nodeConfig map[string]interface{}, runParams map[string]string, taskParams map[string]interface{}, timeoutSec int, progress func(percent int, message string)) (*common.DataSet, string, error) {
+func ExecuteCodeNodeProgress(parent context.Context, script string, input *common.DataSet, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int, progress func(percent int, message string)) (*common.DataSet, string, error) {
 	if script == "" {
 		return nil, "", fmt.Errorf("code node requires a 'script' in config")
 	}
@@ -127,9 +127,9 @@ func ExecuteCodeNodeProgress(parent context.Context, script string, input *commo
 				Config:  nodeConfig,
 				Params:  runParams,
 			}
-			inp.Rows = make([]map[string]interface{}, len(input.Rows))
+			inp.Rows = make([]map[string]any, len(input.Rows))
 			for i, row := range input.Rows {
-				inp.Rows[i] = map[string]interface{}(row)
+				inp.Rows[i] = map[string]any(row)
 			}
 			var err error
 			inputJSON, err = json.Marshal(inp)
@@ -294,7 +294,7 @@ func ExecuteCodeNodeProgress(parent context.Context, script string, input *commo
 // path cannot scope a worker's imports to a bundle (no resident
 // interpreter to fence), so a store-less or pool-less host refuses here
 // rather than silently degrading from bundle semantics.
-func ExecuteTaskBundleNodeProgress(parent context.Context, bundle codeBundleSpec, input *common.DataSet, nodeConfig map[string]interface{}, runParams map[string]string, taskParams map[string]interface{}, timeoutSec int, progress func(int, string)) (*common.DataSet, string, error) {
+func ExecuteTaskBundleNodeProgress(parent context.Context, bundle codeBundleSpec, input *common.DataSet, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int, progress func(int, string)) (*common.DataSet, string, error) {
 	if bundle.digest == "" || bundle.dir == "" || bundle.entry == "" {
 		return nil, "", fmt.Errorf("code node requires a task bundle to execute")
 	}
@@ -315,12 +315,12 @@ func ExecuteTaskBundleNodeProgress(parent context.Context, bundle codeBundleSpec
 // (it is a bare-script node); any other malformation is an error. Format
 // is re-verified here, not just at validation, so a bundle field served
 // from a stale persisted pipeline cannot slip through a run-time path.
-func taskBundleReference(config map[string]interface{}) (digest string, ok bool, err error) {
+func taskBundleReference(config map[string]any) (digest string, ok bool, err error) {
 	raw, present := config["task_bundle"]
 	if !present {
 		return "", false, nil
 	}
-	m, isMap := raw.(map[string]interface{})
+	m, isMap := raw.(map[string]any)
 	if !isMap {
 		return "", false, fmt.Errorf("code node 'task_bundle' must be an object with digest and format")
 	}
@@ -453,7 +453,7 @@ func readCSVFile(path string) (*common.DataSet, error) {
 // never has to distinguish "absent" from "empty" -- a pipeline that
 // declares no parameters and one whose parameters all defaulted look the
 // same to a script, which is correct: both mean "nothing was supplied".
-func marshalTaskParams(taskParams map[string]interface{}) []byte {
+func marshalTaskParams(taskParams map[string]any) []byte {
 	if len(taskParams) == 0 {
 		return []byte("{}")
 	}

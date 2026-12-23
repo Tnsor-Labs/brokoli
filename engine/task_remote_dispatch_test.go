@@ -30,8 +30,8 @@ func taskRemoteDispatchPipeline(id, digest string) *models.Pipeline {
 	return &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: taskRemoteOrg, CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
+			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
 			}},
 		},
 	}
@@ -42,14 +42,14 @@ func taskRemoteDispatchPipeline(id, digest string) *models.Pipeline {
 // port as scalar-kind outputType, proving phase 3b's output-boundary
 // validation travels through remote dispatch's WorkOrder (extensions.
 // InstanceWorkOrder.NodeInterface), not just local execution.
-func taskRemoteDispatchPipelineWithOutputInterface(id, digest string, outputType map[string]interface{}) *models.Pipeline {
+func taskRemoteDispatchPipelineWithOutputInterface(id, digest string, outputType map[string]any) *models.Pipeline {
 	p := taskRemoteDispatchPipeline(id, digest)
-	p.Nodes[0].Interface = map[string]interface{}{
+	p.Nodes[0].Interface = map[string]any{
 		"contract": "brokoli.task-interface/v1",
-		"inputs":   map[string]interface{}{},
-		"outputs": map[string]interface{}{
-			"result": map[string]interface{}{
-				"value": map[string]interface{}{"kind": "scalar", "type": outputType},
+		"inputs":   map[string]any{},
+		"outputs": map[string]any{
+			"result": map[string]any{
+				"value": map[string]any{"kind": "scalar", "type": outputType},
 			},
 		},
 	}
@@ -221,7 +221,7 @@ func TestTaskNodeRemoteDispatch_OutputContractViolationFailsTheRun(t *testing.T)
 	real := realStore.(*store.SQLiteStore)
 	digest := seedRemoteTaskBundle(t, real, "def run():\n    return 'not-a-number'\n")
 
-	pipeline := taskRemoteDispatchPipelineWithOutputInterface("task-remote-contract-pipeline", digest, map[string]interface{}{"kind": "int64"})
+	pipeline := taskRemoteDispatchPipelineWithOutputInterface("task-remote-contract-pipeline", digest, map[string]any{"kind": "int64"})
 	if err := real.CreatePipeline(pipeline); err != nil {
 		t.Fatal(err)
 	}
@@ -362,8 +362,8 @@ func TestExecuteInstanceJobContext_RoutesTaskNodesToTheTaskExecutor(t *testing.T
 		NodeID: "task", InstanceKey: "", Attempt: 0, FencingGeneration: gen,
 		WorkOrder: &extensions.InstanceWorkOrder{
 			NodeType: string(models.NodeTypeTask), OrgID: taskRemoteOrg,
-			Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
+			Config: map[string]any{
+				"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
 			},
 			TimeoutSeconds: 10,
 		},

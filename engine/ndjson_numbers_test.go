@@ -56,19 +56,19 @@ func TestNDJSONNormalizesNestedNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	obj := row["obj"].(map[string]interface{})
+	obj := row["obj"].(map[string]any)
 	if _, ok := obj["n"].(int64); !ok {
 		t.Errorf("nested number is %T, want int64", obj["n"])
 	}
-	deep := obj["deep"].(map[string]interface{})
+	deep := obj["deep"].(map[string]any)
 	if _, ok := deep["m"].(int64); !ok {
 		t.Errorf("doubly nested number is %T, want int64", deep["m"])
 	}
-	arr := row["arr"].([]interface{})
+	arr := row["arr"].([]any)
 	if _, ok := arr[0].(int64); !ok {
 		t.Errorf("number in an array is %T, want int64", arr[0])
 	}
-	inArr := arr[1].(map[string]interface{})
+	inArr := arr[1].(map[string]any)
 	if _, ok := inArr["k"].(int64); !ok {
 		t.Errorf("number in an object in an array is %T, want int64", inArr["k"])
 	}

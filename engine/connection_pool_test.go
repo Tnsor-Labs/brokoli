@@ -132,7 +132,7 @@ func createPooledPipeline(t *testing.T, st store.Store, dir, id string) {
 	if err := st.CreatePipeline(&models.Pipeline{
 		ID: id, Name: id, Enabled: true,
 		Nodes: []models.Node{{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-			Config: map[string]interface{}{"path": csv, "format": "csv", "pool": "wh", "timeout": 1.0}}},
+			Config: map[string]any{"path": csv, "format": "csv", "pool": "wh", "timeout": 1.0}}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatal(err)
@@ -240,7 +240,7 @@ func TestExplicitPoolNamingNothingFailsTheRun(t *testing.T) {
 	p := &models.Pipeline{
 		ID: "poolless", Name: "poolless", Enabled: true,
 		Nodes: []models.Node{{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-			Config: map[string]interface{}{"path": csv, "format": "csv", "pool": "no-such-budget"}}},
+			Config: map[string]any{"path": csv, "format": "csv", "pool": "no-such-budget"}}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
 	if err := st.CreatePipeline(p); err != nil {
@@ -312,7 +312,7 @@ func TestConnectionPoolNeverExceedsBudgetOnLivePostgres(t *testing.T) {
 		p := &models.Pipeline{
 			ID: fmt.Sprintf("cp-%d", i), Name: fmt.Sprintf("cp-%d", i), Enabled: true,
 			Nodes: []models.Node{{ID: "q", Type: models.NodeTypeSourceDB, Name: "Q",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"uri":   dsn,
 					"query": fmt.Sprintf("SELECT pg_sleep(0.7) AS %s", marker),
 					"pool":  "pool-pg",

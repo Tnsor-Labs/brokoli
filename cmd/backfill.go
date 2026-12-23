@@ -47,7 +47,7 @@ login) or overridden with --server and --api-key flags.`,
 		// A bare date becomes the field the API grandfathers for it, so
 		// the inclusive-day semantics live in exactly one place (the
 		// server) instead of being reimplemented here.
-		body := map[string]interface{}{"force": force}
+		body := map[string]any{"force": force}
 		if isBareDate(start) {
 			body["start_date"] = start
 		} else {

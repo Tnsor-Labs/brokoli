@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-func mustJSON(t *testing.T, doc string) interface{} {
+func mustJSON(t *testing.T, doc string) any {
 	t.Helper()
-	var raw interface{}
+	var raw any
 	if err := json.Unmarshal([]byte(doc), &raw); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
@@ -245,13 +245,13 @@ func TestValidateValue_Int64_PlainFloatOnlyWithinTheSafeIntegerRange(t *testing.
 	if got := mustJSON(t, `9007199254740993`).(float64); got != 9007199254740992 {
 		t.Fatalf("decoded %v, the premise of this test no longer holds", got)
 	}
-	for _, refused := range []interface{}{mustJSON(t, `9007199254740993`), float64(9007199254740992), float64(-9007199254740992), 1e19, -1e300} {
+	for _, refused := range []any{mustJSON(t, `9007199254740993`), float64(9007199254740992), float64(-9007199254740992), 1e19, -1e300} {
 		err := ValidateValue(refused, ty, "$")
 		if err == nil || !strings.Contains(err.Error(), "beyond 2^53 - 1") || !strings.Contains(err.Error(), `"$bptd": "int64"`) {
 			t.Errorf("%v: err = %v, want a refusal naming the tagged form", refused, err)
 		}
 	}
-	for _, exact := range []interface{}{int64(9007199254740993), int64(-9223372036854775808), mustJSON(t, `{"$bptd": "int64", "value": "9007199254740993"}`)} {
+	for _, exact := range []any{int64(9007199254740993), int64(-9223372036854775808), mustJSON(t, `{"$bptd": "int64", "value": "9007199254740993"}`)} {
 		if err := ValidateValue(exact, ty, "$"); err != nil {
 			t.Errorf("exact form %v refused: %v", exact, err)
 		}
@@ -264,12 +264,12 @@ func TestValidateValue_Int64_PlainFloatOnlyWithinTheSafeIntegerRange(t *testing.
 // apply to it as to the equal float64 (#983).
 func TestValidateValue_Float64_AcceptsAWholeNumberAFloat64HoldsExactly(t *testing.T) {
 	ty := mustType(t, `{"kind": "float64"}`)
-	for _, ok := range []interface{}{int64(5), int64(0), int64(-9007199254740992), int64(9007199254740992), 5, json.Number("5"), json.Number("0.25")} {
+	for _, ok := range []any{int64(5), int64(0), int64(-9007199254740992), int64(9007199254740992), 5, json.Number("5"), json.Number("0.25")} {
 		if err := ValidateValue(ok, ty, "$"); err != nil {
 			t.Errorf("%#v refused: %v", ok, err)
 		}
 	}
-	for _, refused := range []interface{}{int64(9007199254740993), int64(-9007199254740993), 9007199254740993, json.Number("9007199254740993")} {
+	for _, refused := range []any{int64(9007199254740993), int64(-9007199254740993), 9007199254740993, json.Number("9007199254740993")} {
 		err := ValidateValue(refused, ty, "$")
 		if err == nil || !strings.Contains(err.Error(), "a float64 cannot hold exactly") {
 			t.Errorf("%#v: err = %v, want it refused as not exactly a float64", refused, err)

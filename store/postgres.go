@@ -925,8 +925,8 @@ func (s *PostgresStore) ResolveDLQ(id string) error {
 	return err
 }
 
-func (s *PostgresStore) Close() error       { return s.db.Close() }
-func (s *PostgresStore) RawDB() interface{} { return s.db }
+func (s *PostgresStore) Close() error { return s.db.Close() }
+func (s *PostgresStore) RawDB() any   { return s.db }
 
 // --- Pipelines ---
 
@@ -1009,7 +1009,7 @@ const pipelineColumns = `id, ir_version, name, description, nodes, edges, schedu
 	`enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, ` +
 	`catchup, parameters, draft, max_instances`
 
-func (s *PostgresStore) scanPipelineRow(sc interface{ Scan(...interface{}) error }) (*models.Pipeline, error) {
+func (s *PostgresStore) scanPipelineRow(sc interface{ Scan(...any) error }) (*models.Pipeline, error) {
 	var p models.Pipeline
 	var nodesJSON, edgesJSON, paramsJSON, tagsJSON, depsJSON, depRulesJSON, hooksJSON, extensionsJSON, parametersJSON []byte
 	if err := sc.Scan(&p.ID, &p.IRVersion, &p.Name, &p.Description, &nodesJSON, &edgesJSON,
@@ -1177,7 +1177,7 @@ func (s *PostgresStore) GetLatestRunsByPipelineIDs(ids []string) (map[string]*mo
 	}
 
 	placeholders := make([]string, len(uniq))
-	args := make([]interface{}, len(uniq))
+	args := make([]any, len(uniq))
 	for i, id := range uniq {
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = id
@@ -1381,7 +1381,7 @@ func (s *PostgresStore) ChildRunIDs(parentRunID string) ([]string, error) {
 // store/sqlite.go's identical sqlExecer since this file otherwise defines
 // its own helpers rather than sharing them with sqlite.go.
 type sqlExecerPg interface {
-	Exec(query string, args ...interface{}) (sql.Result, error)
+	Exec(query string, args ...any) (sql.Result, error)
 }
 
 // ── Parked waits (#399) ─────────────────────────────────────
@@ -1874,7 +1874,7 @@ func (s *PostgresStore) ListExpansionInstancesByRun(runID string) ([]models.Expa
 // pgQueryRower is satisfied by both *sql.DB and *sql.Tx, letting AppendEvent
 // and AppendEventTx share one implementation.
 type pgQueryRower interface {
-	QueryRow(query string, args ...interface{}) *sql.Row
+	QueryRow(query string, args ...any) *sql.Row
 }
 
 func (s *PostgresStore) AppendEvent(e *models.RunEvent) error {
@@ -1898,11 +1898,11 @@ func pgAppendEvent(x pgQueryRower, e *models.RunEvent) error {
 	}
 	e.CreatedAt = time.Now().UTC()
 
-	var nodeID interface{}
+	var nodeID any
 	if e.NodeID != "" {
 		nodeID = e.NodeID
 	}
-	var attempt interface{}
+	var attempt any
 	if e.Attempt != nil {
 		attempt = *e.Attempt
 	}
@@ -2208,12 +2208,12 @@ func (s *PostgresStore) ListExecutionAttemptsByRun(runID string) ([]models.Execu
 const postgresInsertLog = `INSERT INTO logs (run_id, node_id, level, message, timestamp, trace_id, span_id, attempt, metadata) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`
 
 // postgresLogArgs are entry's values for postgresInsertLog.
-func postgresLogArgs(entry *models.LogEntry) ([]interface{}, error) {
+func postgresLogArgs(entry *models.LogEntry) ([]any, error) {
 	metadataJSON, _ := json.Marshal(entry.Metadata)
 	if entry.Metadata == nil {
 		metadataJSON = []byte("{}")
 	}
-	return []interface{}{entry.RunID, entry.NodeID, string(entry.Level), entry.Message, entry.Timestamp,
+	return []any{entry.RunID, entry.NodeID, string(entry.Level), entry.Message, entry.Timestamp,
 		entry.TraceID, entry.SpanID, entry.Attempt, string(metadataJSON)}, nil
 }
 
@@ -2507,7 +2507,7 @@ func (s *PostgresStore) GetRunCalendarByOrg(days int, orgID string) ([]CalendarD
 		SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) as failed,
 		SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) as running
 	 FROM runs WHERE started_at >= $1`
-	var args []interface{}
+	var args []any
 	args = append(args, CalendarWindowStartTime(days))
 	if orgID != "" {
 		query += ` AND org_id = $2`
@@ -3447,7 +3447,7 @@ func (s *PostgresStore) GridNodeRuns(runIDs []string) (map[string][]models.NodeR
 		return out, nil
 	}
 	placeholders := make([]string, len(runIDs))
-	args := make([]interface{}, len(runIDs))
+	args := make([]any, len(runIDs))
 	for i, id := range runIDs {
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = id
@@ -3497,7 +3497,7 @@ func (s *PostgresStore) GetLatestNodeProfilesForPipelines(pipelineIDs []string) 
 	}
 
 	placeholders := make([]string, len(uniq))
-	args := make([]interface{}, len(uniq))
+	args := make([]any, len(uniq))
 	for i, id := range uniq {
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = id
@@ -3664,7 +3664,7 @@ func (s *PostgresStore) SavePhysicalInstances(runID string, instances []models.P
 	}
 	return s.WithTx(func(tx *sql.Tx) error {
 		for _, in := range instances {
-			var startedAt interface{}
+			var startedAt any
 			if in.StartedAt != nil {
 				startedAt = in.StartedAt.UTC()
 			}

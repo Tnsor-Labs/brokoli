@@ -7,23 +7,23 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
-func schemaConfig(mode string, names ...string) map[string]interface{} {
-	columns := make([]interface{}, 0, len(names))
+func schemaConfig(mode string, names ...string) map[string]any {
+	columns := make([]any, 0, len(names))
 	for _, name := range names {
-		columns = append(columns, map[string]interface{}{
+		columns = append(columns, map[string]any{
 			"name": name,
-			"type": map[string]interface{}{"kind": "unknown"},
+			"type": map[string]any{"kind": "unknown"},
 		})
 	}
-	return map[string]interface{}{
+	return map[string]any{
 		"contract":           "brokoli.dataset-schema/v1",
 		"columns":            columns,
 		"additional_columns": mode,
 	}
 }
 
-func nodeSchemaConfig(mode string, names ...string) map[string]interface{} {
-	return map[string]interface{}{"schema": schemaConfig(mode, names...)}
+func nodeSchemaConfig(mode string, names ...string) map[string]any {
+	return map[string]any{"schema": schemaConfig(mode, names...)}
 }
 
 func TestValidateDatasetSchemaOutputClosedRequiresExactColumns(t *testing.T) {

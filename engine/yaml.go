@@ -27,12 +27,12 @@ type PipelineYAML struct {
 
 // NodeYAML is the YAML format for a pipeline node.
 type NodeYAML struct {
-	ID           string                 `yaml:"id"`
-	Type         string                 `yaml:"type"`
-	Name         string                 `yaml:"name"`
-	Config       map[string]interface{} `yaml:"config,omitempty"`
-	Capabilities []string               `yaml:"capabilities,omitempty"`
-	Position     *PositionYAML          `yaml:"position,omitempty"`
+	ID           string         `yaml:"id"`
+	Type         string         `yaml:"type"`
+	Name         string         `yaml:"name"`
+	Config       map[string]any `yaml:"config,omitempty"`
+	Capabilities []string       `yaml:"capabilities,omitempty"`
+	Position     *PositionYAML  `yaml:"position,omitempty"`
 }
 
 // PositionYAML is the optional canvas position.
@@ -117,7 +117,7 @@ func ImportPipelineYAML(data []byte, executors ...extensions.NodeExecutor) (*mod
 			needsLayout = true
 		}
 		if node.Config == nil {
-			node.Config = make(map[string]interface{})
+			node.Config = make(map[string]any)
 		}
 
 		if err := validateNodeConfigImport(node); err != nil {
@@ -192,11 +192,11 @@ func ExportPipelineYAML(p *models.Pipeline) ([]byte, error) {
 
 // stripInternalKeys returns a shallow copy of the config with internal
 // implementation-detail keys removed so the YAML export stays clean.
-func stripInternalKeys(cfg map[string]interface{}) map[string]interface{} {
+func stripInternalKeys(cfg map[string]any) map[string]any {
 	if len(cfg) == 0 {
 		return cfg
 	}
-	out := make(map[string]interface{}, len(cfg))
+	out := make(map[string]any, len(cfg))
 	for k, v := range cfg {
 		if internalConfigKeys[k] {
 			continue

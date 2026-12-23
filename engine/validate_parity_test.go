@@ -19,7 +19,7 @@ import (
 // only one of them either.
 func TestBothValidatorsRefuseTheSameUnrunnableConfigs(t *testing.T) {
 	source := models.Node{ID: "src", Type: models.NodeTypeSourceAPI, Name: "Src",
-		Config: map[string]interface{}{"url": "https://example.com/rows"}}
+		Config: map[string]any{"url": "https://example.com/rows"}}
 
 	cases := []struct {
 		name string
@@ -28,22 +28,22 @@ func TestBothValidatorsRefuseTheSameUnrunnableConfigs(t *testing.T) {
 	}{
 		{"transform: sort without columns",
 			models.Node{ID: "t", Type: models.NodeTypeTransform, Name: "T",
-				Config: map[string]interface{}{"rules": []interface{}{map[string]interface{}{"type": "sort"}}}},
+				Config: map[string]any{"rules": []any{map[string]any{"type": "sort"}}}},
 			"sort requires columns list"},
 		{"transform: misspelled rule type",
 			models.Node{ID: "t", Type: models.NodeTypeTransform, Name: "T",
-				Config: map[string]interface{}{"rules": []interface{}{map[string]interface{}{"type": "sorrt", "columns": []interface{}{"id"}}}}},
+				Config: map[string]any{"rules": []any{map[string]any{"type": "sorrt", "columns": []any{"id"}}}}},
 			"unsupported transform type"},
 		{"contract_gate: unique on a record rule",
 			models.Node{ID: "g", Type: models.NodeTypeContractGate, Name: "G",
-				Config: map[string]interface{}{"contract": map[string]interface{}{
+				Config: map[string]any{"contract": map[string]any{
 					"ir_version": "1.0",
-					"contract":   map[string]interface{}{"id": "c", "version": "1"},
-					"input":      map[string]interface{}{"kind": "record-stream"},
-					"rules": []interface{}{map[string]interface{}{
+					"contract":   map[string]any{"id": "c", "version": "1"},
+					"input":      map[string]any{"kind": "record-stream"},
+					"rules": []any{map[string]any{
 						"id": "u", "kind": "record", "path": "$.id",
-						"predicate": map[string]interface{}{"op": "unique"},
-						"on_breach": map[string]interface{}{"action": "reject"}}},
+						"predicate": map[string]any{"op": "unique"},
+						"on_breach": map[string]any{"action": "reject"}}},
 				}}},
 			"unique must be a stream rule"},
 	}

@@ -21,7 +21,7 @@ import (
 func TestValidate_TaskNodeRoundTripsThroughJSON(t *testing.T) {
 	p := validPipeline()
 	p.Nodes = append(p.Nodes, models.Node{
-		ID: "n3", Type: models.NodeTypeTask, Name: "Score", Config: map[string]interface{}{},
+		ID: "n3", Type: models.NodeTypeTask, Name: "Score", Config: map[string]any{},
 	})
 
 	data, err := json.Marshal(p)
@@ -42,19 +42,19 @@ func TestValidate_TaskNodeRoundTripsThroughJSON(t *testing.T) {
 // task node is source-capable (ADR-033: its inputs are run-parameter
 // kwargs, not edges) and, like dbt/migrate, cannot receive incoming
 // edges either.
-func taskNodePipeline(config map[string]interface{}) *models.Pipeline {
+func taskNodePipeline(config map[string]any) *models.Pipeline {
 	return &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
 			{ID: "n3", Type: models.NodeTypeTask, Name: "Score", Config: config},
-			{ID: "n2", Type: models.NodeTypeSinkFile, Name: "Output", Config: map[string]interface{}{"path": "/out.sql"}},
+			{ID: "n2", Type: models.NodeTypeSinkFile, Name: "Output", Config: map[string]any{"path": "/out.sql"}},
 		},
 		Edges: []models.Edge{{From: "n3", To: "n2"}},
 	}
 }
 
 func TestValidate_TaskNodeWithoutTaskBundleIsRefused(t *testing.T) {
-	ve := ValidatePipeline(taskNodePipeline(map[string]interface{}{}))
+	ve := ValidatePipeline(taskNodePipeline(map[string]any{}))
 	if !ve.HasErrors() {
 		t.Fatal("expected a task node with no task_bundle to be refused")
 	}
@@ -70,8 +70,8 @@ func TestValidate_TaskNodeWithoutTaskBundleIsRefused(t *testing.T) {
 }
 
 func TestValidate_TaskNodeWithMalformedDigestIsRefused(t *testing.T) {
-	ve := ValidatePipeline(taskNodePipeline(map[string]interface{}{
-		"task_bundle": map[string]interface{}{"digest": "not-a-digest", "format": taskbundlev2.Format},
+	ve := ValidatePipeline(taskNodePipeline(map[string]any{
+		"task_bundle": map[string]any{"digest": "not-a-digest", "format": taskbundlev2.Format},
 	}))
 	if !ve.HasErrors() {
 		t.Fatal("expected a malformed digest to be refused")
@@ -89,8 +89,8 @@ func TestValidate_TaskNodeWithMalformedDigestIsRefused(t *testing.T) {
 
 func TestValidate_TaskNodeWithWrongFormatIsRefused(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("0", 64)
-	ve := ValidatePipeline(taskNodePipeline(map[string]interface{}{
-		"task_bundle": map[string]interface{}{"digest": digest, "format": "brokoli.task-bundle/v99"},
+	ve := ValidatePipeline(taskNodePipeline(map[string]any{
+		"task_bundle": map[string]any{"digest": digest, "format": "brokoli.task-bundle/v99"},
 	}))
 	if !ve.HasErrors() {
 		t.Fatal("expected an unsupported format to be refused")
@@ -108,8 +108,8 @@ func TestValidate_TaskNodeWithWrongFormatIsRefused(t *testing.T) {
 
 func TestValidate_TaskNodeWithWellFormedTaskBundleValidatesCleanly(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("0", 64)
-	ve := ValidatePipeline(taskNodePipeline(map[string]interface{}{
-		"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
+	ve := ValidatePipeline(taskNodePipeline(map[string]any{
+		"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
 	}))
 	if ve.HasErrors() {
 		t.Fatalf("expected a well-formed task_bundle reference to validate cleanly, got: %v", ve.Errors)

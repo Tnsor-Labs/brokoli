@@ -61,7 +61,7 @@ func TestSystemPurge_DeletesArtifactsAndCheckpointsForPurgedRuns(t *testing.T) {
 		t.Fatalf("write artifact for run-recent: %v", err)
 	}
 	cp := fetchers.PaginationCheckpoint{Strategy: "offset", Offset: 10, PagesFetched: 5, RecordCount: 1}
-	if err := e.PaginationCheckpointStore.SaveCheckpoint("run-old", "node-a", cp, []map[string]interface{}{{"v": "x"}}); err != nil {
+	if err := e.PaginationCheckpointStore.SaveCheckpoint("run-old", "node-a", cp, []map[string]any{{"v": "x"}}); err != nil {
 		t.Fatalf("save checkpoint for run-old: %v", err)
 	}
 
@@ -74,7 +74,7 @@ func TestSystemPurge_DeletesArtifactsAndCheckpointsForPurgedRuns(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	var resp map[string]interface{}
+	var resp map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}

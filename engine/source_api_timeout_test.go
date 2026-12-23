@@ -20,11 +20,11 @@ import (
 // the endpoint now sees the request abandoned at the deadline.
 func TestSourceAPIGivesUpWhenItsAttemptTimesOut(t *testing.T) {
 	t.Cleanup(netguard.SetOutboundForTesting(netguard.Policy{AllowLoopback: true}))
-	for name, extra := range map[string]map[string]interface{}{
+	for name, extra := range map[string]map[string]any{
 		"single request": {},
 		"paginated": {
 			"records":    "data",
-			"pagination": map[string]interface{}{"strategy": "cursor", "cursor_path": "next", "cursor_param": "cursor"},
+			"pagination": map[string]any{"strategy": "cursor", "cursor_path": "next", "cursor_param": "cursor"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -46,7 +46,7 @@ func TestSourceAPIGivesUpWhenItsAttemptTimesOut(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			cfg := map[string]interface{}{"url": srv.URL, "method": "GET", "timeout": float64(2)}
+			cfg := map[string]any{"url": srv.URL, "method": "GET", "timeout": float64(2)}
 			maps.Copy(cfg, extra)
 			now := time.Now().UTC()
 			pipe := &models.Pipeline{ID: "api-timeout", Name: "api timeout", CreatedAt: now, UpdatedAt: now,

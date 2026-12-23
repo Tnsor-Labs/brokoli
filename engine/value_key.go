@@ -17,7 +17,7 @@ import (
 // nil is not the text "<nil>", and a boolean is not its spelling. Each
 // kind has its own prefix, so no value of one kind can produce another
 // kind's key.
-func valueKey(v interface{}) string {
+func valueKey(v any) string {
 	switch x := v.(type) {
 	case nil:
 		return "z"
@@ -69,7 +69,7 @@ func floatKey(f float64) string {
 // valuesKey is the identity of several values in order. Each part carries
 // its length, so a separator inside one value cannot make two different
 // rows line up ("x\x00","y" and "x","\x00y" used to).
-func valuesKey(values []interface{}) string {
+func valuesKey(values []any) string {
 	var b strings.Builder
 	for _, v := range values {
 		k := valueKey(v)

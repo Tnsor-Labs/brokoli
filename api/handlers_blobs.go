@@ -346,7 +346,7 @@ func (h *BlobHandler) putBytes(w http.ResponseWriter, r *http.Request, cap *data
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
+	writeJSON(w, http.StatusCreated, map[string]any{
 		// object_id, not uri: this is what a subsequent read capability
 		// binds to, and it must stay a content digest rather than a
 		// location.

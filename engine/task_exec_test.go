@@ -120,8 +120,8 @@ func (e *taskTestEngine) runPipeline(t *testing.T, id, digest string, params map
 	pipeline := &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: taskOrg,
 		Nodes: []models.Node{
-			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
+			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
 			}},
 		},
 	}
@@ -139,19 +139,19 @@ func (e *taskTestEngine) runPipeline(t *testing.T, id, digest string, params map
 // scalar-kind outputType -- exercising phase 3b's output-boundary
 // validation, which only runs when the node carries an explicit
 // Interface (models.Node.Interface) in the first place.
-func (e *taskTestEngine) runPipelineWithOutputInterface(t *testing.T, id, digest string, outputType map[string]interface{}) (*models.Run, error) {
+func (e *taskTestEngine) runPipelineWithOutputInterface(t *testing.T, id, digest string, outputType map[string]any) (*models.Run, error) {
 	t.Helper()
 	pipeline := &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: taskOrg,
 		Nodes: []models.Node{
-			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
-			}, Interface: map[string]interface{}{
+			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
+			}, Interface: map[string]any{
 				"contract": "brokoli.task-interface/v1",
-				"inputs":   map[string]interface{}{},
-				"outputs": map[string]interface{}{
-					"result": map[string]interface{}{
-						"value": map[string]interface{}{"kind": "scalar", "type": outputType},
+				"inputs":   map[string]any{},
+				"outputs": map[string]any{
+					"result": map[string]any{
+						"value": map[string]any{"kind": "scalar", "type": outputType},
 					},
 				},
 			}},
@@ -163,7 +163,7 @@ func (e *taskTestEngine) runPipelineWithOutputInterface(t *testing.T, id, digest
 	return e.eng.RunPipeline(pipeline.ID)
 }
 
-func (e *taskTestEngine) firstTaskRow(t *testing.T, run *models.Run) map[string]interface{} {
+func (e *taskTestEngine) firstTaskRow(t *testing.T, run *models.Run) map[string]any {
 	t.Helper()
 	ds, err := e.eng.ArtifactStore.ReadArtifact(run.ID, "task", "")
 	if err != nil {
@@ -172,7 +172,7 @@ func (e *taskTestEngine) firstTaskRow(t *testing.T, run *models.Run) map[string]
 	if len(ds.Rows) == 0 {
 		t.Fatalf("task node produced no rows (cols %v)", ds.Columns)
 	}
-	return map[string]interface{}(ds.Rows[0])
+	return map[string]any(ds.Rows[0])
 }
 
 func TestTaskNodeRunsAScalarOutputEndToEnd(t *testing.T) {
@@ -213,7 +213,7 @@ func TestTaskNodeOutputContractViolationFailsTheRun(t *testing.T) {
 	skipIfNoPython3(t)
 	e := newTaskEngine(t)
 	digest := e.bundle(t, "def run():\n    return 'not-a-number'\n")
-	_, execErr := e.runPipelineWithOutputInterface(t, "p-task-output-violation", digest, map[string]interface{}{"kind": "int64"})
+	_, execErr := e.runPipelineWithOutputInterface(t, "p-task-output-violation", digest, map[string]any{"kind": "int64"})
 	if execErr == nil {
 		t.Fatal("a task returning a string against a declared int64 output ran to success")
 	}
@@ -234,7 +234,7 @@ func TestTaskNodeOutputSatisfyingItsContractRunsNormally(t *testing.T) {
 	skipIfNoPython3(t)
 	e := newTaskEngine(t)
 	digest := e.bundle(t, "def run():\n    return 42\n")
-	run, execErr := e.runPipelineWithOutputInterface(t, "p-task-output-ok", digest, map[string]interface{}{"kind": "int64"})
+	run, execErr := e.runPipelineWithOutputInterface(t, "p-task-output-ok", digest, map[string]any{"kind": "int64"})
 	if execErr != nil {
 		t.Fatalf("run returned error: %v", execErr)
 	}
@@ -310,7 +310,7 @@ func TestTaskNodeNodePayloadOutputContractIsEnforced(t *testing.T) {
 	skipIfNoNode(t)
 	e := newTaskEngine(t)
 	digest := e.nodeBundle(t, "export function run() {\n  return 'not-a-number';\n}\n")
-	_, execErr := e.runPipelineWithOutputInterface(t, "p-task-node-contract", digest, map[string]interface{}{"kind": "int64"})
+	_, execErr := e.runPipelineWithOutputInterface(t, "p-task-node-contract", digest, map[string]any{"kind": "int64"})
 	if execErr == nil {
 		t.Fatal("a node task violating its declared output contract ran to success")
 	}
@@ -450,14 +450,14 @@ func (e *taskTestEngine) runPipelineWithDatasetOutput(t *testing.T, id, digest s
 	pipeline := &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: taskOrg,
 		Nodes: []models.Node{
-			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
-			}, Interface: map[string]interface{}{
+			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
+			}, Interface: map[string]any{
 				"contract": "brokoli.task-interface/v1",
-				"inputs":   map[string]interface{}{},
-				"outputs": map[string]interface{}{
-					"result": map[string]interface{}{
-						"value": map[string]interface{}{"kind": "dataset"},
+				"inputs":   map[string]any{},
+				"outputs": map[string]any{
+					"result": map[string]any{
+						"value": map[string]any{"kind": "dataset"},
 					},
 				},
 			}},
@@ -538,25 +538,25 @@ func TestTaskNodeDatasetOutputRejectsANonRowReturn(t *testing.T) {
 // receive the edge (engine/validate.go's nodeIsSourceCapable).
 func (e *taskTestEngine) crossLanguagePipeline(t *testing.T, id, producerDigest, consumerDigest string) (*models.Run, error) {
 	t.Helper()
-	datasetPort := map[string]interface{}{
-		"value": map[string]interface{}{"kind": "dataset"},
+	datasetPort := map[string]any{
+		"value": map[string]any{"kind": "dataset"},
 	}
 	pipeline := &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: taskOrg,
 		Nodes: []models.Node{
-			{ID: "producer", Type: models.NodeTypeTask, Name: "Producer", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": producerDigest, "format": taskbundlev2.Format},
-			}, Interface: map[string]interface{}{
+			{ID: "producer", Type: models.NodeTypeTask, Name: "Producer", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": producerDigest, "format": taskbundlev2.Format},
+			}, Interface: map[string]any{
 				"contract": "brokoli.task-interface/v1",
-				"inputs":   map[string]interface{}{},
-				"outputs":  map[string]interface{}{"result": datasetPort},
+				"inputs":   map[string]any{},
+				"outputs":  map[string]any{"result": datasetPort},
 			}},
-			{ID: "consumer", Type: models.NodeTypeTask, Name: "Consumer", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": consumerDigest, "format": taskbundlev2.Format},
-			}, Interface: map[string]interface{}{
+			{ID: "consumer", Type: models.NodeTypeTask, Name: "Consumer", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": consumerDigest, "format": taskbundlev2.Format},
+			}, Interface: map[string]any{
 				"contract": "brokoli.task-interface/v1",
-				"inputs":   map[string]interface{}{"input": datasetPort},
-				"outputs":  map[string]interface{}{"result": datasetPort},
+				"inputs":   map[string]any{"input": datasetPort},
+				"outputs":  map[string]any{"result": datasetPort},
 			}},
 		},
 		Edges: []models.Edge{{From: "producer", To: "consumer"}},
@@ -622,10 +622,10 @@ func TestCrossLanguage_NodeTaskFeedsPythonTask(t *testing.T) {
 // into it must validate -- the rule that previously made this shape
 // impossible keyed on node TYPE rather than declared contract.
 func TestTaskNodeDeclaringAnInputPortMayReceiveEdges(t *testing.T) {
-	consumer := models.Node{ID: "c", Type: models.NodeTypeTask, Interface: map[string]interface{}{
+	consumer := models.Node{ID: "c", Type: models.NodeTypeTask, Interface: map[string]any{
 		"contract": "brokoli.task-interface/v1",
-		"inputs":   map[string]interface{}{"input": map[string]interface{}{"value": map[string]interface{}{"kind": "dataset"}}},
-		"outputs":  map[string]interface{}{},
+		"inputs":   map[string]any{"input": map[string]any{"value": map[string]any{"kind": "dataset"}}},
+		"outputs":  map[string]any{},
 	}}
 	if nodeIsSourceCapable(consumer, nil) {
 		t.Error("a task declaring an input port is still treated as a source, so edges into it are rejected")
@@ -651,30 +651,30 @@ func TestCrossLanguage_InputViolatingTheConsumersContractFailsAtTheBoundary(t *t
 	// The consumer would happily run -- it is the CONTRACT that refuses.
 	consumer := e.bundle(t, "def run(input):\n    return [{'n': r['n']} for r in input]\n")
 
-	datasetPort := map[string]interface{}{"value": map[string]interface{}{"kind": "dataset"}}
-	typedInput := map[string]interface{}{"value": map[string]interface{}{
+	datasetPort := map[string]any{"value": map[string]any{"kind": "dataset"}}
+	typedInput := map[string]any{"value": map[string]any{
 		"kind": "dataset",
-		"row": map[string]interface{}{
+		"row": map[string]any{
 			"kind":   "record",
-			"fields": []interface{}{map[string]interface{}{"name": "n", "type": map[string]interface{}{"kind": "int64"}, "required": true}},
+			"fields": []any{map[string]any{"name": "n", "type": map[string]any{"kind": "int64"}, "required": true}},
 		},
 	}}
 	pipeline := &models.Pipeline{
 		ID: "p-xlang-bad-input", Name: "p-xlang-bad-input", Enabled: true, OrgID: taskOrg,
 		Nodes: []models.Node{
-			{ID: "producer", Type: models.NodeTypeTask, Name: "Producer", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": producer, "format": taskbundlev2.Format},
-			}, Interface: map[string]interface{}{
+			{ID: "producer", Type: models.NodeTypeTask, Name: "Producer", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": producer, "format": taskbundlev2.Format},
+			}, Interface: map[string]any{
 				"contract": "brokoli.task-interface/v1",
-				"inputs":   map[string]interface{}{},
-				"outputs":  map[string]interface{}{"result": datasetPort},
+				"inputs":   map[string]any{},
+				"outputs":  map[string]any{"result": datasetPort},
 			}},
-			{ID: "consumer", Type: models.NodeTypeTask, Name: "Consumer", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": consumer, "format": taskbundlev2.Format},
-			}, Interface: map[string]interface{}{
+			{ID: "consumer", Type: models.NodeTypeTask, Name: "Consumer", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": consumer, "format": taskbundlev2.Format},
+			}, Interface: map[string]any{
 				"contract": "brokoli.task-interface/v1",
-				"inputs":   map[string]interface{}{"input": typedInput},
-				"outputs":  map[string]interface{}{"result": datasetPort},
+				"inputs":   map[string]any{"input": typedInput},
+				"outputs":  map[string]any{"result": datasetPort},
 			}},
 		},
 		Edges: []models.Edge{{From: "producer", To: "consumer"}},
@@ -704,17 +704,17 @@ func TestTaskNodeDatasetOutputRowsAreValidatedAgainstTheDeclaredRowType(t *testi
 	pipeline := &models.Pipeline{
 		ID: "p-task-bad-output-rows", Name: "p-task-bad-output-rows", Enabled: true, OrgID: taskOrg,
 		Nodes: []models.Node{
-			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
-			}, Interface: map[string]interface{}{
+			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
+			}, Interface: map[string]any{
 				"contract": "brokoli.task-interface/v1",
-				"inputs":   map[string]interface{}{},
-				"outputs": map[string]interface{}{"result": map[string]interface{}{
-					"value": map[string]interface{}{
+				"inputs":   map[string]any{},
+				"outputs": map[string]any{"result": map[string]any{
+					"value": map[string]any{
 						"kind": "dataset",
-						"row": map[string]interface{}{
+						"row": map[string]any{
 							"kind":   "record",
-							"fields": []interface{}{map[string]interface{}{"name": "n", "type": map[string]interface{}{"kind": "int64"}, "required": true}},
+							"fields": []any{map[string]any{"name": "n", "type": map[string]any{"kind": "int64"}, "required": true}},
 						},
 					},
 				}},
@@ -741,9 +741,9 @@ func TestTaskNodeDatasetOutputRowsAreValidatedAgainstTheDeclaredRowType(t *testi
 // artifact, optionally constraining its media types.
 func (e *taskTestEngine) runPipelineWithArtifactOutput(t *testing.T, id, digest string, mediaTypes []string) (*models.Run, error) {
 	t.Helper()
-	value := map[string]interface{}{"kind": "artifact"}
+	value := map[string]any{"kind": "artifact"}
 	if len(mediaTypes) > 0 {
-		mt := make([]interface{}, 0, len(mediaTypes))
+		mt := make([]any, 0, len(mediaTypes))
 		for _, m := range mediaTypes {
 			mt = append(mt, m)
 		}
@@ -752,12 +752,12 @@ func (e *taskTestEngine) runPipelineWithArtifactOutput(t *testing.T, id, digest 
 	pipeline := &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: taskOrg,
 		Nodes: []models.Node{
-			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
-			}, Interface: map[string]interface{}{
+			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
+			}, Interface: map[string]any{
 				"contract": "brokoli.task-interface/v1",
-				"inputs":   map[string]interface{}{},
-				"outputs":  map[string]interface{}{"result": map[string]interface{}{"value": value}},
+				"inputs":   map[string]any{},
+				"outputs":  map[string]any{"result": map[string]any{"value": value}},
 			}},
 		},
 	}
@@ -818,22 +818,22 @@ func TestTaskNodeArtifactOutputRejectsANonBytesReturn(t *testing.T) {
 
 // runPipelineWithCollectionOutput declares the task's "result" port as a
 // collection of the given item kind.
-func (e *taskTestEngine) runPipelineWithCollectionOutput(t *testing.T, id, digest string, itemValue map[string]interface{}) (*models.Run, error) {
+func (e *taskTestEngine) runPipelineWithCollectionOutput(t *testing.T, id, digest string, itemValue map[string]any) (*models.Run, error) {
 	t.Helper()
 	pipeline := &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: taskOrg,
 		Nodes: []models.Node{
-			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
-			}, Interface: map[string]interface{}{
+			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
+			}, Interface: map[string]any{
 				"contract": "brokoli.task-interface/v1",
-				"inputs":   map[string]interface{}{},
-				"outputs": map[string]interface{}{"result": map[string]interface{}{
-					"value": map[string]interface{}{
+				"inputs":   map[string]any{},
+				"outputs": map[string]any{"result": map[string]any{
+					"value": map[string]any{
 						"kind":     "collection",
 						"items":    itemValue,
 						"ordered":  true,
-						"item_key": map[string]interface{}{"kind": "string"},
+						"item_key": map[string]any{"kind": "string"},
 					},
 				}},
 			}},
@@ -852,7 +852,7 @@ func TestTaskNodeProducesACollectionOfScalars(t *testing.T) {
 	e := newTaskEngine(t)
 	digest := e.bundle(t, "def run():\n    return {'alpha': 1, 'beta': 2}\n")
 	run, err := e.runPipelineWithCollectionOutput(t, "p-task-coll-scalar", digest,
-		map[string]interface{}{"kind": "scalar", "type": map[string]interface{}{"kind": "int64"}})
+		map[string]any{"kind": "scalar", "type": map[string]any{"kind": "int64"}})
 	if err != nil {
 		t.Fatalf("run returned error: %v", err)
 	}
@@ -885,7 +885,7 @@ func TestTaskNodeProducesACollectionOfArtifacts(t *testing.T) {
 	e := newTaskEngine(t)
 	digest := e.bundle(t, "def run():\n    return {'first': b'one bytes', 'second': b'two bytes'}\n")
 	run, err := e.runPipelineWithCollectionOutput(t, "p-task-coll-artifact", digest,
-		map[string]interface{}{"kind": "artifact"})
+		map[string]any{"kind": "artifact"})
 	if err != nil {
 		t.Fatalf("run returned error: %v", err)
 	}
@@ -1142,7 +1142,7 @@ func TestTaskDeclaredInt64PortAcceptsAnExactValue(t *testing.T) {
 	e := newTaskEngine(t)
 	digest := e.bundle(t, "def run():\n    return 9007199254740993\n")
 	run, err := e.runPipelineWithOutputInterface(t, "p-int64-port", digest,
-		map[string]interface{}{"kind": "int64"})
+		map[string]any{"kind": "int64"})
 	if err != nil {
 		t.Fatalf("a declared int64 port refused an exact 64-bit value: %v", err)
 	}

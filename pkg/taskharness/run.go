@@ -100,7 +100,7 @@ type frameEvent struct {
 	err    error
 }
 
-func protocolFailure(code, format string, args ...interface{}) *Failure {
+func protocolFailure(code, format string, args ...any) *Failure {
 	return &Failure{Category: FailureRuntimeProtocol, Code: code, Message: fmt.Sprintf(format, args...)}
 }
 

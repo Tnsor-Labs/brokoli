@@ -55,13 +55,13 @@ func attestsWhatARunProved(t *testing.T, codec string) {
 		WorkspaceID: models.DefaultWorkspaceID,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "src",
-				Config: map[string]interface{}{"path": in, "format": "csv"}},
+				Config: map[string]any{"path": in, "format": "csv"}},
 			{ID: "qc", Type: models.NodeTypeQualityCheck, Name: "qc",
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"column": "id", "rule": "not_null", "on_failure": "block"},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"column": "id", "rule": "not_null", "on_failure": "block"},
 				}}},
 			{ID: "dst", Type: models.NodeTypeSinkFile, Name: "dst",
-				Config: map[string]interface{}{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
+				Config: map[string]any{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "qc"}, {From: "qc", To: "dst"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

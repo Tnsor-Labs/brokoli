@@ -33,20 +33,20 @@ type PageParams struct {
 
 // PageResult holds paginated results with metadata.
 type PageResult struct {
-	Total    int         `json:"total"`
-	Page     int         `json:"page"`
-	PageSize int         `json:"page_size"`
-	Pages    int         `json:"pages"`
-	Items    interface{} `json:"items"`
+	Total    int `json:"total"`
+	Page     int `json:"page"`
+	PageSize int `json:"page_size"`
+	Pages    int `json:"pages"`
+	Items    any `json:"items"`
 }
 
 // CursorResult holds cursor-based pagination results.
 // No COUNT query needed — uses UUIDv7 for efficient keyset pagination.
 type CursorResult struct {
-	Items   interface{} `json:"items"`
-	HasNext bool        `json:"has_next"`
-	Cursor  string      `json:"cursor,omitempty"` // ID of last item — pass as ?after= for next page
-	Limit   int         `json:"limit"`
+	Items   any    `json:"items"`
+	HasNext bool   `json:"has_next"`
+	Cursor  string `json:"cursor,omitempty"` // ID of last item — pass as ?after= for next page
+	Limit   int    `json:"limit"`
 }
 
 // PendingRunClaimer atomically transitions an accepted run into execution.
@@ -306,7 +306,7 @@ func (p PageParams) Limit() int {
 }
 
 // NewPageResult creates a PageResult from a total count and items slice.
-func NewPageResult(items interface{}, total int, params PageParams) PageResult {
+func NewPageResult(items any, total int, params PageParams) PageResult {
 	pages := int(math.Ceil(float64(total) / float64(params.PageSize)))
 	return PageResult{
 		Total:    total,
@@ -862,7 +862,7 @@ type TemplateStore interface {
 // LifecycleStore is process-level store lifecycle.
 type LifecycleStore interface {
 	Close() error
-	RawDB() interface{} // returns *sql.DB for extensions
+	RawDB() any // returns *sql.DB for extensions
 }
 
 // TaskBundleStore persists task-bundle archives (ADR-031) content-

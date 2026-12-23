@@ -30,7 +30,7 @@ func TestParseJSONDataKeepsIntegersExact(t *testing.T) {
 			if got, ok := row["price"].(float64); !ok || got != 1.5 {
 				t.Fatalf("price = %v (%T), want float64 1.5", row["price"], row["price"])
 			}
-			nested, _ := row["tags"].(map[string]interface{})
+			nested, _ := row["tags"].(map[string]any)
 			if got, ok := nested["n"].(int64); !ok || got != bigID {
 				t.Fatalf("nested n = %v (%T), want int64 %d", nested["n"], nested["n"], bigID)
 			}
@@ -65,7 +65,7 @@ func TestParseJSONDataStillRefusesTrailingContent(t *testing.T) {
 func TestDecodeJSONValueNumbers(t *testing.T) {
 	cases := []struct {
 		in   string
-		want interface{}
+		want any
 	}{
 		{`9007199254740993`, bigID},
 		{`-42`, int64(-42)},
@@ -84,7 +84,7 @@ func TestDecodeJSONValueNumbers(t *testing.T) {
 	}
 }
 
-// json.Unmarshal into []map[string]interface{} turned a null element into
+// json.Unmarshal into []map[string]any turned a null element into
 // a nil row and an object array with a scalar in it into an error, which
 // sent the document on to the mixed-array rule. Both are kept as they were.
 func TestParseJSONDataKeepsItsShapeRules(t *testing.T) {

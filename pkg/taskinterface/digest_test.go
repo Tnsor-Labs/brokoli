@@ -10,11 +10,11 @@ import (
 	"testing"
 )
 
-func decodeExact(t *testing.T, text string) interface{} {
+func decodeExact(t *testing.T, text string) any {
 	t.Helper()
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.UseNumber()
-	var v interface{}
+	var v any
 	if err := dec.Decode(&v); err != nil {
 		t.Fatalf("decode %q: %v", text, err)
 	}
@@ -48,7 +48,7 @@ func TestCanonicalRenderingMatchesTheCrossSDKVectors(t *testing.T) {
 }
 
 func TestCanonicalRenderingRefusesWhatHasNoPortableForm(t *testing.T) {
-	if _, err := CanonicalRendering(map[string]interface{}{"x": string([]byte{0xff})}); err == nil || !strings.Contains(err.Error(), "not valid UTF-8") {
+	if _, err := CanonicalRendering(map[string]any{"x": string([]byte{0xff})}); err == nil || !strings.Contains(err.Error(), "not valid UTF-8") {
 		t.Errorf("invalid UTF-8: %v", err)
 	}
 	for _, v := range []float64{math.Inf(1), math.Inf(-1), math.NaN()} {
@@ -64,20 +64,20 @@ func TestCanonicalRenderingRefusesWhatHasNoPortableForm(t *testing.T) {
 // Record fields are sorted by name before hashing; every other list keeps
 // its order, an enum's values included.
 func TestDigestSortsRecordFieldsOnly(t *testing.T) {
-	record := func(names ...string) map[string]interface{} {
-		var fields []interface{}
+	record := func(names ...string) map[string]any {
+		var fields []any
 		for _, n := range names {
-			fields = append(fields, map[string]interface{}{"name": n, "type": map[string]interface{}{"kind": "int64"}})
+			fields = append(fields, map[string]any{"name": n, "type": map[string]any{"kind": "int64"}})
 		}
-		return map[string]interface{}{"kind": "record", "fields": fields}
+		return map[string]any{"kind": "record", "fields": fields}
 	}
 	a, _ := Digest(record("b", "a"))
 	b, _ := Digest(record("a", "b"))
 	if a != b {
 		t.Error("field declaration order changed the digest")
 	}
-	e1, _ := Digest(map[string]interface{}{"kind": "enum", "values": []interface{}{"gold", "silver"}})
-	e2, _ := Digest(map[string]interface{}{"kind": "enum", "values": []interface{}{"silver", "gold"}})
+	e1, _ := Digest(map[string]any{"kind": "enum", "values": []any{"gold", "silver"}})
+	e2, _ := Digest(map[string]any{"kind": "enum", "values": []any{"silver", "gold"}})
 	if e1 == e2 {
 		t.Error("enum value order did not change the digest")
 	}
@@ -85,7 +85,7 @@ func TestDigestSortsRecordFieldsOnly(t *testing.T) {
 	if _, err := Digest(in); err != nil {
 		t.Fatal(err)
 	}
-	if in["fields"].([]interface{})[0].(map[string]interface{})["name"] != "b" {
+	if in["fields"].([]any)[0].(map[string]any)["name"] != "b" {
 		t.Error("Digest reordered the caller's document")
 	}
 }
@@ -125,8 +125,8 @@ func TestDifferentialVectorsCarryTheirDigests(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v := decodeExact(t, string(raw)).(map[string]interface{})
-		check := func(field string, doc interface{}, digest func(interface{}) (string, error)) {
+		v := decodeExact(t, string(raw)).(map[string]any)
+		check := func(field string, doc any, digest func(any) (string, error)) {
 			canonical, _ := v["expected_"+field+"_canonical"].(string)
 			want, _ := v["expected_"+field+"_digest"].(string)
 			if canonical == "" || want == "" {
@@ -159,7 +159,7 @@ func TestDifferentialVectorsCarryTheirDigests(t *testing.T) {
 	}
 }
 
-func orUnknownRows(v interface{}) interface{} {
+func orUnknownRows(v any) any {
 	if v == nil {
 		return UnknownRowsInterface()
 	}

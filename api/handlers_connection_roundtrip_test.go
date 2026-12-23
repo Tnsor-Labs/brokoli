@@ -47,7 +47,7 @@ func routeConn(h *ConnectionHandler) *chi.Mux {
 	return r
 }
 
-func doJSON(t *testing.T, r *chi.Mux, method, path string, body interface{}) *httptest.ResponseRecorder {
+func doJSON(t *testing.T, r *chi.Mux, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
@@ -73,7 +73,7 @@ func TestConnectionSurvivesReadModifyWrite(t *testing.T) {
 	h, s := connRoundTripEnv(t)
 	r := routeConn(h)
 
-	created := doJSON(t, r, "POST", "/api/connections", map[string]interface{}{
+	created := doJSON(t, r, "POST", "/api/connections", map[string]any{
 		"conn_id": "prod-postgres",
 		"type":    "postgres",
 		"host":    "db.example.com",
@@ -99,7 +99,7 @@ func TestConnectionSurvivesReadModifyWrite(t *testing.T) {
 	if got.Code != http.StatusOK {
 		t.Fatalf("get: %d %s", got.Code, got.Body.String())
 	}
-	var record map[string]interface{}
+	var record map[string]any
 	if err := json.Unmarshal(got.Body.Bytes(), &record); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestPasswordSurvivesReadModifyWrite(t *testing.T) {
 	h, s := connRoundTripEnv(t)
 	r := routeConn(h)
 
-	doJSON(t, r, "POST", "/api/connections", map[string]interface{}{
+	doJSON(t, r, "POST", "/api/connections", map[string]any{
 		"conn_id": "prod-mysql", "type": "mysql", "host": "mysql.internal",
 		"port": 3306, "schema": "app", "login": "etl", "password": "s3cret-pw",
 	})
@@ -161,7 +161,7 @@ func TestPasswordSurvivesReadModifyWrite(t *testing.T) {
 	}
 
 	got := doJSON(t, r, "GET", "/api/connections/prod-mysql", nil)
-	var record map[string]interface{}
+	var record map[string]any
 	if err := json.Unmarshal(got.Body.Bytes(), &record); err != nil {
 		t.Fatal(err)
 	}
@@ -196,13 +196,13 @@ func TestCredentialRotationStillApplies(t *testing.T) {
 	h, s := connRoundTripEnv(t)
 	r := routeConn(h)
 
-	doJSON(t, r, "POST", "/api/connections", map[string]interface{}{
+	doJSON(t, r, "POST", "/api/connections", map[string]any{
 		"conn_id": "rotate-me", "type": "postgres", "host": "db", "port": 5432,
 		"schema": "d", "login": "u", "password": "old-password",
 		"extra": `{"sslmode":"prefer"}`,
 	})
 
-	put := doJSON(t, r, "PUT", "/api/connections/rotate-me", map[string]interface{}{
+	put := doJSON(t, r, "PUT", "/api/connections/rotate-me", map[string]any{
 		"type": "postgres", "host": "db", "port": 5432, "schema": "d", "login": "u",
 		"password": "new-password",
 		"extra":    `{"sslmode":"verify-full"}`,
@@ -258,15 +258,15 @@ func TestConnectionTestAppliesDriverOptions(t *testing.T) {
 	r := routeConn(h)
 	r.Post("/api/connections/{connId}/test", h.Test)
 
-	base := map[string]interface{}{
+	base := map[string]any{
 		"type": "postgres", "host": u.Hostname(), "port": port,
 		"schema": strings.TrimPrefix(u.Path, "/"),
 		"login":  u.User.Username(), "password": pw,
 	}
 
-	testConn := func(t *testing.T, id string, extra string) map[string]interface{} {
+	testConn := func(t *testing.T, id string, extra string) map[string]any {
 		t.Helper()
-		body := map[string]interface{}{"conn_id": id}
+		body := map[string]any{"conn_id": id}
 		maps.Copy(body, base)
 		if extra != "" {
 			body["extra"] = extra
@@ -275,7 +275,7 @@ func TestConnectionTestAppliesDriverOptions(t *testing.T) {
 			t.Fatalf("create %s: %d %s", id, w.Code, w.Body.String())
 		}
 		w := doJSON(t, r, "POST", "/api/connections/"+id+"/test", nil)
-		var out map[string]interface{}
+		var out map[string]any
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 			t.Fatalf("test %s: %v (%s)", id, err, w.Body.String())
 		}

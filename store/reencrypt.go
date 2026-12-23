@@ -105,9 +105,9 @@ func reencryptSecrets(ctx context.Context, db *sql.DB, pg bool, cfg *crypto.Conf
 // rowChange is one row's pending update: the new values for the columns that
 // changed, keyed by the row's full primary key.
 type rowChange struct {
-	keyVals []interface{}
+	keyVals []any
 	setCol  []string
-	setVal  []interface{}
+	setVal  []any
 }
 
 func reencryptTable(ctx context.Context, db *sql.DB, pg bool, cfg *crypto.Config, dryRun bool, st secretTable, out map[string]*ReencryptStats) error {
@@ -149,8 +149,8 @@ func collectChanges(ctx context.Context, db *sql.DB, cfg *crypto.Config, st secr
 	var changes []rowChange
 	nkeys := len(st.keys)
 	for rows.Next() {
-		cells := make([]interface{}, 1+nkeys+len(st.cols))
-		ptrs := make([]interface{}, len(cells))
+		cells := make([]any, 1+nkeys+len(st.cols))
+		ptrs := make([]any, len(cells))
 		for i := range cells {
 			ptrs[i] = &cells[i]
 		}
@@ -187,9 +187,9 @@ func collectChanges(ctx context.Context, db *sql.DB, cfg *crypto.Config, st secr
 	return changes, rows.Err()
 }
 
-func applyRowUpdate(ctx context.Context, db *sql.DB, pg bool, table string, keyCols []string, keyVals []interface{}, cols []string, vals []interface{}) error {
+func applyRowUpdate(ctx context.Context, db *sql.DB, pg bool, table string, keyCols []string, keyVals []any, cols []string, vals []any) error {
 	set := make([]string, len(cols))
-	args := make([]interface{}, 0, len(cols)+len(keyCols))
+	args := make([]any, 0, len(cols)+len(keyCols))
 	n := 0
 	for i, col := range cols {
 		n++
@@ -322,7 +322,7 @@ func placeholder(pg bool, n int) string {
 }
 
 // asString coerces a scanned cell (string, []byte, or nil) to a string.
-func asString(v interface{}) string {
+func asString(v any) string {
 	switch t := v.(type) {
 	case string:
 		return t

@@ -14,7 +14,7 @@ import (
 func TestPoolKeepsIntegersInInlineResultsExact(t *testing.T) {
 	p := testPool(t)
 	script := `output_data = {"columns": ["id", "ratio"], "rows": [{"id": 9007199254740993, "ratio": 0.5}]}`
-	res, err := p.Exec(context.Background(), inlineReq(script, []map[string]interface{}{{"a": float64(1)}}, filepath.Join(t.TempDir(), "o.ndjson")))
+	res, err := p.Exec(context.Background(), inlineReq(script, []map[string]any{{"a": float64(1)}}, filepath.Join(t.TempDir(), "o.ndjson")))
 	if err != nil {
 		t.Fatal(err)
 	}

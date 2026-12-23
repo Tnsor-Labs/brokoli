@@ -35,7 +35,7 @@ func endlessServer(t *testing.T) (*httptest.Server, *int64) {
 // out of memory. The body is now cut off at the cap.
 func TestAnEndlessResponseIsCutOffAtTheCap(t *testing.T) {
 	server, _ := endlessServer(t)
-	_, err := (&RESTFetcher{}).Fetch(server.URL, map[string]interface{}{"max_response_bytes": 64 << 10})
+	_, err := (&RESTFetcher{}).Fetch(server.URL, map[string]any{"max_response_bytes": 64 << 10})
 	if !errors.Is(err, ErrResponseTooLarge) {
 		t.Fatalf("err = %v, want ErrResponseTooLarge", err)
 	}
@@ -55,10 +55,10 @@ func TestTheCapAppliesToTheDeclaredLength(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	if _, err := (&RESTFetcher{}).Fetch(server.URL, map[string]interface{}{"max_response_bytes": len(body) - 1}); !errors.Is(err, ErrResponseTooLarge) {
+	if _, err := (&RESTFetcher{}).Fetch(server.URL, map[string]any{"max_response_bytes": len(body) - 1}); !errors.Is(err, ErrResponseTooLarge) {
 		t.Errorf("one byte over: err = %v, want ErrResponseTooLarge", err)
 	}
-	ds, err := (&RESTFetcher{}).Fetch(server.URL, map[string]interface{}{"max_response_bytes": float64(len(body))})
+	ds, err := (&RESTFetcher{}).Fetch(server.URL, map[string]any{"max_response_bytes": float64(len(body))})
 	if err != nil {
 		t.Fatalf("at the cap: %v", err)
 	}
@@ -70,10 +70,10 @@ func TestTheCapAppliesToTheDeclaredLength(t *testing.T) {
 // An oversized page is oversized on every try, so it is not retried.
 func TestAnOversizedPageIsNotRetried(t *testing.T) {
 	server, requests := endlessServer(t)
-	_, err := (&RESTFetcher{}).Fetch(server.URL, map[string]interface{}{
+	_, err := (&RESTFetcher{}).Fetch(server.URL, map[string]any{
 		"max_response_bytes": 64 << 10,
-		"pagination":         map[string]interface{}{"strategy": "offset", "page_size": 2},
-		"execution":          map[string]interface{}{"page_max_retries": 3},
+		"pagination":         map[string]any{"strategy": "offset", "page_size": 2},
+		"execution":          map[string]any{"page_max_retries": 3},
 	})
 	if !errors.Is(err, ErrResponseTooLarge) {
 		t.Fatalf("err = %v, want ErrResponseTooLarge", err)
@@ -86,8 +86,8 @@ func TestAnOversizedPageIsNotRetried(t *testing.T) {
 // A cap the author set but wrote wrongly is an error, not the default.
 func TestAnInvalidCapIsRejected(t *testing.T) {
 	server, requests := statusServer(t, http.StatusOK, nil)
-	for _, v := range []interface{}{0, -1, 1.5, "1MB", true} {
-		_, err := (&RESTFetcher{}).Fetch(server.URL, map[string]interface{}{"max_response_bytes": v})
+	for _, v := range []any{0, -1, 1.5, "1MB", true} {
+		_, err := (&RESTFetcher{}).Fetch(server.URL, map[string]any{"max_response_bytes": v})
 		if err == nil || !strings.Contains(err.Error(), "max_response_bytes") {
 			t.Errorf("%v: err = %v, want a max_response_bytes error", v, err)
 		}

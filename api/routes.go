@@ -366,8 +366,8 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 		// Impact analysis (stub — returns downstream dependencies)
 		r.Get("/pipelines/{id}/impact", func(w http.ResponseWriter, r *http.Request) {
 			_ = chi.URLParam(r, "id")
-			writeJSON(w, http.StatusOK, map[string]interface{}{
-				"downstream": []interface{}{},
+			writeJSON(w, http.StatusOK, map[string]any{
+				"downstream": []any{},
 			})
 		})
 
@@ -385,7 +385,7 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 					writeError(w, http.StatusInternalServerError, err.Error())
 					return
 				}
-				writeJSON(w, http.StatusOK, map[string]interface{}{
+				writeJSON(w, http.StatusOK, map[string]any{
 					"imported": count,
 				})
 			})
@@ -408,7 +408,7 @@ func RegisterRoutes(r chi.Router, s store.Store, e *engine.Engine, ws *sodp.Serv
 					writeError(w, http.StatusInternalServerError, err.Error())
 					return
 				}
-				writeJSON(w, http.StatusOK, map[string]interface{}{
+				writeJSON(w, http.StatusOK, map[string]any{
 					"pushed": id,
 				})
 			})
@@ -550,7 +550,7 @@ func SetBuildVersion(v string) {
 func systemInfo(s store.Store, e *engine.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		active, maxC := e.GetQueueInfo()
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			// The version the server is actually running. The UI had no
 			// way to ask: the sidebar printed a hardcoded literal and
 			// Settings read a field this endpoint never sent, so both
@@ -665,7 +665,7 @@ func systemPurge(s store.Store, e *engine.Engine) http.HandlerFunc {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]interface{}{
+			writeJSON(w, http.StatusOK, map[string]any{
 				"deleted":      len(runIDs),
 				"days":         req.Days,
 				"org_id":       orgID,
@@ -685,7 +685,7 @@ func systemPurge(s store.Store, e *engine.Engine) http.HandlerFunc {
 				return
 			}
 			purgeRunFiles(e, runIDs)
-			writeJSON(w, http.StatusOK, map[string]interface{}{
+			writeJSON(w, http.StatusOK, map[string]any{
 				"deleted": deleted,
 				"days":    req.Days,
 				"org_id":  orgID,
@@ -705,7 +705,7 @@ func systemPurge(s store.Store, e *engine.Engine) http.HandlerFunc {
 			return
 		}
 		purgeRunFiles(e, runIDs)
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"deleted": deleted,
 			"days":    req.Days,
 		})

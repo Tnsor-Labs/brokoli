@@ -101,11 +101,11 @@ func TestDashboardSubSecondRunHasADuration(t *testing.T) {
 	seedRunsAt(t, s, "pipe-1", "quick", 1, models.RunStatusSuccess, started, 120*time.Millisecond)
 
 	d := getDashboard(t, s)
-	runs, _ := d["recent_runs"].([]interface{})
+	runs, _ := d["recent_runs"].([]any)
 	if len(runs) != 1 {
 		t.Fatalf("recent_runs = %d, want 1", len(runs))
 	}
-	run, _ := runs[0].(map[string]interface{})
+	run, _ := runs[0].(map[string]any)
 
 	if got := run["duration_ms"]; got != float64(120) {
 		t.Errorf("duration_ms = %v, want 120", got)
@@ -168,7 +168,7 @@ func TestDashboardTrendsBucketByLocalDay(t *testing.T) {
 	seedRunsAt(t, s, "pipe-1", "tz", 1, models.RunStatusSuccess, nowUTC, time.Second)
 
 	d := getDashboard(t, s)
-	trends, _ := d["trends"].([]interface{})
+	trends, _ := d["trends"].([]any)
 	if len(trends) != 7 {
 		t.Fatalf("trends = %d entries, want 7", len(trends))
 	}
@@ -176,7 +176,7 @@ func TestDashboardTrendsBucketByLocalDay(t *testing.T) {
 	total := 0.0
 	var onLocalDay float64
 	for _, e := range trends {
-		m, _ := e.(map[string]interface{})
+		m, _ := e.(map[string]any)
 		total += m["total"].(float64)
 		if m["date"] == localDay {
 			onLocalDay = m["total"].(float64)
@@ -207,11 +207,11 @@ func TestDashboardTopFailingIsWindowed(t *testing.T) {
 		t.Errorf("top_failing_window_hours = %v, want 24", got)
 	}
 
-	top, _ := d["top_failing"].([]interface{})
+	top, _ := d["top_failing"].([]any)
 	if len(top) != 1 {
 		t.Fatalf("top_failing = %+v, want only the pipeline failing inside the window", top)
 	}
-	entry, _ := top[0].(map[string]interface{})
+	entry, _ := top[0].(map[string]any)
 	if entry["name"] != "failing-now" {
 		t.Errorf("top_failing[0].name = %v, want failing-now; the 72h-old failures must not rank", entry["name"])
 	}
@@ -243,21 +243,21 @@ func TestDashboardCountsBeyondTheOldPerPipelineCap(t *testing.T) {
 		t.Errorf("runs_24h_finished = %v, want %d", got, runCount)
 	}
 
-	rollups, _ := d["pipeline_rollups"].([]interface{})
+	rollups, _ := d["pipeline_rollups"].([]any)
 	if len(rollups) != 1 {
 		t.Fatalf("pipeline_rollups = %d, want 1", len(rollups))
 	}
-	if got := rollups[0].(map[string]interface{})["total"]; got != float64(runCount) {
+	if got := rollups[0].(map[string]any)["total"]; got != float64(runCount) {
 		t.Errorf("rollup total = %v, want %d", got, runCount)
 	}
 
 	// The trends series is counted the same way, so today holds all of them
 	// rather than the 200 a capped read could reach.
-	trends, _ := d["trends"].([]interface{})
+	trends, _ := d["trends"].([]any)
 	todayTotal := 0.0
 	today := time.Now().Local().Format("2006-01-02")
 	for _, e := range trends {
-		m, _ := e.(map[string]interface{})
+		m, _ := e.(map[string]any)
 		if m["date"] == today {
 			todayTotal = m["total"].(float64)
 		}
@@ -266,7 +266,7 @@ func TestDashboardCountsBeyondTheOldPerPipelineCap(t *testing.T) {
 	// after local midnight; sum both rather than flake once a day.
 	if todayTotal == 0 {
 		for _, e := range trends {
-			m, _ := e.(map[string]interface{})
+			m, _ := e.(map[string]any)
 			todayTotal += m["total"].(float64)
 		}
 	}
@@ -275,7 +275,7 @@ func TestDashboardCountsBeyondTheOldPerPipelineCap(t *testing.T) {
 	}
 
 	// recent_runs stays a bounded sample, and now says how bounded.
-	sample, _ := d["recent_runs"].([]interface{})
+	sample, _ := d["recent_runs"].([]any)
 	if len(sample) != dashboardRecentRunsSample {
 		t.Errorf("recent_runs = %d, want the %d-entry sample", len(sample), dashboardRecentRunsSample)
 	}

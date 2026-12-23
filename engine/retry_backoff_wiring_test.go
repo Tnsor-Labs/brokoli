@@ -71,8 +71,8 @@ func runFlakyRetryPipeline(t *testing.T, dbName, nodeType string, failFirstN int
 	pipeline := &models.Pipeline{
 		ID: "p-" + dbName, Name: "Flaky " + dbName, Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csv, "format": "csv"}},
-			{ID: "flaky", Type: models.NodeType(nodeType), Name: "Flaky", Config: map[string]interface{}{
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csv, "format": "csv"}},
+			{ID: "flaky", Type: models.NodeType(nodeType), Name: "Flaky", Config: map[string]any{
 				"max_retries":   float64(failFirstN),
 				"retry_delay":   retryDelayMs,
 				"retry_backoff": retryBackoff,

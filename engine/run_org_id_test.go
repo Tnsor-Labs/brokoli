@@ -16,7 +16,7 @@ func minimalSourcePipeline(t *testing.T, id, orgID string, s *store.SQLiteStore)
 	pipeline := &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: orgID,
 		Nodes: []models.Node{
-			{ID: "n1", Type: models.NodeTypeSourceFile, Name: "Load CSV", Config: map[string]interface{}{"path": csvPath}},
+			{ID: "n1", Type: models.NodeTypeSourceFile, Name: "Load CSV", Config: map[string]any{"path": csvPath}},
 		},
 	}
 	if err := s.CreatePipeline(pipeline); err != nil {

@@ -12,7 +12,7 @@ import (
 )
 
 // ValidateValue checks that raw -- an already JSON-decoded value (so a
-// JSON object is map[string]interface{}, a JSON number is float64, and so
+// JSON object is map[string]any, a JSON number is float64, and so
 // on, exactly what encoding/json produces) -- conforms to t, per ADR-032
 // section 4's canonical value encoding. This is a different question from
 // AssignType/AssignPort: those compare two *type descriptors*; this
@@ -21,7 +21,7 @@ import (
 //
 // path is a diagnostic prefix (see Result.Path in assignability.go);
 // pass "$" at the top level.
-func ValidateValue(raw interface{}, t Type, path string) error {
+func ValidateValue(raw any, t Type, path string) error {
 	if raw == nil {
 		if t.Nullable {
 			return nil
@@ -76,8 +76,8 @@ func ValidateValue(raw interface{}, t Type, path string) error {
 // reinterpreted this way when the *declared descriptor* requires that
 // tagged type (ADR-032 section 4) -- callers here already know the
 // declared kind from t.Kind, so that condition is satisfied by construction.
-func taggedValue(raw interface{}) (kind string, rest map[string]interface{}, ok bool) {
-	m, isMap := raw.(map[string]interface{})
+func taggedValue(raw any) (kind string, rest map[string]any, ok bool) {
+	m, isMap := raw.(map[string]any)
 	if !isMap {
 		return "", nil, false
 	}
@@ -88,7 +88,7 @@ func taggedValue(raw interface{}) (kind string, rest map[string]interface{}, ok 
 	return k, m, true
 }
 
-func validateStringValue(raw interface{}, t Type, path string) error {
+func validateStringValue(raw any, t Type, path string) error {
 	s, ok := raw.(string)
 	if !ok {
 		return fmt.Errorf("%s: expected string, got %T", path, raw)
@@ -117,7 +117,7 @@ var canonicalInt64Pattern = regexp.MustCompile(`^(0|-?[1-9][0-9]*)$`)
 // to which a float64 holds exactly.
 const maxSafeInteger = 1<<53 - 1
 
-func validateInt64Value(raw interface{}, t Type, path string) error {
+func validateInt64Value(raw any, t Type, path string) error {
 	var s string
 	if kind, tv, ok := taggedValue(raw); ok {
 		if kind != "int64" {
@@ -169,7 +169,7 @@ func validateInt64Value(raw interface{}, t Type, path string) error {
 
 var canonicalDecimalPattern = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
 
-func validateDecimalValue(raw interface{}, t Type, path string) error {
+func validateDecimalValue(raw any, t Type, path string) error {
 	kind, tv, ok := taggedValue(raw)
 	if !ok {
 		return fmt.Errorf("%s: decimal values must use the tagged {\"$bptd\":\"decimal\",\"value\":\"...\"} form", path)
@@ -229,7 +229,7 @@ const maxExactFloat64Integer = 1 << 53
 // task outputs go through) hands a whole value over as an int64, as does
 // any writer that drops the ".0" (JavaScript, RFC 8785). Such a value is a
 // float64 when a float64 holds it exactly; beyond 2^53 it is not one.
-func float64Of(raw interface{}, path string) (float64, error) {
+func float64Of(raw any, path string) (float64, error) {
 	switch v := raw.(type) {
 	case float64:
 		return v, nil
@@ -253,7 +253,7 @@ func float64Of(raw interface{}, path string) (float64, error) {
 	return 0, fmt.Errorf("%s: expected float64, got %T", path, raw)
 }
 
-func validateFloat64Value(raw interface{}, t Type, path string) error {
+func validateFloat64Value(raw any, t Type, path string) error {
 	f, err := float64Of(raw, path)
 	if err != nil {
 		return err
@@ -282,7 +282,7 @@ func validateFloat64Value(raw interface{}, t Type, path string) error {
 	return nil
 }
 
-func validateBytesValue(raw interface{}, path string) error {
+func validateBytesValue(raw any, path string) error {
 	kind, tv, ok := taggedValue(raw)
 	if !ok || kind != "bytes" {
 		return fmt.Errorf("%s: bytes values must use the tagged {\"$bptd\":\"bytes\",\"value\":\"<base64>\"} form", path)
@@ -297,7 +297,7 @@ func validateBytesValue(raw interface{}, path string) error {
 	return nil
 }
 
-func validateDateValue(raw interface{}, path string) error {
+func validateDateValue(raw any, path string) error {
 	s, ok := raw.(string)
 	if !ok {
 		return fmt.Errorf("%s: expected a date string, got %T", path, raw)
@@ -308,7 +308,7 @@ func validateDateValue(raw interface{}, path string) error {
 	return nil
 }
 
-func validateTimestampValue(raw interface{}, path string) error {
+func validateTimestampValue(raw any, path string) error {
 	kind, tv, ok := taggedValue(raw)
 	if !ok || kind != "timestamp" {
 		return fmt.Errorf("%s: timestamp values must use the tagged {\"$bptd\":\"timestamp\",\"value\":\"...\"} form", path)
@@ -326,7 +326,7 @@ func validateTimestampValue(raw interface{}, path string) error {
 	return nil
 }
 
-func validateDurationValue(raw interface{}, path string) error {
+func validateDurationValue(raw any, path string) error {
 	kind, tv, ok := taggedValue(raw)
 	if !ok || kind != "duration" {
 		return fmt.Errorf("%s: duration values must use the tagged {\"$bptd\":\"duration\",\"seconds\":...,\"nanos\":...} form", path)
@@ -344,8 +344,8 @@ func validateDurationValue(raw interface{}, path string) error {
 	return nil
 }
 
-func validateArrayValue(raw interface{}, t Type, path string) error {
-	arr, ok := raw.([]interface{})
+func validateArrayValue(raw any, t Type, path string) error {
+	arr, ok := raw.([]any)
 	if !ok {
 		return fmt.Errorf("%s: expected an array, got %T", path, raw)
 	}
@@ -373,8 +373,8 @@ func validateArrayValue(raw interface{}, t Type, path string) error {
 	return nil
 }
 
-func validateMapValue(raw interface{}, t Type, path string) error {
-	m, ok := raw.(map[string]interface{})
+func validateMapValue(raw any, t Type, path string) error {
+	m, ok := raw.(map[string]any)
 	if !ok {
 		return fmt.Errorf("%s: expected an object (map keys are always string, ADR-032 section 4), got %T", path, raw)
 	}
@@ -386,8 +386,8 @@ func validateMapValue(raw interface{}, t Type, path string) error {
 	return nil
 }
 
-func validateRecordValue(raw interface{}, t Type, path string) error {
-	m, ok := raw.(map[string]interface{})
+func validateRecordValue(raw any, t Type, path string) error {
+	m, ok := raw.(map[string]any)
 	if !ok {
 		return fmt.Errorf("%s: expected an object, got %T", path, raw)
 	}
@@ -418,7 +418,7 @@ func validateRecordValue(raw interface{}, t Type, path string) error {
 	return nil
 }
 
-func validateEnumValue(raw interface{}, t Type, path string) error {
+func validateEnumValue(raw any, t Type, path string) error {
 	s, ok := raw.(string)
 	if !ok {
 		return fmt.Errorf("%s: expected an enum string value, got %T", path, raw)
@@ -429,8 +429,8 @@ func validateEnumValue(raw interface{}, t Type, path string) error {
 	return fmt.Errorf("%s: %q is not one of the declared enum values %v", path, s, t.Values)
 }
 
-func validateUnionValue(raw interface{}, t Type, path string) error {
-	m, ok := raw.(map[string]interface{})
+func validateUnionValue(raw any, t Type, path string) error {
+	m, ok := raw.(map[string]any)
 	if !ok {
 		return fmt.Errorf("%s: expected a tagged union object, got %T", path, raw)
 	}

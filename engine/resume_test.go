@@ -144,7 +144,7 @@ func TestResumeRun_RestoresSourceOutputForDownstreamNode(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "p-source-resume", Name: "Source Resume", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
 			{ID: "flaky", Type: models.NodeType("flaky"), Name: "Flaky"},
 		},
 		Edges: []models.Edge{{From: "source", To: "flaky"}},
@@ -202,9 +202,9 @@ func TestResumeRun_RestoresTransformOutputForDownstreamNode(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "p-transform-resume", Name: "Transform Resume", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
-			{ID: "transform", Type: models.NodeTypeTransform, Name: "Transform", Config: map[string]interface{}{
-				"rules": []map[string]interface{}{
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
+			{ID: "transform", Type: models.NodeTypeTransform, Name: "Transform", Config: map[string]any{
+				"rules": []map[string]any{
 					{"type": "add_column", "name": "stage", "expression": "transformed"},
 				},
 			}},
@@ -266,7 +266,7 @@ func TestResumeRun_EmptyDatasetRegressionGuard(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "p-regression-guard", Name: "Regression Guard", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
 			{ID: "flaky", Type: models.NodeType("flaky"), Name: "Flaky"},
 		},
 		Edges: []models.Edge{{From: "source", To: "flaky"}},
@@ -326,7 +326,7 @@ func TestResumeRun_SkipsAlreadySucceededSinkWithoutReexecuting(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "p-sink-resume", Name: "Sink Resume", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
 			{ID: "sink", Type: models.NodeType("counting_sink"), Name: "Sink"},
 			{ID: "flaky", Type: models.NodeType("flaky"), Name: "Flaky"},
 		},
@@ -446,7 +446,7 @@ func TestResumeRun_PinsOriginalPipelineVersionNotLiveEdit(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "p-version-pin", Name: "Version Pin", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
 			{ID: "flaky", Type: models.NodeType("flaky"), Name: "Flaky"},
 		},
 		Edges: []models.Edge{{From: "source", To: "flaky"}},
@@ -483,7 +483,7 @@ func TestResumeRun_PinsOriginalPipelineVersionNotLiveEdit(t *testing.T) {
 	for i := range edited.Nodes {
 		if edited.Nodes[i].ID == "flaky" {
 			edited.Nodes[i].Type = models.NodeTypeSQLGenerate
-			edited.Nodes[i].Config = map[string]interface{}{}
+			edited.Nodes[i].Config = map[string]any{}
 		}
 	}
 	if err := s.UpdatePipeline(edited); err != nil {

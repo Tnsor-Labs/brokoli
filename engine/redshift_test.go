@@ -36,8 +36,8 @@ func redshiftSinkPipeline(sinkURI string) *models.Pipeline {
 	return &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "/in.csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: map[string]interface{}{"uri": sinkURI, "table": "t"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": "/in.csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: map[string]any{"uri": sinkURI, "table": "t"}},
 		},
 		Edges: []models.Edge{{From: "src", To: "sink"}},
 	}
@@ -59,7 +59,7 @@ func TestValidate_RedshiftSinkAndMigrateRefused(t *testing.T) {
 	// migrate to a Redshift dest is refused too.
 	m := &models.Pipeline{
 		Name: "test",
-		Nodes: []models.Node{{ID: "m", Type: models.NodeTypeMigrate, Name: "M", Config: map[string]interface{}{
+		Nodes: []models.Node{{ID: "m", Type: models.NodeTypeMigrate, Name: "M", Config: map[string]any{
 			"source_uri": "postgres://u:p@h/db", "source_query": "select 1", "dest_uri": "redshift://u:p@host:5439/db", "dest_table": "t",
 		}}},
 	}

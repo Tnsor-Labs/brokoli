@@ -25,7 +25,7 @@ const (
 // empty page or max_records). Response metadata such as end_flag and
 // total_pages_path remains on the existing in-process path until the worker
 // result protocol carries page control metadata as well.
-func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType string, paginationCfg, execCfg map[string]interface{}) (*common.DataSet, bool, error) {
+func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType string, paginationCfg, execCfg map[string]any) (*common.DataSet, bool, error) {
 	if r.instanceJobQueue == nil || r.dryRun || sourceType != "rest" {
 		return nil, false, nil
 	}
@@ -74,7 +74,7 @@ func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType st
 	// resolves the connection itself.
 	workConfig, workSource := node.Config, source
 	if unresolved, ok := r.referenceConfigs.Load(node.ID); ok {
-		if cfg, _ := unresolved.(map[string]interface{}); cfg != nil {
+		if cfg, _ := unresolved.(map[string]any); cfg != nil {
 			if connID, _ := cfg["conn_id"].(string); connID != "" {
 				workConfig, workSource = cfg, ""
 			}
@@ -135,7 +135,7 @@ type remotePageResult struct {
 	err  error
 }
 
-func buildRemotePageSpec(strategy string, cfg map[string]interface{}, index int) remotePageSpec {
+func buildRemotePageSpec(strategy string, cfg map[string]any, index int) remotePageSpec {
 	if strategy == "offset" {
 		pageSize := intOptRemote(cfg, "page_size", 1)
 		offset := index * pageSize
@@ -156,7 +156,7 @@ func buildRemotePageSpec(strategy string, cfg map[string]interface{}, index int)
 	}
 }
 
-func (r *Runner) dispatchSourceAPIPage(node models.Node, source, sourceType string, spec remotePageSpec, config map[string]interface{}, timeoutSec, maxRetries int, backoff string) remotePageResult {
+func (r *Runner) dispatchSourceAPIPage(node models.Node, source, sourceType string, spec remotePageSpec, config map[string]any, timeoutSec, maxRetries int, backoff string) remotePageResult {
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		attemptStore, fencingGeneration, err := r.claimRemoteInstanceAttempt(node.ID, spec.instanceKey, attempt)
@@ -249,7 +249,7 @@ func jitterRemotePageRetry(d time.Duration) time.Duration {
 	return d/2 + rand.N(d/2+1) // #nosec G404 -- jitter spreads retries; nothing depends on it being unpredictable.
 }
 
-func intOptRemote(cfg map[string]interface{}, key string, fallback int) int {
+func intOptRemote(cfg map[string]any, key string, fallback int) int {
 	switch value := cfg[key].(type) {
 	case int:
 		return value
@@ -259,7 +259,7 @@ func intOptRemote(cfg map[string]interface{}, key string, fallback int) int {
 	return fallback
 }
 
-func stringOptRemote(cfg map[string]interface{}, key, fallback string) string {
+func stringOptRemote(cfg map[string]any, key, fallback string) string {
 	if value, ok := cfg[key].(string); ok && value != "" {
 		return value
 	}

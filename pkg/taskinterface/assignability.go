@@ -36,11 +36,11 @@ type Result struct {
 
 func ok() Result { return Result{Verdict: Assignable} }
 
-func incompatible(path, format string, args ...interface{}) Result {
+func incompatible(path, format string, args ...any) Result {
 	return Result{Verdict: Incompatible, Path: path, Reason: fmt.Sprintf(format, args...)}
 }
 
-func unverified(path, format string, args ...interface{}) Result {
+func unverified(path, format string, args ...any) Result {
 	return Result{Verdict: Unverified, Path: path, Reason: fmt.Sprintf(format, args...)}
 }
 

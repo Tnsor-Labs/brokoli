@@ -21,7 +21,7 @@ func TestExecuteInstanceWorkOrder_RunsTheScript(t *testing.T) {
 		NodeType:       "code",
 		Script:         `output_data = {"columns": columns, "rows": [dict(r, doubled=r["n"]*2) for r in rows]}`,
 		ItemColumns:    []string{"n"},
-		ItemRow:        map[string]interface{}{"n": float64(21)},
+		ItemRow:        map[string]any{"n": float64(21)},
 		TimeoutSeconds: 5,
 	})
 	if err != nil {
@@ -39,8 +39,8 @@ func TestExecuteInstanceWorkOrder_RefusesTaskBundleWorkOrder(t *testing.T) {
 	// what execution would otherwise report for a bundle reference.
 	_, err := ExecuteInstanceWorkOrder(&extensions.InstanceWorkOrder{
 		NodeType: "code",
-		Config: map[string]interface{}{
-			"task_bundle": map[string]interface{}{
+		Config: map[string]any{
+			"task_bundle": map[string]any{
 				"digest": "sha256:" + strings.Repeat("a", 64),
 				"format": "task-bundle/1",
 			},
@@ -158,7 +158,7 @@ func TestExecuteInstanceWorkOrder_FetchesSourceAPIPage(t *testing.T) {
 		NodeType:   "source_api",
 		SourceURL:  server.URL,
 		SourceType: "rest",
-		Config: map[string]interface{}{
+		Config: map[string]any{
 			"records": "results",
 		},
 		PageParams: map[string]string{"offset": "4", "limit": "2"},
@@ -241,12 +241,12 @@ func TestPipeline_ExpandRemoteDispatch_TrueEndToEnd(t *testing.T) {
 		ID: "expand-remote-e2e-pipeline", Name: "Expand remote e2e", Enabled: true,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 		Nodes: []models.Node{
-			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": filesCSV, "format": "csv"}},
+			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": filesCSV, "format": "csv"}},
 			{
 				ID: "parse", Type: models.NodeTypeCode, Name: "Parse",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"script":    `output_data = {"columns": columns + ["seen_remotely"], "rows": [dict(r, seen_remotely=1) for r in rows]}`,
-					"expansion": map[string]interface{}{"over": map[string]interface{}{"file": "files"}},
+					"expansion": map[string]any{"over": map[string]any{"file": "files"}},
 					"timeout":   float64(10),
 				},
 			},

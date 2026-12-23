@@ -54,8 +54,8 @@ func TestOperatorCannotTestAChangeRequest(t *testing.T) {
 	b.seedPipeline(&models.Pipeline{
 		ID: "p-op", Name: "op", Enabled: true, WorkspaceID: models.DefaultWorkspaceID,
 		Nodes: []models.Node{
-			{ID: "src", Type: "source_file", Name: "In", Config: map[string]interface{}{"path": in, "format": "csv"}},
-			{ID: "tf", Type: "transform", Name: "T", Config: map[string]interface{}{"rules": []interface{}{}}},
+			{ID: "src", Type: "source_file", Name: "In", Config: map[string]any{"path": in, "format": "csv"}},
+			{ID: "tf", Type: "transform", Name: "T", Config: map[string]any{"rules": []any{}}},
 		},
 		Edges: []models.Edge{{From: "src", To: "tf"}},
 	})

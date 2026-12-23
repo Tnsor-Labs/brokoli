@@ -30,7 +30,7 @@ import (
 func runSourceToSink(
 	t *testing.T,
 	srcURI, srcQuery, destURI, destTable string,
-	rules []map[string]interface{},
+	rules []map[string]any,
 ) *models.Run {
 	t.Helper()
 	dir := t.TempDir()
@@ -43,21 +43,21 @@ func runSourceToSink(
 
 	nodes := []models.Node{{
 		ID: "src", Type: models.NodeTypeSourceDB, Name: "Source",
-		Config: map[string]interface{}{"uri": srcURI, "query": srcQuery},
+		Config: map[string]any{"uri": srcURI, "query": srcQuery},
 	}}
 	edges := []models.Edge{}
 	last := "src"
 	if rules != nil {
 		nodes = append(nodes, models.Node{
 			ID: "xf", Type: models.NodeTypeTransform, Name: "Transform",
-			Config: map[string]interface{}{"rules": rules},
+			Config: map[string]any{"rules": rules},
 		})
 		edges = append(edges, models.Edge{From: "src", To: "xf"})
 		last = "xf"
 	}
 	nodes = append(nodes, models.Node{
 		ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink",
-		Config: map[string]interface{}{
+		Config: map[string]any{
 			"uri": destURI, "table": destTable,
 			"create_table": true, "mode": "append",
 		},
@@ -96,20 +96,20 @@ func runCodeToSink(t *testing.T, srcURI, destTable string) *models.Run {
 		Nodes: []models.Node{
 			{ID: "code", Type: models.NodeTypeCode, Name: "Code",
 				Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"script": `output_data = {"columns": ["amount"], "rows": [{"amount": "12345678901.2345"}]}`,
-					"output_schema": map[string]interface{}{
+					"output_schema": map[string]any{
 						"contract": "brokoli.dataset-schema/v1",
-						"columns": []interface{}{map[string]interface{}{
+						"columns": []any{map[string]any{
 							"name": "amount",
-							"type": map[string]interface{}{"kind": "decimal", "precision": 20, "scale": 4},
+							"type": map[string]any{"kind": "decimal", "precision": 20, "scale": 4},
 						}},
 						"additional_columns": "closed",
 					},
 				},
 			},
 			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink",
-				Config: map[string]interface{}{"uri": srcURI, "table": destTable, "create_table": true, "mode": "append"}},
+				Config: map[string]any{"uri": srcURI, "table": destTable, "create_table": true, "mode": "append"}},
 		},
 		Edges:     []models.Edge{{From: "code", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -295,7 +295,7 @@ func TestATransformedColumnDegradesAlone(t *testing.T) {
 	run := runSourceToSink(t, pg,
 		"SELECT id, amount, seen_at, city FROM sink_mix_src",
 		pg, "sink_mix_dst",
-		[]map[string]interface{}{
+		[]map[string]any{
 			{"type": "apply_function", "column": "city", "function": "upper"},
 		})
 	if run.Status != models.RunStatusSuccess {
@@ -349,11 +349,11 @@ func TestAggregateKeepsTheGroupKeysType(t *testing.T) {
 	run := runSourceToSink(t, pg,
 		"SELECT account, amount FROM sink_agg_src",
 		pg, "sink_agg_dst",
-		[]map[string]interface{}{{
+		[]map[string]any{{
 			"type":     "aggregate",
-			"group_by": []interface{}{"account"},
-			"agg_fields": []interface{}{
-				map[string]interface{}{"column": "amount", "function": "sum"},
+			"group_by": []any{"account"},
+			"agg_fields": []any{
+				map[string]any{"column": "amount", "function": "sum"},
 			},
 		}})
 	if run.Status != models.RunStatusSuccess {
@@ -564,9 +564,9 @@ func benchSourceToSink(b *testing.B, srcURI, srcQuery, destURI, destTable string
 		ID: "bench-" + destTable, Name: destTable, Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceDB,
-				Config: map[string]interface{}{"uri": srcURI, "query": srcQuery}},
+				Config: map[string]any{"uri": srcURI, "query": srcQuery}},
 			{ID: "sink", Type: models.NodeTypeSinkDB,
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"uri": destURI, "table": destTable,
 					"create_table": true, "mode": "append",
 				}},

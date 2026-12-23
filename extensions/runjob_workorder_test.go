@@ -20,9 +20,9 @@ func TestRunJob_WorkOrderRoundTripsThroughJSON(t *testing.T) {
 		WorkOrder: &InstanceWorkOrder{
 			NodeType:       "code",
 			Script:         "output_data = {\"columns\": columns, \"rows\": rows}",
-			Config:         map[string]interface{}{"language": "python"},
+			Config:         map[string]any{"language": "python"},
 			ItemColumns:    []string{"path"},
-			ItemRow:        map[string]interface{}{"path": "c.csv"},
+			ItemRow:        map[string]any{"path": "c.csv"},
 			RunParams:      map[string]string{"env": "prod"},
 			TimeoutSeconds: 30,
 		},
@@ -82,7 +82,7 @@ func TestRunJob_NilWorkOrderOmittedFromJSON(t *testing.T) {
 		t.Fatalf("Marshal: %v", err)
 	}
 
-	var raw map[string]interface{}
+	var raw map[string]any
 	if err := json.Unmarshal(encoded, &raw); err != nil {
 		t.Fatalf("Unmarshal to map: %v", err)
 	}

@@ -147,7 +147,7 @@ func TestContractGateIsStreamEligible(t *testing.T) {
 	outputs.streamThreshold = 1
 	r := &Runner{}
 	node := models.Node{ID: "g", Type: models.NodeTypeContractGate,
-		Config: map[string]interface{}{"contract": map[string]interface{}{}}}
+		Config: map[string]any{"contract": map[string]any{}}}
 	if !r.streamEligible(node, outputs) {
 		t.Error("contract_gate is not stream-eligible, so it materialises its input and " +
 			"collapses streaming for the whole pipeline")

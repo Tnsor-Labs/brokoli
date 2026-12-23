@@ -9,11 +9,11 @@ import (
 
 func BenchmarkSortRows(b *testing.B) {
 	const n = 100_000
-	cols := map[string]func(i int) interface{}{
-		"int64":       func(i int) interface{} { return int64((i * 7919) % n) },
-		"float64":     func(i int) interface{} { return float64((i*7919)%n) / 100 },
-		"csv-numbers": func(i int) interface{} { return fmt.Sprintf("%d.%02d", (i*7919)%n, i%100) },
-		"text":        func(i int) interface{} { return fmt.Sprintf("name-%06d", (i*7919)%n) },
+	cols := map[string]func(i int) any{
+		"int64":       func(i int) any { return int64((i * 7919) % n) },
+		"float64":     func(i int) any { return float64((i*7919)%n) / 100 },
+		"csv-numbers": func(i int) any { return fmt.Sprintf("%d.%02d", (i*7919)%n, i%100) },
+		"text":        func(i int) any { return fmt.Sprintf("name-%06d", (i*7919)%n) },
 	}
 	for _, name := range []string{"int64", "float64", "csv-numbers", "text"} {
 		gen := cols[name]

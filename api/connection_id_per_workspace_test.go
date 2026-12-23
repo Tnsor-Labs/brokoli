@@ -22,7 +22,7 @@ func TestConnectionIDsAreScopedToTheirWorkspace(t *testing.T) {
 		return r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
 	}
 	for user, ws := range map[string]string{"alice": wsAlpha, "bob": wsBeta} {
-		raw, _ := json.Marshal(map[string]interface{}{"conn_id": "warehouse", "type": "postgres", "host": user + ".internal", "port": 5432})
+		raw, _ := json.Marshal(map[string]any{"conn_id": "warehouse", "type": "postgres", "host": user + ".internal", "port": 5432})
 		rec := httptest.NewRecorder()
 		h.Create(rec, request("POST", "/api/connections", "", user, ws, raw))
 		if rec.Code != http.StatusCreated {

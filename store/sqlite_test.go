@@ -32,8 +32,8 @@ func TestPipelineCRUD(t *testing.T) {
 		Name:        "Test Pipeline",
 		Description: "A test pipeline",
 		Nodes: []models.Node{
-			{ID: "n1", Type: models.NodeTypeSourceFile, Name: "Load CSV", Config: map[string]interface{}{"path": "/data/test.csv"}, Position: models.Position{X: 100, Y: 200}},
-			{ID: "n2", Type: models.NodeTypeSQLGenerate, Name: "Generate SQL", Config: map[string]interface{}{"dialect": "postgres"}, Position: models.Position{X: 300, Y: 200}},
+			{ID: "n1", Type: models.NodeTypeSourceFile, Name: "Load CSV", Config: map[string]any{"path": "/data/test.csv"}, Position: models.Position{X: 100, Y: 200}},
+			{ID: "n2", Type: models.NodeTypeSQLGenerate, Name: "Generate SQL", Config: map[string]any{"dialect": "postgres"}, Position: models.Position{X: 300, Y: 200}},
 		},
 		Edges:     []models.Edge{{From: "n1", To: "n2"}},
 		Schedule:  "0 2 * * *",

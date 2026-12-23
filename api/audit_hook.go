@@ -18,11 +18,11 @@ var auditLogger extensions.AuditLogger
 // path cannot derive the actor. The username and client IP are passed
 // explicitly; these events are not tenant-scoped (no org_id), so they chain
 // under the global scope. A no-op when audit logging is not enabled.
-func AuditAuthEvent(username, ip, action string, success bool, extra map[string]interface{}) {
+func AuditAuthEvent(username, ip, action string, success bool, extra map[string]any) {
 	if auditLogger == nil {
 		return
 	}
-	after := map[string]interface{}{"success": success}
+	after := map[string]any{"success": success}
 	maps.Copy(after, extra)
 	auditLogger.Log(extensions.AuditEntry{
 		Timestamp:  time.Now(),
@@ -61,7 +61,7 @@ func hasAuthenticatedActor(r *http.Request) bool {
 //
 // resource/resourceID name what was denied; detail carries the reason and,
 // where relevant, the required permission. A no-op when audit logging is off.
-func AuditAuthzDenial(r *http.Request, action, resource, resourceID string, detail map[string]interface{}) {
+func AuditAuthzDenial(r *http.Request, action, resource, resourceID string, detail map[string]any) {
 	if auditLogger == nil {
 		return
 	}
@@ -72,7 +72,7 @@ func AuditAuthzDenial(r *http.Request, action, resource, resourceID string, deta
 }
 
 // AuditLog records an action if audit logging is enabled.
-func AuditLog(r *http.Request, action, resource, resourceID string, before, after map[string]interface{}) {
+func AuditLog(r *http.Request, action, resource, resourceID string, before, after map[string]any) {
 	if auditLogger == nil {
 		return
 	}
@@ -114,12 +114,12 @@ func AuditLog(r *http.Request, action, resource, resourceID string, before, afte
 		IP:         ip,
 	}
 	if orgID := auditOrgID(r, userID); orgID != "" {
-		entry.Metadata = map[string]interface{}{"org_id": orgID}
+		entry.Metadata = map[string]any{"org_id": orgID}
 	}
 	// An agent's action says it was an agent, whose, and for whom.
 	if claims, ok := r.Context().Value("claims").(*jwt.MapClaims); ok && isAgentClaims(claims) {
 		if entry.Metadata == nil {
-			entry.Metadata = map[string]interface{}{}
+			entry.Metadata = map[string]any{}
 		}
 		entry.Metadata["actor_kind"] = UserKindAgent
 		for _, k := range []string{"owner_id", "on_behalf_of", "token_name"} {

@@ -30,7 +30,7 @@ import (
 // Returns ok=false when the source backend has no type reader, which is the
 // absent-capability-degrades path: the caller falls back to value inference
 // rather than failing, because that is what a file source has always done.
-func sourceColumnTypes(ctx context.Context, uri, query string, args ...interface{}) (map[string]dbdialect.ColumnType, []string, bool) {
+func sourceColumnTypes(ctx context.Context, uri, query string, args ...any) (map[string]dbdialect.ColumnType, []string, bool) {
 	d, dOK := dbdialect.For(dialectForURI(uri))
 	if !dOK {
 		return nil, nil, false

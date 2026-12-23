@@ -33,7 +33,7 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "s1",
 				Type: models.NodeTypeSourceAPI,
 				Name: "Fetch Employees",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"url":    "/api/samples/data/employees.json",
 					"method": "GET",
 				},
@@ -43,8 +43,8 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "t1",
 				Type: models.NodeTypeTransform,
 				Name: "Add Column",
-				Config: map[string]interface{}{
-					"rules": []map[string]interface{}{
+				Config: map[string]any{
+					"rules": []map[string]any{
 						{"type": "add_column", "name": "greeting", "expression": "'Hello, ' + name"},
 					},
 				},
@@ -54,7 +54,7 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "o1",
 				Type: models.NodeTypeSinkFile,
 				Name: "Save Result",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"path": "/tmp/hello-output.csv",
 				},
 				Position: models.Position{X: 680, Y: 120},
@@ -75,7 +75,7 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "s1",
 				Type: models.NodeTypeSourceAPI,
 				Name: "Fetch Orders",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"url":    "/api/samples/data/orders.json",
 					"method": "GET",
 				},
@@ -85,8 +85,8 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "t1",
 				Type: models.NodeTypeTransform,
 				Name: "Filter Completed",
-				Config: map[string]interface{}{
-					"rules": []map[string]interface{}{
+				Config: map[string]any{
+					"rules": []map[string]any{
 						{"type": "filter", "condition": "status == 'completed'"},
 					},
 				},
@@ -96,7 +96,7 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "o1",
 				Type: models.NodeTypeSinkFile,
 				Name: "Save Orders",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"path": "/tmp/completed-orders.csv",
 				},
 				Position: models.Position{X: 680, Y: 120},
@@ -117,7 +117,7 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "s1",
 				Type: models.NodeTypeSourceAPI,
 				Name: "Orders",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"url":    "/api/samples/data/orders.json",
 					"method": "GET",
 				},
@@ -127,7 +127,7 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "s2",
 				Type: models.NodeTypeSourceAPI,
 				Name: "Products",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"url":    "/api/samples/data/products.json",
 					"method": "GET",
 				},
@@ -137,7 +137,7 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "j1",
 				Type: models.NodeTypeJoin,
 				Name: "Join",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"join_type": "inner",
 					"left_key":  "product",
 					"right_key": "name",
@@ -148,12 +148,12 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "t1",
 				Type: models.NodeTypeTransform,
 				Name: "Aggregate",
-				Config: map[string]interface{}{
-					"rules": []map[string]interface{}{
+				Config: map[string]any{
+					"rules": []map[string]any{
 						{
 							"type":     "aggregate",
 							"group_by": []string{"product"},
-							"agg_fields": []map[string]interface{}{
+							"agg_fields": []map[string]any{
 								{"column": "total", "function": "sum", "alias": "total_revenue"},
 							},
 						},
@@ -165,7 +165,7 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "o1",
 				Type: models.NodeTypeSinkFile,
 				Name: "Summary",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"path": "/tmp/product-summary.csv",
 				},
 				Position: models.Position{X: 1000, Y: 140},
@@ -188,7 +188,7 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "s1",
 				Type: models.NodeTypeSourceAPI,
 				Name: "Fetch Employees",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"url":    "/api/samples/data/employees.json",
 					"method": "GET",
 				},
@@ -198,10 +198,10 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "q1",
 				Type: models.NodeTypeQualityCheck,
 				Name: "Quality Gate",
-				Config: map[string]interface{}{
-					"rules": []map[string]interface{}{
+				Config: map[string]any{
+					"rules": []map[string]any{
 						{"column": "email", "rule": "not_null", "on_failure": "block"},
-						{"column": "salary", "rule": "min", "params": map[string]interface{}{"min": 0}, "on_failure": "warn"},
+						{"column": "salary", "rule": "min", "params": map[string]any{"min": 0}, "on_failure": "warn"},
 					},
 				},
 				Position: models.Position{X: 360, Y: 120},
@@ -210,8 +210,8 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "t1",
 				Type: models.NodeTypeTransform,
 				Name: "Clean Data",
-				Config: map[string]interface{}{
-					"rules": []map[string]interface{}{
+				Config: map[string]any{
+					"rules": []map[string]any{
 						{"type": "rename", "mapping": map[string]string{"hire_date": "start_date"}},
 					},
 				},
@@ -221,7 +221,7 @@ var Builtin = []models.PipelineTemplate{
 				ID:   "o1",
 				Type: models.NodeTypeSinkFile,
 				Name: "Output",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"path": "/tmp/clean-employees.csv",
 				},
 				Position: models.Position{X: 1000, Y: 120},

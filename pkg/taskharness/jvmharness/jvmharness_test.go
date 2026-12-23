@@ -203,14 +203,14 @@ func buildTaskClass(t *testing.T, tc *Toolchain, source string) string {
 	return outDir
 }
 
-func runFixture(t *testing.T, tc *Toolchain, classpath, className, methodName string, kwargs map[string]interface{}) (taskharness.Result, string) {
+func runFixture(t *testing.T, tc *Toolchain, classpath, className, methodName string, kwargs map[string]any) (taskharness.Result, string) {
 	t.Helper()
 	return runFixtureFull(t, tc, classpath, className, methodName, kwargs, Invocation{})
 }
 
 // runFixtureFull is runFixture with the declared output kind, media type
 // and staged input the engine would supply.
-func runFixtureFull(t *testing.T, tc *Toolchain, classpath, className, methodName string, kwargs map[string]interface{}, extra Invocation) (taskharness.Result, string) {
+func runFixtureFull(t *testing.T, tc *Toolchain, classpath, className, methodName string, kwargs map[string]any, extra Invocation) (taskharness.Result, string) {
 	t.Helper()
 	classDir, err := Materialize(t.TempDir(), tc)
 	if err != nil {
@@ -260,7 +260,7 @@ public final class FixtureTask {
     }
 }
 `)
-	res, resultPath := runFixture(t, tc, cp, "FixtureTask", "run", map[string]interface{}{"x": 21})
+	res, resultPath := runFixture(t, tc, cp, "FixtureTask", "run", map[string]any{"x": 21})
 	if res.Failure != nil {
 		t.Fatalf("expected success, got failure: %+v", res.Failure)
 	}
@@ -273,8 +273,8 @@ public final class FixtureTask {
 		Contract        string `json:"contract"`
 		InterfaceDigest string `json:"interface_digest"`
 		Outputs         map[string]struct {
-			Kind  string      `json:"kind"`
-			Value interface{} `json:"value"`
+			Kind  string `json:"kind"`
+			Value any    `json:"value"`
 		} `json:"outputs"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -304,7 +304,7 @@ public final class FixtureTask {
     }
 }
 `)
-	res, resultPath := runFixture(t, tc, cp, "FixtureTask", "run", map[string]interface{}{"id": int64(9007199254740993)})
+	res, resultPath := runFixture(t, tc, cp, "FixtureTask", "run", map[string]any{"id": int64(9007199254740993)})
 	if res.Failure != nil {
 		t.Fatalf("expected success, got failure: %+v", res.Failure)
 	}
@@ -418,26 +418,26 @@ func stageInput(t *testing.T, ndjson string) string {
 	return path
 }
 
-func readResult(t *testing.T, path string) map[string]interface{} {
+func readResult(t *testing.T, path string) map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read result: %v", err)
 	}
-	var doc map[string]interface{}
+	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("result is not valid JSON: %v\n%s", err, raw)
 	}
 	return doc
 }
 
-func outputPort(t *testing.T, doc map[string]interface{}) map[string]interface{} {
+func outputPort(t *testing.T, doc map[string]any) map[string]any {
 	t.Helper()
-	outs, ok := doc["outputs"].(map[string]interface{})
+	outs, ok := doc["outputs"].(map[string]any)
 	if !ok {
 		t.Fatalf("result has no outputs object: %#v", doc)
 	}
-	port, ok := outs["result"].(map[string]interface{})
+	port, ok := outs["result"].(map[string]any)
 	if !ok {
 		t.Fatalf("result has no 'result' port: %#v", outs)
 	}
@@ -556,7 +556,7 @@ public final class FixtureTask {
 	if port["kind"] != "collection" {
 		t.Fatalf("kind = %v, want collection", port["kind"])
 	}
-	items, _ := port["items"].([]interface{})
+	items, _ := port["items"].([]any)
 	if len(items) != 2 {
 		t.Fatalf("items = %#v, want two", items)
 	}
@@ -564,7 +564,7 @@ public final class FixtureTask {
 	// section 6) -- required, never derived from position, since
 	// positional identity is exactly what a key replaces.
 	for _, it := range items {
-		m, _ := it.(map[string]interface{})
+		m, _ := it.(map[string]any)
 		if k, _ := m["item_key"].(string); k == "" {
 			t.Errorf("item has no item_key: %#v", m)
 		}

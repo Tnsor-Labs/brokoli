@@ -15,15 +15,15 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 )
 
-func interfaceWithRecordOutput(fields string) map[string]interface{} {
-	return map[string]interface{}{
+func interfaceWithRecordOutput(fields string) map[string]any {
+	return map[string]any{
 		"contract": "brokoli.task-interface/v1",
-		"inputs":   map[string]interface{}{},
-		"outputs": map[string]interface{}{
-			"result": map[string]interface{}{
-				"value": map[string]interface{}{
+		"inputs":   map[string]any{},
+		"outputs": map[string]any{
+			"result": map[string]any{
+				"value": map[string]any{
 					"kind": "dataset",
-					"row": map[string]interface{}{
+					"row": map[string]any{
 						"kind":              "record",
 						"additional_fields": false,
 						"fields":            mustFieldList(fields),
@@ -37,29 +37,29 @@ func interfaceWithRecordOutput(fields string) map[string]interface{} {
 // mustFieldList builds the record 'fields' array for one of two fixed
 // shapes this test file uses, keyed by a short label -- avoids a JSON
 // literal + unmarshal round trip for two tiny, fixed cases.
-func mustFieldList(label string) []interface{} {
+func mustFieldList(label string) []any {
 	switch label {
 	case "score:string":
-		return []interface{}{
-			map[string]interface{}{"name": "score", "type": map[string]interface{}{"kind": "string"}, "required": true},
+		return []any{
+			map[string]any{"name": "score", "type": map[string]any{"kind": "string"}, "required": true},
 		}
 	case "score:float64":
-		return []interface{}{
-			map[string]interface{}{"name": "score", "type": map[string]interface{}{"kind": "float64"}, "required": true},
+		return []any{
+			map[string]any{"name": "score", "type": map[string]any{"kind": "float64"}, "required": true},
 		}
 	default:
 		panic("mustFieldList: unknown label " + label)
 	}
 }
 
-func interfaceWithRecordInput(fields string) map[string]interface{} {
-	return map[string]interface{}{
+func interfaceWithRecordInput(fields string) map[string]any {
+	return map[string]any{
 		"contract": "brokoli.task-interface/v1",
-		"inputs": map[string]interface{}{
-			"input": map[string]interface{}{
-				"value": map[string]interface{}{
+		"inputs": map[string]any{
+			"input": map[string]any{
+				"value": map[string]any{
 					"kind": "dataset",
-					"row": map[string]interface{}{
+					"row": map[string]any{
 						"kind":              "record",
 						"additional_fields": false,
 						"fields":            mustFieldList(fields),
@@ -67,7 +67,7 @@ func interfaceWithRecordInput(fields string) map[string]interface{} {
 				},
 			},
 		},
-		"outputs": map[string]interface{}{},
+		"outputs": map[string]any{},
 	}
 }
 
@@ -75,9 +75,9 @@ func TestValidateEdgeAssignability_IncompatibleRecordFieldType_Rejected(t *testi
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "/x.csv"},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": "/x.csv"},
 				Interface: interfaceWithRecordOutput("score:string")},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": "/y.csv"},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": "/y.csv"},
 				Interface: interfaceWithRecordInput("score:float64")},
 		},
 		Edges: []models.Edge{{From: "src", To: "sink"}},
@@ -101,9 +101,9 @@ func TestValidateEdgeAssignability_CompatibleExplicitInterfaces_NoError(t *testi
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "/x.csv"},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": "/x.csv"},
 				Interface: interfaceWithRecordOutput("score:float64")},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": "/y.csv"},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": "/y.csv"},
 				Interface: interfaceWithRecordInput("score:float64")},
 		},
 		Edges: []models.Edge{{From: "src", To: "sink"}},
@@ -125,10 +125,10 @@ func TestValidateEdgeAssignability_KnownReferenceTypes_NoFalsePositive(t *testin
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "/x.csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": "/x.csv"}},
 			{ID: "t1", Type: models.NodeTypeTransform, Name: "T1"},
 			{ID: "t2", Type: models.NodeTypeQualityCheck, Name: "T2"},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": "/y.csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": "/y.csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "src", To: "t1"},
@@ -150,8 +150,8 @@ func TestValidateEdgeAssignability_UnknownInterfaceSkipsCheck(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeCode, Name: "Src", Config: map[string]interface{}{"language": "python", "script": "output_data = {'columns': [], 'rows': []}"}, Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": "/y.csv"},
+			{ID: "src", Type: models.NodeTypeCode, Name: "Src", Config: map[string]any{"language": "python", "script": "output_data = {'columns': [], 'rows': []}"}, Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": "/y.csv"},
 				Interface: interfaceWithRecordInput("score:float64")},
 		},
 		Edges: []models.Edge{{From: "src", To: "sink"}},

@@ -112,8 +112,8 @@ func parseCallConfig(node models.Node) (callConfig, error) {
 // callParams reads the optional params object as a string map, the legacy
 // run-parameter channel the child receives. Non-string values are rendered
 // with %v -- the child validates them against its own declarations.
-func callParams(raw interface{}) map[string]string {
-	m, ok := raw.(map[string]interface{})
+func callParams(raw any) map[string]string {
+	m, ok := raw.(map[string]any)
 	if !ok || len(m) == 0 {
 		return nil
 	}

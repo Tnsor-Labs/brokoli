@@ -31,7 +31,7 @@ func TestResumeHandler_FromNodeSelectsTheNodeScopedPath(t *testing.T) {
 
 	pipe := createOrgPipe(t, s, "resume-pipe", "Resume Pipeline", "org-a", nil)
 	pipe.Nodes = []models.Node{{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-		Config: map[string]interface{}{"path": "in.csv", "format": "csv"}}}
+		Config: map[string]any{"path": "in.csv", "format": "csv"}}}
 	if err := s.UpdatePipeline(pipe); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestResumeHandler_MalformedBodyIsRefused(t *testing.T) {
 
 	pipe := createOrgPipe(t, s, "malformed-pipe", "Malformed Pipeline", "org-a", nil)
 	pipe.Nodes = []models.Node{{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-		Config: map[string]interface{}{"path": "in.csv", "format": "csv"}}}
+		Config: map[string]any{"path": "in.csv", "format": "csv"}}}
 	if err := s.UpdatePipeline(pipe); err != nil {
 		t.Fatal(err)
 	}

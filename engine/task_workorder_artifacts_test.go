@@ -29,14 +29,14 @@ def run():
 
 func artifactOutputPipeline(id, digest string) *models.Pipeline {
 	p := taskRemoteDispatchPipeline(id, digest)
-	p.Nodes[0].Interface = map[string]interface{}{
+	p.Nodes[0].Interface = map[string]any{
 		"contract": "brokoli.task-interface/v1",
-		"inputs":   map[string]interface{}{},
-		"outputs": map[string]interface{}{
-			"result": map[string]interface{}{
-				"value": map[string]interface{}{
+		"inputs":   map[string]any{},
+		"outputs": map[string]any{
+			"result": map[string]any{
+				"value": map[string]any{
 					"kind":        "artifact",
-					"media_types": []interface{}{"application/octet-stream"},
+					"media_types": []any{"application/octet-stream"},
 				},
 			},
 		},
@@ -64,7 +64,7 @@ func TestTaskWorkOrder_ArtifactOutputUsesTheClaimantsBlobStore(t *testing.T) {
 	wo := artifactWorkOrder(t, p)
 
 	artifacts := NewLocalDiskArtifactStore(filepath.Join(t.TempDir(), "artifacts"))
-	if _, ok := interface{}(artifacts).(BlobStoreProvider); !ok {
+	if _, ok := any(artifacts).(BlobStoreProvider); !ok {
 		t.Fatal("test premise broken: this ArtifactStore is not a BlobStoreProvider, so it proves nothing about threading one through")
 	}
 

@@ -42,7 +42,7 @@ func seedCancelTestPipeline(t *testing.T, s *store.SQLiteStore, pipeID string) {
 	pipe := &models.Pipeline{
 		ID: pipeID, Name: "Cancel Semantics", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": execCtxSourceCSV(t), "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": execCtxSourceCSV(t), "format": "csv"}},
 		},
 	}
 	if err := s.CreatePipeline(pipe); err != nil {
@@ -170,7 +170,7 @@ func TestCancelRelayedRun_CancelsLocalRun(t *testing.T) {
 	pipe := &models.Pipeline{
 		ID: "p-relayed-cancel", Name: "Relayed Cancel", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": execCtxSourceCSV(t), "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": execCtxSourceCSV(t), "format": "csv"}},
 			{ID: "blocking", Type: models.NodeType("blocking"), Name: "Blocking"},
 		},
 		Edges: []models.Edge{{From: "source", To: "blocking"}},
@@ -307,7 +307,7 @@ func TestRunner_HonorsDurableCancelIntentAtWaveBoundary(t *testing.T) {
 	pipe := &models.Pipeline{
 		ID: "p-wave-intent", Name: "Wave Intent", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": execCtxSourceCSV(t), "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": execCtxSourceCSV(t), "format": "csv"}},
 			{ID: "gate", Type: models.NodeType("gate"), Name: "Gate"},
 			{ID: "tail", Type: models.NodeType("tail"), Name: "Tail"},
 		},
@@ -372,7 +372,7 @@ func TestCancelRun_DuringSemaphoreWait(t *testing.T) {
 	blockPipe := &models.Pipeline{
 		ID: "p-sem-blocker", Name: "Sem Blocker", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": execCtxSourceCSV(t), "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": execCtxSourceCSV(t), "format": "csv"}},
 			{ID: "blocker", Type: models.NodeType("blocker"), Name: "Blocker"},
 		},
 		Edges: []models.Edge{{From: "source", To: "blocker"}},
@@ -380,7 +380,7 @@ func TestCancelRun_DuringSemaphoreWait(t *testing.T) {
 	starvedPipe := &models.Pipeline{
 		ID: "p-sem-starved", Name: "Sem Starved", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": execCtxSourceCSV(t), "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": execCtxSourceCSV(t), "format": "csv"}},
 			{ID: "starved", Type: models.NodeType("starved"), Name: "Starved"},
 		},
 		Edges: []models.Edge{{From: "source", To: "starved"}},
@@ -508,7 +508,7 @@ func TestRunner_CancelIntentWatcherFiresMidNode(t *testing.T) {
 	pipe := &models.Pipeline{
 		ID: "p-midnode-intent", Name: "Mid-node Intent", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": execCtxSourceCSV(t), "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": execCtxSourceCSV(t), "format": "csv"}},
 			{ID: "gate", Type: models.NodeType("gate"), Name: "Gate"},
 		},
 		Edges: []models.Edge{{From: "source", To: "gate"}},

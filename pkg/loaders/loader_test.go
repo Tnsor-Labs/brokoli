@@ -10,7 +10,7 @@ func TestGetLoader(t *testing.T) {
 	tests := []struct {
 		name     string
 		filePath string
-		wantType interface{}
+		wantType any
 		wantErr  bool
 	}{
 		{

@@ -296,16 +296,16 @@ func (r *Runner) nodeConfigTemplate(nodeID string) string {
 
 // writeTemplateStrings collects every string in a config value, walking the
 // same nested shapes VariableContext.resolveValue resolves.
-func writeTemplateStrings(v interface{}, b *strings.Builder) {
+func writeTemplateStrings(v any, b *strings.Builder) {
 	switch val := v.(type) {
 	case string:
 		b.WriteString(val)
 		b.WriteByte('\n')
-	case map[string]interface{}:
+	case map[string]any:
 		for _, item := range val {
 			writeTemplateStrings(item, b)
 		}
-	case []interface{}:
+	case []any:
 		for _, item := range val {
 			writeTemplateStrings(item, b)
 		}

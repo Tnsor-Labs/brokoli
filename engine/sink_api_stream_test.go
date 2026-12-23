@@ -68,11 +68,11 @@ func TestSinkAPIStreamedSendsTheSameRequests(t *testing.T) {
 					Nodes: []models.Node{
 						{ID: "gen", Type: models.NodeTypeCode, Name: "gen",
 							Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-							Config: map[string]interface{}{"script": fmt.Sprintf(`
+							Config: map[string]any{"script": fmt.Sprintf(`
 output_data = {"columns": ["id", "name"], "rows": [{"id": i, "name": "n" + str(i)} for i in range(%d)]}
 `, rows)}},
 						{ID: "out", Type: models.NodeTypeSinkAPI, Name: "out",
-							Config: map[string]interface{}{
+							Config: map[string]any{
 								"url": srv.URL, "batch_size": float64(batchSize)}},
 					},
 					Edges: []models.Edge{{From: "gen", To: "out"}},
@@ -128,7 +128,7 @@ output_data = {"columns": ["id", "name"], "rows": [{"id": i, "name": "n" + str(i
 
 			// And the batch size really was honoured, rather than both paths
 			// agreeing on some other size.
-			var first []map[string]interface{}
+			var first []map[string]any
 			if err := json.Unmarshal([]byte(materialized.bodies[0]), &first); err != nil {
 				t.Fatal(err)
 			}

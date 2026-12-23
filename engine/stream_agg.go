@@ -169,7 +169,7 @@ func (a *extremeAggregator) result() any {
 // by time, so zones do not matter, and everything else as the sort
 // transform orders it (numbers by value before text, text by bytes, which
 // puts ISO dates in date order).
-func compareAggValues(a, b interface{}) int {
+func compareAggValues(a, b any) int {
 	if ta, ok := a.(time.Time); ok {
 		if tb, ok := b.(time.Time); ok {
 			return ta.Compare(tb)

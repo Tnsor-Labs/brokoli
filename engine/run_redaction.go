@@ -64,12 +64,12 @@ func addRunExtraSecrets(runID, extra string) {
 	if runID == "" || strings.TrimSpace(extra) == "" {
 		return
 	}
-	var doc interface{}
+	var doc any
 	if err := json.Unmarshal([]byte(extra), &doc); err != nil {
 		addRunSecret(runID, extra)
 		return
 	}
-	obj, ok := doc.(map[string]interface{})
+	obj, ok := doc.(map[string]any)
 	if !ok {
 		addRunSecret(runID, extra)
 		return
@@ -77,7 +77,7 @@ func addRunExtraSecrets(runID, extra string) {
 	walkCredentialValues(obj, func(v string) { addRunSecret(runID, v) })
 }
 
-func walkCredentialValues(obj map[string]interface{}, add func(string)) {
+func walkCredentialValues(obj map[string]any, add func(string)) {
 	for key, raw := range obj {
 		switch v := raw.(type) {
 		case string:
@@ -90,7 +90,7 @@ func walkCredentialValues(obj map[string]interface{}, add func(string)) {
 					add(strings.TrimSpace(cred))
 				}
 			}
-		case map[string]interface{}:
+		case map[string]any:
 			if credentialKey(key) {
 				// A nested credential document (a service-account key
 				// under "credentials") is a secret as a whole, and so is
@@ -106,12 +106,12 @@ func walkCredentialValues(obj map[string]interface{}, add func(string)) {
 	}
 }
 
-func walkAllStrings(obj map[string]interface{}, add func(string)) {
+func walkAllStrings(obj map[string]any, add func(string)) {
 	for _, raw := range obj {
 		switch v := raw.(type) {
 		case string:
 			add(v)
-		case map[string]interface{}:
+		case map[string]any:
 			walkAllStrings(v, add)
 		}
 	}

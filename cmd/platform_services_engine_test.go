@@ -26,20 +26,20 @@ import (
 type recordingPlatformServices struct {
 	enabled    bool
 	startCalls int
-	gotStore   interface{}
-	gotTail    []interface{}
+	gotStore   any
+	gotTail    []any
 	stopCalls  int
 }
 
-func (p *recordingPlatformServices) Enabled() bool                                        { return p.enabled }
-func (p *recordingPlatformServices) RegisterRoutes(_, _, _ interface{}, _ ...interface{}) {}
-func (p *recordingPlatformServices) StartServices(s interface{}, eng ...interface{}) {
+func (p *recordingPlatformServices) Enabled() bool                        { return p.enabled }
+func (p *recordingPlatformServices) RegisterRoutes(_, _, _ any, _ ...any) {}
+func (p *recordingPlatformServices) StartServices(s any, eng ...any) {
 	p.startCalls++
 	p.gotStore = s
 	p.gotTail = eng
 }
-func (p *recordingPlatformServices) StopServices()           { p.stopCalls++ }
-func (p *recordingPlatformServices) MigrateDB(_ interface{}) {}
+func (p *recordingPlatformServices) StopServices()   { p.stopCalls++ }
+func (p *recordingPlatformServices) MigrateDB(_ any) {}
 
 func platformWiringFixture(t *testing.T) (store.Store, *engine.Engine) {
 	t.Helper()

@@ -14,10 +14,10 @@ import (
 // defaults while the Run row said otherwise. These tests run a real
 // Python child and assert on what the script actually observed, because
 // the bug was invisible to everything that stopped short of that.
-func runScriptWithParams(t *testing.T, script string, runParams map[string]string, taskParams map[string]interface{}) *common.DataSet {
+func runScriptWithParams(t *testing.T, script string, runParams map[string]string, taskParams map[string]any) *common.DataSet {
 	t.Helper()
 	in := &common.DataSet{Columns: []string{"id"}, Rows: []common.DataRow{{"id": 1}}}
-	out, stderr, err := ExecuteCodeNodeContext(context.Background(), script, in, map[string]interface{}{}, runParams, taskParams, 60)
+	out, stderr, err := ExecuteCodeNodeContext(context.Background(), script, in, map[string]any{}, runParams, taskParams, 60)
 	if err != nil {
 		t.Fatalf("execute: %v (stderr: %s)", err, stderr)
 	}
@@ -29,7 +29,7 @@ func TestDeclaredParametersReachTheScript(t *testing.T) {
 output_data = {"columns": ["threshold", "region"],
                "rows": [{"threshold": parameters.get("threshold"),
                          "region": parameters.get("region")}]}
-`, nil, map[string]interface{}{"threshold": 0.9, "region": "eu"})
+`, nil, map[string]any{"threshold": 0.9, "region": "eu"})
 
 	if len(out.Rows) != 1 {
 		t.Fatalf("expected one row, got %d", len(out.Rows))
@@ -52,7 +52,7 @@ func TestDeclaredParametersDoNotMergeIntoParams(t *testing.T) {
 	out := runScriptWithParams(t, `
 output_data = {"columns": ["p", "d"],
                "rows": [{"p": params.get("region"), "d": parameters.get("region")}]}
-`, map[string]string{"region": "legacy"}, map[string]interface{}{"region": "declared"})
+`, map[string]string{"region": "legacy"}, map[string]any{"region": "declared"})
 
 	got := out.Rows[0]
 	if got["p"] != "legacy" {
@@ -84,7 +84,7 @@ func TestDeclaredParametersReachTheScriptWithoutThePool(t *testing.T) {
 	t.Setenv("BROKOLI_CODE_POOL", "0")
 	out := runScriptWithParams(t, `
 output_data = {"columns": ["threshold"], "rows": [{"threshold": parameters.get("threshold")}]}
-`, nil, map[string]interface{}{"threshold": 0.9})
+`, nil, map[string]any{"threshold": 0.9})
 
 	if f, ok := out.Rows[0]["threshold"].(float64); !ok || f != 0.9 {
 		t.Errorf("threshold = %#v (%T), want float64(0.9) on the one-shot path", out.Rows[0]["threshold"], out.Rows[0]["threshold"])

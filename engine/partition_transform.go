@@ -29,11 +29,11 @@ import (
 // actually runs it. When it's absent — which is what every pipeline
 // emitted by today's SDK will have, since the SDK doesn't populate it —
 // this returns a clear, specific error instead of silently no-oping.
-func functionRefScript(cfg map[string]interface{}, kind string) (name, script string, err error) {
+func functionRefScript(cfg map[string]any, kind string) (name, script string, err error) {
 	if msg := functionRefConfigError(cfg, kind); msg != "" {
 		return "", "", fmt.Errorf("%s node: %s", kind, msg)
 	}
-	fnRef, _ := cfg["function"].(map[string]interface{})
+	fnRef, _ := cfg["function"].(map[string]any)
 	name = getStr(fnRef, "name")
 	script = getStr(fnRef, "script")
 	if script == "" {
@@ -69,7 +69,7 @@ func functionRefScript(cfg map[string]interface{}, kind string) (name, script st
 // It is a free function (not a Runner method) so it can be unit tested
 // directly without a full Runner/store, matching this package's existing
 // convention for node logic (JoinDatasets, ExecuteCodeNode).
-func ExecutePartitionTransform(cfg map[string]interface{}, input *common.DataSet, runParams map[string]string, taskParams map[string]interface{}, kind string) (result *common.DataSet, fnName string, stderr string, err error) {
+func ExecutePartitionTransform(cfg map[string]any, input *common.DataSet, runParams map[string]string, taskParams map[string]any, kind string) (result *common.DataSet, fnName string, stderr string, err error) {
 	fnName, script, err := functionRefScript(cfg, kind)
 	if err != nil {
 		return nil, fnName, "", err
@@ -83,7 +83,7 @@ func ExecutePartitionTransform(cfg map[string]interface{}, input *common.DataSet
 	// Strip "function" before handing config to the script — avoid
 	// echoing the (potentially large) script source back into itself via
 	// BROKED_CONFIG, and avoid it leaking into user-visible config output.
-	configForScript := make(map[string]interface{}, len(cfg))
+	configForScript := make(map[string]any, len(cfg))
 	for k, v := range cfg {
 		if k != "function" {
 			configForScript[k] = v

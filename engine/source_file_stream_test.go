@@ -34,7 +34,7 @@ func TestSourceFileStreamEligibility(t *testing.T) {
 			if got := loaders.SupportsStreaming(tc.path); tc.path != "" && got != tc.want {
 				t.Errorf("SupportsStreaming(%q) = %v, want %v", tc.path, got, tc.want)
 			}
-			node := models.Node{Type: models.NodeTypeSourceFile, Config: map[string]interface{}{}}
+			node := models.Node{Type: models.NodeTypeSourceFile, Config: map[string]any{}}
 			if tc.path != "" {
 				node.Config["path"] = tc.path
 			}
@@ -110,9 +110,9 @@ func TestSourceFileStreamedRunMatchesMaterialized(t *testing.T) {
 			Enabled: true,
 			Nodes: []models.Node{
 				{ID: "src", Type: models.NodeTypeSourceFile, Name: "read",
-					Config: map[string]interface{}{"path": src}},
+					Config: map[string]any{"path": src}},
 				{ID: "dst", Type: models.NodeTypeSinkFile, Name: "write",
-					Config: map[string]interface{}{"path": out, "format": "csv"}},
+					Config: map[string]any{"path": out, "format": "csv"}},
 			},
 			Edges: []models.Edge{{From: "src", To: "dst"}},
 		}

@@ -29,8 +29,8 @@ func TestStackedPipelinesAreLaidOutWhenSaved(t *testing.T) {
 
 	// An old pipeline, stored stacked and no longer valid as it stands.
 	old := &models.Pipeline{ID: "old", Name: "old", Enabled: true, WorkspaceID: models.DefaultWorkspaceID,
-		Nodes: []models.Node{{ID: "x", Type: "source_api", Name: "X", Config: map[string]interface{}{}}, // no url: invalid today
-			{ID: "y", Type: "transform", Name: "Y", Config: map[string]interface{}{}}},
+		Nodes: []models.Node{{ID: "x", Type: "source_api", Name: "X", Config: map[string]any{}},
+			{ID: "y", Type: "transform", Name: "Y", Config: map[string]any{}}},
 		Edges: []models.Edge{{From: "x", To: "y"}}}
 	if err := b.s.CreatePipeline(old); err != nil {
 		t.Fatal(err)

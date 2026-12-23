@@ -9,11 +9,11 @@ import (
 )
 
 func TestSinkBody_SubstituteRowsBuildsTheRequestBody(t *testing.T) {
-	tmpl := map[string]interface{}{
+	tmpl := map[string]any{
 		"records": "{{rows}}",
-		"wrap":    map[string]interface{}{"inner": "{{rows}}"},
+		"wrap":    map[string]any{"inner": "{{rows}}"},
 		"const":   "keep",
-		"list":    []interface{}{"{{rows}}", "x"},
+		"list":    []any{"{{rows}}", "x"},
 	}
 	rows := []common.DataRow{{"id": float64(1)}, {"id": float64(2)}}
 
@@ -35,20 +35,20 @@ func TestSinkBody_SubstituteRowsBuildsTheRequestBody(t *testing.T) {
 }
 
 func TestSinkBody_TemplateReferencesRows(t *testing.T) {
-	yes := []interface{}{
+	yes := []any{
 		"{{rows}}",
-		map[string]interface{}{"a": map[string]interface{}{"b": "{{rows}}"}},
-		[]interface{}{"x", "{{rows}}"},
+		map[string]any{"a": map[string]any{"b": "{{rows}}"}},
+		[]any{"x", "{{rows}}"},
 	}
 	for _, tmpl := range yes {
 		if !templateReferencesRows(tmpl) {
 			t.Fatalf("templateReferencesRows(%v) = false, want true", tmpl)
 		}
 	}
-	no := []interface{}{
+	no := []any{
 		"rows",
-		map[string]interface{}{"a": "static", "n": float64(3)},
-		[]interface{}{"x", "y"},
+		map[string]any{"a": "static", "n": float64(3)},
+		[]any{"x", "y"},
 	}
 	for _, tmpl := range no {
 		if templateReferencesRows(tmpl) {
@@ -58,7 +58,7 @@ func TestSinkBody_TemplateReferencesRows(t *testing.T) {
 }
 
 func TestSinkBody_ConfigReadsBodyTemplate(t *testing.T) {
-	tmpl := map[string]interface{}{"records": "{{rows}}"}
+	tmpl := map[string]any{"records": "{{rows}}"}
 	cfg, err := apiSinkConfigFrom(sinkNode("https://api.example.com", tmpl))
 	if err != nil {
 		t.Fatalf("config: %v", err)
@@ -75,12 +75,12 @@ func TestSinkBody_ConfigReadsBodyTemplate(t *testing.T) {
 
 func TestValidate_SinkAPIBodyTemplateMustReferenceRows(t *testing.T) {
 	// A template that never names the rows placeholder is refused.
-	ve := ValidatePipeline(sinkAPIPipeline(map[string]interface{}{"meta": "static"}))
+	ve := ValidatePipeline(sinkAPIPipeline(map[string]any{"meta": "static"}))
 	if !strings.Contains(strings.Join(ve.Errors, "; "), "body_template does not reference") {
 		t.Fatalf("expected a body_template refusal, got %v", ve.Errors)
 	}
 	// A template that references rows, and no template at all, are accepted.
-	for _, tmpl := range []interface{}{map[string]interface{}{"records": "{{rows}}"}, nil} {
+	for _, tmpl := range []any{map[string]any{"records": "{{rows}}"}, nil} {
 		ve := ValidatePipeline(sinkAPIPipeline(tmpl))
 		for _, e := range ve.Errors {
 			if strings.Contains(e, "body_template") {

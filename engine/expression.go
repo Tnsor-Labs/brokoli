@@ -11,24 +11,24 @@ import (
 // evalExpression evaluates the versioned, JSON-compatible expression subset
 // used by native project rules. Missing fields and explicit nulls evaluate to
 // nil; unsupported operators fail closed rather than silently changing rows.
-func evalExpression(expr map[string]interface{}, row common.DataRow) (interface{}, error) {
+func evalExpression(expr map[string]any, row common.DataRow) (any, error) {
 	op, ok := expr["op"].(string)
 	if !ok || strings.TrimSpace(op) == "" {
 		return nil, fmt.Errorf("expression requires string op")
 	}
 	switch op {
 	case "column":
-		path, ok := expr["path"].([]interface{})
+		path, ok := expr["path"].([]any)
 		if !ok || len(path) == 0 {
 			return nil, fmt.Errorf("column requires non-empty path")
 		}
-		var value interface{} = map[string]interface{}(row)
+		var value any = map[string]any(row)
 		for _, segment := range path {
 			name, ok := segment.(string)
 			if !ok || name == "" {
 				return nil, fmt.Errorf("column path segments must be non-empty strings")
 			}
-			object, ok := value.(map[string]interface{})
+			object, ok := value.(map[string]any)
 			if !ok {
 				return nil, nil
 			}
@@ -38,16 +38,16 @@ func evalExpression(expr map[string]interface{}, row common.DataRow) (interface{
 	case "literal":
 		return expr["value"], nil
 	case "case_when":
-		branches, ok := expr["branches"].([]interface{})
+		branches, ok := expr["branches"].([]any)
 		if !ok || len(branches) == 0 {
 			return nil, fmt.Errorf("case_when requires branches")
 		}
 		for _, raw := range branches {
-			branch, ok := raw.(map[string]interface{})
+			branch, ok := raw.(map[string]any)
 			if !ok {
 				return nil, fmt.Errorf("case_when branch must be object")
 			}
-			when, ok := branch["when"].(map[string]interface{})
+			when, ok := branch["when"].(map[string]any)
 			if !ok {
 				return nil, fmt.Errorf("case_when branch requires when")
 			}
@@ -56,24 +56,24 @@ func evalExpression(expr map[string]interface{}, row common.DataRow) (interface{
 				return nil, err
 			}
 			if match {
-				thenExpr, ok := branch["then"].(map[string]interface{})
+				thenExpr, ok := branch["then"].(map[string]any)
 				if !ok {
 					return nil, fmt.Errorf("case_when branch requires then")
 				}
 				return evalExpression(thenExpr, row)
 			}
 		}
-		if otherwise, ok := expr["else"].(map[string]interface{}); ok {
+		if otherwise, ok := expr["else"].(map[string]any); ok {
 			return evalExpression(otherwise, row)
 		}
 		return nil, nil
 	case "coalesce":
-		args, ok := expr["args"].([]interface{})
+		args, ok := expr["args"].([]any)
 		if !ok || len(args) == 0 {
 			return nil, fmt.Errorf("coalesce requires args")
 		}
 		for _, raw := range args {
-			child, ok := raw.(map[string]interface{})
+			child, ok := raw.(map[string]any)
 			if !ok {
 				return nil, fmt.Errorf("coalesce args must be expressions")
 			}
@@ -119,19 +119,19 @@ func evalExpression(expr map[string]interface{}, row common.DataRow) (interface{
 	return nil, fmt.Errorf("unsupported expression op %q", op)
 }
 
-func evalPredicate(expr map[string]interface{}, row common.DataRow) (bool, error) {
+func evalPredicate(expr map[string]any, row common.DataRow) (bool, error) {
 	op, ok := expr["op"].(string)
 	if !ok || op == "" {
 		return false, fmt.Errorf("predicate requires string op")
 	}
 	if op == "and" || op == "or" {
-		args, ok := expr["args"].([]interface{})
+		args, ok := expr["args"].([]any)
 		if !ok || len(args) == 0 {
 			return false, fmt.Errorf("%s requires args", op)
 		}
 		result := op == "and"
 		for _, raw := range args {
-			child, ok := raw.(map[string]interface{})
+			child, ok := raw.(map[string]any)
 			if !ok {
 				return false, fmt.Errorf("predicate args must be objects")
 			}
@@ -148,7 +148,7 @@ func evalPredicate(expr map[string]interface{}, row common.DataRow) (bool, error
 		return result, nil
 	}
 	if op == "not" || op == "is_null" {
-		child, ok := expr["arg"].(map[string]interface{})
+		child, ok := expr["arg"].(map[string]any)
 		if !ok {
 			return false, fmt.Errorf("%s requires arg", op)
 		}
@@ -202,12 +202,12 @@ func evalPredicate(expr map[string]interface{}, row common.DataRow) (bool, error
 	return false, fmt.Errorf("unsupported predicate op %q", op)
 }
 
-func binaryOperands(expr map[string]interface{}, row common.DataRow) (interface{}, interface{}, error) {
-	left, ok := expr["left"].(map[string]interface{})
+func binaryOperands(expr map[string]any, row common.DataRow) (any, any, error) {
+	left, ok := expr["left"].(map[string]any)
 	if !ok {
 		return nil, nil, fmt.Errorf("expression requires left operand")
 	}
-	right, ok := expr["right"].(map[string]interface{})
+	right, ok := expr["right"].(map[string]any)
 	if !ok {
 		return nil, nil, fmt.Errorf("expression requires right operand")
 	}
@@ -219,7 +219,7 @@ func binaryOperands(expr map[string]interface{}, row common.DataRow) (interface{
 	return lv, rv, err
 }
 
-func expressionFloat(value interface{}) (float64, bool) {
+func expressionFloat(value any) (float64, bool) {
 	switch value := value.(type) {
 	case float64:
 		return value, true

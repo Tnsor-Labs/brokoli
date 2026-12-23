@@ -20,7 +20,7 @@ func hookPipeline(id string) *models.Pipeline {
 		Name: "hooked",
 		Nodes: []models.Node{{
 			ID: "src", Type: models.NodeTypeSourceFile, Name: "Source",
-			Config: map[string]interface{}{"path": "/tmp/in.csv"},
+			Config: map[string]any{"path": "/tmp/in.csv"},
 		}},
 		Edges: []models.Edge{},
 		Hooks: map[string]models.Hook{

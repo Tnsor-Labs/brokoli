@@ -66,7 +66,7 @@ func saveNodeProvenance(db *sql.DB, dialect string, p *models.NodeProvenance) er
 	query := rewritePlaceholders(dialect,
 		`INSERT INTO run_provenance (run_id, node_id, facts, recorded_at) VALUES (?,?,?,?)
 		 ON CONFLICT(run_id, node_id) DO UPDATE SET facts=excluded.facts, recorded_at=excluded.recorded_at`)
-	var recordedAt interface{} = p.RecordedAt
+	var recordedAt any = p.RecordedAt
 	if dialect != "postgres" {
 		recordedAt = formatTime(p.RecordedAt)
 	}

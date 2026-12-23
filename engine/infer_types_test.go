@@ -68,12 +68,12 @@ func referenceInferColumnType(col string, rows []common.DataRow) string {
 	return "TEXT"
 }
 
-var inferProbeValues = []interface{}{
+var inferProbeValues = []any{
 	int64(0), int64(math.MaxInt32), int64(math.MaxInt32) + 1, int64(math.MinInt32) - 1, int64(math.MaxInt64), 7, -7,
 	3.0, 1.5, math.Copysign(0, -1), 1e20, 1e21, math.MaxInt64, -math.MaxInt64, math.Exp2(63), -math.Exp2(63),
 	float64(math.MaxInt32 + 1), 999999.0, -999999.0, 1e6, -1e6, 100000.0, 1200000.0, 999999.5, math.NaN(), math.Inf(1), math.Inf(-1), 5e-324,
 	true, false, float32(2), float32(2.5), int32(5), uint64(math.MaxUint64), json.Number("12"), json.Number("1.5"),
-	time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), []interface{}{1}, map[string]interface{}{"a": 1},
+	time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), []any{1}, map[string]any{"a": 1},
 	"123", "-5", "+5", "2147483648", "9223372036854775808", "1.5", ".5", "5.", "-.5", "1e3", "1E-3",
 	"inf", "+Inf", "-infinity", "Infinity", "NaN", "nan", "0x1p3", "0x10", "1_000", "0b101",
 	"true", "TRUE", "False", "fAlSe", "yes", "truee", "ture", "t",

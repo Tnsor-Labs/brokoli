@@ -126,11 +126,11 @@ func TestSinkStreamConfigMatchesRunSinkDB(t *testing.T) {
 	node := models.Node{
 		ID:   "sink",
 		Type: models.NodeTypeSinkDB,
-		Config: map[string]interface{}{
+		Config: map[string]any{
 			"uri":          "postgres://u:p@h:5432/db",
 			"table":        "staging.t",
 			"mode":         "overwrite",
-			"key_columns":  []interface{}{"id", "region"},
+			"key_columns":  []any{"id", "region"},
 			"create_table": false,
 		},
 	}
@@ -158,7 +158,7 @@ func TestSinkStreamConfigMatchesRunSinkDB(t *testing.T) {
 // eligibility. Anything else would be decoded back into memory to build
 // statements — the ceiling moved rather than lifted.
 func TestSinkCanStreamScope(t *testing.T) {
-	sink := func(cfg map[string]interface{}) models.Node {
+	sink := func(cfg map[string]any) models.Node {
 		return models.Node{Type: models.NodeTypeSinkDB, Config: cfg}
 	}
 	pg := "postgres://u:p@h/db"
@@ -166,25 +166,25 @@ func TestSinkCanStreamScope(t *testing.T) {
 	my := "mysql://u:p@h/db"
 
 	yes := []models.Node{
-		sink(map[string]interface{}{"uri": pg, "table": "t", "mode": "append"}),
-		sink(map[string]interface{}{"uri": pg, "table": "t", "mode": "overwrite"}),
-		sink(map[string]interface{}{"uri": pg, "table": "t"}),
+		sink(map[string]any{"uri": pg, "table": "t", "mode": "append"}),
+		sink(map[string]any{"uri": pg, "table": "t", "mode": "overwrite"}),
+		sink(map[string]any{"uri": pg, "table": "t"}),
 		// MySQL earned the bulk-write capability in ADR-024's sense --
 		// the equivalence tests in mysql_bulk_test.go, with the server's
 		// Com_load counter as the anti-vacuity check, are what let these
 		// rows move out of the "no" list below.
-		sink(map[string]interface{}{"uri": my, "table": "t", "mode": "append"}),
-		sink(map[string]interface{}{"uri": my, "table": "t", "mode": "overwrite"}),
-		sink(map[string]interface{}{"uri": my, "table": "t"}),
+		sink(map[string]any{"uri": my, "table": "t", "mode": "append"}),
+		sink(map[string]any{"uri": my, "table": "t", "mode": "overwrite"}),
+		sink(map[string]any{"uri": my, "table": "t"}),
 		// A keyed upsert stages through the bulk writer (#377), so it
 		// streams too -- which is what gives an upsert of a table larger
 		// than worker memory a bounded resident set.
-		sink(map[string]interface{}{"uri": pg, "table": "t", "mode": "upsert", "key_columns": []interface{}{"id"}}),
-		sink(map[string]interface{}{"uri": my, "table": "t", "mode": "upsert", "key_columns": []interface{}{"id"}}),
+		sink(map[string]any{"uri": pg, "table": "t", "mode": "upsert", "key_columns": []any{"id"}}),
+		sink(map[string]any{"uri": my, "table": "t", "mode": "upsert", "key_columns": []any{"id"}}),
 		// ClickHouse appends stream since ADR-027 phase 2, overwrites
 		// since phase 3.
-		sink(map[string]interface{}{"uri": "clickhouse://u:p@h:9000/db", "table": "t", "mode": "append"}),
-		sink(map[string]interface{}{"uri": "clickhouse://u:p@h:9000/db", "table": "t", "mode": "overwrite"}),
+		sink(map[string]any{"uri": "clickhouse://u:p@h:9000/db", "table": "t", "mode": "append"}),
+		sink(map[string]any{"uri": "clickhouse://u:p@h:9000/db", "table": "t", "mode": "overwrite"}),
 	}
 	for _, n := range yes {
 		if !sinkCanStream(n) {
@@ -196,18 +196,18 @@ func TestSinkCanStreamScope(t *testing.T) {
 		// An upsert without key_columns has no conflict target to merge
 		// on; it keeps the statement path, whose per-batch statements
 		// carry the same refusal the server would give.
-		sink(map[string]interface{}{"uri": pg, "table": "t", "mode": "upsert"}),
-		sink(map[string]interface{}{"uri": my, "table": "t", "mode": "upsert"}),
-		sink(map[string]interface{}{"uri": pg, "table": "t", "create_table": true}),
-		sink(map[string]interface{}{"uri": my, "table": "t", "create_table": true}),
+		sink(map[string]any{"uri": pg, "table": "t", "mode": "upsert"}),
+		sink(map[string]any{"uri": my, "table": "t", "mode": "upsert"}),
+		sink(map[string]any{"uri": pg, "table": "t", "create_table": true}),
+		sink(map[string]any{"uri": my, "table": "t", "create_table": true}),
 		// ClickHouse upsert does not stream: refused for good.
-		sink(map[string]interface{}{"uri": "clickhouse://u:p@h:9000/db", "table": "t", "mode": "upsert", "key_columns": []interface{}{"id"}}),
+		sink(map[string]any{"uri": "clickhouse://u:p@h:9000/db", "table": "t", "mode": "upsert", "key_columns": []any{"id"}}),
 		// SQLite has no bulk protocol; it keeps the statement path.
-		sink(map[string]interface{}{"uri": "sqlite:///tmp/x.db", "table": "t", "mode": "append"}),
+		sink(map[string]any{"uri": "sqlite:///tmp/x.db", "table": "t", "mode": "append"}),
 		// No table: the sql_generate hand-off path, which has no config
 		// to inspect and must keep the batch path.
-		sink(map[string]interface{}{"uri": pg}),
-		sink(map[string]interface{}{"table": "t"}),
+		sink(map[string]any{"uri": pg}),
+		sink(map[string]any{"table": "t"}),
 	}
 	for _, n := range no {
 		if sinkCanStream(n) {
@@ -227,37 +227,37 @@ func TestStreamEligibleCoversSourceAndSink(t *testing.T) {
 		t.Error("source_db should be stream-eligible")
 	}
 	if !r.streamEligible(models.Node{Type: models.NodeTypeSinkDB,
-		Config: map[string]interface{}{"uri": pg, "table": "t", "mode": "append"}}, o) {
+		Config: map[string]any{"uri": pg, "table": "t", "mode": "append"}}, o) {
 		t.Error("a COPY-capable sink_db should be stream-eligible")
 	}
 	if r.streamEligible(models.Node{Type: models.NodeTypeSinkDB,
-		Config: map[string]interface{}{"uri": pg, "table": "t", "mode": "upsert"}}, o) {
+		Config: map[string]any{"uri": pg, "table": "t", "mode": "upsert"}}, o) {
 		t.Error("an upsert sink_db without key_columns must not be stream-eligible")
 	}
 	if !r.streamEligible(models.Node{Type: models.NodeTypeSinkDB,
-		Config: map[string]interface{}{"uri": pg, "table": "t", "mode": "upsert",
-			"key_columns": []interface{}{"id"}}}, o) {
+		Config: map[string]any{"uri": pg, "table": "t", "mode": "upsert",
+			"key_columns": []any{"id"}}}, o) {
 		t.Error("a keyed Postgres upsert stages through the bulk writer (#377) and should stream")
 	}
 	// A file sink streams for the formats that can be written
 	// incrementally, and keeps the batch path for the one that cannot.
 	if !r.streamEligible(models.Node{Type: models.NodeTypeSinkFile,
-		Config: map[string]interface{}{"path": "/tmp/o.csv"}}, o) {
+		Config: map[string]any{"path": "/tmp/o.csv"}}, o) {
 		t.Error("a csv sink_file should be stream-eligible")
 	}
 	if !r.streamEligible(models.Node{Type: models.NodeTypeSinkFile,
-		Config: map[string]interface{}{"path": "/tmp/o.json"}}, o) {
+		Config: map[string]any{"path": "/tmp/o.json"}}, o) {
 		t.Error("a json sink_file should be stream-eligible")
 	}
 	if r.streamEligible(models.Node{Type: models.NodeTypeSinkFile,
-		Config: map[string]interface{}{"path": "/tmp/o.sql"}}, o) {
+		Config: map[string]any{"path": "/tmp/o.sql"}}, o) {
 		t.Error("a sql sink_file must keep the batch path")
 	}
 
 	// An API sink posts rows in batches either way; streaming changes where
 	// the rows come from, not what is sent.
 	if !r.streamEligible(models.Node{Type: models.NodeTypeSinkAPI,
-		Config: map[string]interface{}{"url": "https://example.com/ingest"}}, o) {
+		Config: map[string]any{"url": "https://example.com/ingest"}}, o) {
 		t.Error("a sink_api should be stream-eligible")
 	}
 
@@ -265,11 +265,11 @@ func TestStreamEligibleCoversSourceAndSink(t *testing.T) {
 	// is read, and keeps the batch path for the one whose columns are the
 	// union of every object in the file.
 	if !r.streamEligible(models.Node{Type: models.NodeTypeSourceFile,
-		Config: map[string]interface{}{"path": "/tmp/in.csv"}}, o) {
+		Config: map[string]any{"path": "/tmp/in.csv"}}, o) {
 		t.Error("a csv source_file should be stream-eligible")
 	}
 	if r.streamEligible(models.Node{Type: models.NodeTypeSourceFile,
-		Config: map[string]interface{}{"path": "/tmp/in.json"}}, o) {
+		Config: map[string]any{"path": "/tmp/in.json"}}, o) {
 		t.Error("a json source_file must keep the batch path")
 	}
 

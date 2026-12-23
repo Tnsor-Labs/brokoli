@@ -47,7 +47,7 @@ type sftpFixture struct {
 
 // newSFTPFixture stores the connection "partner" for srv. extra nil means
 // the correct host key.
-func newSFTPFixture(t *testing.T, streamed bool, extra map[string]interface{}) *sftpFixture {
+func newSFTPFixture(t *testing.T, streamed bool, extra map[string]any) *sftpFixture {
 	t.Helper()
 	srv := sftptest.Start(t, sftptest.Options{})
 	dir := t.TempDir()
@@ -57,7 +57,7 @@ func newSFTPFixture(t *testing.T, streamed bool, extra map[string]interface{}) *
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	if extra == nil {
-		extra = map[string]interface{}{"host_key": srv.Fingerprint()}
+		extra = map[string]any{"host_key": srv.Fingerprint()}
 	}
 	b, _ := json.Marshal(extra)
 	if err := st.CreateConnection(&models.Connection{
@@ -135,7 +135,7 @@ func chain(id string, nodes ...models.Node) *models.Pipeline {
 	return p
 }
 
-func fileNode(id string, typ models.NodeType, cfg map[string]interface{}) models.Node {
+func fileNode(id string, typ models.NodeType, cfg map[string]any) models.Node {
 	return models.Node{ID: id, Type: typ, Name: id, Config: cfg}
 }
 
@@ -179,8 +179,8 @@ func TestSinkFileDeliversOverSFTP(t *testing.T) {
 			t.Setenv("BROKOLI_DATA_DIRS", f.dir)
 			in := f.localFile(t, tc.input, tc.content)
 			run, logs := f.run(t, chain("deliver-"+tc.name,
-				fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": in}),
-				fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{
+				fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": in}),
+				fileNode("out", models.NodeTypeSinkFile, map[string]any{
 					"path": "outbound/2026/orders.csv", "conn_id": "partner",
 				}),
 			))
@@ -227,10 +227,10 @@ func TestSourceFileFetchesOverSFTP(t *testing.T) {
 			before := downloadLeftovers()
 			out := filepath.Join(f.dir, "out"+filepath.Ext(tc.remote))
 			run, logs := f.run(t, chain("fetch-"+strings.ReplaceAll(tc.name, " ", "-"),
-				fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{
+				fileNode("src", models.NodeTypeSourceFile, map[string]any{
 					"path": tc.remote, "conn_id": "partner",
 				}),
-				fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": out}),
+				fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": out}),
 			))
 			if run.Status != models.RunStatusSuccess {
 				t.Fatalf("status %s\n%s", run.Status, logs)
@@ -245,7 +245,7 @@ func TestSourceFileFetchesOverSFTP(t *testing.T) {
 				t.Fatal(err)
 			}
 			if filepath.Ext(out) == ".json" {
-				var gotRows, wantRows []map[string]interface{}
+				var gotRows, wantRows []map[string]any
 				if err := json.Unmarshal(got, &gotRows); err != nil {
 					t.Fatalf("read back %q: %v", got, err)
 				}
@@ -278,7 +278,7 @@ func TestAMissingRemoteFileIsNamed(t *testing.T) {
 	allowLoopback(t)
 	f := newSFTPFixture(t, false, nil)
 	run, logs := f.run(t, chain("missing",
-		fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": "inbound/nope.csv", "conn_id": "partner"}),
+		fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": "inbound/nope.csv", "conn_id": "partner"}),
 	))
 	if run.Status != models.RunStatusFailed || !strings.Contains(logs, "sftp://partner/inbound/nope.csv") {
 		t.Fatalf("status %s, want failed naming sftp://partner/inbound/nope.csv:\n%s", run.Status, logs)
@@ -292,20 +292,20 @@ func TestDeliveryRefusesAnUnverifiedServer(t *testing.T) {
 	other := sftptest.Start(t, sftptest.Options{})
 	for _, tc := range []struct {
 		name  string
-		extra map[string]interface{}
+		extra map[string]any
 		want  func(f *sftpFixture) string
 	}{
-		{"mismatched", map[string]interface{}{"host_key": other.Fingerprint()},
+		{"mismatched", map[string]any{"host_key": other.Fingerprint()},
 			func(*sftpFixture) string { return "does not match the configured one" }},
-		{"missing", map[string]interface{}{},
+		{"missing", map[string]any{},
 			func(f *sftpFixture) string { return f.srv.Fingerprint() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSFTPFixture(t, false, tc.extra)
 			in := f.localFile(t, "in.csv", ordersCSV)
 			run, logs := f.run(t, chain("hostkey-"+tc.name,
-				fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": in}),
-				fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": "orders.csv", "conn_id": "partner"}),
+				fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": in}),
+				fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": "orders.csv", "conn_id": "partner"}),
 			))
 			if run.Status != models.RunStatusFailed {
 				t.Fatalf("status %s, want failed:\n%s", run.Status, logs)
@@ -327,8 +327,8 @@ func TestADryRunDeliversNothing(t *testing.T) {
 	f := newSFTPFixture(t, false, nil)
 	in := f.localFile(t, "in.csv", ordersCSV)
 	p := chain("dry",
-		fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": in}),
-		fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": "orders.csv", "conn_id": "partner"}),
+		fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": in}),
+		fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": "orders.csv", "conn_id": "partner"}),
 	)
 	if err := f.st.CreatePipeline(p); err != nil {
 		t.Fatal(err)
@@ -357,8 +357,8 @@ func TestFileNodesDialThroughTheNetworkPolicy(t *testing.T) {
 	f := newSFTPFixture(t, false, nil)
 	in := f.localFile(t, "in.csv", ordersCSV)
 	run, logs := f.run(t, chain("policy",
-		fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": in}),
-		fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": "orders.csv", "conn_id": "partner"}),
+		fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": in}),
+		fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": "orders.csv", "conn_id": "partner"}),
 	))
 	if run.Status != models.RunStatusFailed || !strings.Contains(logs, netguard.ErrBlockedTarget.Error()) {
 		t.Fatalf("status %s, want failed by the network policy:\n%s", run.Status, logs)
@@ -379,8 +379,8 @@ func TestAFileNodeRefusesANonSFTPConnection(t *testing.T) {
 	}
 	in := f.localFile(t, "in.csv", ordersCSV)
 	run, logs := f.run(t, chain("wrongtype",
-		fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": in}),
-		fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": "orders.csv", "conn_id": "wh"}),
+		fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": in}),
+		fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": "orders.csv", "conn_id": "wh"}),
 	))
 	if run.Status != models.RunStatusFailed || !strings.Contains(logs, `conn_id "wh" is a postgres connection`) {
 		t.Fatalf("status %s:\n%s", run.Status, logs)
@@ -396,8 +396,8 @@ func TestRemoteFilesAreNotWorkerDiskFiles(t *testing.T) {
 	}
 
 	var local, remote NodeValidationResult
-	validateFileStorage(fileNode("a", models.NodeTypeSourceFile, map[string]interface{}{"path": "/data/in.csv"}), map[string]bool{}, &local)
-	validateFileStorage(fileNode("b", models.NodeTypeSourceFile, map[string]interface{}{"path": "/data/in.csv", "conn_id": "partner"}), map[string]bool{}, &remote)
+	validateFileStorage(fileNode("a", models.NodeTypeSourceFile, map[string]any{"path": "/data/in.csv"}), map[string]bool{}, &local)
+	validateFileStorage(fileNode("b", models.NodeTypeSourceFile, map[string]any{"path": "/data/in.csv", "conn_id": "partner"}), map[string]bool{}, &remote)
 	if len(local.Warnings) == 0 {
 		t.Fatal("a local source lost its worker-disk warning")
 	}
@@ -406,7 +406,7 @@ func TestRemoteFilesAreNotWorkerDiskFiles(t *testing.T) {
 	}
 	// A conn_id of spaces is no connection, at run time and here alike.
 	var blank NodeValidationResult
-	validateFileStorage(fileNode("c", models.NodeTypeSourceFile, map[string]interface{}{"path": "/data/in.csv", "conn_id": "   "}), map[string]bool{}, &blank)
+	validateFileStorage(fileNode("c", models.NodeTypeSourceFile, map[string]any{"path": "/data/in.csv", "conn_id": "   "}), map[string]bool{}, &blank)
 	if len(blank.Warnings) == 0 {
 		t.Fatal("a whitespace conn_id hid the worker-disk warning for a local file")
 	}
@@ -424,8 +424,8 @@ func TestRemoteFilesAreNotWorkerDiskFiles(t *testing.T) {
 		f := newSFTPFixture(t, tc.streamed, nil)
 		f.remoteFile(t, "inbound/rates.csv", ordersCSV)
 		run, logs := f.run(t, chain("nodisk-"+tc.name,
-			fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": "inbound/rates.csv", "conn_id": "partner"}),
-			fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": "outbound/orders.csv", "conn_id": "partner"}),
+			fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": "inbound/rates.csv", "conn_id": "partner"}),
+			fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": "outbound/orders.csv", "conn_id": "partner"}),
 		))
 		if run.Status != models.RunStatusSuccess {
 			t.Fatalf("%s: status %s\n%s", tc.name, run.Status, logs)
@@ -443,8 +443,8 @@ func TestRemoteFilesAreNotWorkerDiskFiles(t *testing.T) {
 
 func TestARemoteFileIsItsOwnLineageAsset(t *testing.T) {
 	nodes := map[string]LineageNode{}
-	local := extractFileAsset(map[string]interface{}{"path": "outbound/orders.csv"}, nodes)
-	remote := extractFileAsset(map[string]interface{}{"path": "outbound/orders.csv", "conn_id": "partner"}, nodes)
+	local := extractFileAsset(map[string]any{"path": "outbound/orders.csv"}, nodes)
+	remote := extractFileAsset(map[string]any{"path": "outbound/orders.csv", "conn_id": "partner"}, nodes)
 	if local != "file:outbound/orders.csv" {
 		t.Errorf("local asset %q", local)
 	}
@@ -470,8 +470,8 @@ func TestANonAtomicReplacementIsLogged(t *testing.T) {
 	f.remoteFile(t, "orders.csv", "yesterday")
 	in := f.localFile(t, "in.csv", ordersCSV)
 	run, logs := f.run(t, chain("nonatomic",
-		fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": in}),
-		fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": "orders.csv", "conn_id": "partner"}),
+		fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": in}),
+		fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": "orders.csv", "conn_id": "partner"}),
 	))
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("status %s\n%s", run.Status, logs)
@@ -506,13 +506,13 @@ func TestARemoteSourceLoadsWithNarrowedDataDirectories(t *testing.T) {
 			t.Setenv("BROKOLI_DATA_DIRS", f.dir)
 			out := filepath.Join(f.dir, "out.json")
 			run, logs := f.run(t, chain("narrow-"+strings.ReplaceAll(tc.name, " ", "-"),
-				fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": tc.remote, "conn_id": "partner"}),
-				fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": out}),
+				fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": tc.remote, "conn_id": "partner"}),
+				fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": out}),
 			))
 			if run.Status != models.RunStatusSuccess {
 				t.Fatalf("status %s:\n%s", run.Status, logs)
 			}
-			var rows []map[string]interface{}
+			var rows []map[string]any
 			got, _ := os.ReadFile(out)
 			if err := json.Unmarshal(got, &rows); err != nil || len(rows) != 3 {
 				t.Fatalf("read back %q: %v", got, err)
@@ -543,7 +543,7 @@ func TestCancellingTheNodeContextEndsATransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &Runner{connResolver: NewConnectionResolver(f.st, nil)}
-	node := fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": "orders.csv", "conn_id": "slow"})
+	node := fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": "orders.csv", "conn_id": "slow"})
 
 	t.Run("delivery", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -608,7 +608,7 @@ func TestARemoteFileOverTheLimitIsRefused(t *testing.T) {
 	f.remoteFile(t, "inbound/rates.csv", ordersCSV)
 	before := downloadLeftovers()
 	run, logs := f.run(t, chain("toolarge",
-		fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": "inbound/rates.csv", "conn_id": "partner"}),
+		fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": "inbound/rates.csv", "conn_id": "partner"}),
 	))
 	if run.Status != models.RunStatusFailed || !strings.Contains(logs, "larger than the download limit") {
 		t.Fatalf("status %s:\n%s", run.Status, logs)

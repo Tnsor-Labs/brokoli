@@ -15,7 +15,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 )
 
-func scalarItem(key interface{}, value interface{}) taskOutputPort {
+func scalarItem(key any, value any) taskOutputPort {
 	return taskOutputPort{Kind: "scalar", Value: value, ItemKey: key}
 }
 
