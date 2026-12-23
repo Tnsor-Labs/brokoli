@@ -31,7 +31,7 @@ func wideDataset(rows int) *common.DataSet {
 		"originating_region", "counterparty_name",
 	}
 	ds := &common.DataSet{Columns: cols}
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		ds.Rows = append(ds.Rows, common.DataRow{
 			"customer_identifier":  int64(i),
 			"transaction_category": "category-alpha",

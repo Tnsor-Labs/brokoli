@@ -160,7 +160,7 @@ func TestRedispatchPendingOnce_IdempotentAcrossSweeps(t *testing.T) {
 
 	seedPendingWithOutbox(t, s, "p-redispatch-idem", "run-idem", 10*time.Minute, nil)
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if _, err := eng.redispatchPendingOnce(0); err != nil {
 			t.Fatalf("sweep %d: %v", i, err)
 		}

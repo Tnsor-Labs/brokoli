@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -652,14 +651,4 @@ func unionColumns(req ColumnLineageRequest) ColumnLineage {
 		})
 	}
 	return ColumnLineage{Derivations: out}
-}
-
-// declaredNodeTypes is the registered set, sorted, for the gate's message.
-func declaredNodeTypes() []string {
-	out := make([]string, 0, len(columnLineageByType))
-	for t := range columnLineageByType {
-		out = append(out, string(t))
-	}
-	sort.Strings(out)
-	return out
 }

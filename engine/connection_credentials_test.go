@@ -62,7 +62,6 @@ func credentialStore(t *testing.T) (*store.SQLiteStore, string) {
 		{ID: "4", ConnID: "resolves", Type: models.ConnTypePostgres, Host: "db.invalid", Port: 5432, Schema: "db", Login: "u",
 			Password: good, PasswordRef: "encrypted://" + good},
 	} {
-		c := c
 		c.CreatedAt, c.UpdatedAt = time.Now().UTC(), time.Now().UTC()
 		if err := st.CreateConnection(&c); err != nil {
 			t.Fatal(err)

@@ -20,7 +20,7 @@ import (
 
 func benchRefDataset(rows int) *common.DataSet {
 	ds := &common.DataSet{Columns: []string{"id", "name", "amount", "active", "category", "note"}}
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		ds.Rows = append(ds.Rows, common.DataRow{
 			"id":       int64(i),
 			"name":     fmt.Sprintf("customer-%d", i),

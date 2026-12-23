@@ -107,16 +107,14 @@ func TestEngineClose_BoundedByContext(t *testing.T) {
 func TestEngineClose_Idempotent(t *testing.T) {
 	eng, _ := newResumeTestEngine(t)
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 4 {
+		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			if err := eng.Close(ctx); err != nil {
 				t.Errorf("concurrent close: %v", err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

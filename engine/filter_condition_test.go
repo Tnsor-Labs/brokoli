@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,12 +24,7 @@ func referenceMatch(t *testing.T, cond string, row common.DataRow) bool {
 	left := fmt.Sprintf("%v", row[pc.Column])
 	switch pc.Op {
 	case "in":
-		for _, v := range pc.Set {
-			if v == left {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(pc.Set, left)
 	case "=", "==":
 		return left == pc.Target
 	case "!=":

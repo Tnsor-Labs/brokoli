@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -99,13 +100,7 @@ func profileColumn(name string, rows []common.DataRow) ColumnProfile {
 
 		if len(samples) < 3 {
 			// Only add distinct sample values.
-			isDup := false
-			for _, s := range samples {
-				if s == str {
-					isDup = true
-					break
-				}
-			}
+			isDup := slices.Contains(samples, str)
 			if !isDup {
 				samples = append(samples, str)
 			}

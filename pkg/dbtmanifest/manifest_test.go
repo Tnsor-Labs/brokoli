@@ -260,7 +260,7 @@ func TestOrderIsStable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		again, err := p.BuildOrder()
 		if err != nil {
 			t.Fatal(err)
@@ -273,7 +273,7 @@ func TestOrderIsStable(t *testing.T) {
 		}
 	}
 	models := p.Models()
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		again := p.Models()
 		for j := range models {
 			if models[j].UniqueID != again[j].UniqueID {

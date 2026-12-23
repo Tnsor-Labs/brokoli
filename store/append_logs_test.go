@@ -19,7 +19,7 @@ func testAppendLogs(t *testing.T, s logBatchStore) {
 	runID := seedRunWithNodes(t, s, 0)
 	at := time.Date(2026, 10, 30, 4, 0, 0, 0, time.UTC)
 	var entries []*models.LogEntry
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		entries = append(entries, &models.LogEntry{
 			RunID: runID, NodeID: "n", Level: models.LogLevelInfo, Message: fmt.Sprintf("line %d", i),
 			Timestamp: at.Add(time.Duration(i) * time.Millisecond), Metadata: map[string]string{"i": fmt.Sprint(i)},

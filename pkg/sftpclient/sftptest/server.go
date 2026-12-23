@@ -123,9 +123,7 @@ func Start(t testing.TB, opts Options) *Server {
 		s.SecondKey = second.PublicKey()
 	}
 
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.wg.Go(func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
@@ -135,13 +133,11 @@ func Start(t testing.TB, opts Options) *Server {
 			s.conns[conn] = struct{}{}
 			s.accepted++
 			s.mu.Unlock()
-			s.wg.Add(1)
-			go func() {
-				defer s.wg.Done()
+			s.wg.Go(func() {
 				s.serve(conn, cfg, opts)
-			}()
+			})
 		}
-	}()
+	})
 	// Every connection is closed at the end, not waited for: a test that
 	// fails while holding a client must still end, rather than hang its
 	// cleanup until the test binary's deadline.
@@ -205,9 +201,7 @@ func (s *Server) serve(raw net.Conn, cfg *ssh.ServerConfig, opts Options) {
 		if err != nil {
 			continue
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			defer ch.Close()
 			for req := range chReqs {
 				ok := req.Type == "subsystem" && len(req.Payload) > 4 &&
@@ -237,7 +231,7 @@ func (s *Server) serve(raw net.Conn, cfg *ssh.ServerConfig, opts Options) {
 				_ = srv.Close()
 				return
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

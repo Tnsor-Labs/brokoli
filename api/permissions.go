@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
@@ -61,12 +62,7 @@ func (pc *PermissionChecker) HasPermission(r *http.Request, perm models.Permissi
 	if !ok || mapClaims == nil {
 		return false
 	}
-	for _, p := range pc.requestPermissions(r, mapClaims) {
-		if p == perm {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(pc.requestPermissions(r, mapClaims), perm)
 }
 
 // requestPermissions returns what the request may do: the permissions

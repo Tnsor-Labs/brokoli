@@ -97,7 +97,7 @@ func writeBenchCSV(t *testing.T, path string, rows int) {
 	if _, err := fmt.Fprintln(f, "id,name,amount,active,category,note"); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		active := "false"
 		if i%3 == 0 {
 			active = "true"

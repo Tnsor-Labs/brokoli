@@ -117,7 +117,7 @@ func TestSortOrdersExactlyAsTheDecimalComparison(t *testing.T) {
 		}
 		return out
 	}
-	for trial := 0; trial < 2000; trial++ {
+	for trial := range 2000 {
 		var values []interface{}
 		switch trial % 3 {
 		case 0:

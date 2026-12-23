@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -44,10 +45,8 @@ func ProtectServerPath(path string) {
 	}
 	protectedMu.Lock()
 	defer protectedMu.Unlock()
-	for _, p := range protectedPaths {
-		if p == abs {
-			return
-		}
+	if slices.Contains(protectedPaths, abs) {
+		return
 	}
 	protectedPaths = append(protectedPaths, abs)
 }
@@ -131,7 +130,7 @@ var defaultDataDirs = []string{"/data", "/tmp", "."}
 func DataDirs() []string {
 	if dirs := os.Getenv("BROKOLI_DATA_DIRS"); dirs != "" {
 		var out []string
-		for _, d := range strings.Split(dirs, ":") {
+		for d := range strings.SplitSeq(dirs, ":") {
 			if d = strings.TrimSpace(d); d != "" {
 				out = append(out, d)
 			}
@@ -343,8 +342,7 @@ func dataDirError(path string, err error) error {
 	if err == nil {
 		return nil
 	}
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
 		pe.Path = path
 	}
 	if isEscape(err) {

@@ -58,8 +58,7 @@ type AgentHookError struct {
 func (e *AgentHookError) Error() string { return e.Message }
 
 func hookStatus(err error) (int, string) {
-	var he *AgentHookError
-	if errors.As(err, &he) {
+	if he, ok := errors.AsType[*AgentHookError](err); ok {
 		return he.Status, he.Message
 	}
 	return http.StatusInternalServerError, err.Error()

@@ -705,8 +705,7 @@ func testSSH(ctx context.Context, c *models.Connection) map[string]interface{} {
 	client, err := sftpclient.Dial(ctx, cfg)
 	if err != nil {
 		result := map[string]interface{}{"success": false, "error": err.Error()}
-		var hk *sftpclient.HostKeyError
-		if errors.As(err, &hk) {
+		if hk, ok := errors.AsType[*sftpclient.HostKeyError](err); ok {
 			result["host_key"] = hk.Presented
 		}
 		return result

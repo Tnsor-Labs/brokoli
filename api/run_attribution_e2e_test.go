@@ -159,7 +159,7 @@ func triggerAs(t *testing.T, router *chi.Mux, pipelineID, userID, name string) s
 func TestRunsStartedByMe(t *testing.T) {
 	s, router, pipelineID := attributionE2E(t)
 
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		runID := triggerAs(t, router, pipelineID, "u1", "Alice")
 		if _, ok := waitForAttribution(t, s, runID); !ok {
 			t.Fatalf("run %s never got an attribution", runID)

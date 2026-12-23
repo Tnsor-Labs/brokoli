@@ -67,7 +67,7 @@ func TestStagingRefusesWithoutASharedStore(t *testing.T) {
 		run:           &models.Run{ID: "run-1"},
 	}
 	input := &common.DataSet{Columns: []string{"id"}}
-	for i := 0; i < maxInlineTaskInputRows+1; i++ {
+	for i := range maxInlineTaskInputRows + 1 {
 		input.Rows = append(input.Rows, common.DataRow{"id": int64(i)})
 	}
 

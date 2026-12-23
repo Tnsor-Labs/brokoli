@@ -62,6 +62,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -611,12 +612,10 @@ func resolveExpansionItems(node models.Node, cfg *expansionConfig, edgeInputsByF
 	}
 
 	items := make([]common.DataRow, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		row := make(common.DataRow, len(columns))
 		for _, s := range sources {
-			for k, v := range s.ds.Rows[i] {
-				row[k] = v
-			}
+			maps.Copy(row, s.ds.Rows[i])
 		}
 		items[i] = row
 	}
@@ -1334,10 +1333,7 @@ func (r *Runner) dispatchInstanceWorkOrderRemotely(nodeID string, nodeAttempt in
 	}
 
 	// Adaptive: start fast, double on each miss, settle at the ceiling.
-	interval := remoteInstanceInitialPollInterval
-	if interval > remoteInstanceStatusPollInterval {
-		interval = remoteInstanceStatusPollInterval
-	}
+	interval := min(remoteInstanceInitialPollInterval, remoteInstanceStatusPollInterval)
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
 	for {

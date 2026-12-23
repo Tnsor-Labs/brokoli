@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/Tnsor-Labs/brokoli/pkg/errors"
 )
 
 const bigID = int64(9007199254740993)
@@ -15,7 +13,7 @@ const bigID = int64(9007199254740993)
 func TestRESTFetcherKeepsIntegerIDsExact(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		errors.CheckErrorMultiple(w.Write([]byte(`[{"id": 9007199254740993, "score": 0.25}]`)))
+		_, _ = w.Write([]byte(`[{"id": 9007199254740993, "score": 0.25}]`))
 	}))
 	defer server.Close()
 
@@ -34,7 +32,7 @@ func TestRESTFetcherKeepsIntegerIDsExact(t *testing.T) {
 func TestRESTFetcherScalarKeepsIntegersExact(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		errors.CheckErrorMultiple(w.Write([]byte(`{"stats": {"max_id": 9007199254740993}}`)))
+		_, _ = w.Write([]byte(`{"stats": {"max_id": 9007199254740993}}`))
 	}))
 	defer server.Close()
 
@@ -58,11 +56,11 @@ func TestRESTFetcherSendsANumericCursorBackAsWritten(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch cursor {
 		case "":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"data":[{"id":1}],"next":1234567}`)))
+			_, _ = w.Write([]byte(`{"data":[{"id":1}],"next":1234567}`))
 		case "1234567":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"data":[{"id":2}],"next":9007199254740993}`)))
+			_, _ = w.Write([]byte(`{"data":[{"id":2}],"next":9007199254740993}`))
 		case "9007199254740993":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"data":[{"id":3}],"next":null}`)))
+			_, _ = w.Write([]byte(`{"data":[{"id":3}],"next":null}`))
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -90,7 +88,7 @@ func TestRESTFetcherNumberedStopsAtAnIntegerTotalPages(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		w.Header().Set("Content-Type", "application/json")
-		errors.CheckErrorMultiple(w.Write([]byte(`{"data":[{"id":1}],"total_pages":2}`)))
+		_, _ = w.Write([]byte(`{"data":[{"id":1}],"total_pages":2}`))
 	}))
 	defer server.Close()
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -41,7 +42,7 @@ func NewFileTokenSource(paths ...string) *FileTokenSource {
 // or nil when none are listed.
 func FileTokenSourceFromEnv() *FileTokenSource {
 	var paths []string
-	for _, p := range strings.Split(os.Getenv(FilesEnv), ",") {
+	for p := range strings.SplitSeq(os.Getenv(FilesEnv), ",") {
 		if p = strings.TrimSpace(p); p != "" {
 			paths = append(paths, p)
 		}
@@ -97,12 +98,7 @@ type jwtClaims struct {
 }
 
 func (c jwtClaims) hasAudience(want string) bool {
-	for _, a := range c.Audience {
-		if a == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.Audience, want)
 }
 
 // audience is a JWT "aud", which is a string or an array of strings.

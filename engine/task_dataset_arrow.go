@@ -25,7 +25,6 @@ package engine
 // 2^53 while the comment asserted they agreed.
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"math"
@@ -239,42 +238,4 @@ func decimal128String(v interface{ BigInt() *big.Int }, scale int32) string {
 		out = "-" + out
 	}
 	return out
-}
-
-// arrowIPCFromRows encodes rows as an Arrow IPC stream. Test-facing:
-// production only ever DECODES Arrow, because the producer is a task
-// harness in its own language. Keeping the encoder here rather than in
-// a test file means the round-trip test exercises this package's own
-// understanding of the format rather than a second, hand-rolled one.
-func arrowIPCFromRows(columns []string, rows []common.DataRow) ([]byte, error) {
-	fields := make([]arrow.Field, 0, len(columns))
-	for _, c := range columns {
-		fields = append(fields, arrow.Field{Name: c, Type: arrow.BinaryTypes.String, Nullable: true})
-	}
-	schema := arrow.NewSchema(fields, nil)
-	b := array.NewRecordBuilder(memory.DefaultAllocator, schema)
-	defer b.Release()
-	for _, row := range rows {
-		for i, c := range columns {
-			fb := b.Field(i).(*array.StringBuilder)
-			v, ok := row[c]
-			if !ok || v == nil {
-				fb.AppendNull()
-				continue
-			}
-			fb.Append(fmt.Sprintf("%v", v))
-		}
-	}
-	rec := b.NewRecordBatch()
-	defer rec.Release()
-
-	var buf bytes.Buffer
-	w := ipc.NewWriter(&buf, ipc.WithSchema(schema))
-	if err := w.Write(rec); err != nil {
-		return nil, err
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }

@@ -240,9 +240,7 @@ func (a changeApplier) collapse(events []ChangeEvent) (left finalState, err erro
 			st.row = row
 			return nil
 		}
-		for col, v := range row {
-			st.row[col] = v
-		}
+		maps.Copy(st.row, row)
 		return nil
 	}
 

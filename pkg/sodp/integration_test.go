@@ -305,7 +305,7 @@ func TestIntegration_FullRunLifecycle(t *testing.T) {
 	}
 
 	// Expect exactly 2 DELTAs on the dashboard watch.
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		f := readFrame(t, conn)
 		if f.Type != FrameDelta {
 			t.Fatalf("event %d: expected DELTA, got 0x%02x", i, f.Type)

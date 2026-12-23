@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 )
@@ -411,10 +412,5 @@ func NewWorkUnit(u WorkUnit) Message {
 // IsProtocolVersionSupported returns true if the host can speak the
 // given plugin protocol version.
 func IsProtocolVersionSupported(v int) bool {
-	for _, ok := range SupportedProtocolVersions {
-		if ok == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(SupportedProtocolVersions, v)
 }

@@ -29,8 +29,8 @@ func (e *EncryptedResolver) Resolve(ctx context.Context, scope Scope, ref string
 	}
 
 	ciphertext := ref
-	if strings.HasPrefix(ref, "encrypted://") {
-		ciphertext = strings.TrimPrefix(ref, "encrypted://")
+	if after, ok := strings.CutPrefix(ref, "encrypted://"); ok {
+		ciphertext = after
 	}
 
 	if ciphertext == "" {

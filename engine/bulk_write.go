@@ -114,14 +114,8 @@ func bulkCreateReady(cfg SQLGenConfig, ds *common.DataSet) (SQLGenConfig, error)
 	return moved, nil
 }
 
-// bulkWriteRows writes one materialized dataset through a bulk writer. It
-// is the batch-path entry point; the writers themselves are the streaming
-// ones, and both paths share the implementation so the two cannot drift.
-func bulkWriteRows(w bulkBatchWriter, uri string, cfg SQLGenConfig, ds *common.DataSet) (int64, error) {
-	return bulkWriteRowsContext(context.Background(), w, uri, cfg, ds)
-}
-
-// bulkWriteRowsContext is bulkWriteRows bounded by ctx, so a node's
+// bulkWriteRowsContext writes one materialized dataset through the bulk writer
+// that the streaming path uses, bounded by ctx, so a node's
 // write stops when its attempt times out or its run is cancelled.
 func bulkWriteRowsContext(ctx context.Context, w bulkBatchWriter, uri string, cfg SQLGenConfig, ds *common.DataSet) (int64, error) {
 	sent := false

@@ -85,8 +85,8 @@ func parsePGForProfile(t *testing.T, uri string) (host, port, user, pass, dbname
 	}
 	creds, hostpart := u[:at], u[at+1:]
 	user, pass = creds, ""
-	if i := strings.IndexByte(creds, ':'); i >= 0 {
-		user, pass = creds[:i], creds[i+1:]
+	if before, after, ok := strings.Cut(creds, ":"); ok {
+		user, pass = before, after
 	}
 	slash := strings.IndexByte(hostpart, '/')
 	if slash < 0 {
@@ -94,8 +94,8 @@ func parsePGForProfile(t *testing.T, uri string) (host, port, user, pass, dbname
 	}
 	hostport, dbname := hostpart[:slash], hostpart[slash+1:]
 	host, port = hostport, "5432"
-	if i := strings.IndexByte(hostport, ':'); i >= 0 {
-		host, port = hostport[:i], hostport[i+1:]
+	if before, after, ok := strings.Cut(hostport, ":"); ok {
+		host, port = before, after
 	}
 	return host, port, user, pass, dbname
 }

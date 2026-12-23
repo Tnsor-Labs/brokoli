@@ -1,6 +1,8 @@
 package sodp
 
 import (
+	"maps"
+
 	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
 	"sync"
 	"sync/atomic"
@@ -110,9 +112,7 @@ func (s *Session) Watches() map[uint32]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cp := make(map[uint32]string, len(s.watches))
-	for k, v := range s.watches {
-		cp[k] = v
-	}
+	maps.Copy(cp, s.watches)
 	return cp
 }
 

@@ -62,7 +62,7 @@ func TestSpillAnnouncesWhyADatasetMissedArrow(t *testing.T) {
 	logged := captureFallbackLog(t)
 	outputs := newNodeOutputs(newSQLArtifactTestStore(t).Blobs(), "run-fallback", 1)
 	nested := oneColumn(map[string]interface{}{"a": 1.0})
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		ref, err := outputs.spill(nested, "")
 		if err != nil {
 			t.Fatal(err)

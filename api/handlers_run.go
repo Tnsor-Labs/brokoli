@@ -9,7 +9,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"time"
 
@@ -99,8 +99,7 @@ func (h *RunHandler) TriggerRun(w http.ResponseWriter, r *http.Request) {
 		// A stored pipeline the validator now refuses, for example one
 		// declaring more items than a ceiling lowered since it was saved,
 		// is the same 400 saving it would get, not a server fault.
-		var invalid *engine.ValidationError
-		if errors.As(err, &invalid) {
+		if _, ok := errors.AsType[*engine.ValidationError](err); ok {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -711,7 +710,7 @@ func (h *RunHandler) NodeStats(w http.ResponseWriter, r *http.Request) {
 		}
 		sorted := make([]int64, len(stat.Durations))
 		copy(sorted, stat.Durations)
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+		slices.Sort(sorted)
 		var sum int64
 		for _, d := range sorted {
 			sum += d

@@ -185,7 +185,7 @@ func TestUrgentGoesToTheOwnerAndIsRationed(t *testing.T) {
 	if code, _, raw := b.send(b.token, `{"to":"vic","level":"urgent","text":"x"}`); code != http.StatusBadRequest {
 		t.Errorf("urgent to someone who never wrote to it: %d %s", code, raw)
 	}
-	for i := 0; i < limitUrgentDay; i++ {
+	for i := range limitUrgentDay {
 		if code, _, raw := b.send(b.token, `{"to":"owner","level":"urgent","text":"x"}`); code != http.StatusCreated {
 			t.Fatalf("urgent %d: %d %s", i+1, code, raw)
 		}
@@ -202,7 +202,7 @@ func TestUrgentGoesToTheOwnerAndIsRationed(t *testing.T) {
 
 func TestAnAgentSendsAtMostTwentyAnHourToOnePerson(t *testing.T) {
 	b := newMessageBed(t)
-	for i := 0; i < limitPerPersonHour; i++ {
+	for i := range limitPerPersonHour {
 		if code, _, raw := b.send(b.token, `{"to":"vic","text":"x"}`); code != http.StatusCreated {
 			t.Fatalf("message %d: %d %s", i+1, code, raw)
 		}

@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"maps"
+
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
@@ -44,9 +46,7 @@ func (p *joinPlan) merge(left, right common.DataRow) common.DataRow {
 			out[p.leftKey] = right[p.rightKey]
 		}
 	} else {
-		for c, v := range left {
-			out[c] = v
-		}
+		maps.Copy(out, left)
 	}
 	for _, c := range p.rightColumns {
 		if name, kept := p.rightNames[c]; kept {

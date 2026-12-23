@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -46,9 +47,7 @@ func TestSourceAPIGivesUpWhenItsAttemptTimesOut(t *testing.T) {
 			}
 			defer s.Close()
 			cfg := map[string]interface{}{"url": srv.URL, "method": "GET", "timeout": float64(2)}
-			for k, v := range extra {
-				cfg[k] = v
-			}
+			maps.Copy(cfg, extra)
 			now := time.Now().UTC()
 			pipe := &models.Pipeline{ID: "api-timeout", Name: "api timeout", CreatedAt: now, UpdatedAt: now,
 				Nodes: []models.Node{{ID: "api", Type: models.NodeTypeSourceAPI, Name: "api", Config: cfg}}}

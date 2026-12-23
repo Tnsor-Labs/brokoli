@@ -99,7 +99,7 @@ func TestSortProducesAConsistentTotalOrder(t *testing.T) {
 		values[i] = pool[rng.Intn(len(pool))]
 	}
 	got := sortValues(t, values, true)
-	for i := 0; i < len(got); i++ {
+	for i := range got {
 		for j := i + 1; j < len(got); j++ {
 			if compareSortKeys(sortKeyOf(got[i]), sortKeyOf(got[j])) > 0 {
 				t.Fatalf("position %d (%v) orders after position %d (%v)", i, got[i], j, got[j])

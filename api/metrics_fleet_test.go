@@ -49,7 +49,7 @@ func TestRunCountsAreCachedBetweenScrapes(t *testing.T) {
 	resetRunCountCache()
 	s := &countingStore{counts: map[string]int{"success": 1}}
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		cachedRunCounts(s)
 	}
 	if s.calls != 1 {

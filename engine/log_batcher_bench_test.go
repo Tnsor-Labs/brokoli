@@ -47,11 +47,11 @@ func BenchmarkRunnerLogConcurrentNodes(b *testing.B) {
 				const linesPerNode = 20
 				for b.Loop() {
 					var wg sync.WaitGroup
-					for n := 0; n < nodes; n++ {
+					for n := range nodes {
 						wg.Add(1)
 						go func(n int) {
 							defer wg.Done()
-							for i := 0; i < linesPerNode; i++ {
+							for i := range linesPerNode {
 								r.log(fmt.Sprintf("n%d", n), models.LogLevelInfo, "chunk %d written", i)
 							}
 						}(n)

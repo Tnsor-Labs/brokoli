@@ -31,6 +31,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -158,13 +159,7 @@ func readCollectionItem(ctx context.Context, blobs artifact.Store, namespace, st
 // shapes still contribute their columns.
 func mergeColumns(into []string, add []string) []string {
 	for _, c := range add {
-		found := false
-		for _, existing := range into {
-			if existing == c {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(into, c)
 		if !found {
 			into = append(into, c)
 		}

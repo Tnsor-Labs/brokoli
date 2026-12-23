@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,7 +33,7 @@ var unknownDisabledTypeWarned sync.Map
 func DisabledNodeTypes() []string {
 	out := []string{}
 	seen := map[string]bool{}
-	for _, name := range strings.Split(os.Getenv(DisabledNodeTypesEnv), ",") {
+	for name := range strings.SplitSeq(os.Getenv(DisabledNodeTypesEnv), ",") {
 		name = strings.ToLower(strings.TrimSpace(name))
 		if name == "" || seen[name] {
 			continue
@@ -54,10 +55,8 @@ func DisabledNodeTypes() []string {
 
 // nodeTypeDisabledError is the refusal for a disabled node type, or nil.
 func nodeTypeDisabledError(t models.NodeType) error {
-	for _, name := range DisabledNodeTypes() {
-		if name == string(t) {
-			return fmt.Errorf("%s nodes are disabled on this deployment (%s)", t, DisabledNodeTypesEnv)
-		}
+	if slices.Contains(DisabledNodeTypes(), string(t)) {
+		return fmt.Errorf("%s nodes are disabled on this deployment (%s)", t, DisabledNodeTypesEnv)
 	}
 	return nil
 }

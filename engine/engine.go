@@ -434,11 +434,9 @@ func (e *Engine) goBG(fn func()) {
 	if e.closing() {
 		return
 	}
-	e.bg.Add(1)
-	go func() {
-		defer e.bg.Done()
+	e.bg.Go(func() {
 		fn()
-	}()
+	})
 }
 
 // Close stops the engine: new run dispatch is refused with ErrEngineClosed,
@@ -965,9 +963,7 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 	e.mu.Unlock()
 
 	resultCh := make(chan runResult, 1)
-	e.bg.Add(1)
-	go func() {
-		defer e.bg.Done()
+	e.bg.Go(func() {
 		defer func() { <-e.runSem }()
 		defer func() {
 			e.mu.Lock()
@@ -995,7 +991,7 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 		if run != nil {
 			e.goBG(func() { e.fireTriggerModeDependents(run) })
 		}
-	}()
+	})
 
 	// Wait briefly for the run to be created so we can return its ID
 	result := <-resultCh
@@ -1396,9 +1392,7 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 	}
 	atomic.AddInt64(&e.RunsTotal, 1)
 
-	e.bg.Add(1)
-	go func() {
-		defer e.bg.Done()
+	e.bg.Go(func() {
 		defer func() { <-e.runSem }()
 		defer func() {
 			e.mu.Lock()
@@ -1407,7 +1401,7 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 		}()
 		_, err := runner.Execute()
 		e.countRunOutcome(err)
-	}()
+	})
 
 	return runID, nil
 }

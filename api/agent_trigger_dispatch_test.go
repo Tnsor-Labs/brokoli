@@ -37,7 +37,7 @@ func verifyStandardWebhook(secret string, h http.Header, body []byte, now time.T
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(h.Get("webhook-id") + "." + h.Get("webhook-timestamp") + "." + string(body)))
 	want := mac.Sum(nil)
-	for _, part := range strings.Fields(h.Get("webhook-signature")) {
+	for part := range strings.FieldsSeq(h.Get("webhook-signature")) {
 		version, sig, ok := strings.Cut(part, ",")
 		got, err := base64.StdEncoding.DecodeString(sig)
 		if ok && version == "v1" && err == nil && hmac.Equal(got, want) {
@@ -289,7 +289,7 @@ func TestACooldownReportsAFailingPipelineOnce(t *testing.T) {
 	rc := newReceiver(t)
 	b.pipelineWithNodes("orders", models.DefaultWorkspaceID)
 	id, _ := b.trigger(`{"events":["run.failed"],"url":"` + rc.srv.URL + `","cooldown_seconds":1800}`)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		b.runEvent("orders", models.RunEventTerminal, models.RunStatusFailed, "x")
 	}
 	b.pass()
@@ -432,7 +432,7 @@ func TestBothSecretsSignDuringARotation(t *testing.T) {
 func TestRetryDelayGrowsAndIsCapped(t *testing.T) {
 	for n, bounds := range map[int][2]time.Duration{1: {15 * time.Second, 30 * time.Second}, 2: {30 * time.Second, time.Minute},
 		3: {time.Minute, 2 * time.Minute}, 40: {30 * time.Minute, time.Hour}} {
-		for i := 0; i < 50; i++ {
+		for range 50 {
 			if d := retryDelay(n); d < bounds[0] || d > bounds[1] {
 				t.Fatalf("retryDelay(%d) = %s, want within %s..%s", n, d, bounds[0], bounds[1])
 			}

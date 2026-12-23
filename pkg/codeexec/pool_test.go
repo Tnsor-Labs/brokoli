@@ -316,7 +316,7 @@ func TestPoolOverflowSpawnsOneShotsInsteadOfDeadlocking(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errs := make([]error, 3)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -480,13 +480,11 @@ func TestConcurrentSpawnsNeverCollideOnASocketPath(t *testing.T) {
 	const spawns = 64
 	errs := make(chan error, spawns)
 	var wg sync.WaitGroup
-	for i := 0; i < spawns; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range spawns {
+		wg.Go(func() {
 			_, err := spawnWorker(context.Background(), "python", interpreter, Limits{}, sockDir, false)
 			errs <- err
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)
@@ -523,7 +521,7 @@ func TestPoolOverflowWaitsForAFreeWorkerFirst(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()

@@ -1096,10 +1096,7 @@ func (s *SQLiteStore) ListConnectionsByWorkspacePaged(wsID string, limit, offset
 	if err != nil {
 		return nil, 0, err
 	}
-	end := offset + limit
-	if end > len(conns) {
-		end = len(conns)
-	}
+	end := min(offset+limit, len(conns))
 	if offset > len(conns) {
 		offset = len(conns)
 	}
@@ -1113,10 +1110,7 @@ func (s *SQLiteStore) ListVariablesByWorkspacePaged(wsID string, limit, offset i
 	if err != nil {
 		return nil, 0, err
 	}
-	end := offset + limit
-	if end > len(vars) {
-		end = len(vars)
-	}
+	end := min(offset+limit, len(vars))
 	if offset > len(vars) {
 		offset = len(vars)
 	}
@@ -2463,7 +2457,7 @@ func (s *SQLiteStore) GetNodePreview(runID, nodeID string) (NodePreview, error) 
 func (s *SQLiteStore) SavePipelineVersion(pipelineID string, snapshot string, message string) (int, error) {
 	const maxAttempts = 100
 	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for range maxAttempts {
 		var maxVer sql.NullInt64
 		s.db.QueryRow(`SELECT MAX(version) FROM pipeline_versions WHERE pipeline_id = ?`, pipelineID).Scan(&maxVer)
 		nextVer := 1

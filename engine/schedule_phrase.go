@@ -459,7 +459,7 @@ func NextOccurrences(expr, timezone string, n int, from time.Time) ([]time.Time,
 	}
 	out := make([]time.Time, 0, n)
 	t := from
-	for i := 0; i < n; i++ {
+	for range n {
 		t = sched.Next(t)
 		if t.IsZero() {
 			break

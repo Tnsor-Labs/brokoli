@@ -51,10 +51,7 @@ func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType st
 		return nil, false, nil
 	}
 
-	maxConcurrency := intOptRemote(execCfg, "max_concurrency", 1)
-	if maxConcurrency < 1 {
-		maxConcurrency = 1
-	}
+	maxConcurrency := max(intOptRemote(execCfg, "max_concurrency", 1), 1)
 	maxRecords := intOptRemote(paginationCfg, "max_records", 0)
 	pageRetries := intOptRemote(execCfg, "page_max_retries", -1)
 	if pageRetries < 0 {

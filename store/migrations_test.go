@@ -43,6 +43,9 @@ func recorded(t *testing.T, db *sql.DB) []int {
 		}
 		vs = append(vs, v)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return vs
 }
 
@@ -59,7 +62,7 @@ func TestMigrationsRunOnceInOrder(t *testing.T) {
 			return err
 		}},
 	}
-	for start := 0; start < 3; start++ {
+	for range 3 {
 		if err := runMigrations(db, sqliteMigrationDialect, list); err != nil {
 			t.Fatal(err)
 		}
@@ -170,8 +173,8 @@ func TestSQLiteStoreJoinsVersioningAndRunsBaselineOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := schemaVersion(s.db); err != nil || v != len(s.migrations()) {
-		t.Fatalf("a new database is at version %d (%v), want %d", v, err, len(s.migrations()))
+	if v, err := appliedMigrations(s.db); err != nil || len(v) != len(s.migrations()) {
+		t.Fatalf("a new database has %d migrations (%v), want %d", len(v), err, len(s.migrations()))
 	}
 	// What an earlier release leaves: the full schema, no record of it.
 	forgetMigrations(t, s.db)

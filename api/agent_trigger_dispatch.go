@@ -12,6 +12,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,11 +205,9 @@ func StartAgentTriggers(s store.Store, users *UserStore, cc *crypto.Config, lead
 	setRaiser(d)
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		d.loop(ctx, dispatchInterval)
-	}()
+	})
 	return func() { cancel(); wg.Wait(); setRaiser(nil) }, nil
 }
 
@@ -368,10 +367,8 @@ func (d *triggerDispatcher) eventBody(del *TriggerDelivery, t *AgentTrigger, p *
 // so a success is looked into only when someone would be told.
 func wantsRecovered(triggers []AgentTrigger) bool {
 	for i := range triggers {
-		for _, e := range triggers[i].Events {
-			if e == TriggerEventRunRecovered {
-				return true
-			}
+		if slices.Contains(triggers[i].Events, TriggerEventRunRecovered) {
+			return true
 		}
 	}
 	return false

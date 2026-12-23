@@ -43,7 +43,7 @@ func seedPipelineRuns(t *testing.T, s store.Store, pipelineID string, n int) {
 	}); err != nil {
 		t.Fatalf("CreatePipeline: %v", err)
 	}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		started := time.Now().UTC().Add(time.Duration(i) * time.Second)
 		if err := s.CreateRun(&models.Run{
 			ID: common.NewID(), PipelineID: pipelineID,

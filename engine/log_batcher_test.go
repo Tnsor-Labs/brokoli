@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -40,12 +41,7 @@ func (s *fakeLogStore) AppendLogs(entries []*models.LogEntry) error {
 func (s *fakeLogStore) has(e *models.LogEntry) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, x := range s.stored {
-		if x == e {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.stored, e)
 }
 
 // Many goroutines logging at once: once flush returns, every line is
@@ -56,11 +52,11 @@ func TestLogBatcherStoresEveryLineOnceInOrderAndBatches(t *testing.T) {
 	s := &fakeLogStore{}
 	const loggers, lines = 32, 40
 	var wg sync.WaitGroup
-	for g := 0; g < loggers; g++ {
+	for g := range loggers {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < lines; i++ {
+			for i := range lines {
 				b.append(s, &models.LogEntry{NodeID: fmt.Sprint(g), Message: fmt.Sprint(i)})
 			}
 		}(g)
@@ -91,7 +87,7 @@ func TestLogBatcherAppendDoesNotWaitForTheStore(t *testing.T) {
 	var b logBatcher
 	s := &slowLogStore{release: make(chan struct{})}
 	start := time.Now()
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		b.append(s, &models.LogEntry{Message: fmt.Sprint(i)})
 	}
 	if waited := time.Since(start); waited > time.Second {
@@ -146,7 +142,7 @@ func TestLogBatcherQueueIsBounded(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for i := 0; i < maxPendingLogLines+10; i++ {
+		for range maxPendingLogLines + 10 {
 			b.append(s, &models.LogEntry{Message: "x"})
 		}
 	}()

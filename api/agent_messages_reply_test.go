@@ -101,7 +101,7 @@ func TestWhoMayWriteToAnAgent(t *testing.T) {
 		t.Errorf("another agent reads the conversation: %d", code)
 	}
 	// At most 30 an hour in one conversation (two are written already).
-	for i := 0; i < limitPersonHour-2; i++ {
+	for i := range limitPersonHour - 2 {
 		if code, _, raw := b.do(http.MethodPost, "/api/messages/conversations/"+conv+"/messages", b.tokens["eve"], `{"text":"x"}`); code != http.StatusCreated {
 			t.Fatalf("message %d: %d %s", i+3, code, raw)
 		}

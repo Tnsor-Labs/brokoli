@@ -78,8 +78,6 @@ func (e *routingTestExecutor) lastInput(nodeID string) *common.DataSet {
 	return inputs[len(inputs)-1]
 }
 
-func boolPointer(value bool) *bool { return &value }
-
 func runRoutingPipeline(t *testing.T, pipeline *models.Pipeline, executors ...extensions.NodeExecutor) (*models.Run, *store.SQLiteStore) {
 	t.Helper()
 	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "routing.db"))
@@ -119,8 +117,8 @@ func basicConditionalPipeline(expression string) *models.Pipeline {
 		},
 		Edges: []models.Edge{
 			{From: "source", To: "check"},
-			{From: "check", To: "yes", Condition: boolPointer(true)},
-			{From: "check", To: "no", Condition: boolPointer(false)},
+			{From: "check", To: "yes", Condition: new(true)},
+			{From: "check", To: "no", Condition: new(false)},
 		},
 	}
 }
@@ -226,7 +224,7 @@ func TestConditionalRoutingFanoutActivatesEveryMatchingEdge(t *testing.T) {
 	executor := newRoutingTestExecutor()
 	pipeline := basicConditionalPipeline("always_true")
 	pipeline.Nodes = append(pipeline.Nodes, models.Node{ID: "yes-2", Type: routingTestNode, Name: "Yes 2", Config: map[string]interface{}{}})
-	pipeline.Edges = append(pipeline.Edges, models.Edge{From: "check", To: "yes-2", Condition: boolPointer(true)})
+	pipeline.Edges = append(pipeline.Edges, models.Edge{From: "check", To: "yes-2", Condition: new(true)})
 
 	runRoutingPipeline(t, pipeline, executor)
 	if executor.callCount("yes") != 1 || executor.callCount("yes-2") != 1 || executor.callCount("no") != 0 {

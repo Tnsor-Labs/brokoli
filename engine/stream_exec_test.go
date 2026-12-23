@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -27,7 +28,7 @@ func TestNDJSONBatchReader_EquivalentToDecodeNDJSON(t *testing.T) {
 	for _, rowCount := range []int{0, 1, 2, 3, 4, 7, 1000, 1001, 2500} {
 		t.Run(fmt.Sprintf("%drows", rowCount), func(t *testing.T) {
 			ds := &common.DataSet{Columns: []string{"id", "name"}}
-			for i := 0; i < rowCount; i++ {
+			for i := range rowCount {
 				ds.Rows = append(ds.Rows, common.DataRow{"id": float64(i), "name": fmt.Sprintf("row-%d", i)})
 			}
 			var buf bytes.Buffer
@@ -86,24 +87,6 @@ func TestNDJSONBatchReader_MalformedInputErrsLoudly(t *testing.T) {
 	}
 }
 
-func TestRowLocalTransformRules(t *testing.T) {
-	rowLocal := []TransformRule{
-		{Type: "add_column", Name: "x", Expression: "'v'"},
-		{Type: "filter_rows", Condition: "id > 1"},
-		{Type: "rename_columns", Mapping: map[string]string{"a": "b"}},
-		{Type: "drop_columns", Columns: []string{"a"}},
-	}
-	if !rowLocalTransformRules(rowLocal) {
-		t.Fatal("all-row-local rule list misclassified as blocking")
-	}
-	for _, blocking := range []string{"sort", "deduplicate", "aggregate"} {
-		mixed := append(append([]TransformRule{}, rowLocal...), TransformRule{Type: blocking})
-		if rowLocalTransformRules(mixed) {
-			t.Fatalf("rule list containing %q misclassified as row-local", blocking)
-		}
-	}
-}
-
 // newStreamTestOutputs builds a real nodeOutputs over a temp local-disk
 // blob store, with a tiny threshold so everything spills/streams.
 func newStreamTestOutputs(t *testing.T) *nodeOutputs {
@@ -120,7 +103,7 @@ func TestStreamTransformToRef_EquivalentToBatchTransform(t *testing.T) {
 	outputs := newStreamTestOutputs(t)
 
 	in := &common.DataSet{Columns: []string{"id", "region", "amount"}}
-	for i := 0; i < 2500; i++ {
+	for i := range 2500 {
 		in.Rows = append(in.Rows, common.DataRow{
 			"id": int64(i), "region": fmt.Sprintf("r%d", i%7), "amount": float64(i) * 1.5,
 		})
@@ -135,9 +118,7 @@ func TestStreamTransformToRef_EquivalentToBatchTransform(t *testing.T) {
 	batchDS := &common.DataSet{Columns: append([]string{}, in.Columns...)}
 	for _, row := range in.Rows {
 		nr := make(common.DataRow, len(row))
-		for k, v := range row {
-			nr[k] = v
-		}
+		maps.Copy(nr, row)
 		batchDS.Rows = append(batchDS.Rows, nr)
 	}
 	if err := ApplyTransforms(rules, batchDS); err != nil {
@@ -215,7 +196,7 @@ func sameRowValues(a, b common.DataRow) bool {
 func TestStreamTransformToRef_EmptyResultUsesSentinel(t *testing.T) {
 	outputs := newStreamTestOutputs(t)
 	in := &common.DataSet{Columns: []string{"id"}}
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		in.Rows = append(in.Rows, common.DataRow{"id": float64(i)})
 	}
 	if err := outputs.Put("up", in); err != nil {
@@ -647,7 +628,7 @@ func TestStreamAggregation_EquivalentToBatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			outputs := newStreamTestOutputs(t)
 			in := &common.DataSet{Columns: []string{"id", "region", "kind", "amount", "mixed", "ordered_on"}}
-			for i := 0; i < 3200; i++ {
+			for i := range 3200 {
 				var mixed interface{} = float64(i)
 				if i%3 == 0 {
 					mixed = "not-a-number" // exercised the toAggFloat-rejected path
@@ -663,9 +644,7 @@ func TestStreamAggregation_EquivalentToBatch(t *testing.T) {
 			batchDS := &common.DataSet{Columns: append([]string{}, in.Columns...)}
 			for _, row := range in.Rows {
 				nr := make(common.DataRow, len(row))
-				for k, v := range row {
-					nr[k] = v
-				}
+				maps.Copy(nr, row)
 				batchDS.Rows = append(batchDS.Rows, nr)
 			}
 			if err := ApplyTransforms(tc.rules, batchDS); err != nil {

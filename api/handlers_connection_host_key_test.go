@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"testing"
 
@@ -38,9 +39,7 @@ func TestTheHostKeyIsReadableAndChangesOnItsOwn(t *testing.T) {
 	put := func(want int, change map[string]any) {
 		t.Helper()
 		body := map[string]any{"type": "sftp", "host": "sftp.partner.example", "port": 22}
-		for k, v := range change {
-			body[k] = v
-		}
+		maps.Copy(body, change)
 		if w := doJSON(t, r, http.MethodPut, path, body); w.Code != want {
 			t.Fatalf("update %v: %d %s, want %d", change, w.Code, w.Body, want)
 		}

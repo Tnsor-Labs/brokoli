@@ -200,7 +200,7 @@ func scrubSecrets(text string, secrets []string) string {
 		if len(secret) >= minSecret {
 			needles = append(needles, secret)
 		}
-		for _, part := range strings.Fields(secret) {
+		for part := range strings.FieldsSeq(secret) {
 			if len(part) >= minSecret && part != secret {
 				needles = append(needles, part)
 			}

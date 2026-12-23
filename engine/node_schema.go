@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -136,9 +137,7 @@ func (s columnSchema) clone() columnSchema {
 		return nil
 	}
 	out := make(columnSchema, len(s))
-	for k, v := range s {
-		out[k] = v
-	}
+	maps.Copy(out, s)
 	return out
 }
 

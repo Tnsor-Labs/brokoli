@@ -29,7 +29,7 @@ func VaultRefAllowed(path string) bool {
 	if path == "" {
 		return false
 	}
-	for _, p := range strings.Split(os.Getenv(VaultRefAllowEnv), ",") {
+	for p := range strings.SplitSeq(os.Getenv(VaultRefAllowEnv), ",") {
 		p = strings.Trim(strings.TrimSpace(p), "/")
 		if p != "" && (path == p || strings.HasPrefix(path, p+"/")) {
 			return true
@@ -41,7 +41,7 @@ func VaultRefAllowed(path string) bool {
 // K8sRefAllowed reports whether a k8s:// reference may read this secret.
 func K8sRefAllowed(namespace, secret string) bool {
 	want := namespace + "/" + secret
-	for _, a := range strings.Split(os.Getenv(K8sRefAllowEnv), ",") {
+	for a := range strings.SplitSeq(os.Getenv(K8sRefAllowEnv), ",") {
 		if strings.TrimSpace(a) == want {
 			return true
 		}

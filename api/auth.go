@@ -211,8 +211,8 @@ func APIKeyAuth(auth *AuthConfig) func(http.Handler) http.Handler {
 			// Check Authorization header: "Bearer brk_..."
 			authHeader := r.Header.Get("Authorization")
 			key := ""
-			if strings.HasPrefix(authHeader, "Bearer ") {
-				key = strings.TrimPrefix(authHeader, "Bearer ")
+			if after, ok := strings.CutPrefix(authHeader, "Bearer "); ok {
+				key = after
 			}
 
 			// Also accept X-API-Key header

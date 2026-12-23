@@ -117,8 +117,8 @@ const SQLiteBusyTimeoutMS = 5000
 // Nothing else is added: journal mode, for one, persists in the user's file.
 func SQLiteDSN(dsn string) string {
 	query := ""
-	if i := strings.IndexByte(dsn, '?'); i >= 0 {
-		query = dsn[i+1:]
+	if _, after, ok := strings.Cut(dsn, "?"); ok {
+		query = after
 	}
 	q, err := url.ParseQuery(query)
 	if err != nil {

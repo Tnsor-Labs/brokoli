@@ -311,8 +311,8 @@ func clickhouseHostPort(t *testing.T, dsn string) string {
 func clickhouseDBName(t *testing.T, dsn string) string {
 	t.Helper()
 	rest := strings.TrimPrefix(dsn, "clickhouse://")
-	if slash := strings.Index(rest, "/"); slash >= 0 {
-		name := rest[slash+1:]
+	if _, after, ok := strings.Cut(rest, "/"); ok {
+		name := after
 		if q := strings.Index(name, "?"); q >= 0 {
 			name = name[:q]
 		}

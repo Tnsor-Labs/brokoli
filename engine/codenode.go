@@ -208,7 +208,7 @@ func ExecuteCodeNodeProgress(parent context.Context, script string, input *commo
 
 	// Parse progress messages from stderr
 	var cleanStderr []string
-	for _, line := range strings.Split(stderrStr, "\n") {
+	for line := range strings.SplitSeq(stderrStr, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#PROGRESS:") {
 			continue

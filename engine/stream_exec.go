@@ -44,29 +44,6 @@ import (
 // sized for a mechanism that only parks memory already paid for.
 const DefaultStreamThresholdBytes int64 = 8 << 20 // 8 MiB
 
-// rowLocalTransformRules reports whether every rule in the list is
-// row-local — computable on one row without seeing any other — which is
-// the streamability condition for a transform node. The blocking rules
-// (sort, dedup, aggregate) need the whole dataset and keep the batch
-// path; per ADR-019 they are barriers, not failures.
-func rowLocalTransformRules(rules []TransformRule) bool {
-	for _, rule := range rules {
-		switch rule.Type {
-		case "rename_columns", "rename",
-			"add_column",
-			"project", "projection",
-			"filter_rows", "filter",
-			"apply_function", "function",
-			"replace_values", "replace",
-			"drop_columns", "drop":
-			// row-local
-		default:
-			return false
-		}
-	}
-	return true
-}
-
 // streamTransformToRef applies row-local rules to a referenced input,
 // batch by batch, writing the result straight into the blob store —
 // neither the input nor the output dataset ever materializes. The
@@ -341,7 +318,7 @@ func executeCodeNodeStreamed(parent context.Context, script string, bundle *code
 
 	stderrStr := stderr.String()
 	var cleanStderr []string
-	for _, line := range strings.Split(stderrStr, "\n") {
+	for line := range strings.SplitSeq(stderrStr, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#PROGRESS:") {
 			continue
@@ -550,10 +527,7 @@ func previewFromRef(outputs *nodeOutputs, ref *artifact.DatasetRef, previewRows 
 		if len(out.Columns) == 0 {
 			out.Columns = batch.Columns
 		}
-		need := previewRows - len(out.Rows)
-		if need > len(batch.Rows) {
-			need = len(batch.Rows)
-		}
+		need := min(previewRows-len(out.Rows), len(batch.Rows))
 		out.Rows = append(out.Rows, batch.Rows[:need]...)
 	}
 	if out.Columns == nil {
@@ -1130,10 +1104,7 @@ func (r *Runner) runSinkAPIStreamed(ctx context.Context, node models.Node, input
 		if len(pending) == 0 {
 			return nil, io.EOF
 		}
-		n := cfg.batchSize
-		if n > len(pending) {
-			n = len(pending)
-		}
+		n := min(cfg.batchSize, len(pending))
 		out := &common.DataSet{Columns: inputRef.Columns, Rows: pending[:n]}
 		pending = pending[n:]
 		return out, nil

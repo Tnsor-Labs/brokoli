@@ -23,7 +23,7 @@ func TestAnAgentHasAnAvatarFromItsId(t *testing.T) {
 	}
 	// The hash spreads: 64 ids land on every avatar.
 	seen := map[string]bool{}
-	for i := 0; i < 64; i++ {
+	for range 64 {
 		seen[defaultAgentAvatar(generateID())] = true
 	}
 	if len(seen) != len(AgentAvatars) {

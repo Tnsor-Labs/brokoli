@@ -219,8 +219,8 @@ func (m *DEKManager) providerFor(kekID string) (KeyProvider, error) {
 // kekScheme is the provider-selecting prefix of a kekID: the part before the
 // first ':', or the whole string when there is none.
 func kekScheme(kekID string) string {
-	if i := strings.IndexByte(kekID, ':'); i >= 0 {
-		return kekID[:i]
+	if before, _, ok := strings.Cut(kekID, ":"); ok {
+		return before
 	}
 	return kekID
 }

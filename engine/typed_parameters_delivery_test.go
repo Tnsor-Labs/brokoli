@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -95,10 +96,8 @@ output_data = {"columns": ["threshold"], "rows": [{"threshold": parameters.get("
 // would accept the declaration and then ignore the values, which it can
 // only do if this name is advertised.
 func TestTaskParametersFeatureIsAdvertised(t *testing.T) {
-	for _, f := range models.SupportedExecutionFeatures {
-		if f == "task-parameters-v1" {
-			return
-		}
+	if slices.Contains(models.SupportedExecutionFeatures, "task-parameters-v1") {
+		return
 	}
 	t.Fatal("'task-parameters-v1' is not in models.SupportedExecutionFeatures; the capabilities endpoint and SDK preflight cannot see it")
 }

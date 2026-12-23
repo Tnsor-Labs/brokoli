@@ -260,12 +260,10 @@ func (s *smStore) Close() error { return nil }
 // SDK's messages carry no secret value; the request ID is kept for the
 // customer's own support case.
 func awsError(err error) error {
-	var notFound *smtypes.ResourceNotFoundException
-	if errors.As(err, &notFound) {
+	if _, ok := errors.AsType[*smtypes.ResourceNotFoundException](err); ok {
 		return fmt.Errorf("%w (%v)", ErrNotFound, err)
 	}
-	var api smithy.APIError
-	if errors.As(err, &api) {
+	if api, ok := errors.AsType[smithy.APIError](err); ok {
 		switch api.ErrorCode() {
 		case "AccessDeniedException", "AccessDenied", "UnrecognizedClientException", "InvalidClientTokenId",
 			"ExpiredTokenException", "InvalidIdentityToken", "IDPRejectedClaim":

@@ -31,6 +31,9 @@ func schema(t *testing.T, s *store.SQLiteStore) []string {
 			}
 			out = append(out, line)
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		rows.Close()
 	}
 	return out

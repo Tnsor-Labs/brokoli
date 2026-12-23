@@ -27,6 +27,9 @@ func TestSQLiteRunIndexes(t *testing.T) {
 		}
 		plan = append(plan, detail)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if got := strings.Join(plan, " | "); !strings.Contains(got, "idx_runs_started_at") {
 		t.Errorf("purge listing plan does not use idx_runs_started_at: %s", got)
 	}

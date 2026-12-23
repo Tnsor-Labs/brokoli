@@ -35,14 +35,8 @@ func ApplyRlimits(pid int, limits Rlimits) error {
 		if err := unix.Prlimit(pid, item.resource, nil, &inherited); err != nil {
 			return fmt.Errorf("read %s rlimit: %w", item.name, err)
 		}
-		requested := item.value
-		if inherited.Cur < requested {
-			requested = inherited.Cur
-		}
-		maximum := item.value
-		if inherited.Max < maximum {
-			maximum = inherited.Max
-		}
+		requested := min(inherited.Cur, item.value)
+		maximum := min(inherited.Max, item.value)
 		if requested > maximum {
 			requested = maximum
 		}

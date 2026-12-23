@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -317,12 +318,7 @@ func (m conditionMatcher) matches(row common.DataRow) bool {
 func (m conditionMatcher) matchesText(left string) bool {
 	switch m.Op {
 	case "in":
-		for _, v := range m.Set {
-			if v == left {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(m.Set, left)
 	case "=", "==":
 		return left == m.Target
 	default: // "!="

@@ -24,7 +24,7 @@ func sampleRecord(profile string) *taskruntime.ResolvedExecutionRecord {
 
 func repeatHex(s string) string {
 	out := ""
-	for i := 0; i < 64; i++ {
+	for range 64 {
 		out += s
 	}
 	return out

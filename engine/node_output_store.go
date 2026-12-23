@@ -428,13 +428,6 @@ func decodeDatasetRef(r io.Reader, ref *artifact.DatasetRef) (*common.DataSet, e
 	}
 }
 
-// spilledCount reports how many outputs are currently held by reference.
-func (o *nodeOutputs) spilledCount() int {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return len(o.spilled)
-}
-
 // estimateEncodedSize approximates how many bytes ds would occupy in the
 // NDJSON encoding, without encoding all of it.
 //
@@ -446,15 +439,12 @@ func estimateEncodedSize(ds *common.DataSet) int64 {
 	if ds == nil || len(ds.Rows) == 0 {
 		return 0
 	}
-	sample := len(ds.Rows)
-	if sample > sizeEstimateSampleRows {
-		sample = sizeEstimateSampleRows
-	}
+	sample := min(len(ds.Rows), sizeEstimateSampleRows)
 
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false) // match EncodeNDJSON, so the estimate tracks the real encoding
-	for i := 0; i < sample; i++ {
+	for i := range sample {
 		if err := enc.Encode(ds.Rows[i]); err != nil {
 			// A row that will not encode here will not encode when spilled
 			// either. Report zero so the caller keeps it in memory and the

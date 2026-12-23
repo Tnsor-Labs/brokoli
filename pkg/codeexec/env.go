@@ -48,7 +48,7 @@ func AllowlistedEnv(passVar string, extra ...string) []string {
 	for _, name := range extra {
 		allowed[name] = true
 	}
-	for _, name := range strings.Split(pass, ",") {
+	for name := range strings.SplitSeq(pass, ",") {
 		if name = strings.TrimSpace(name); name != "" {
 			allowed[name] = true
 		}

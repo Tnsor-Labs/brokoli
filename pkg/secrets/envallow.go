@@ -53,7 +53,7 @@ func EnvRefAllowed(name string) bool {
 	if name == "" || AlwaysDeniedEnvName(name) {
 		return false
 	}
-	for _, allowed := range strings.Split(os.Getenv(EnvRefAllowEnv), ",") {
+	for allowed := range strings.SplitSeq(os.Getenv(EnvRefAllowEnv), ",") {
 		if allowed = strings.TrimSpace(allowed); allowed != "" && allowed == name {
 			return true
 		}

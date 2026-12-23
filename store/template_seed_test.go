@@ -182,7 +182,7 @@ func TestFormatSeedMarker_IsStable(t *testing.T) {
 		ids[tmpl.ID] = true
 	}
 	first := formatSeedMarker(ids)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		if got := formatSeedMarker(ids); got != first {
 			t.Fatalf("run %d produced %q, want the stable %q", i, got, first)
 		}

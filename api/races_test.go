@@ -29,10 +29,8 @@ func TestJWTSecretFirstUseIsSafeConcurrently(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 32)
-	for i := 0; i < 32; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 32 {
+		wg.Go(func() {
 			token, err := GenerateToken(&User{ID: "u1", Username: "ada", Role: RoleAdmin})
 			if err != nil {
 				errs <- err
@@ -41,7 +39,7 @@ func TestJWTSecretFirstUseIsSafeConcurrently(t *testing.T) {
 			if _, err := ParseToken(token); err != nil {
 				errs <- err
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)
@@ -82,7 +80,7 @@ func TestMetricsScrapeDuringRunsIsRaceFree(t *testing.T) {
 		}
 	}()
 	metrics := NewMetrics()
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		rec := httptest.NewRecorder()
 		PrometheusHandler(metrics, s, eng, nil)(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 		if rec.Code != http.StatusOK {

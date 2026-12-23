@@ -29,7 +29,7 @@ func testIssuer(t *testing.T) *datacap.Issuer {
 
 func bigInput(rows int) *common.DataSet {
 	ds := &common.DataSet{Columns: []string{"id", "city"}}
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		ds.Rows = append(ds.Rows, common.DataRow{"id": int64(i), "city": "porto"})
 	}
 	return ds

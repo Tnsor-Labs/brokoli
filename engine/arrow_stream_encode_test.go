@@ -309,7 +309,7 @@ func TestStreamTransformChoosesArrowForTypedColumns(t *testing.T) {
 	outputs := newStreamTestOutputs(t)
 
 	in := &common.DataSet{Columns: []string{"id", "region", "amount"}}
-	for i := 0; i < 2500; i++ {
+	for i := range 2500 {
 		in.Rows = append(in.Rows, common.DataRow{
 			"id": int64(i), "region": fmt.Sprintf("r%d", i%7), "amount": float64(i) * 1.5,
 		})
@@ -377,7 +377,7 @@ func TestStreamTransformEmptyResultStaysNDJSON(t *testing.T) {
 func TestStreamTransformAggregatedOutputChoosesACodec(t *testing.T) {
 	outputs := newStreamTestOutputs(t)
 	in := &common.DataSet{Columns: []string{"region", "amount"}}
-	for i := 0; i < 3000; i++ {
+	for i := range 3000 {
 		in.Rows = append(in.Rows, common.DataRow{
 			"region": fmt.Sprintf("r%d", i%3), "amount": float64(i),
 		})

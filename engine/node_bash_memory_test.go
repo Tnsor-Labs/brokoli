@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,7 +34,7 @@ func bashTestCgroup(t *testing.T) string {
 		t.Fatalf("create test cgroup: %v", err)
 	}
 	t.Cleanup(func() {
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			if os.Remove(parent) == nil {
 				return
 			}
@@ -64,9 +65,7 @@ func bashMemoryNode(t *testing.T, command string, config map[string]interface{})
 	t.Setenv("BROKOLI_DATA_DIRS", dir)
 	r := newUnitTestRunner(t)
 	node := bashTestNode(command, dir)
-	for k, v := range config {
-		node.Config[k] = v
-	}
+	maps.Copy(node.Config, config)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	_, err := r.runBash(ctx, node, nil)

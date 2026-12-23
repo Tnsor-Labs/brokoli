@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -546,18 +547,18 @@ func truncateList(items []string, max int) string {
 	if len(items) == 0 {
 		return "(empty)"
 	}
-	result := ""
+	var result strings.Builder
 	for i, item := range items {
 		if i >= max {
-			result += fmt.Sprintf(", ...+%d more", len(items)-max)
+			fmt.Fprintf(&result, ", ...+%d more", len(items)-max)
 			break
 		}
 		if i > 0 {
-			result += ", "
+			result.WriteString(", ")
 		}
-		result += item
+		result.WriteString(item)
 	}
-	return result
+	return result.String()
 }
 
 func splitLines(s string) []string {
@@ -754,9 +755,7 @@ func (r *Runner) runTransform(node models.Node, input *common.DataSet, inputSche
 	copy(clone.Columns, input.Columns)
 	for i, row := range input.Rows {
 		newRow := make(common.DataRow, len(row))
-		for k, v := range row {
-			newRow[k] = v
-		}
+		maps.Copy(newRow, row)
 		clone.Rows[i] = newRow
 	}
 
@@ -843,9 +842,7 @@ func (r *Runner) runNativeOperator(node models.Node, input *common.DataSet, inpu
 	clone := &common.DataSet{Columns: append([]string(nil), input.Columns...), Rows: make([]common.DataRow, len(input.Rows))}
 	for i, row := range input.Rows {
 		clone.Rows[i] = make(common.DataRow, len(row))
-		for key, value := range row {
-			clone.Rows[i][key] = value
-		}
+		maps.Copy(clone.Rows[i], row)
 	}
 	if err := ApplyTransforms([]TransformRule{rule}, clone); err != nil {
 		return nodeExecutionResult{}, fmt.Errorf("%s operator: %w", operator, err)
@@ -900,24 +897,24 @@ func (r *Runner) runQualityCheck(node models.Node, input *common.DataSet) (*comm
 	} else if len(input.Rows) > 0 {
 		// Show sample of first row
 		row := input.Rows[0]
-		sample := ""
+		var sample strings.Builder
 		count := 0
 		for k, v := range row {
 			if count >= 4 {
-				sample += ", ..."
+				sample.WriteString(", ...")
 				break
 			}
 			if count > 0 {
-				sample += ", "
+				sample.WriteString(", ")
 			}
 			vs := fmt.Sprintf("%v", v)
 			if len(vs) > 40 {
 				vs = vs[:40] + "..."
 			}
-			sample += fmt.Sprintf("%s=%s", k, vs)
+			fmt.Fprintf(&sample, "%s=%s", k, vs)
 			count++
 		}
-		r.log(node.ID, models.LogLevelInfo, "  Sample row: {%s}", sample)
+		r.log(node.ID, models.LogLevelInfo, "  Sample row: {%s}", sample.String())
 	}
 
 	checker := quality.NewChecker()
@@ -941,13 +938,7 @@ func (r *Runner) runQualityCheck(node models.Node, input *common.DataSet) (*comm
 				i+1, len(result.Results), check.Rule, check.Column, check.OnFailure, cr.Message)
 			// Show which column is missing if not_null fails
 			if check.Rule == "not_null" || check.Rule == "unique" {
-				found := false
-				for _, col := range input.Columns {
-					if col == check.Column {
-						found = true
-						break
-					}
-				}
+				found := slices.Contains(input.Columns, check.Column)
 				if !found {
 					r.log(node.ID, models.LogLevelWarning, "  Column %q not found in data. Available columns: [%s]",
 						check.Column, truncateList(input.Columns, 15))
@@ -963,13 +954,14 @@ func (r *Runner) runQualityCheck(node models.Node, input *common.DataSet) (*comm
 		passCount, failCount, len(result.Results), len(input.Rows))
 
 	if result.ShouldBlock() {
-		errMsg := fmt.Sprintf("quality check failed: %d/%d checks failed on %d rows", failCount, len(result.Results), len(input.Rows))
+		var errMsg strings.Builder
+		fmt.Fprintf(&errMsg, "quality check failed: %d/%d checks failed on %d rows", failCount, len(result.Results), len(input.Rows))
 		for _, cr := range result.Results {
 			if !cr.Passed {
-				errMsg += fmt.Sprintf("\n  FAIL: %s(%s) — %s", cr.Check.Rule, cr.Check.Column, cr.Message)
+				fmt.Fprintf(&errMsg, "\n  FAIL: %s(%s) — %s", cr.Check.Rule, cr.Check.Column, cr.Message)
 			}
 		}
-		return nil, fmt.Errorf("%s", errMsg)
+		return nil, errors.New(errMsg.String())
 	}
 
 	// Pass data through
@@ -1511,10 +1503,8 @@ func templateReferencesRows(tmpl interface{}) bool {
 			}
 		}
 	case []interface{}:
-		for _, val := range v {
-			if templateReferencesRows(val) {
-				return true
-			}
+		if slices.ContainsFunc(v, templateReferencesRows) {
+			return true
 		}
 	}
 	return false
@@ -1644,10 +1634,7 @@ func (r *Runner) runSinkAPI(ctx context.Context, node models.Node, input *common
 		if i >= len(input.Rows) {
 			return nil, io.EOF
 		}
-		end := i + cfg.batchSize
-		if end > len(input.Rows) {
-			end = len(input.Rows)
-		}
+		end := min(i+cfg.batchSize, len(input.Rows))
 		batch := &common.DataSet{Columns: input.Columns, Rows: input.Rows[i:end]}
 		i = end
 		return batch, nil
@@ -1934,10 +1921,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 			if sent >= len(sourceDS.Rows) {
 				return nil, io.EOF
 			}
-			end := sent + chunkSize
-			if end > len(sourceDS.Rows) {
-				end = len(sourceDS.Rows)
-			}
+			end := min(sent+chunkSize, len(sourceDS.Rows))
 			chunk := &common.DataSet{Columns: sourceDS.Columns, Rows: sourceDS.Rows[sent:end]}
 			sent = end
 			chunkNum++
@@ -2001,10 +1985,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 			return nil, fmt.Errorf("cancelled at chunk %d", (i/chunkSize)+1)
 		}
 
-		end := i + chunkSize
-		if end > len(sourceDS.Rows) {
-			end = len(sourceDS.Rows)
-		}
+		end := min(i+chunkSize, len(sourceDS.Rows))
 
 		chunk := &common.DataSet{
 			Columns: sourceDS.Columns,

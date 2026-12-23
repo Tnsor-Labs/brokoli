@@ -31,7 +31,7 @@ func TestConcurrentStartupSchema(t *testing.T) {
 	defer admin.Close()
 
 	together := func(t *testing.T, create func(db *sql.DB) error) {
-		for round := 0; round < 5; round++ {
+		for round := range 5 {
 			name := fmt.Sprintf("startup_concurrent_%d_%d", time.Now().UnixNano(), round)
 			if _, err := admin.Exec("CREATE DATABASE " + name); err != nil {
 				t.Fatalf("this test creates a database per round and needs CREATEDB: %v", err)
@@ -47,7 +47,7 @@ func TestConcurrentStartupSchema(t *testing.T) {
 			var wg, ready sync.WaitGroup
 			start := make(chan struct{})
 			errs := make(chan error, 16)
-			for i := 0; i < 8; i++ {
+			for range 8 {
 				wg.Add(1)
 				ready.Add(1)
 				go func() {

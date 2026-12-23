@@ -2,6 +2,7 @@ package netguard
 
 import (
 	"net"
+	"sync"
 	"testing"
 )
 
@@ -50,4 +51,9 @@ func TestOutboundDefaultsClosed(t *testing.T) {
 	if err := Outbound().checkIP(net.ParseIP("10.1.2.3")); err == nil {
 		t.Fatal("private addresses should be blocked by default")
 	}
+}
+
+func resetOutboundForTest() {
+	outboundOnce = sync.Once{}
+	outboundPolicy = Policy{}
 }

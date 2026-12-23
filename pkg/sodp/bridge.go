@@ -419,10 +419,7 @@ func recomputeDashboard(srv *Server, orgID, workspaceID string, asOf time.Time) 
 
 	// Recent runs slice (head of newest-first list, no error bodies — those
 	// live on runs.{id} for the per-run detail page to fetch).
-	limit := maxRecentRuns
-	if len(rows) < limit {
-		limit = len(rows)
-	}
+	limit := min(len(rows), maxRecentRuns)
 	recent := make([]map[string]any, 0, limit)
 	for _, r := range rows[:limit] {
 		recent = append(recent, map[string]any{

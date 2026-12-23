@@ -1266,7 +1266,7 @@ func defaultWorkerDrainTimeout() time.Duration {
 func drainWorkerSlots(slots chan struct{}, capacity int, timeout time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
-		for i := 0; i < capacity; i++ {
+		for range capacity {
 			slots <- struct{}{}
 		}
 		close(done)

@@ -52,10 +52,7 @@ func referenceInferColumnType(col string, rows []common.DataRow) string {
 	if total == 0 {
 		return "TEXT"
 	}
-	threshold := int(float64(total) * 0.8)
-	if threshold < 1 {
-		threshold = 1
-	}
+	threshold := max(int(float64(total)*0.8), 1)
 	switch {
 	case intCount >= threshold && wide:
 		return "BIGINT"
@@ -94,7 +91,7 @@ func TestInferColumnTypeAgreesWithTheTextClassifier(t *testing.T) {
 	}
 
 	rng := rand.New(rand.NewSource(1))
-	for trial := 0; trial < 3000; trial++ {
+	for trial := range 3000 {
 		rows := make([]common.DataRow, 1+rng.Intn(12))
 		for i := range rows {
 			if rng.Intn(10) == 0 {

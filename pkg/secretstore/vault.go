@@ -253,8 +253,7 @@ func (c *vaultClient) do(ctx context.Context, method, path string, query url.Val
 	resp, err := c.http.Do(req)
 	if err != nil {
 		// *url.Error repeats the method and URL this message already names.
-		var ue *url.Error
-		if errors.As(err, &ue) {
+		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err
 		}
 		return 0, nil, fmt.Errorf("vault: %s %s: %w", method, "/v1/"+path, err)
@@ -276,7 +275,7 @@ func vaultReason(b []byte) string {
 	}
 	var reasons []string
 	for _, msg := range e.Errors {
-		for _, line := range strings.Split(msg, "\n") {
+		for line := range strings.SplitSeq(msg, "\n") {
 			line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "*"))
 			if line == "" || strings.HasSuffix(line, "occurred:") {
 				continue

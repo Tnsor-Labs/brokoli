@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -93,12 +94,7 @@ func ownCgroup() (string, error) {
 }
 
 func hasWord(s, word string) bool {
-	for _, f := range strings.Fields(s) {
-		if f == word {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.Fields(s), word)
 }
 
 // NewMemoryCgroup creates a leaf under parent with memory.max set to
@@ -155,7 +151,7 @@ func (c *MemoryCgroup) OOMKilled() bool {
 	if err != nil {
 		return false
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if n, ok := strings.CutPrefix(line, "oom_kill "); ok {
 			count, _ := strconv.ParseUint(strings.TrimSpace(n), 10, 64)
 			return count > 0

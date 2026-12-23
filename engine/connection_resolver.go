@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"reflect"
 	"strings"
 	"time"
@@ -241,9 +242,7 @@ func (cr *ConnectionResolver) resolve(config map[string]interface{}, nodeType mo
 
 	// Inject connection fields based on node type
 	resolved := make(map[string]interface{}, len(config))
-	for k, v := range config {
-		resolved[k] = v
-	}
+	maps.Copy(resolved, config)
 
 	switch nodeType {
 	case models.NodeTypeSourceDB, models.NodeTypeSinkDB:
@@ -297,13 +296,9 @@ func resolveAPIConnectionFields(
 	if extra != nil {
 		if connHeaders, ok := extra["headers"].(map[string]interface{}); ok {
 			merged := make(map[string]interface{})
-			for k, v := range connHeaders {
-				merged[k] = v
-			}
+			maps.Copy(merged, connHeaders)
 			if nodeHeaders, ok := config["headers"].(map[string]interface{}); ok {
-				for k, v := range nodeHeaders {
-					merged[k] = v
-				}
+				maps.Copy(merged, nodeHeaders)
 			}
 			resolved["headers"] = merged
 		}

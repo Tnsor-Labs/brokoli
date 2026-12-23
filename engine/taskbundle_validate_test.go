@@ -7,6 +7,7 @@ package engine
 // whose language this server cannot mount yet.
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,13 +41,7 @@ func TestValidateTaskBundle_AcceptsWellFormedReference(t *testing.T) {
 }
 
 func TestValidateTaskBundle_CapabilitiesAdvertiseTheFeature(t *testing.T) {
-	found := false
-	for _, f := range models.SupportedExecutionFeatures {
-		if f == "task-bundles" {
-			found = true
-			break
-		}
-	}
+	found := slices.Contains(models.SupportedExecutionFeatures, "task-bundles")
 	if !found {
 		t.Fatal("'task-bundles' is not in models.SupportedExecutionFeatures; the capabilities endpoint and SDK preflight cannot see it")
 	}

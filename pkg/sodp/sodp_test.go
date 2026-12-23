@@ -426,7 +426,7 @@ func TestSessionRateLimit(t *testing.T) {
 	sess := NewSession("s1", "default")
 	sess.rateLimit = 5
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if !sess.CheckRate() {
 			t.Fatalf("should allow mutation %d", i+1)
 		}
@@ -740,7 +740,7 @@ func TestBridgeLogAppendPerformance(t *testing.T) {
 
 	now := time.Now()
 	// Simulate high-frequency log events
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		ch <- BridgeEvent{
 			Type:      "log",
 			RunID:     "r1",

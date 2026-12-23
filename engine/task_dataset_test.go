@@ -257,7 +257,7 @@ func TestValidateTaskInputDataset_SamplingIsDeterministicAcrossRetries(t *testin
 	ds := &common.DataSet{Rows: rows}
 
 	first := validateTaskInputDataset(port, ds)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if got := validateTaskInputDataset(port, ds); (got == nil) != (first == nil) {
 			t.Fatalf("run %d disagreed with the first: %v vs %v", i, got, first)
 		}

@@ -1,7 +1,7 @@
 package drivers
 
 import (
-	"sort"
+	"slices"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 )
@@ -29,19 +29,14 @@ var driverConnectionTypes = map[string][]models.ConnectionType{
 // named name, sorted; empty when none can yet.
 func UsableBy(name string) []models.ConnectionType {
 	kinds := append([]models.ConnectionType(nil), driverConnectionTypes[name]...)
-	sort.Slice(kinds, func(i, j int) bool { return kinds[i] < kinds[j] })
+	slices.Sort(kinds)
 	return kinds
 }
 
 // Serves reports whether a connection of type kind can read through the
 // driver named name.
 func Serves(name string, kind models.ConnectionType) bool {
-	for _, k := range driverConnectionTypes[name] {
-		if k == kind {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(driverConnectionTypes[name], kind)
 }
 
 // NativeConnectionTypes returns every connection type some driver serves,
@@ -57,6 +52,6 @@ func NativeConnectionTypes() []models.ConnectionType {
 			}
 		}
 	}
-	sort.Slice(kinds, func(i, j int) bool { return kinds[i] < kinds[j] })
+	slices.Sort(kinds)
 	return kinds
 }

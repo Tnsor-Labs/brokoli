@@ -371,9 +371,9 @@ func TestRecoverySaysTheFileWasNotMoved(t *testing.T) {
 	appendRecoveryEvent(t, f.st, &models.RunEvent{RunID: run.ID, EventType: models.RunEventCreated,
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: "p", StartedAt: run.StartedAt}})
 	for _, id := range []string{"src", "out"} {
-		appendRecoveryEvent(t, f.st, &models.RunEvent{RunID: run.ID, NodeID: id, Attempt: attemptPtr(0), EventType: models.AttemptStarted,
+		appendRecoveryEvent(t, f.st, &models.RunEvent{RunID: run.ID, NodeID: id, Attempt: new(0), EventType: models.AttemptStarted,
 			Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: id + "-nr"}})
-		appendRecoveryEvent(t, f.st, &models.RunEvent{RunID: run.ID, NodeID: id, Attempt: attemptPtr(0), EventType: models.AttemptCompleted,
+		appendRecoveryEvent(t, f.st, &models.RunEvent{RunID: run.ID, NodeID: id, Attempt: new(0), EventType: models.AttemptCompleted,
 			Payload: models.RunEventPayload{Status: models.RunStatusSuccess, NodeRunID: id + "-nr"}})
 	}
 	f.eng.RecoveryMinRunAge = 0 // the process of this run is dead already

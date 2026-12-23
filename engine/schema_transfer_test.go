@@ -141,6 +141,9 @@ func TestMigrationCarriesIntegerWidth(t *testing.T) {
 		name := string(vals[0].([]byte))
 		seen[name] = strings.ToLower(string(vals[1].([]byte)))
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.HasPrefix(seen["id"], "bigint") {
 		t.Errorf("id column is %q, want bigint — a narrower type cannot hold the source", seen["id"])
 	}
@@ -373,7 +376,7 @@ func BenchmarkSchemaDiscovery(b *testing.B) {
 
 	// A realistic sample for the inference path to chew on.
 	rows := make([]common.DataRow, 0, 1000)
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		rows = append(rows, common.DataRow{
 			"id": int64(i), "name": fmt.Sprintf("name-%d", i),
 			"amount": "12345.6789", "flag": i%2 == 0,

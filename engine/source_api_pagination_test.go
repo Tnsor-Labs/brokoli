@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/pkg/errors"
 )
 
 // TestSourceAPI_Pagination_EndToEnd is the full-pipeline acceptance test for
@@ -24,9 +23,9 @@ func TestSourceAPI_Pagination_EndToEnd(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch offset {
 		case "0", "":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"results":[{"key":1,"scientificName":"Aves"},{"key":2,"scientificName":"Mammalia"}],"endOfRecords":false}`)))
+			_, _ = w.Write([]byte(`{"results":[{"key":1,"scientificName":"Aves"},{"key":2,"scientificName":"Mammalia"}],"endOfRecords":false}`))
 		case "2":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"results":[{"key":3,"scientificName":"Reptilia"}],"endOfRecords":true}`)))
+			_, _ = w.Write([]byte(`{"results":[{"key":3,"scientificName":"Reptilia"}],"endOfRecords":true}`))
 		default:
 			t.Fatalf("unexpected offset requested: %q", offset)
 		}

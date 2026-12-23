@@ -33,17 +33,15 @@ func TestConcurrentStartsMigrateTogether(t *testing.T) {
 		t.Helper()
 		var wg sync.WaitGroup
 		errs := make(chan error, 8)
-		for i := 0; i < 8; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range 8 {
+			wg.Go(func() {
 				s, err := NewPostgresStore(uri)
 				if err != nil {
 					errs <- err
 					return
 				}
 				_ = s.Close()
-			}()
+			})
 		}
 		wg.Wait()
 		close(errs)
@@ -53,7 +51,7 @@ func TestConcurrentStartsMigrateTogether(t *testing.T) {
 	}
 
 	t.Run("empty database", func(t *testing.T) {
-		for round := 0; round < 5; round++ {
+		for round := range 5 {
 			name := fmt.Sprintf("brokoli_concurrent_%d_%d", time.Now().UnixNano(), round)
 			if _, err := admin.Exec("CREATE DATABASE " + name); err != nil {
 				t.Fatalf("this test creates a database per round and needs CREATEDB: %v", err)
@@ -88,7 +86,7 @@ func TestConcurrentStartsMigrateTogether(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer first.Close()
-		for round := 0; round < 5; round++ {
+		for round := range 5 {
 			if _, err := first.db.Exec(`DROP INDEX IF EXISTS idx_connections_ws_conn_id; DROP INDEX IF EXISTS idx_pipeline_org_pid`); err != nil {
 				t.Fatal(err)
 			}
@@ -150,15 +148,13 @@ func TestWithMigrationLockSerializesProcesses(t *testing.T) {
 	}
 	var inside, overlaps, ran atomic.Int32
 	var wg sync.WaitGroup
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		db, err := sql.Open("pgx", base)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			err := WithMigrationLock(db, func() error {
 				if inside.Add(1) > 1 {
 					overlaps.Add(1)
@@ -171,7 +167,7 @@ func TestWithMigrationLockSerializesProcesses(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if ran.Load() != 6 || overlaps.Load() != 0 {

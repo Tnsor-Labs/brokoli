@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -72,10 +73,8 @@ var previewHeldWhy = map[models.NodeType]string{
 
 // previewRuns reports whether a preview runs n, and when not, why.
 func previewRuns(n models.Node) (bool, string) {
-	for _, c := range n.Capabilities {
-		if c == models.CapabilitySink {
-			return false, "Not run in a preview: it is declared a sink, so it writes outside Brokoli"
-		}
+	if slices.Contains(n.Capabilities, models.CapabilitySink) {
+		return false, "Not run in a preview: it is declared a sink, so it writes outside Brokoli"
 	}
 	if previewRunnableTypes[n.Type] {
 		return true, ""

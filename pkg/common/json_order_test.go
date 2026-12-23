@@ -18,7 +18,7 @@ func TestColumnsFollowTheDocumentsKeyOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"zeta", "alpha", "mid", "beta", "late"}
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		ds := ConvertToDataSetOrdered(data, KeyOrder([]byte(ordered)))
 		if !reflect.DeepEqual(ds.Columns, want) {
 			t.Fatalf("run %d: columns %v, want %v", i, ds.Columns, want)
@@ -29,7 +29,7 @@ func TestColumnsFollowTheDocumentsKeyOrder(t *testing.T) {
 func TestWithoutAnOrderColumnsAreAlphabeticalAndStable(t *testing.T) {
 	data, _ := ParseJSONData([]byte(ordered))
 	want := []string{"alpha", "beta", "late", "mid", "zeta"}
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		if got := ConvertToDataSet(data).Columns; !reflect.DeepEqual(got, want) {
 			t.Fatalf("run %d: %v, want %v", i, got, want)
 		}

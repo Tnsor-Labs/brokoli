@@ -50,7 +50,7 @@ func TestConcurrentOverwritesDoNotCollide(t *testing.T) {
 
 	rows := func(n int, tag string) *common.DataSet {
 		ds := &common.DataSet{Columns: []string{"id", "payload"}}
-		for i := 0; i < n; i++ {
+		for i := range n {
 			ds.Rows = append(ds.Rows, common.DataRow{"id": i, "payload": fmt.Sprintf("%s-%d", tag, i)})
 		}
 		return ds
@@ -60,10 +60,10 @@ func TestConcurrentOverwritesDoNotCollide(t *testing.T) {
 	// Deliberately overlapping key ranges: without serialization the two
 	// writers insert the same ids and one loses.
 	const writers, attempts = 4, 5
-	for attempt := 0; attempt < attempts; attempt++ {
+	for attempt := range attempts {
 		var wg sync.WaitGroup
 		errs := make([]error, writers)
-		for w := 0; w < writers; w++ {
+		for w := range writers {
 			wg.Add(1)
 			go func(w int) {
 				defer wg.Done()

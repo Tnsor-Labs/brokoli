@@ -5,14 +5,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 	"math"
 	"net/url"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 
@@ -82,12 +84,7 @@ func errDriverOmitted(connType string) error {
 
 // driverRegistered reports whether database/sql can open this driver name.
 func driverRegistered(name string) bool {
-	for _, d := range sql.Drivers() {
-		if d == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(sql.Drivers(), name)
 }
 
 // schemeOf names the connection type in an error message without echoing the
@@ -225,10 +222,7 @@ func QueryDatabaseContext(ctx context.Context, uri, query string, args ...interf
 			if len(dataRows) <= datasetSampleRows {
 				sampledBytes += estimateRowBytes(row)
 				if len(dataRows) == datasetSampleRows {
-					avg := sampledBytes / int64(datasetSampleRows)
-					if avg < 1 {
-						avg = 1
-					}
+					avg := max(sampledBytes/int64(datasetSampleRows), 1)
 					maxRows = int(budget / avg)
 				}
 			} else if maxRows > 0 && len(dataRows) > maxRows {
@@ -353,8 +347,8 @@ func validateMySQLUpsertKey(ctx context.Context, uri, table string, keyCols []st
 	// The table may arrive schema-qualified; otherwise it lives in the
 	// connection's default schema.
 	schema, tbl := "", table
-	if i := strings.IndexByte(table, '.'); i >= 0 {
-		schema, tbl = table[:i], table[i+1:]
+	if before, after, ok := strings.Cut(table, "."); ok {
+		schema, tbl = before, after
 	}
 	query := `SELECT index_name, column_name
 		FROM information_schema.statistics

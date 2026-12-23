@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"maps"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -50,9 +51,7 @@ func pipelineFromTemplate(id string, tmpl models.PipelineTemplate, sinkDir strin
 		nodes[i] = n
 		if n.Type == models.NodeTypeSinkFile {
 			cfg := make(map[string]interface{}, len(n.Config))
-			for k, v := range n.Config {
-				cfg[k] = v
-			}
+			maps.Copy(cfg, n.Config)
 			cfg["path"] = filepath.Join(sinkDir, n.ID+".out")
 			nodes[i].Config = cfg
 		}

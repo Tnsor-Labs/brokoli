@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -739,9 +740,7 @@ func (r *Runner) runTask(ctx context.Context, node models.Node, input *common.Da
 func taskKwargs(runParams map[string]string, typedParams map[string]interface{}) map[string]interface{} {
 	if typedParams != nil {
 		kwargs := make(map[string]interface{}, len(typedParams))
-		for k, v := range typedParams {
-			kwargs[k] = v
-		}
+		maps.Copy(kwargs, typedParams)
 		return kwargs
 	}
 	if len(runParams) == 0 {

@@ -100,7 +100,7 @@ func TestParseArchiveRefusesTamperedDigestClaim(t *testing.T) {
 func TestParseArchiveBoundsEntryCount(t *testing.T) {
 	files := make(map[string]string, MaxArchiveEntries+2)
 	fileNames := make([]string, 0, MaxArchiveEntries+1)
-	for i := 0; i < MaxArchiveEntries+1; i++ {
+	for i := range MaxArchiveEntries + 1 {
 		name := "f" + strconv.Itoa(i) + ".py"
 		files[name] = "x = 1\n"
 		fileNames = append(fileNames, name)
@@ -186,7 +186,7 @@ func TestExtractRefusesPathTraversal(t *testing.T) {
 // upload.
 func TestExtractBoundsEntryCount(t *testing.T) {
 	files := make(map[string]string, MaxArchiveEntries+1)
-	for i := 0; i < MaxArchiveEntries+1; i++ {
+	for i := range MaxArchiveEntries + 1 {
 		files["f"+strconv.Itoa(i)+".py"] = "x = 1\n"
 	}
 	archive := mustGzippedTar(t, files)

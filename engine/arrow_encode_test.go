@@ -225,7 +225,7 @@ func TestArrowRoundTripsLargeIntegersExactly(t *testing.T) {
 func TestArrowWritesBoundedRecordBatches(t *testing.T) {
 	const rows = arrowRecordRows*2 + 137 // deliberately not a multiple
 	ds := &common.DataSet{Columns: []string{"id", "name"}}
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		ds.Rows = append(ds.Rows, common.DataRow{"id": int64(i), "name": "r"})
 	}
 
@@ -272,7 +272,7 @@ func TestArrowWritesBoundedRecordBatches(t *testing.T) {
 func TestArrowBoundedBatchesRoundTripExactly(t *testing.T) {
 	const rows = arrowRecordRows + 5
 	ds := &common.DataSet{Columns: []string{"id", "score", "ok", "name"}}
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		ds.Rows = append(ds.Rows, common.DataRow{
 			"id":    int64(9007199254740993 + int64(i)), // past float64
 			"score": float64(i) + 0.5,

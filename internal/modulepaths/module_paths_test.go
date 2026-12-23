@@ -28,7 +28,7 @@ func TestEveryTrackedFileHasAValidModulePath(t *testing.T) {
 		t.Skipf("not a git checkout, nothing to check: %v", err)
 	}
 	checked := 0
-	for _, path := range bytes.Split(out, []byte{0}) {
+	for path := range bytes.SplitSeq(out, []byte{0}) {
 		if len(path) == 0 {
 			continue
 		}

@@ -192,10 +192,10 @@ func mysqlParamsAreClientOnly(dsn string) bool {
 	if q < 0 {
 		return true
 	}
-	for _, kv := range strings.Split(dsn[slash+q+1:], "&") {
+	for kv := range strings.SplitSeq(dsn[slash+q+1:], "&") {
 		key := kv
-		if i := strings.IndexByte(kv, '='); i >= 0 {
-			key = kv[:i]
+		if before, _, ok := strings.Cut(kv, "="); ok {
+			key = before
 		}
 		switch key {
 		case "parseTime", "loc", "timeout", "readTimeout", "writeTimeout", "tls":

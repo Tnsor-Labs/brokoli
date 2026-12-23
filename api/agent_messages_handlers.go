@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -326,13 +327,7 @@ func (h *messagesAPI) members(r *http.Request, ws string) []User {
 	out := make([]User, 0, len(all))
 	for _, u := range all {
 		if UserWorkspaceResolverFunc != nil && !sameWorkspace(ws, "") {
-			in := false
-			for _, owned := range UserWorkspaceResolverFunc(u.ID) {
-				if owned == ws {
-					in = true
-					break
-				}
-			}
+			in := slices.Contains(UserWorkspaceResolverFunc(u.ID), ws)
 			if !in {
 				continue
 			}

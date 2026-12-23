@@ -13,7 +13,7 @@ import (
 // four more. Building limiters now starts no goroutines.
 func TestRateLimiterStartsNoGoroutine(t *testing.T) {
 	before := runtime.NumGoroutine()
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		_ = RateLimiter(10)
 	}
 	time.Sleep(50 * time.Millisecond) // let any started goroutine get scheduled
@@ -56,7 +56,7 @@ func TestRateLimiterStillLimits(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	h := newRateLimiter(2, func() time.Time { return now }).middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	codes := []int{}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
 		req.RemoteAddr = "10.0.0.9:1"
 		rec := httptest.NewRecorder()
@@ -66,4 +66,10 @@ func TestRateLimiterStillLimits(t *testing.T) {
 	if codes[0] != http.StatusOK || codes[1] != http.StatusOK || codes[2] != http.StatusTooManyRequests || codes[3] != http.StatusTooManyRequests {
 		t.Fatalf("codes = %v, want 200 200 429 429 (2 tokens, no time to refill)", codes)
 	}
+}
+
+func (rl *rateLimiter) visitorCount() int {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	return len(rl.visitors)
 }

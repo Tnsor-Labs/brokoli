@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -41,7 +43,7 @@ func TestEveryNodeTypeDeclaresItsColumnLineage(t *testing.T) {
 			"user code, or calls out to another tool -- declare it opaque with the reason, which "+
 			"is a real answer and is rendered as one. What is not allowed is saying nothing.\n"+
 			"Currently declared: %v",
-			len(missing), missing, declaredNodeTypes())
+			len(missing), missing, slices.Sorted(maps.Keys(columnLineageByType)))
 	}
 
 	// The other direction: a declaration for a type that no longer

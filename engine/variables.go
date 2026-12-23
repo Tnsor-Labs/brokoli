@@ -433,7 +433,7 @@ func pipelineEnvAllowed(name string) bool {
 	if name == "" || secrets.AlwaysDeniedEnvName(name) {
 		return false
 	}
-	for _, allowed := range strings.Split(os.Getenv(pipelineEnvAllowEnv), ",") {
+	for allowed := range strings.SplitSeq(os.Getenv(pipelineEnvAllowEnv), ",") {
 		if allowed = strings.TrimSpace(allowed); allowed != "" && allowed == name {
 			return true
 		}

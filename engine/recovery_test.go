@@ -3,6 +3,7 @@ package engine
 import (
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -100,8 +101,6 @@ func appendRecoveryEvent(t *testing.T, s *store.SQLiteStore, ev *models.RunEvent
 	}
 }
 
-func attemptPtr(n int) *int { return &n }
-
 // eventTypes extracts the ordered event_type sequence for a run, for
 // assertions against the audit trail RecoverNonTerminalRuns is required to
 // leave behind (issue #9's "recovery is itself auditable" requirement).
@@ -119,12 +118,7 @@ func eventTypes(t *testing.T, s *store.SQLiteStore, runID string) []models.RunEv
 }
 
 func containsEventType(types []models.RunEventType, want models.RunEventType) bool {
-	for _, t := range types {
-		if t == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(types, want)
 }
 
 // TestRecoverNonTerminalRunsFinalizesCompletedDAGAsSuccess covers the
@@ -145,11 +139,11 @@ func TestRecoverNonTerminalRunsFinalizesCompletedDAGAsSuccess(t *testing.T) {
 	})
 	for _, nodeID := range []string{"source", "sink"} {
 		appendRecoveryEvent(t, s, &models.RunEvent{
-			RunID: run.ID, NodeID: nodeID, Attempt: attemptPtr(0), EventType: models.AttemptStarted,
+			RunID: run.ID, NodeID: nodeID, Attempt: new(0), EventType: models.AttemptStarted,
 			Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: nodeID + "-nr"},
 		})
 		appendRecoveryEvent(t, s, &models.RunEvent{
-			RunID: run.ID, NodeID: nodeID, Attempt: attemptPtr(0), EventType: models.AttemptCompleted,
+			RunID: run.ID, NodeID: nodeID, Attempt: new(0), EventType: models.AttemptCompleted,
 			Payload: models.RunEventPayload{Status: models.RunStatusSuccess, NodeRunID: nodeID + "-nr", RowCount: 1},
 		})
 	}
@@ -209,15 +203,15 @@ func TestRecoverNonTerminalRunsTreatsSkippedNodesAsComplete(t *testing.T) {
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: run.PipelineID, StartedAt: run.StartedAt},
 	})
 	appendRecoveryEvent(t, s, &models.RunEvent{
-		RunID: run.ID, NodeID: "source", Attempt: attemptPtr(0), EventType: models.AttemptStarted,
+		RunID: run.ID, NodeID: "source", Attempt: new(0), EventType: models.AttemptStarted,
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: "source-nr"},
 	})
 	appendRecoveryEvent(t, s, &models.RunEvent{
-		RunID: run.ID, NodeID: "source", Attempt: attemptPtr(0), EventType: models.AttemptCompleted,
+		RunID: run.ID, NodeID: "source", Attempt: new(0), EventType: models.AttemptCompleted,
 		Payload: models.RunEventPayload{Status: models.RunStatusSuccess, NodeRunID: "source-nr", RowCount: 1},
 	})
 	appendRecoveryEvent(t, s, &models.RunEvent{
-		RunID: run.ID, NodeID: "sink", Attempt: attemptPtr(0), EventType: models.AttemptSkipped,
+		RunID: run.ID, NodeID: "sink", Attempt: new(0), EventType: models.AttemptSkipped,
 		Payload: models.RunEventPayload{Status: models.RunStatusSkipped, NodeRunID: "sink-nr"},
 	})
 
@@ -257,11 +251,11 @@ func TestRecoverNonTerminalRunsFinalizesFailedNodeAsFailed(t *testing.T) {
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: run.PipelineID, StartedAt: run.StartedAt},
 	})
 	appendRecoveryEvent(t, s, &models.RunEvent{
-		RunID: run.ID, NodeID: "source", Attempt: attemptPtr(0), EventType: models.AttemptStarted,
+		RunID: run.ID, NodeID: "source", Attempt: new(0), EventType: models.AttemptStarted,
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: "source-nr"},
 	})
 	appendRecoveryEvent(t, s, &models.RunEvent{
-		RunID: run.ID, NodeID: "source", Attempt: attemptPtr(0), EventType: models.AttemptFailed,
+		RunID: run.ID, NodeID: "source", Attempt: new(0), EventType: models.AttemptFailed,
 		Payload: models.RunEventPayload{Status: models.RunStatusFailed, NodeRunID: "source-nr", Error: "boom: source unreadable"},
 	})
 	// "sink" never started — the Runner aborts the whole DAG on the first
@@ -358,7 +352,7 @@ func TestRecoverNonTerminalRunsMarksMidAttemptNodeAsNoRecoverablePath(t *testing
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: run.PipelineID, StartedAt: run.StartedAt},
 	})
 	appendRecoveryEvent(t, s, &models.RunEvent{
-		RunID: run.ID, NodeID: "source", Attempt: attemptPtr(0), EventType: models.AttemptStarted,
+		RunID: run.ID, NodeID: "source", Attempt: new(0), EventType: models.AttemptStarted,
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: "source-nr"},
 	})
 	// No AttemptCompleted/AttemptFailed — the process died mid-attempt.
@@ -429,11 +423,11 @@ func TestRecoverNonTerminalRunsDefersRecentNodeTransition(t *testing.T) {
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: run.PipelineID, StartedAt: run.StartedAt},
 	})
 	appendRecoveryEvent(t, s, &models.RunEvent{
-		RunID: run.ID, NodeID: "source", Attempt: attemptPtr(0), EventType: models.AttemptStarted,
+		RunID: run.ID, NodeID: "source", Attempt: new(0), EventType: models.AttemptStarted,
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: "source-nr"},
 	})
 	appendRecoveryEvent(t, s, &models.RunEvent{
-		RunID: run.ID, NodeID: "source", Attempt: attemptPtr(0), EventType: models.AttemptCompleted,
+		RunID: run.ID, NodeID: "source", Attempt: new(0), EventType: models.AttemptCompleted,
 		Payload: models.RunEventPayload{Status: models.RunStatusSuccess, NodeRunID: "source-nr", RowCount: 1},
 	})
 	// No attempt for "sink" at all — recovery runs in the gap right after
@@ -524,7 +518,7 @@ func TestRecoverNonTerminalRunsEventuallyFailsAfterRepeatedDefers(t *testing.T) 
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: run.PipelineID, StartedAt: run.StartedAt},
 	})
 	appendRecoveryEvent(t, s, &models.RunEvent{
-		RunID: run.ID, NodeID: "source", Attempt: attemptPtr(0), EventType: models.AttemptStarted,
+		RunID: run.ID, NodeID: "source", Attempt: new(0), EventType: models.AttemptStarted,
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: "source-nr"},
 	})
 	// No AttemptCompleted/AttemptFailed — process died mid-attempt, exactly
@@ -710,11 +704,11 @@ func TestRecoverNonTerminalRunsIsIdempotentAcrossRepeatedRestarts(t *testing.T) 
 	})
 	for _, nodeID := range []string{"source", "sink"} {
 		appendRecoveryEvent(t, s, &models.RunEvent{
-			RunID: run.ID, NodeID: nodeID, Attempt: attemptPtr(0), EventType: models.AttemptStarted,
+			RunID: run.ID, NodeID: nodeID, Attempt: new(0), EventType: models.AttemptStarted,
 			Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: nodeID + "-nr"},
 		})
 		appendRecoveryEvent(t, s, &models.RunEvent{
-			RunID: run.ID, NodeID: nodeID, Attempt: attemptPtr(0), EventType: models.AttemptCompleted,
+			RunID: run.ID, NodeID: nodeID, Attempt: new(0), EventType: models.AttemptCompleted,
 			Payload: models.RunEventPayload{Status: models.RunStatusSuccess, NodeRunID: nodeID + "-nr"},
 		})
 	}
@@ -787,7 +781,7 @@ func TestRecoverNonTerminalRunsHonorsDurableCancelIntent(t *testing.T) {
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: run.PipelineID, StartedAt: run.StartedAt},
 	})
 	appendRecoveryEvent(t, s, &models.RunEvent{
-		RunID: run.ID, NodeID: "source", Attempt: attemptPtr(0), EventType: models.AttemptStarted,
+		RunID: run.ID, NodeID: "source", Attempt: new(0), EventType: models.AttemptStarted,
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: "source-nr"},
 	})
 	// No AttemptCompleted/AttemptFailed — died mid-attempt. But unlike the
@@ -853,7 +847,7 @@ func TestRecoveryFailedRunIsDeadLetteredAndAlertedOnce(t *testing.T) {
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: run.PipelineID, StartedAt: run.StartedAt},
 	})
 
-	for pass := 0; pass < 2; pass++ {
+	for pass := range 2 {
 		if _, err := eng.RecoverNonTerminalRuns(); err != nil {
 			t.Fatalf("pass %d: %v", pass, err)
 		}

@@ -143,11 +143,11 @@ func TestInMemoryJobQueue_EnqueueDequeue(t *testing.T) {
 func TestInMemoryJobQueue_FIFO(t *testing.T) {
 	q := newInMemoryJobQueue()
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		q.Enqueue(RunJob{ID: string(rune('a' + i))})
 	}
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		got, _ := q.Dequeue()
 		expected := string(rune('a' + i))
 		if got.ID != expected {
@@ -192,11 +192,10 @@ func TestInMemoryJobQueue_DequeueForCapabilitiesLeavesIncompatibleJobsPending(t 
 // reached only the wrong one would leave the job pending until some other
 // enqueue happened along.
 func TestInMemoryJobQueue_CapabilityWaitersAllWake(t *testing.T) {
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		q := newInMemoryJobQueue()
 		got := make(chan RunJob, 1)
 		for _, have := range [][]string{{"cpu"}, {"gpu"}} {
-			have := have
 			go func() {
 				job, err := q.DequeueForCapabilities(func() []string { return have })
 				if err == nil {
@@ -351,7 +350,7 @@ func TestInMemoryJobQueue_Concurrent(t *testing.T) {
 
 	// Concurrent enqueue
 	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -367,17 +366,15 @@ func TestInMemoryJobQueue_Concurrent(t *testing.T) {
 	// Concurrent dequeue
 	received := int32(0)
 	var mu sync.Mutex
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range n {
+		wg.Go(func() {
 			_, err := q.Dequeue()
 			if err == nil {
 				mu.Lock()
 				received++
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

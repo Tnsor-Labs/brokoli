@@ -48,7 +48,7 @@ func CORS(next http.Handler) http.Handler {
 		origin := r.Header.Get("Origin")
 
 		if origin != "" && allowedOrigins != "" {
-			for _, allowed := range strings.Split(allowedOrigins, ",") {
+			for allowed := range strings.SplitSeq(allowedOrigins, ",") {
 				if strings.TrimSpace(allowed) == origin {
 					w.Header().Set("Access-Control-Allow-Origin", origin)
 					w.Header().Set("Vary", "Origin")
@@ -123,12 +123,6 @@ func newRateLimiter(requestsPerSecond int, now func() time.Time) *rateLimiter {
 		now:       now,
 		lastSweep: now(),
 	}
-}
-
-func (rl *rateLimiter) visitorCount() int {
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
-	return len(rl.visitors)
 }
 
 func (rl *rateLimiter) middleware(next http.Handler) http.Handler {

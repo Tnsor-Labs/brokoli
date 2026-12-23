@@ -36,6 +36,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -188,12 +189,7 @@ func (us *UserStore) OAuthClientByID(id string) (*OAuthClient, error) {
 }
 
 func (c *OAuthClient) allows(redirectURI string) bool {
-	for _, u := range c.RedirectURIs {
-		if u == redirectURI {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.RedirectURIs, redirectURI)
 }
 
 // pkceS256 is the S256 code challenge of a verifier.

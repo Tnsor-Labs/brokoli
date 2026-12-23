@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -266,9 +267,7 @@ func TestConnectionTestAppliesDriverOptions(t *testing.T) {
 	testConn := func(t *testing.T, id string, extra string) map[string]interface{} {
 		t.Helper()
 		body := map[string]interface{}{"conn_id": id}
-		for k, v := range base {
-			body[k] = v
-		}
+		maps.Copy(body, base)
 		if extra != "" {
 			body["extra"] = extra
 		}

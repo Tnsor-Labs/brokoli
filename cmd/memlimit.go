@@ -118,13 +118,7 @@ func adaptiveMaxConcurrentRuns() (int, bool) {
 	if !ok || limit <= 0 {
 		return 0, false
 	}
-	n := int(limit / memoryPerConcurrentRunBytes)
-	if n < 1 {
-		n = 1
-	}
-	if n > defaultMaxConcurrentRunsCap {
-		n = defaultMaxConcurrentRunsCap
-	}
+	n := min(max(int(limit/memoryPerConcurrentRunBytes), 1), defaultMaxConcurrentRunsCap)
 	return n, true
 }
 

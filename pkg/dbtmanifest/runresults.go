@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -168,13 +169,7 @@ func ParseRunResults(r io.Reader) (*RunResults, error) {
 	if err != nil {
 		return nil, err
 	}
-	supportedRR := false
-	for _, v := range SupportedRunResultsVersions {
-		if v == version {
-			supportedRR = true
-			break
-		}
-	}
+	supportedRR := slices.Contains(SupportedRunResultsVersions, version)
 	if !supportedRR {
 		return nil, fmt.Errorf(
 			"dbt run-results schema v%d is not supported (written by dbt %s); this build reads %v -- "+

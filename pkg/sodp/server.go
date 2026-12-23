@@ -3,6 +3,7 @@ package sodp
 import (
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
@@ -71,7 +72,7 @@ func NewServer() *Server {
 				if allowed == "" || allowed == "*" {
 					return true
 				}
-				for _, a := range strings.Split(allowed, ",") {
+				for a := range strings.SplitSeq(allowed, ",") {
 					if strings.TrimSpace(a) == origin {
 						return true
 					}
@@ -227,7 +228,7 @@ func (srv *Server) writePump(conn *websocket.Conn, sess *Session) {
 			}
 			// Drain queued messages in same write cycle
 			n := len(sess.Send)
-			for i := 0; i < n; i++ {
+			for range n {
 				if err := conn.WriteMessage(websocket.BinaryMessage, <-sess.Send); err != nil {
 					return
 				}
@@ -341,9 +342,7 @@ func (srv *Server) handleAuth(sess *Session, f Frame) {
 
 	sub, _ := claims["sub"].(string)
 	claimMap := make(map[string]any, len(claims))
-	for k, v := range claims {
-		claimMap[k] = v
-	}
+	maps.Copy(claimMap, claims)
 	sess.SetAuth(sub, claimMap)
 
 	srv.sendFrame(sess, Frame{Type: FrameAuthOK, Body: AuthOKBody{Subject: sub}})
@@ -810,12 +809,8 @@ func mergeValues(current, patch any) any {
 		return patch
 	}
 	merged := make(map[string]any, len(cm)+len(pm))
-	for k, v := range cm {
-		merged[k] = v
-	}
-	for k, v := range pm {
-		merged[k] = v
-	}
+	maps.Copy(merged, cm)
+	maps.Copy(merged, pm)
 	return merged
 }
 
@@ -831,9 +826,7 @@ func removeIn(current any, path string) any {
 		return current
 	}
 	result := make(map[string]any, len(cm))
-	for k, v := range cm {
-		result[k] = v
-	}
+	maps.Copy(result, cm)
 
 	parts := strings.Split(path, ".")
 	target := result
@@ -847,9 +840,7 @@ func removeIn(current any, path string) any {
 			return result // intermediate segment doesn't exist — nothing to remove
 		}
 		cp := make(map[string]any, len(next))
-		for k, v := range next {
-			cp[k] = v
-		}
+		maps.Copy(cp, next)
 		target[p] = cp
 		target = cp
 	}
@@ -863,9 +854,7 @@ func setIn(current any, path string, value any) any {
 		cm = make(map[string]any)
 	}
 	result := make(map[string]any, len(cm))
-	for k, v := range cm {
-		result[k] = v
-	}
+	maps.Copy(result, cm)
 
 	parts := strings.Split(path, ".")
 	target := result
@@ -879,9 +868,7 @@ func setIn(current any, path string, value any) any {
 			next = make(map[string]any)
 		} else {
 			cp := make(map[string]any, len(next))
-			for k, v := range next {
-				cp[k] = v
-			}
+			maps.Copy(cp, next)
 			next = cp
 		}
 		target[p] = next

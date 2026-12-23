@@ -295,8 +295,7 @@ func TestMCPOverStdioActsOnAServerAsTheSignedInUser(t *testing.T) {
 	url, tokens, s := mcpBed(t)
 	seedOrders(t, s)
 	serverSide, clientSide := mcp.NewInMemoryTransports()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	done := make(chan error, 1)
 	go func() {
 		done <- mcpserver.Serve(ctx, &mcpserver.HTTPCaller{Server: url, Token: tokens["cat"]}, "test", serverSide)

@@ -97,7 +97,7 @@ func TestConnectionSlotLeases(t *testing.T) {
 
 func TestConnectionSlotClaimsDoNotRace(t *testing.T) {
 	eachSlotStore(t, func(t *testing.T, a, b ConnectionSlotStore) {
-		for round := 0; round < 5; round++ {
+		for range 5 {
 			pool := common.NewID()
 			var claimed atomic.Int32
 			var wg sync.WaitGroup

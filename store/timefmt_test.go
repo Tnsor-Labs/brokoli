@@ -176,6 +176,9 @@ func nonCanonicalTimestamps(t *testing.T, s *SQLiteStore) []string {
 				}
 				bad = append(bad, tc.table+"."+col+"="+v)
 			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
 			rows.Close()
 		}
 	}

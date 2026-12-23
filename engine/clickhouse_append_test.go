@@ -94,6 +94,9 @@ func TestClickHouseAppendMatchesTheStatementPath(t *testing.T) {
 			}
 			out = append(out, fmt.Sprintf("%d|%s|%v|%s", id, city, amount, note))
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		rows.Close()
 		results[path] = strings.Join(out, "\u0000")
 	}
@@ -157,6 +160,9 @@ func TestClickHouseCreateTableRendersEngineAndNullable(t *testing.T) {
 			t.Fatal(err)
 		}
 		got[name] = typ
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	for col, want := range map[string]string{
 		// Every column Nullable -- id's NOT NULL included -- because pgx
@@ -299,7 +305,7 @@ func BenchmarkClickHouseWrite(b *testing.B) {
 
 	for _, size := range []int{1000, 10000, 50000} {
 		rows := make([]common.DataRow, 0, size)
-		for i := 0; i < size; i++ {
+		for i := range size {
 			rows = append(rows, common.DataRow{
 				"id": int64(i), "city": fmt.Sprintf("city-%d", i%50),
 				"amount": 10.25, "note": "some note text here"})
@@ -418,6 +424,9 @@ func TestClickHouseStringValuesMatchAcrossPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			out = append(out, fmt.Sprintf("%d|%v|%s|%v|%s", id, amount, price, flag, city))
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
 		}
 		rows.Close()
 		results[path] = strings.Join(out, " ")

@@ -428,8 +428,8 @@ func TestResumeRunFromNode_ConditionNodeDecidesAgain(t *testing.T) {
 		},
 		Edges: []models.Edge{
 			{From: "source", To: "check"},
-			{From: "check", To: "yes", Condition: boolPointer(true)},
-			{From: "check", To: "no", Condition: boolPointer(false)},
+			{From: "check", To: "yes", Condition: new(true)},
+			{From: "check", To: "no", Condition: new(false)},
 		},
 	}
 	if err := s.CreatePipeline(pipeline); err != nil {

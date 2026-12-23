@@ -21,7 +21,7 @@ func TestRateLimiterBucketsByClientNotByConnection(t *testing.T) {
 	send := newRateLimitedProbe(t, 2)
 
 	rejected := 0
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		if send(fmt.Sprintf("203.0.113.9:%d", 41000+i)) == http.StatusTooManyRequests {
 			rejected++
 		}
@@ -40,7 +40,7 @@ func TestRateLimiterKeepsDistinctClientsIndependent(t *testing.T) {
 	send := newRateLimitedProbe(t, 2)
 
 	// Exhaust one client.
-	for i := 0; i < 12; i++ {
+	for range 12 {
 		send("203.0.113.9:40000")
 	}
 

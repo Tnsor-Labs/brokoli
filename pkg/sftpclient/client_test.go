@@ -259,7 +259,7 @@ func TestTemporaryNamesAreUnguessable(t *testing.T) {
 	srv := sftptest.Start(t, sftptest.Options{})
 	c := dial(t, configFor(srv))
 	var seen []string
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		_, err := c.Upload("orders.csv", "run-1", func(w io.Writer) error {
 			entries, _ := os.ReadDir(srv.Root)
 			for _, e := range entries {

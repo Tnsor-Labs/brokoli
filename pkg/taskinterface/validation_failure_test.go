@@ -73,7 +73,7 @@ func TestNewValidationFailure_SensitiveDeclarationRedactsEverything(t *testing.T
 }
 
 func TestValidationFailure_ErrorIncludesCauseWhenNotSensitive(t *testing.T) {
-	ty := Type{Kind: KindString, MaxLength: intPtr(3)}
+	ty := Type{Kind: KindString, MaxLength: new(3)}
 	cause := ValidateValue("way too long", ty, "$")
 	f := NewValidationFailure(DirectionInput, "name", ty, "way too long", cause, "$", false)
 	if !strings.Contains(f.Error(), "max_length") {
@@ -124,5 +124,3 @@ func TestDescribeValueKind_NeverIncludesContent(t *testing.T) {
 		})
 	}
 }
-
-func intPtr(i int) *int { return &i }

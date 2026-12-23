@@ -340,6 +340,9 @@ func settledJobs(t *testing.T, q *fileQueue) []settledJob {
 		}
 		out = append(out, j)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 

@@ -259,10 +259,10 @@ func TestSchemaAndModelDeclareTheSameFields(t *testing.T) {
 	schemaProps := topLevelSchemaProperties(t)
 
 	modelProps := map[string]bool{}
-	pt := reflect.TypeOf(models.Pipeline{})
-	for i := 0; i < pt.NumField(); i++ {
-		tag := pt.Field(i).Tag.Get("json")
-		name := strings.Split(tag, ",")[0]
+	pt := reflect.TypeFor[models.Pipeline]()
+	for field := range pt.Fields() {
+		tag := field.Tag.Get("json")
+		name, _, _ := strings.Cut(tag, ",")
 		if name != "" && name != "-" {
 			modelProps[name] = true
 		}
@@ -288,10 +288,10 @@ func TestSchemaAndModelDeclareTheSameNodeFields(t *testing.T) {
 	schemaProps := defSchemaProperties(t, "node")
 
 	modelProps := map[string]bool{}
-	nt := reflect.TypeOf(models.Node{})
-	for i := 0; i < nt.NumField(); i++ {
-		tag := nt.Field(i).Tag.Get("json")
-		name := strings.Split(tag, ",")[0]
+	nt := reflect.TypeFor[models.Node]()
+	for field := range nt.Fields() {
+		tag := field.Tag.Get("json")
+		name, _, _ := strings.Cut(tag, ",")
 		if name != "" && name != "-" {
 			modelProps[name] = true
 		}

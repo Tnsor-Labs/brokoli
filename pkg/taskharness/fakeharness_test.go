@@ -50,7 +50,7 @@ func fakeHarnessCommand(script string) ([]string, []string) {
 func runFakeHarnessScript(script string) {
 	w := bufio.NewWriter(os.Stdout)
 	reader := bufio.NewReader(os.Stdin)
-	for _, directive := range strings.Split(script, "|") {
+	for directive := range strings.SplitSeq(script, "|") {
 		if directive == "" {
 			continue
 		}

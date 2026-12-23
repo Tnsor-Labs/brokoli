@@ -1,5 +1,7 @@
 package models
 
+import "slices"
+
 // Permission represents a granular action permission.
 type Permission string
 
@@ -245,10 +247,5 @@ func DefaultRoles() []Role {
 
 // HasPermission checks if a role has a specific permission.
 func (r *Role) HasPermission(perm Permission) bool {
-	for _, p := range r.Permissions {
-		if p == perm {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(r.Permissions, perm)
 }

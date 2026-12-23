@@ -127,6 +127,9 @@ func TestMySQLBulkEquivalence(t *testing.T) {
 			}
 			out = append(out, fmt.Sprintf("%d|%s|%s|%s", id, v, f, tsv))
 		}
+		if err := rs.Err(); err != nil {
+			t.Fatal(err)
+		}
 		return out
 	}
 	got, want := q("bulk_eq_load"), q("bulk_eq_stmt")
@@ -265,7 +268,7 @@ func TestSinkDBMySQLBulkEndToEnd(t *testing.T) {
 	csv := dir + "/rows.csv"
 	var sb strings.Builder
 	sb.WriteString("id,name\n")
-	for i := 0; i < 500; i++ {
+	for i := range 500 {
 		fmt.Fprintf(&sb, "%d,name-%d\n", i, i)
 	}
 	writeSinkCSV(t, csv, sb.String())

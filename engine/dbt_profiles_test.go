@@ -117,7 +117,7 @@ func TestPasswordWithYAMLMetacharactersIsQuoted(t *testing.T) {
 		t.Error("the newline was not escaped")
 	}
 	// And the whole value stays on the password line.
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if strings.Contains(line, "password:") {
 			if !strings.Contains(line, `\"`) {
 				t.Errorf("the quote in the password was not escaped: %s", line)
@@ -163,7 +163,7 @@ func TestAdapterNamesItsDistribution(t *testing.T) {
 		models.ConnTypePostgres: "dbt-postgres",
 		models.ConnTypeMySQL:    "dbt-mysql",
 	} {
-		a, ok := dbtAdapterFor(connType)
+		a, ok := dbtAdapters[connType]
 		if !ok {
 			t.Errorf("%s has no adapter", connType)
 			continue
@@ -175,7 +175,7 @@ func TestAdapterNamesItsDistribution(t *testing.T) {
 			t.Errorf("%s has no default port", connType)
 		}
 	}
-	if _, ok := dbtAdapterFor(models.ConnTypeSnowflake); ok {
+	if _, ok := dbtAdapters[models.ConnTypeSnowflake]; ok {
 		t.Error("snowflake should not claim an adapter while Brokoli cannot read it back")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/drivers"
@@ -53,12 +54,7 @@ func SetNativeWorkerAvailableForTesting(available bool) (restore func()) {
 // native-capable only when a driver is deliberately mapped to it there, not
 // merely by carrying a DriverIdentity.
 func nativeADBCConnectionType(kind models.ConnectionType) bool {
-	for _, k := range drivers.NativeConnectionTypes() {
-		if k == kind {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(drivers.NativeConnectionTypes(), kind)
 }
 
 // IsNativeADBCConnection reports whether a source_db node reading conn goes

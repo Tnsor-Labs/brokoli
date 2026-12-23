@@ -332,7 +332,7 @@ func TestSavePipelineVersionConcurrentCallsGetDistinctVersions(t *testing.T) {
 	var wg sync.WaitGroup
 	versions := make([]int, n)
 	errs := make([]error, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -647,7 +647,7 @@ func TestDLQ_ListLimit(t *testing.T) {
 	})
 
 	// Add 5 entries
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		s.AddToDLQ("pipe-dlq-l", fmt.Sprintf("run-%d", i), "", "", fmt.Sprintf("error %d", i), "")
 	}
 
