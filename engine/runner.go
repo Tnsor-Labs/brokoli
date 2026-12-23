@@ -1970,6 +1970,9 @@ func (r *Runner) runNodeLogic(node models.Node, input *common.DataSet, inputSche
 	if node.Type == models.NodeTypeTask && nodeIsMapped(node) {
 		return outputExecutionResult(r.runMappedTask(ctx, node, edgeInputsByFrom, attempt))
 	}
+	if mappableSinks[node.Type] && nodeIsMapped(node) {
+		return nodeExecutionResult{}, r.runMappedSink(ctx, node, inputSchema, edgeInputsByFrom, attempt)
+	}
 	// A group runs its subgraph once per item (ADR-050 phase 2). It is
 	// always mapped in this version; runMappedGroup validates its shape.
 	if node.Type == models.NodeTypeGroup {

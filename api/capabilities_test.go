@@ -380,8 +380,8 @@ func TestCapabilitiesListTheNodeTypesThatCanMap(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(body.MapNodeTypes, ","); got != "code,source_api,source_db,task" {
-		t.Fatalf("map_node_types = %q, want code,source_api,source_db,task", got)
+	if got := strings.Join(body.MapNodeTypes, ","); got != "code,sink_api,sink_db,sink_file,source_api,source_db,task" {
+		t.Fatalf("map_node_types = %q, want code,sink_api,sink_db,sink_file,source_api,source_db,task", got)
 	}
 	for _, typ := range body.MapNodeTypes {
 		n := models.Node{ID: "n", Name: "N", Type: models.NodeType(typ), Config: map[string]interface{}{"map": map[string]interface{}{"over": "up"}}}
@@ -389,8 +389,8 @@ func TestCapabilitiesListTheNodeTypesThatCanMap(t *testing.T) {
 			t.Errorf("%s is advertised but refused: %v", typ, err)
 		}
 	}
-	n := models.Node{ID: "n", Name: "N", Type: models.NodeTypeSinkFile, Config: map[string]interface{}{"map": map[string]interface{}{"over": "up"}}}
+	n := models.Node{ID: "n", Name: "N", Type: models.NodeTypeJoin, Config: map[string]interface{}{"map": map[string]interface{}{"over": "up"}}}
 	if engine.CheckMapSupported(n) == nil {
-		t.Error("sink_file is not advertised and must be refused")
+		t.Error("join is not advertised and must be refused")
 	}
 }

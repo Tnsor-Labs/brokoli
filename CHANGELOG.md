@@ -37,6 +37,14 @@ reconstruct from git archaeology.
   first version and an audit entry on creation, as created ones did. Closes #616.
   _hc12r_
 
+- **Mapping on sinks.** A `sink_file`, `sink_api` or `sink_db` node can have a `map`
+  block with `group_by`: each distinct value of those columns is an item that writes
+  its own rows, with its own status and retries. `"path":
+  "orders/${item.region}.csv"` writes a file per region. A mapped `sink_db` must be an
+  upsert, and two items that would write the same file or row are refused before
+  anything is written. `map_node_types` in `GET /api/capabilities` lists the three.
+  See `docs/mapping.md`. Closes #967. _hc12r_
+
 - **Upgrade a plugin, and roll it back.** Installing a plugin that is already
   installed now upgrades it, from the command line, the Plugins page and the API,
   instead of being refused. The old version stays active until the new one is

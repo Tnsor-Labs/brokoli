@@ -543,6 +543,9 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 		if bt, ok := n.Config["body_template"]; ok && bt != nil && !templateReferencesRows(bt) {
 			ve.Add(fmt.Sprintf("Node %q: body_template does not reference %s, so every row would be dropped; put %s where the batch rows should go", n.Name, sinkRowsPlaceholder, sinkRowsPlaceholder))
 		}
+		for _, msg := range mappedSinkErrors(n) {
+			ve.Add(msg)
+		}
 	case models.NodeTypeTask:
 		for _, msg := range mappedTaskErrors(n) {
 			ve.Add(msg)
@@ -581,12 +584,18 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 		if getStr(n.Config, "path") == "" {
 			ve.Add(fmt.Sprintf("Node %q: 'path' is required for sink_file", n.Name))
 		}
+		for _, msg := range mappedSinkErrors(n) {
+			ve.Add(msg)
+		}
 	case models.NodeTypeSinkDB:
 		if getStr(n.Config, "uri") == "" && getStr(n.Config, "conn_id") == "" {
 			ve.Add(fmt.Sprintf("Node %q: 'uri' or 'conn_id' is required for sink_db", n.Name))
 		}
 		if err := earlyWriteRefusal(n); err != nil {
 			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
+		}
+		for _, msg := range mappedSinkErrors(n) {
+			ve.Add(msg)
 		}
 	case models.NodeTypeMigrate:
 		if err := earlyWriteRefusal(n); err != nil {
@@ -1108,14 +1117,18 @@ func validateNodeConfigDetailed(n models.Node, r *NodeValidationResult) {
 		if getStr(n.Config, "dialect") == "" {
 			r.Warnings = append(r.Warnings, "'dialect' not set, defaults to generic")
 		}
+	case models.NodeTypeSinkAPI:
+		r.Errors = append(r.Errors, mappedSinkErrors(n)...)
 	case models.NodeTypeSinkFile:
 		if getStr(n.Config, "path") == "" {
 			r.Errors = append(r.Errors, "'path' is required")
 		}
+		r.Errors = append(r.Errors, mappedSinkErrors(n)...)
 	case models.NodeTypeSinkDB:
 		if getStr(n.Config, "uri") == "" && getStr(n.Config, "conn_id") == "" {
 			r.Errors = append(r.Errors, "'uri' or 'conn_id' is required")
 		}
+		r.Errors = append(r.Errors, mappedSinkErrors(n)...)
 	case models.NodeTypeCode:
 		if getStr(n.Config, "script") == "" && n.Config["task_bundle"] == nil {
 			r.Errors = append(r.Errors, "'script' is required")

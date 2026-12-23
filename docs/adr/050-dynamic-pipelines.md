@@ -459,3 +459,28 @@ whatever the task puts in it, but the columns of a reference are fixed, and
 without the key nobody could tell which item a file belongs to.
 
 Input by reference stays with whole nodes: an item's input is one row.
+
+## Update (2026-12-23): sinks map over partitions (#967)
+
+`sink_file`, `sink_api` and `sink_db` can map. [Mapping a
+sink](../mapping.md#mapping-a-sink) is the guide.
+
+A sink differs from what mapped before it: its item is a set of rows, not one
+row. So the `map` block has one more setting, `group_by`, whose distinct values
+are the items. It is refused on other types for now. A code or task node that
+sees a whole partition at once would be useful, and can take the same setting
+later.
+
+- **Two items never write the same place.** Items run at the same time, so an
+  overlap would be settled by chance. Paths and upsert keys are compared before
+  the first item writes, and a clash fails the node with nothing written.
+- **`sink_db` maps for upserts only.** An unmapped sink writes in one
+  transaction, and a mapped one cannot, since each item stands alone. After a
+  failure some items are stored, and resuming the run writes them again. Only
+  an upsert gives the same table both times.
+- **A value stays inside its part of a path**, as it does in a url. A file name
+  cannot be percent-encoded without changing what people see, so a value with a
+  slash fails its item instead.
+- **A mapped sink holds its input in memory**, because it has to see all rows
+  before it knows the partitions. Splitting a stream would need every
+  partition's file open at once.

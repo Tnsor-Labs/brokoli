@@ -38,7 +38,7 @@ import (
 var itemReferenceRegexp = regexp.MustCompile(`\$\{item\.[^}]*\}`)
 
 // apiItemPlaces is how an error names where item references may appear.
-const apiItemPlaces = "the url's path or query, a 'params' or 'headers' value, or a JSON 'body'"
+const apiItemPlaces = "the url's path or query, a 'params' or 'headers' value, or a JSON 'body' ('body_template' on a sink_api)"
 
 // mappedAPIErrors checks a source_api node's `map` block and where its
 // ${item...} references appear, when the pipeline is saved and when the
@@ -105,11 +105,11 @@ func apiItemPositionErrors(cfg map[string]interface{}) []string {
 					}
 				}
 			}
-		case "body":
+		case "body", "body_template":
 			if text, ok := v.(string); ok && containsItemReference(text) {
-				errs = append(errs, "'body' is text: an item value cannot be encoded safely inside text it does not know the format of. Give the body as a JSON object or array")
+				errs = append(errs, fmt.Sprintf("'%s' is text: an item value cannot be encoded safely inside text it does not know the format of. Give the body as a JSON object or array", k))
 			}
-			errs = append(errs, jsonBodyKeyErrors(v, "body")...)
+			errs = append(errs, jsonBodyKeyErrors(v, k)...)
 		default:
 			if path := firstItemReferencePath(v, k); path != "" {
 				errs = append(errs, fmt.Sprintf("${item...} in '%s': item values can only appear in %s", path, apiItemPlaces))
@@ -204,12 +204,14 @@ func bindAPIItem(cfg map[string]interface{}, item common.DataRow) (map[string]in
 		}
 		out[k] = bound
 	}
-	if body, ok := cfg["body"]; ok {
-		bound, err := bindJSONItem(body, item, "body")
-		if err != nil {
-			return nil, err
+	for _, k := range []string{"body", "body_template"} {
+		if body, ok := cfg[k]; ok {
+			bound, err := bindJSONItem(body, item, k)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = bound
 		}
-		out["body"] = bound
 	}
 	return out, nil
 }
