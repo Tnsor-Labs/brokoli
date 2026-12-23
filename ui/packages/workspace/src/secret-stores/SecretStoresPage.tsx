@@ -60,6 +60,21 @@ const PROVIDER_SETTINGS: Record<string, SettingSpec[]> = {
     { key: 'region', label: 'Region', placeholder: 'eu-west-1', required: true },
   ],
   aws_ssm: [{ key: 'region', label: 'Region', placeholder: 'eu-west-1', required: true }],
+  infisical: [
+    {
+      key: 'address',
+      label: 'Address',
+      placeholder: 'https://eu.infisical.com',
+      required: true,
+    },
+    {
+      key: 'project_id',
+      label: 'Project ID',
+      required: true,
+      hint: "From the project's settings page, not its name.",
+    },
+    { key: 'environment', label: 'Environment', placeholder: 'prod', required: true },
+  ],
 }
 
 /** The auth settings each method reads, per provider family. */
@@ -104,7 +119,31 @@ function authSettingSpecs(provider: string, method: SecretStoreAuthMethod): Sett
       ]
     return []
   }
+  if (provider === 'infisical') {
+    if (method === 'token')
+      return [
+        {
+          key: 'client_id',
+          label: 'Client ID',
+          required: true,
+          hint: "From the machine identity's Universal Auth. Enter its client secret below.",
+        },
+      ]
+    const identity: SettingSpec = {
+      key: 'identity_id',
+      label: 'Machine identity ID',
+      required: true,
+    }
+    if (method === 'oidc')
+      return [identity, { key: 'audience', label: 'Token audience', placeholder: 'infisical' }]
+    return [{ ...identity, hint: "Logs in with the machine's Kubernetes service account." }]
+  }
   return []
+}
+
+/** What the provider calls the credential the token method stores. */
+function credentialLabel(provider: string) {
+  return provider === 'infisical' ? 'Client secret' : 'Token'
 }
 
 const METHOD_LABEL: Record<SecretStoreAuthMethod, string> = {
@@ -361,7 +400,7 @@ function StoreForm({
               supports them.
             </Callout>
             <Field
-              label="Token"
+              label={credentialLabel(draft.provider)}
               required={!keepsToken}
               error={problems.credential}
               hint={

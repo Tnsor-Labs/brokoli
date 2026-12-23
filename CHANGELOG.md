@@ -24,6 +24,10 @@ reconstruct from git archaeology.
   refused when the connection is saved, and both settings are in the audit log.
   Connections that keep them in the extra settings still work. Closes #651. _hc12r_
 
+- **Secrets from Infisical.** A secret store can use the `infisical` provider, for its cloud
+  or your own server, so a connection can take its password from
+  `secret://infisical/warehouse/PASSWORD`. It logs in with Universal Auth, OIDC Auth or
+  Kubernetes Auth. See [Infisical](docs/secret-store-infisical.md). _hc12r_
 - **A host can run plugins its own way.** `plugins.Manager.Launch` receives every plugin
   call made for a node, so a program built on core can run plugins in a sandbox and keep
   the manager's cursors, units and logs. The server gives its cursor store to every

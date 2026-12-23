@@ -7,15 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/Tnsor-Labs/brokoli/pkg/netguard"
 )
 
 // Vault reads KV version 2 secrets from HashiCorp Vault or OpenBao, over
@@ -43,14 +39,7 @@ func Vault() Provider { return vaultProvider{} }
 
 type vaultProvider struct{}
 
-// vaultServiceAccountJWTPath is the file holding the Kubernetes service-account
-// token ambient auth presents. A variable for tests; never a setting: a
-// store whose author chose the path could have the worker send any file it
-// can read to an address the author also chose.
-var vaultServiceAccountJWTPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
-
-// vaultMaxResponse bounds a Vault response body.
-const vaultMaxResponse = 1 << 20
+const vaultExample = "the Vault server, https://vault.example.com:8200"
 
 func (vaultProvider) Name() string { return "vault" }
 func (vaultProvider) Shape() Shape { return ShapeMap }
@@ -59,7 +48,7 @@ func (vaultProvider) AuthMethods() []AuthMethod {
 }
 
 func (vaultProvider) ValidateSettings(s Settings, auth AuthMethod, a Settings) error {
-	if _, err := vaultAddress(s["address"]); err != nil {
+	if _, err := serverAddress(s["address"], vaultExample); err != nil {
 		return err
 	}
 	if m := s["mount"]; m != "" && !vaultPathSegment(m) {
@@ -87,41 +76,6 @@ func (vaultProvider) Audience(_ Settings, a Settings) string {
 	return "vault"
 }
 
-// vaultAddress parses and checks the server address: https, or http only
-// to a loopback host (a dev server); no credentials, query or fragment.
-func vaultAddress(raw string) (*url.URL, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil, errors.New("settings.address is required: the Vault server, https://vault.example.com:8200")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("settings.address %q is not a URL", raw)
-	}
-	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("settings.address %q may not carry credentials, a query or a fragment", raw)
-	}
-	switch u.Scheme {
-	case "https":
-	case "http":
-		if !loopbackHost(u.Hostname()) {
-			return nil, fmt.Errorf("settings.address %q: plain http is allowed only for a loopback dev server; use https", raw)
-		}
-	default:
-		return nil, fmt.Errorf("settings.address %q: the scheme must be https", raw)
-	}
-	u.Path = strings.TrimRight(u.Path, "/")
-	return u, nil
-}
-
-func loopbackHost(h string) bool {
-	if h == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
-}
-
 func vaultPathSegment(p string) bool {
 	p = strings.Trim(p, "/")
 	if p == "" || strings.Contains(p, "..") {
@@ -144,12 +98,12 @@ func (p vaultProvider) Open(ctx context.Context, s Settings, id Identity) (Store
 	if err := p.ValidateSettings(s, id.Method, id.Settings); err != nil {
 		return nil, fmt.Errorf("vault: %w", err)
 	}
-	addr, err := vaultAddress(s["address"])
+	addr, err := serverAddress(s["address"], vaultExample)
 	if err != nil {
 		return nil, err
 	}
 	c := &vaultClient{
-		http:      vaultHTTPClient(addr),
+		http:      sameHostClient("vault", addr),
 		addr:      addr,
 		namespace: strings.Trim(s["namespace"], "/"),
 		mount:     strings.Trim(s["mount"], "/"),
@@ -169,11 +123,11 @@ func (p vaultProvider) Open(ctx context.Context, s Settings, id Identity) (Store
 		}
 		c.revoke = true
 	case AuthAmbient:
-		jwt, err := os.ReadFile(vaultServiceAccountJWTPath)
+		jwt, err := serviceAccountToken()
 		if err != nil {
-			return nil, fmt.Errorf("vault: ambient auth reads this machine's Kubernetes service-account token, and there is none (%v)", err)
+			return nil, fmt.Errorf("vault: %w", err)
 		}
-		if err := c.login(ctx, authMount(id.Settings, "kubernetes"), id.Settings["role"], strings.TrimSpace(string(jwt)), "kubernetes"); err != nil {
+		if err := c.login(ctx, authMount(id.Settings, "kubernetes"), id.Settings["role"], jwt, "kubernetes"); err != nil {
 			return nil, err
 		}
 		c.revoke = true
@@ -181,24 +135,6 @@ func (p vaultProvider) Open(ctx context.Context, s Settings, id Identity) (Store
 		return nil, fmt.Errorf("vault: unsupported auth method %q", id.Method)
 	}
 	return c, nil
-}
-
-// vaultHTTPClient is the outbound-policy client (ADR-022) with one more
-// rule: a redirect may not leave the configured server. Go copies custom
-// headers such as X-Vault-Token to every redirect target, whatever its
-// host, so a redirect elsewhere would hand the token to that host. Vault
-// itself never needs one: an HA standby forwards requests to the active
-// node rather than redirecting.
-func vaultHTTPClient(addr *url.URL) *http.Client {
-	c := netguard.Outbound().Client(30 * time.Second)
-	policy := c.CheckRedirect
-	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if req.URL.Scheme != addr.Scheme || req.URL.Host != addr.Host {
-			return fmt.Errorf("vault: refusing a redirect away from %s://%s", addr.Scheme, addr.Host)
-		}
-		return policy(req, via)
-	}
-	return c
 }
 
 func authMount(a Settings, def string) string {
@@ -259,7 +195,7 @@ func (c *vaultClient) do(ctx context.Context, method, path string, query url.Val
 		return 0, nil, fmt.Errorf("vault: %s %s: %w", method, "/v1/"+path, err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
-	b, err := io.ReadAll(io.LimitReader(resp.Body, vaultMaxResponse))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
 	return resp.StatusCode, b, err
 }
 

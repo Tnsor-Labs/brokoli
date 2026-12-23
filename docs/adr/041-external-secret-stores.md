@@ -572,3 +572,12 @@ reference:
   that runs the node, and a remote worker has its own allowlists.
 - The redaction floor is 8 bytes, the floor recorded SQL already used
   (section 7 is corrected).
+
+## Update (2026-12-23): Infisical
+
+The `infisical` provider is built (`pkg/secretstore/infisical.go`), tested
+against the server Infisical ships for self-hosting. A store names one
+project and one environment, so a reference holds only a folder and a name.
+Its `token` method is Universal Auth, where the stored credential is a client
+secret and `client_id` is an auth setting. Of phase 3,
+`gcp_secret_manager`, `azure_key_vault` and `http` remain.

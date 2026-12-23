@@ -106,9 +106,9 @@ func TestVaultAmbientKubernetesLogin(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte("sa-token-from-file\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	prev := vaultServiceAccountJWTPath
-	vaultServiceAccountJWTPath = tokenFile
-	t.Cleanup(func() { vaultServiceAccountJWTPath = prev })
+	prev := serviceAccountTokenPath
+	serviceAccountTokenPath = tokenFile
+	t.Cleanup(func() { serviceAccountTokenPath = prev })
 
 	s := Settings{"address": srv.URL, "mount": "kv", "namespace": "team-a"}
 	st, err := Vault().Open(context.Background(), s, Identity{Method: AuthAmbient, Settings: Settings{"role": "brokoli", "auth_mount": "k8s-prod"}})
@@ -145,7 +145,7 @@ func TestVaultAmbientKubernetesLogin(t *testing.T) {
 		t.Fatalf("ambient without auth_mount logged in at %s, want the default kubernetes mount", f.loginPath)
 	}
 	// No token file: ambient says so.
-	vaultServiceAccountJWTPath = filepath.Join(t.TempDir(), "missing")
+	serviceAccountTokenPath = filepath.Join(t.TempDir(), "missing")
 	if _, err := Vault().Open(context.Background(), s, Identity{Method: AuthAmbient, Settings: Settings{"role": "b"}}); err == nil ||
 		!strings.Contains(err.Error(), "service-account token") {
 		t.Fatalf("missing token file: %v", err)
@@ -301,7 +301,7 @@ func TestVaultReasonIsOneLine(t *testing.T) {
 // version, a body past the size cap, a login without a client token.
 func TestVaultRefusesMalformedResponses(t *testing.T) {
 	withLoopback(t)
-	huge := `{"data":{"data":{"password":"` + strings.Repeat("a", vaultMaxResponse+1) + `"},"metadata":{"version":1}}}`
+	huge := `{"data":{"data":{"password":"` + strings.Repeat("a", maxResponse+1) + `"},"metadata":{"version":1}}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/secret/data/null":
@@ -324,7 +324,7 @@ func TestVaultRefusesMalformedResponses(t *testing.T) {
 		t.Errorf("null data: %v", err)
 	}
 	if sec, err := st.Get(context.Background(), "huge", ""); err == nil {
-		t.Errorf("a response past the %d-byte cap was read: %d bytes", vaultMaxResponse, len(sec.Fields["password"]))
+		t.Errorf("a response past the %d-byte cap was read: %d bytes", maxResponse, len(sec.Fields["password"]))
 	}
 	if _, err := Vault().Open(context.Background(), s, Identity{Method: AuthOIDC, Settings: Settings{"role": "r"}, Token: "jwt"}); err == nil ||
 		!strings.Contains(err.Error(), "no client token") {

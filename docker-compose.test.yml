@@ -261,3 +261,38 @@ services:
       interval: 2s
       timeout: 5s
       retries: 60
+
+  infisical:
+    # The infisical secret-store provider (ADR-041) is tested against the
+    # server Infisical ships for self-hosting. The keys below protect
+    # nothing: the database lives as long as the container.
+    image: infisical/infisical:v0.167.31@sha256:2cf70ad7b72d15074fac3ba3ca14a12d4b9ccacd7cc09d0287d2371e3b52bf6a
+    environment:
+      ENCRYPTION_KEY: "00000000000000000000000000000000"
+      AUTH_SECRET: test-only
+      SITE_URL: http://127.0.0.1:25548
+      DB_CONNECTION_URI: postgres://postgres:test@infisical-db:5432/postgres
+      REDIS_URL: redis://infisical-redis:6379
+      TELEMETRY_ENABLED: "false"
+    ports:
+      - "25548:8080"
+    depends_on:
+      infisical-db:
+        condition: service_healthy
+      infisical-redis:
+        condition: service_started
+
+  infisical-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: test
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  infisical-redis:
+    image: redis:7.4-alpine

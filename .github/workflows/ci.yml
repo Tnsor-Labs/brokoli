@@ -740,6 +740,49 @@ jobs:
         if: always()
         run: docker compose -f docker-compose.test.yml down --volumes
 
+  # The infisical secret-store provider (ADR-041) against the server
+  # Infisical ships for self-hosting. -p 1 because both packages sign up
+  # the server's first administrator.
+  test-secret-store-infisical:
+    name: Test (secret stores / Infisical)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BROKOLI_TEST_INFISICAL_ADDR: http://127.0.0.1:25548
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start Infisical
+        # It migrates an empty database before it serves.
+        run: |
+          docker compose -f docker-compose.test.yml up -d infisical
+          for i in $(seq 1 180); do
+            if curl -sf http://127.0.0.1:25548/api/status > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          docker compose -f docker-compose.test.yml logs infisical
+          echo "::error::Infisical did not become ready within 180s"
+          exit 1
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+
+      - name: Test the Infisical provider
+        run: |
+          set -o pipefail
+          go test -p 1 -v -count=1 ./pkg/secretstore ./engine -run 'Infisical' | tee infisical-tests.log
+          if grep -q -- '--- SKIP' infisical-tests.log; then echo "::error::an Infisical test skipped"; exit 1; fi
+          grep -q -- '--- PASS: TestInfisicalServerReads' infisical-tests.log
+          grep -q -- '--- PASS: TestRunResolvesInfisicalSecretStoreReference' infisical-tests.log
+
+      - name: Stop Infisical
+        if: always()
+        run: docker compose -f docker-compose.test.yml down --volumes
+
   # Bash nodes limit memory with a cgroup v2 leaf when the worker has a
   # delegated subtree. The runner user has none, so the tests run as root
   # against a cgroup made for them. Elsewhere those tests skip; here a skip
@@ -857,6 +900,7 @@ jobs:
       - test-bigquery-emulator
       - test-gcs-fake-gcs-server
       - test-secret-store-aws
+      - test-secret-store-infisical
       - test-bash-memory-cgroup
       - build
     steps:

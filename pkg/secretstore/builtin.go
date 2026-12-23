@@ -8,5 +8,6 @@ func Builtin() []Provider {
 		Vault(),
 		AWSSecretsManager(),
 		AWSSSM(),
+		Infisical(),
 	}
 }
