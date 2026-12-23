@@ -104,17 +104,20 @@ func (e *Engine) fireInputWatchers(finished *models.Run, upstream *models.Pipeli
 		if loops {
 			continue
 		}
-		e.goBG(func() { e.inputRuns.do(id, func() { e.runInputWatcher(id) }) })
+		e.goBG(func() { e.inputRuns.do(id, func() { e.runInputWatcher(id, finished.ID) }) })
 	}
 }
 
-func (e *Engine) runInputWatcher(id string) {
-	_, err := e.RunPipelineOpts(id, RunOptions{
-		TriggeredBy: &models.RunAttribution{Kind: models.RunTriggerKindDependency},
-	})
-	if err != nil && !errors.Is(err, ErrEngineClosed) && !errors.Is(err, ErrPipelineIsDraft) {
-		log.Printf("input trigger: run %s: %v", id, err)
+func (e *Engine) runInputWatcher(id, finishedRunID string) {
+	// A run that waits on the queue has yet to read its input, and answers
+	// for this change too.
+	latest, err := e.store.GetLatestRunsByPipelineIDs([]string{id})
+	if err != nil {
+		log.Printf("input trigger: read the runs of %s: %v", id, err)
+	} else if run := latest[id]; run != nil && run.Status == models.RunStatusPending {
+		return
 	}
+	e.startDependent(id, finishedRunID)
 }
 
 // withCallers is the pipeline of run and those of the runs that called it.
@@ -190,32 +193,30 @@ func callsFrom(nodes []models.Node) []string {
 	return called
 }
 
-// coalescer runs a function for each key one at a time. Requests made while
-// it runs are answered by one more run after it.
+// coalescer runs a function for each key one at a time. Of those that arrive
+// while one runs, only the latest follows it.
 type coalescer struct {
-	mu    sync.Mutex
-	again map[string]bool // a key is present while its function runs
+	mu   sync.Mutex
+	next map[string]func() // a key is present while its function runs
 }
 
 func (c *coalescer) do(key string, fn func()) {
 	c.mu.Lock()
-	if _, running := c.again[key]; running {
-		c.again[key] = true
+	if _, running := c.next[key]; running {
+		c.next[key] = fn
 		c.mu.Unlock()
 		return
 	}
-	if c.again == nil {
-		c.again = make(map[string]bool)
+	if c.next == nil {
+		c.next = make(map[string]func())
 	}
-	for {
-		c.again[key] = false
+	for fn != nil {
+		c.next[key] = nil
 		c.mu.Unlock()
 		fn()
 		c.mu.Lock()
-		if !c.again[key] {
-			delete(c.again, key)
-			c.mu.Unlock()
-			return
-		}
+		fn = c.next[key]
 	}
+	delete(c.next, key)
+	c.mu.Unlock()
 }

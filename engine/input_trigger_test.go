@@ -227,7 +227,7 @@ func TestWritesDuringARunShareTheNext(t *testing.T) {
 	waiting := func() bool {
 		b.e.inputRuns.mu.Lock()
 		defer b.e.inputRuns.mu.Unlock()
-		return b.e.inputRuns.again["gen"]
+		return b.e.inputRuns.next["gen"] != nil
 	}
 	write()
 	<-started
@@ -259,7 +259,7 @@ func TestDatasetsOf(t *testing.T) {
 	}
 }
 
-func TestCoalescerRunsOnceMoreForWhatCameMeanwhile(t *testing.T) {
+func TestCoalescerRunsTheLatestOfWhatCameMeanwhile(t *testing.T) {
 	var c coalescer
 	var runs atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})
@@ -275,8 +275,9 @@ func TestCoalescerRunsOnceMoreForWhatCameMeanwhile(t *testing.T) {
 	}()
 	<-started
 	for range 5 {
-		c.do("g", func() { t.Error("ran beside the first") })
+		c.do("g", func() { t.Error("ran, though a later one came") })
 	}
+	c.do("g", func() { runs.Add(1) })
 	other := false
 	c.do("h", func() { other = true })
 	close(release)

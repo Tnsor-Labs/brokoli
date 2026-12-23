@@ -11,6 +11,22 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **`Engine.StartDependents` for a host of remote workers.** It starts what depends on a run
+  that a worker finished, and calling it again for the same run starts nothing more.
+  `Engine.StartRun` lets the host place those runs, and `Engine.NoFanOut` keeps a worker's
+  engine from starting them itself. Part of #1149. _hc12r_
+
+### Fixed
+
+- **More runs start what depends on them.** A pipeline that triggers on another's failure or
+  completion did not start when the other run was cancelled while it waited or was queued,
+  was refused by a worker, or was finished by recovery after a crash. _hc12r_
+- **Dependents go on the job queue** on a server that has one, as every other run does. They
+  used to run inside the worker that finished the upstream run, beyond its limit of runs. A
+  generator that already waits on the queue is not queued again for a later write. _hc12r_
+
 ## [0.30.0] - 2026-12-23
 
 ### Added

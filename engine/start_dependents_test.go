@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,6 +50,47 @@ func TestEveryFinishedRunStartsItsDependents(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"a cancel while it waits": func(t *testing.T, e *Engine, _ string) {
+			if err := e.CancelRun(park(t, e).ID); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a cancel before a worker takes it": func(t *testing.T, e *Engine, _ string) {
+			if err := e.CancelRun(unfinished(t, e, models.RunStatusPending).ID); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a worker that refuses it": func(t *testing.T, e *Engine, _ string) {
+			run := unfinished(t, e, models.RunStatusPending)
+			up, err := e.store.GetPipeline("up")
+			if err != nil {
+				t.Fatal(err)
+			}
+			up.Draft = true
+			if err := e.store.UpdatePipeline(up); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.ExecuteQueuedRun(run.ID, "up", nil); !errors.Is(err, ErrPipelineIsDraft) {
+				t.Fatal(err)
+			}
+		},
+		"recovery that finds its end": func(t *testing.T, e *Engine, _ string) {
+			if _, err := e.finalizeRecoveredRun(unfinished(t, e, models.RunStatusRunning), models.RunStatusSuccess, ""); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"recovery that gives it up": func(t *testing.T, e *Engine, _ string) {
+			if _, err := e.markRecoveryFailed(unfinished(t, e, models.RunStatusRunning), "lost"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"recovery of a run being cancelled": func(t *testing.T, e *Engine, _ string) {
+			run := unfinished(t, e, models.RunStatusRunning)
+			run.CancelRequested = true
+			if _, err := e.markRecoveryFailed(run, "lost"); err != nil {
+				t.Fatal(err)
+			}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, e, dir := waitTestEngine(t)
@@ -72,6 +114,17 @@ func TestEveryFinishedRunStartsItsDependents(t *testing.T) {
 			}
 		})
 	}
+}
+
+// unfinished is a run of "up" that nothing executes.
+func unfinished(t *testing.T, e *Engine, status models.RunStatus) *models.Run {
+	t.Helper()
+	now := time.Now().UTC()
+	run := &models.Run{ID: common.NewID(), PipelineID: "up", Status: status, StartedAt: &now}
+	if err := e.store.CreateRun(run); err != nil {
+		t.Fatal(err)
+	}
+	return run
 }
 
 func openGate(t *testing.T, gate string) {
