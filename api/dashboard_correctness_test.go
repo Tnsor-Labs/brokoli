@@ -2,6 +2,9 @@ package api
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,15 +137,26 @@ func TestDashboardSubSecondRunHasADuration(t *testing.T) {
 //
 // The zone is chosen from the current UTC hour so that the UTC date and the
 // local date always differ, whichever way the wall clock happens to sit.
+//
+// The zone comes from TZ in a process of its own: assigning time.Local here
+// races with any goroutine that reads the clock, such as the cleaner of a
+// connection pool an earlier test opened.
 func TestDashboardTrendsBucketByLocalDay(t *testing.T) {
+	const child = "BROKOLI_TEST_LOCAL_DAY_CHILD"
 	nowUTC := time.Now().UTC()
-	offset := -11 * time.Hour // local date is a day behind UTC
-	if nowUTC.Hour() >= 11 {
-		offset = 13 * time.Hour // local date is a day ahead of UTC
+	if os.Getenv(child) == "" {
+		zone := "Etc/GMT+11" // UTC-11: the local date is a day behind UTC
+		if nowUTC.Hour() >= 11 {
+			zone = "Etc/GMT-13" // UTC+13: a day ahead
+		}
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDashboardTrendsBucketByLocalDay$", "-test.v")
+		cmd.Env = append(os.Environ(), child+"=1", "TZ="+zone)
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: TestDashboardTrendsBucketByLocalDay") {
+			t.Fatalf("in %s: %v\n%s", zone, err, out)
+		}
+		return
 	}
-	saved := time.Local
-	time.Local = time.FixedZone("test-zone", int(offset.Seconds()))
-	t.Cleanup(func() { time.Local = saved })
 
 	localDay := nowUTC.In(time.Local).Format("2006-01-02")
 	utcDay := nowUTC.Format("2006-01-02")
