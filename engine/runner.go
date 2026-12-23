@@ -226,6 +226,10 @@ type Runner struct {
 	// once per run instead of once per node. Zero value ready; see
 	// lineage_gap.go for why a gap has to be visible on the run at all.
 	lineageGaps lineageGaps
+
+	// onStart and onEnd tell the engine that the run began and that Execute
+	// is done with it, whatever its status then is. Nil for a preview.
+	onStart, onEnd func(*models.Pipeline, *models.Run)
 }
 
 type edgeResolution uint8
@@ -424,6 +428,12 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 		common.RunAttr(r.run.ID), common.PipelineAttr(r.pipe.ID), common.TraceAttr(r.traceID))
 
 	r.emit(models.Event{Type: models.EventRunStarted, RunID: r.run.ID, PipelineID: r.pipe.ID})
+	if r.onStart != nil {
+		r.onStart(r.pipe, r.run)
+	}
+	if r.onEnd != nil {
+		defer func() { r.onEnd(r.pipe, r.run) }()
+	}
 	r.fireHook("on_start", nil)
 
 	// Initialize variable context — merge pipeline default params with runtime params

@@ -428,6 +428,7 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 	runner.orgID = pipe.OrgID
 	runner.params = full.Params
 	runner.acceptedRun = full
+	runner.onStart = nil // it started before it parked
 	runner.skipNodes = succeeded
 	runner.conditionResults = conditionResults
 	runner.artifactSourceRunIDs = artifactSourceRunIDs
@@ -485,7 +486,7 @@ func (e *Engine) TimeoutParkedRun(w models.ParkedWait, now time.Time) {
 		timedOut.OrgID, timedOut.PipelineName = pipe.OrgID, pipe.Name
 	}
 	e.eventCh <- timedOut
-	e.startDependents(&models.Run{ID: w.RunID, PipelineID: w.PipelineID, Status: models.RunStatusFailed})
+	e.endedWithoutRunner(&models.Run{ID: w.RunID, PipelineID: w.PipelineID, Status: models.RunStatusFailed})
 	common.SLog().Warn("parked run timed out", common.RunAttr(w.RunID), "node", w.NodeID, "error", msg)
 }
 

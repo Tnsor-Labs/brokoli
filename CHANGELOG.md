@@ -36,6 +36,11 @@ reconstruct from git archaeology.
   generator that already waits on the queue is not queued again for a later write. _hc12r_
 - **A run put back on the queue** after a lost delivery or a crash goes to a worker that has
   the drivers it needs, as it did the first time. _hc12r_
+- **OpenLineage hears about every run.** Runs started from the UI or the API, taken from
+  a queue, resumed, or woken from a wait were not reported. Neither was the end of a run that a
+  timeout, a cancel or recovery closed. A run that waits on a condition
+  is no longer reported as complete, and the error of a failed run has its secrets removed.
+  Events are sent in the background, so a slow catalogue no longer holds up runs. _hc12r_
 - **A busy server on SQLite no longer fails runs with "database is locked".** SQLite makes no
   promise about whose write comes next, so with a few busy writers one could wait five seconds
   and fail, and its run with it. The writers of a server now take turns in the order they
