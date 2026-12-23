@@ -76,6 +76,35 @@ The run detail shows the execution plan and node evidence. The dashboard and
 Lineage view make the same run useful after the first demo: you can see what
 was planned, what ran, and how the output relates to the input.
 
+## Hello World (Java task)
+
+[`hello-world-java`](hello-world-java) runs a Java method as a pipeline node. The
+task is a public static method that receives the rows of the node before it and
+returns rows ([`Greet.java`](hello-world-java/Greet.java)). Kotlin, Scala and
+Groovy work the same way, because Brokoli runs the compiled classes; add their
+runtime library to the bundle with `--jar`.
+
+It needs a **JDK 17 or newer on the machine that runs the tasks**: the server, or
+its workers. A JRE is not enough, because Brokoli compiles its small task runner
+with `javac` the first time. Brokoli uses the JDK it finds on `PATH` and never
+downloads one.
+
+With the server running, sign in with a token and run the script:
+
+```bash
+BROKOLI_TOKEN=... examples/hello-world-java/run.sh
+```
+
+The script compiles the class, packs it with `brokoli bundle jvm`, uploads the
+bundle, creates the pipeline in
+[`pipeline.json`](hello-world-java/pipeline.json) and runs it. The result is in
+`/tmp/brokoli-hello-world-java.csv`. The pipeline names the bundle by its digest,
+so it runs exactly the classes that were uploaded. To run changed code, upload the
+new bundle and put its digest in the pipeline.
+
+The [Brokoli JVM SDK](https://github.com/Tnsor-Labs/brokoli-jvm), which declares
+tasks and pipelines in code, is in development.
+
 ## A triage agent
 
 [`agents/triage`](agents/triage/README.md) is a reference agent for
