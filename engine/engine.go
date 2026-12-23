@@ -119,6 +119,9 @@ type Engine struct {
 	// phase 4). The server sets it; nil in a process that cannot save
 	// pipelines, where an apply_pipelines node fails and says so.
 	PipelineApplier PipelineApplier
+	// inputRuns holds each generator to one run at a time among those a
+	// change to its input starts.
+	inputRuns coalescer
 
 	// DataCapIssuer mints the data-plane capabilities a remotely
 	// dispatched task presents to fetch input too large to inline
@@ -1038,6 +1041,9 @@ func (e *Engine) fireTriggerModeDependents(finished *models.Run) {
 	if err != nil {
 		log.Printf("trigger-mode: list deps for org %s: %v", upstream.OrgID, err)
 		return
+	}
+	if finished.Status == models.RunStatusSuccess {
+		e.fireInputWatchers(finished, upstream, summaries)
 	}
 	for i := range summaries {
 		sum := &summaries[i]

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -14,11 +15,25 @@ import (
 )
 
 // recordingApplier answers every request with one change.
-type recordingApplier struct{ got []ApplyPipelinesRequest }
+type recordingApplier struct {
+	mu         sync.Mutex
+	got        []ApplyPipelinesRequest
+	generators []string
+	during     func() // called by each apply, when set
+}
 
 func (a *recordingApplier) ApplyPipelines(_ context.Context, req ApplyPipelinesRequest) ([]GeneratedChange, error) {
+	a.mu.Lock()
 	a.got = append(a.got, req)
+	a.mu.Unlock()
+	if a.during != nil {
+		a.during()
+	}
 	return []GeneratedChange{{Key: "x", Action: GeneratedCreated}}, nil
+}
+
+func (a *recordingApplier) Generators(string, string) ([]string, error) {
+	return a.generators, nil
 }
 
 func rowsOf(rows ...common.DataRow) *common.DataSet {
@@ -86,7 +101,7 @@ func generatorOf(config map[string]any) *models.Pipeline {
 }
 
 func TestValidateGenerator(t *testing.T) {
-	if ve := ValidatePipeline(generatorOf(map[string]any{"apply": "auto", "max_pipelines": 1000, "max_nodes": 5})); ve != nil && ve.HasErrors() {
+	if ve := ValidatePipeline(generatorOf(map[string]any{"apply": "auto", "max_pipelines": 1000, "max_nodes": 5, "run_on_input_change": true})); ve != nil && ve.HasErrors() {
 		t.Fatalf("a good generator was refused: %v", ve)
 	}
 	alone := generatorOf(nil)
@@ -96,6 +111,8 @@ func TestValidateGenerator(t *testing.T) {
 	two.Edges = append(two.Edges, models.Edge{From: "src", To: "again"})
 	grouped := generatorOf(nil)
 	grouped.Nodes[1] = models.Node{ID: "apply", Type: models.NodeTypeGroup, Name: "G", Nodes: []models.Node{{ID: "in", Type: models.NodeTypeApplyPipelines, Name: "In"}}}
+	unnamed := generatorOf(map[string]any{"run_on_input_change": true})
+	unnamed.Nodes[0] = models.Node{ID: "src", Type: models.NodeTypeSourceAPI, Name: "Read", Config: map[string]any{"url": "https://example.com/x"}}
 	mapped := generatorOf(map[string]any{"map": map[string]any{"over": "x"}})
 	for name, tc := range map[string]struct {
 		p    *models.Pipeline
@@ -106,6 +123,8 @@ func TestValidateGenerator(t *testing.T) {
 		"huge limit":   {generatorOf(map[string]any{"max_nodes": 501}), "'max_nodes' is 501"},
 		"text limit":   {generatorOf(map[string]any{"max_nodes": "9"}), "use a number"},
 		"allow_empty":  {generatorOf(map[string]any{"allow_empty": "no"}), "'allow_empty' is no"},
+		"trigger flag": {generatorOf(map[string]any{"run_on_input_change": 1}), "'run_on_input_change' is 1"},
+		"unnamed read": {unnamed, "needs a file or a database table"},
 		"no input":     {alone, "exactly 1 input"},
 		"two of them":  {two, "one apply_pipelines node"},
 		"in a group":   {grouped, "cannot be inside a group"},

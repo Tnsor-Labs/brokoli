@@ -89,6 +89,8 @@ type GeneratedChange struct {
 // it fails, the changes it had already made are returned beside the error.
 type PipelineApplier interface {
 	ApplyPipelines(ctx context.Context, req ApplyPipelinesRequest) ([]GeneratedChange, error)
+	// Generators lists the IDs of one workspace's generators.
+	Generators(orgID, workspaceID string) ([]string, error)
 }
 
 type applyPipelinesConfig struct {
@@ -96,6 +98,9 @@ type applyPipelinesConfig struct {
 	allowEmpty   bool
 	maxPipelines int
 	maxNodes     int
+	// runOnInputChange runs the generator when another pipeline writes one
+	// of its inputs.
+	runOnInputChange bool
 }
 
 func parseApplyPipelinesConfig(config map[string]any) (applyPipelinesConfig, error) {
@@ -107,19 +112,30 @@ func parseApplyPipelinesConfig(config map[string]any) (applyPipelinesConfig, err
 	default:
 		return cfg, fmt.Errorf(`'apply' is %v; use "review" (a person applies each change) or "auto"`, mode)
 	}
-	if raw, ok := config["allow_empty"]; ok && raw != nil {
-		allow, isBool := raw.(bool)
-		if !isBool {
-			return cfg, fmt.Errorf("'allow_empty' is %v; use true or false", raw)
-		}
-		cfg.allowEmpty = allow
-	}
 	var err error
+	if cfg.allowEmpty, err = flagSetting(config, "allow_empty"); err != nil {
+		return cfg, err
+	}
+	if cfg.runOnInputChange, err = flagSetting(config, "run_on_input_change"); err != nil {
+		return cfg, err
+	}
 	if cfg.maxPipelines, err = countSetting(config, "max_pipelines", defaultMaxPipelines, maxMaxPipelines); err != nil {
 		return cfg, err
 	}
 	cfg.maxNodes, err = countSetting(config, "max_nodes", maxPipelineNodes, maxPipelineNodes)
 	return cfg, err
+}
+
+// flagSetting reads true or false, and false when absent.
+func flagSetting(config map[string]any, key string) (bool, error) {
+	switch v := config[key].(type) {
+	case nil:
+		return false, nil
+	case bool:
+		return v, nil
+	default:
+		return false, fmt.Errorf("'%s' is %v; use true or false", key, v)
+	}
 }
 
 // countSetting reads a whole number between 1 and limit, or def when absent.
@@ -181,8 +197,11 @@ func validateGenerator(p *models.Pipeline, ve *ValidationError) {
 		ve.Add("A pipeline can have one apply_pipelines node; each would retire what the other made")
 	}
 	for _, n := range appliers {
-		if _, err := parseApplyPipelinesConfig(n.Config); err != nil {
+		cfg, err := parseApplyPipelinesConfig(n.Config)
+		if err != nil {
 			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
+		} else if cfg.runOnInputChange && len(readsOf(p)) == 0 {
+			ve.Add(fmt.Sprintf("Node %q: 'run_on_input_change' needs a file or a database table that this pipeline reads", n.Name))
 		}
 		inputs := 0
 		for _, e := range p.Edges {

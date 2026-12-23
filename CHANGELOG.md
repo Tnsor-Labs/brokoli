@@ -35,6 +35,10 @@ reconstruct from git archaeology.
   and one bad definition changes nothing. A generator acts with the current permissions of
   whoever last saved it. Generated pipelines are read-only and say which generator made
   them. See [Generators](docs/generators.md). Closes #970. _hc12r_
+- **A generator can run when its input changes.** With `run_on_input_change` on its
+  `apply_pipelines` node, it runs after another pipeline in its workspace writes a file or
+  table it reads, going by lineage. Writes that finish close together share a run, and a
+  generator never starts itself. See [Generators](docs/generators.md). Closes #971. _hc12r_
 - **A host can run plugins its own way.** `plugins.Manager.Launch` receives every plugin
   call made for a node, so a program built on core can run plugins in a sandbox and keep
   the manager's cursors, units and logs. The server gives its cursor store to every

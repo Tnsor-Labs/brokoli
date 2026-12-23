@@ -521,4 +521,22 @@ Saving belongs to the server, so the engine hands the pipelines to a
 the node, and `pipeline-generators` is advertised only by a server that runs
 pipelines itself.
 
-Not here: the SDK API, and triggers from lineage (phase 5).
+The SDKs compile `apply_pipelines` and `applyPipelines` to this node.
+
+## Update 2026-12-23: phase 5 in core (`run_on_input_change`)
+
+A generator that sets `run_on_input_change` runs after another pipeline of its
+workspace succeeds and has, in lineage, a sink on one of the generator's
+sources.
+
+- **It is a setting, not a rule of its own.** The generator's sources already
+  declare its inputs, so there is nothing else to name and keep up to date.
+- **The match is on lineage's names**, computed when a run finishes. Nothing is
+  stored, so nothing goes stale when a pipeline or a variable changes. Names
+  leave out a table's connection. A match that is wrong costs one run that
+  changes nothing, while a missed one would leave pipelines out of date.
+- **A loop is refused by looking ahead.** Before a generator is started, what
+  its run leads to is followed through trigger dependencies, `call` nodes and
+  other such generators. If that reaches the pipeline that just finished, or
+  one that called it, the generator is not started.
+- **It runs where generators run**: in a server that executes its own runs.

@@ -56,6 +56,11 @@ type generators struct {
 
 var _ engine.PipelineApplier = (*generators)(nil)
 
+// Generators implements engine.PipelineApplier.
+func (g *generators) Generators(orgID, workspaceID string) ([]string, error) {
+	return g.gs.inWorkspace(orgID, workspaceID)
+}
+
 func registerGeneratorRoutes(r chi.Router, g *generators, e *engine.Engine) {
 	g.ph.generators = g.gs
 	if e != nil {
