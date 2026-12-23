@@ -75,7 +75,7 @@ func checkMoveInStore(t *testing.T, files fileTransport) {
 	}
 	// The S3 and Cloud Storage emulators ignore conditions; what is sent to
 	// those two is checked in TestAnS3MoveIsConditional and its GCS twin.
-	if err := files.move(ctx, "in/b.csv", "archive/b.csv", before); err == nil && files.scheme() == "azblob" {
+	if err := files.move(ctx, "in/b.csv", "archive/b.csv", before); files.scheme() == "azblob" && (err == nil || version("archive/b.csv") != "") {
 		t.Errorf("moved a file that changed since it was read")
 	}
 	if err := files.move(ctx, "in/b.csv", to, version("in/b.csv")); err == nil && files.scheme() != "s3" && files.scheme() != "gs" {
