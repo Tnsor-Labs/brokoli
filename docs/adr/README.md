@@ -109,7 +109,7 @@ predicted. Do this in the same PR as the code change where possible.
 | [ADR-039](./039-lineage-that-says-how-it-knows.md) | Lineage that says how it knows | Proposed |
 | [ADR-040](./040-remote-file-locations-for-file-nodes.md) | Remote file locations for file nodes | Proposed |
 | [ADR-041](./041-external-secret-stores.md) | External secret stores — credentials stay in the customer's secret manager | Proposed |
-| [ADR-042](./042-bigquery-native-backend.md) | Native BigQuery backend | Proposed |
+| [ADR-042](./042-bigquery-native-backend.md) | Native BigQuery backend | Accepted |
 | [ADR-043](./043-arrow-native-database-migration.md) | Arrow-native database migration transport | Proposed |
 | [ADR-044](./044-composable-runtime-and-feature-distribution.md) | Composable runtime and feature distribution | Proposed |
 | [ADR-045](./045-optional-native-worker-capabilities.md) | Optional native worker capabilities | Proposed |

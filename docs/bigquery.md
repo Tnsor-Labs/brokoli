@@ -68,8 +68,9 @@ Sink writes are load jobs:
 
 - `append` uses `WRITE_APPEND`.
 - `overwrite` uses `WRITE_TRUNCATE_DATA` and preserves the existing table schema.
-- `create_table` is supported through BigQuery's create-if-needed behavior.
-- `upsert` is refused by name in this phase.
+- A table that does not exist is created.
+- `upsert` and unknown modes are refused. When the node names a `uri`, saving
+  the pipeline already reports the upsert.
 
 The local emulator is opt-in. Start it with `docker compose -f
 docker-compose.test.yml up -d bigquery`, set

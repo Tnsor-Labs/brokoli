@@ -1261,6 +1261,9 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 	if uri == "" {
 		return nil, fmt.Errorf("sink_db node requires 'uri' config")
 	}
+	if err := RefuseUnearnedWrite(uri, sinkMode(node)); err != nil {
+		return nil, fmt.Errorf("sink_db: %w", err)
+	}
 	if isBigQueryURI(uri) {
 		if len(input.Rows) == 1 {
 			if _, ok := input.Rows[0]["sql_output"].(string); ok {
@@ -1287,9 +1290,6 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 		return nil, nil
 	}
 	if err := refuseNativeDatabase(uri, "writes"); err != nil {
-		return nil, fmt.Errorf("sink_db: %w", err)
-	}
-	if err := RefuseUnearnedWrite(uri, sinkMode(node)); err != nil {
 		return nil, fmt.Errorf("sink_db: %w", err)
 	}
 	// ADR-027's resume carve-out, surfaced in the run at risk rather than

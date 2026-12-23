@@ -423,8 +423,8 @@ func CheckBigQueryConnection(ctx context.Context, uri string, config map[string]
 }
 
 func LoadBigQuery(ctx context.Context, uri, table, mode string, data *common.DataSet, config map[string]interface{}, auth googleAuth) error {
-	if strings.EqualFold(strings.TrimSpace(mode), ModeUpsert) {
-		return fmt.Errorf("BigQuery does not support upsert in this build")
+	if err := RefuseUnearnedWrite(uri, mode); err != nil {
+		return err
 	}
 	u, err := url.Parse(uri)
 	if err != nil || u.Hostname() == "" {
