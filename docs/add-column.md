@@ -90,7 +90,7 @@ Names are not case-sensitive.
 | --- | --- |
 | `if(condition, a, b)` | `a` when the condition is true, otherwise `b`, or null when `b` is left out |
 | `coalesce(a, b, ...)` | the first value that is not null |
-| `concat(a, b, ...)` | the values joined as text |
+| `concat(a, b, ...)` | the values joined as text, or null when one of them is null |
 | `upper(x)` `lower(x)` | the text in upper or lower case |
 | `trim(x)` | the text without spaces at either end |
 | `length(x)` | the number of characters |
@@ -130,8 +130,10 @@ for 10 and 5, because it always has, and pipelines rely on it. Put the sum in
 parentheses to add: `(price + tax)`. Next to any other operator, `+` adds:
 `price + tax * 2`.
 
-In a plain chain, a null value is written as `<nil>`. Use `concat` or
-`coalesce` when a part can be missing.
+In a plain chain, a null value is written as `<nil>`. With `concat`, or next
+to a function that returns text, one null part makes the whole result null.
+When a part can be missing, say what to write instead:
+`concat(first_name, ' ', coalesce(last_name, ''))`.
 
 ## In the editor
 

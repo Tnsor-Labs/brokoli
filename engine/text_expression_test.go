@@ -175,3 +175,24 @@ func BenchmarkAddColumn(b *testing.B) {
 		}
 	}
 }
+
+func TestAddColumnReadsWholeWords(t *testing.T) {
+	row := func() common.DataRow { return common.DataRow{"a": true, "b": true, "n": 3.0} }
+	for expression, want := range map[string]any{
+		"not not a":      true,
+		"(--n)":          3.0,
+		"(a and b)":      true,
+		"(aand b)":       "(aand b)",
+		"(n > 2and b)":   "(n > 2and b)",
+		"(n > 2 and b)":  true,
+		"concat(n, nil)": "concat(n, nil)",
+	} {
+		if got := addColumnOf(t, expression, row()); got != want {
+			t.Errorf("%s gives %#v, want %#v", expression, got, want)
+		}
+	}
+	// A column can have a keyword's name.
+	if got := addColumnOf(t, "not * 2", common.DataRow{"not": 4.0}); got != 8.0 {
+		t.Errorf("a column named not gives %#v", got)
+	}
+}
