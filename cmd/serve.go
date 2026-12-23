@@ -168,12 +168,10 @@ var serveCmd = &cobra.Command{
 		// persisting the cursor they return. Both built-in stores satisfy
 		// the interface; a store that does not leaves StateStore nil and
 		// the manager keeps its store-less behaviour (read from the start,
-		// warn once). See Tnsor-Labs/brokoli#993.
-		if pluginMgr != nil {
-			if css, ok := s.(plugins.ConnectorStateStore); ok {
-				pluginMgr.StateStore = css
-				log.Printf("plugins: incremental connector state persists across runs")
-			}
+		// warn once). Executors registered before this command ran get the
+		// store too. See Tnsor-Labs/brokoli#993.
+		if css, ok := s.(plugins.ConnectorStateStore); ok {
+			keepConnectorState(Extensions.Executors, css)
 		}
 
 		// Keep the server's own state out of reach of pipeline file
@@ -1468,4 +1466,16 @@ func ensureManagedDrivers(ctx context.Context) error {
 	}
 	log.Printf("Worker: %d managed native driver(s) ready (%s)", len(set), time.Since(start).Round(time.Millisecond))
 	return nil
+}
+
+// keepConnectorState gives every executor that keeps plugin cursors the store
+// to keep them in.
+func keepConnectorState(executors []extensions.NodeExecutor, s plugins.ConnectorStateStore) {
+	for _, ex := range executors {
+		if keeper, ok := ex.(interface {
+			SetStateStore(plugins.ConnectorStateStore)
+		}); ok {
+			keeper.SetStateStore(s)
+		}
+	}
 }

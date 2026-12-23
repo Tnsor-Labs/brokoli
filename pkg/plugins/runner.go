@@ -50,6 +50,9 @@ type Runner struct {
 	// every run of the suite.
 	terminationGrace time.Duration
 
+	// launch, when set, makes the call in place of a local process.
+	launch func(ctx context.Context, cmd Command, stdinJSON []byte, extraStdin io.Reader) (*RunResult, error)
+
 	// LogHandler is called for every MsgLog line the plugin emits
 	// (via stdout) and for every non-empty stderr line. If nil, logs
 	// are dropped. Runners in production wire this to the run log
@@ -164,6 +167,9 @@ type RunResult struct {
 func (r *Runner) Run(ctx context.Context, cmd Command, stdinJSON []byte, extraStdin io.Reader) (*RunResult, error) {
 	if r.manifest == nil {
 		return nil, errors.New("runner: nil manifest")
+	}
+	if r.launch != nil {
+		return r.launch(ctx, cmd, stdinJSON, extraStdin)
 	}
 
 	ctx, cancel := r.invocationContext(ctx)
@@ -475,6 +481,9 @@ func (r *Runner) Write(ctx context.Context, cfg Config, stream string, records [
 	// Serialize records into a pipe reader so the runner can stream them
 	// in alongside the header without buffering the whole dataset.
 	pr, pw := io.Pipe()
+	// A call that ends without reading every record would leave the writer
+	// waiting for a reader.
+	defer pr.Close()
 	go func() {
 		defer pw.Close()
 		for _, rec := range records {
