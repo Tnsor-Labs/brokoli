@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/big"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -422,10 +423,8 @@ func validateEnumValue(raw interface{}, t Type, path string) error {
 	if !ok {
 		return fmt.Errorf("%s: expected an enum string value, got %T", path, raw)
 	}
-	for _, v := range t.Values {
-		if v == s {
-			return nil
-		}
+	if slices.Contains(t.Values, s) {
+		return nil
 	}
 	return fmt.Errorf("%s: %q is not one of the declared enum values %v", path, s, t.Values)
 }

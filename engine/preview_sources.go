@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -48,9 +49,7 @@ func previewNode(n models.Node, rows int) models.Node {
 			return n
 		}
 		limited := make(map[string]interface{}, len(pag)+1)
-		for k, v := range pag {
-			limited[k] = v
-		}
+		maps.Copy(limited, pag)
 		if current, ok := previewInt(pag["max_records"]); !ok || current <= 0 || current > rows {
 			limited["max_records"] = rows
 		}
@@ -65,9 +64,7 @@ func previewNode(n models.Node, rows int) models.Node {
 // the node's config is the pipeline's, shared with whatever else holds it.
 func withConfig(config map[string]interface{}, key string, value interface{}) map[string]interface{} {
 	out := make(map[string]interface{}, len(config)+1)
-	for k, v := range config {
-		out[k] = v
-	}
+	maps.Copy(out, config)
 	out[key] = value
 	return out
 }

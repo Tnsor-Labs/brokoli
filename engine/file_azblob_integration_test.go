@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,9 +82,7 @@ func (f *azuriteFixture) config(extra map[string]interface{}) map[string]interfa
 	cfg := map[string]interface{}{
 		"account": azuriteAccount, "container": f.container, "key": azuriteKey, "endpoint": f.endpoint,
 	}
-	for k, v := range extra {
-		cfg[k] = v
-	}
+	maps.Copy(cfg, extra)
 	return cfg
 }
 

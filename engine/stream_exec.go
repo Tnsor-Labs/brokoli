@@ -341,7 +341,7 @@ func executeCodeNodeStreamed(parent context.Context, script string, bundle *code
 
 	stderrStr := stderr.String()
 	var cleanStderr []string
-	for _, line := range strings.Split(stderrStr, "\n") {
+	for line := range strings.SplitSeq(stderrStr, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#PROGRESS:") {
 			continue
@@ -550,10 +550,7 @@ func previewFromRef(outputs *nodeOutputs, ref *artifact.DatasetRef, previewRows 
 		if len(out.Columns) == 0 {
 			out.Columns = batch.Columns
 		}
-		need := previewRows - len(out.Rows)
-		if need > len(batch.Rows) {
-			need = len(batch.Rows)
-		}
+		need := min(previewRows-len(out.Rows), len(batch.Rows))
 		out.Rows = append(out.Rows, batch.Rows[:need]...)
 	}
 	if out.Columns == nil {
@@ -1130,10 +1127,7 @@ func (r *Runner) runSinkAPIStreamed(ctx context.Context, node models.Node, input
 		if len(pending) == 0 {
 			return nil, io.EOF
 		}
-		n := cfg.batchSize
-		if n > len(pending) {
-			n = len(pending)
-		}
+		n := min(cfg.batchSize, len(pending))
 		out := &common.DataSet{Columns: inputRef.Columns, Rows: pending[:n]}
 		pending = pending[n:]
 		return out, nil

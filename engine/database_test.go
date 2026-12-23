@@ -3,6 +3,7 @@ package engine
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,10 +54,8 @@ func TestDetectDriverSchemeMapping(t *testing.T) {
 // a test file: no test in this package imports go-ora, so removing that
 // import fails here rather than passing on the tests' own registration.
 func TestOracleDriverIsCompiledIn(t *testing.T) {
-	for _, name := range sql.Drivers() {
-		if name == "oracle" {
-			return
-		}
+	if slices.Contains(sql.Drivers(), "oracle") {
+		return
 	}
 	t.Fatalf("no database/sql driver named oracle is registered: %v", sql.Drivers())
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 )
 
 // The code-node worker protocol (ADR-029): a sibling of the plugin
@@ -202,10 +203,5 @@ func ReadFrame(r io.Reader) (frameType byte, payload []byte, err error) {
 }
 
 func isCodeProtocolVersionSupported(v int) bool {
-	for _, s := range SupportedCodeProtocolVersions {
-		if s == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(SupportedCodeProtocolVersions, v)
 }

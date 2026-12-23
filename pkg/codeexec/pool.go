@@ -83,10 +83,7 @@ func GlobalPool() *Pool {
 func NewPool() *Pool {
 	maxWorkers := envInt("BROKOLI_CODE_POOL_MAX_WORKERS")
 	if maxWorkers <= 0 {
-		maxWorkers = runtime.NumCPU() / 2
-		if maxWorkers < 2 {
-			maxWorkers = 2
-		}
+		maxWorkers = max(runtime.NumCPU()/2, 2)
 	}
 	maxExecs := envInt("BROKOLI_CODE_POOL_MAX_EXECS")
 	if maxExecs <= 0 {

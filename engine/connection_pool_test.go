@@ -28,7 +28,7 @@ func TestConnectionPoolsBoundsInUse(t *testing.T) {
 	ctx := context.Background()
 
 	// Fill a 2-slot pool.
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if err := p.Acquire(ctx, "wh", 2, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -91,10 +91,8 @@ func TestConnectionPoolsHighWaterMark(t *testing.T) {
 	p := newConnectionPools(nil)
 	var inUse, peak int32
 	var wg sync.WaitGroup
-	for i := 0; i < 40; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 40 {
+		wg.Go(func() {
 			if err := p.Acquire(context.Background(), "hw", 3, nil); err != nil {
 				t.Error(err)
 				return
@@ -109,7 +107,7 @@ func TestConnectionPoolsHighWaterMark(t *testing.T) {
 			time.Sleep(2 * time.Millisecond)
 			atomic.AddInt32(&inUse, -1)
 			p.Release("hw")
-		}()
+		})
 	}
 	wg.Wait()
 	if got := atomic.LoadInt32(&peak); got > 3 {
@@ -310,7 +308,7 @@ func TestConnectionPoolNeverExceedsBudgetOnLivePostgres(t *testing.T) {
 	// explicit pool: escape hatch (so the query needs no conn_id
 	// rewriting -- the budget is the thing under test, not resolution).
 	marker := fmt.Sprintf("poolmark_%d", time.Now().UnixNano())
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		p := &models.Pipeline{
 			ID: fmt.Sprintf("cp-%d", i), Name: fmt.Sprintf("cp-%d", i), Enabled: true,
 			Nodes: []models.Node{{ID: "q", Type: models.NodeTypeSourceDB, Name: "Q",
@@ -333,7 +331,7 @@ func TestConnectionPoolNeverExceedsBudgetOnLivePostgres(t *testing.T) {
 	}
 	defer db.Close()
 	stopSampling := make(chan struct{})
-	var peak int32
+	var peak atomic.Int32
 	go func() {
 		for {
 			select {
@@ -348,8 +346,8 @@ func TestConnectionPoolNeverExceedsBudgetOnLivePostgres(t *testing.T) {
 				continue
 			}
 			for {
-				old := atomic.LoadInt32(&peak)
-				if n <= old || atomic.CompareAndSwapInt32(&peak, old, n) {
+				old := peak.Load()
+				if n <= old || peak.CompareAndSwap(old, n) {
 					break
 				}
 			}
@@ -358,7 +356,7 @@ func TestConnectionPoolNeverExceedsBudgetOnLivePostgres(t *testing.T) {
 
 	var wg sync.WaitGroup
 	runIDs := make([]string, 4)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -376,10 +374,10 @@ func TestConnectionPoolNeverExceedsBudgetOnLivePostgres(t *testing.T) {
 	wg.Wait()
 	close(stopSampling)
 
-	if got := atomic.LoadInt32(&peak); got > 2 {
+	if got := peak.Load(); got > 2 {
 		t.Fatalf("the SERVER saw %d concurrent executions through a 2-slot pool", got)
 	}
-	if atomic.LoadInt32(&peak) == 0 {
+	if peak.Load() == 0 {
 		t.Fatal("sampling saw nothing; the assertion proved nothing")
 	}
 

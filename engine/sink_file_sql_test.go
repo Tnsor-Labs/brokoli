@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,9 +43,7 @@ func runSQLSinkPipeline(t *testing.T, outName string, sinkCfg map[string]interfa
 	eng := drainEngineOnCleanup(t, NewEngine(st))
 
 	cfg := map[string]interface{}{"path": out, "format": "sql"}
-	for k, v := range sinkCfg {
-		cfg[k] = v
-	}
+	maps.Copy(cfg, sinkCfg)
 
 	id := fmt.Sprintf("sqlsink-%d", time.Now().UnixNano())
 	p := &models.Pipeline{

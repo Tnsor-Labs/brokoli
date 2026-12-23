@@ -47,7 +47,7 @@ func previewOne(t *testing.T, node models.Node) PreviewNode {
 func TestAPreviewReadsTheFirstRowsOfACSV(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("id,name\n")
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		fmt.Fprintf(&b, "%d,n%d\n", i, i)
 	}
 	b.WriteString("\"unterminated,quote\n") // a whole read fails here
@@ -96,9 +96,9 @@ func TestAPreviewStopsAScriptThatEmits(t *testing.T) {
 
 func TestAPreviewFetchesOnlyThePagesItNeeds(t *testing.T) {
 	allowLoopback(t)
-	var pages int32
+	var pages atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&pages, 1)
+		pages.Add(1)
 		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		items := []map[string]interface{}{}
@@ -115,7 +115,7 @@ func TestAPreviewFetchesOnlyThePagesItNeeds(t *testing.T) {
 	if n.Status != string(models.RunStatusSuccess) || len(n.Rows) != 5 {
 		t.Fatalf("api preview = %+v", n)
 	}
-	if got := atomic.LoadInt32(&pages); got > 3 {
+	if got := pages.Load(); got > 3 {
 		t.Fatalf("fetched %d pages for 5 rows of 2 per page", got)
 	}
 }

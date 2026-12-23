@@ -48,7 +48,7 @@ func CORS(next http.Handler) http.Handler {
 		origin := r.Header.Get("Origin")
 
 		if origin != "" && allowedOrigins != "" {
-			for _, allowed := range strings.Split(allowedOrigins, ",") {
+			for allowed := range strings.SplitSeq(allowedOrigins, ",") {
 				if strings.TrimSpace(allowed) == origin {
 					w.Header().Set("Access-Control-Allow-Origin", origin)
 					w.Header().Set("Vary", "Origin")

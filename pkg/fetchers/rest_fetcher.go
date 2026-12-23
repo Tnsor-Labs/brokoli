@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -570,10 +571,7 @@ func (f *RESTFetcher) fetchPaginated(ctx context.Context, source string, baseOpt
 	execCfg, _ := asStringMap(fullOptions["execution"])
 	minInterval := requestInterval(execCfg)
 
-	maxConcurrency := intOpt(execCfg, "max_concurrency", 1)
-	if maxConcurrency < 1 {
-		maxConcurrency = 1
-	}
+	maxConcurrency := max(intOpt(execCfg, "max_concurrency", 1), 1)
 
 	checkpointEvery := intOpt(execCfg, "checkpoint_every", 0)
 
@@ -793,7 +791,7 @@ func (f *RESTFetcher) paginateOffset(source string, baseOptions RequestOptions, 
 
 		offsets := make([]int, batch)
 		opts := make([]RequestOptions, batch)
-		for i := 0; i < batch; i++ {
+		for i := range batch {
 			offsets[i] = offset + i*pageSize
 			opts[i] = buildOpts(offsets[i])
 		}
@@ -854,7 +852,7 @@ func (f *RESTFetcher) paginateNumbered(source string, baseOptions RequestOptions
 
 		pages := make([]int, batch)
 		opts := make([]RequestOptions, batch)
-		for i := 0; i < batch; i++ {
+		for i := range batch {
 			pages[i] = page + i
 			opts[i] = buildOpts(pages[i])
 		}
@@ -1017,7 +1015,7 @@ func parseLinkHeader(header, rel string) string {
 	if header == "" {
 		return ""
 	}
-	for _, part := range strings.Split(header, ",") {
+	for part := range strings.SplitSeq(header, ",") {
 		segments := strings.Split(part, ";")
 		if len(segments) < 2 {
 			continue
@@ -1053,12 +1051,8 @@ func requestInterval(execCfg map[string]interface{}) time.Duration {
 
 func mergeParams(base map[string]string, extra map[string]string) map[string]string {
 	merged := make(map[string]string, len(base)+len(extra))
-	for k, v := range base {
-		merged[k] = v
-	}
-	for k, v := range extra {
-		merged[k] = v
-	}
+	maps.Copy(merged, base)
+	maps.Copy(merged, extra)
 	return merged
 }
 

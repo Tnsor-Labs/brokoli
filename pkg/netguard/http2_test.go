@@ -60,8 +60,7 @@ func TestClientSpeaksHTTP2AndMultiplexes(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, burst)
 	for range burst {
-		wg.Add(1)
-		go func() { defer wg.Done(); errs <- get() }()
+		wg.Go(func() { errs <- get() })
 	}
 	wg.Wait()
 	close(errs)

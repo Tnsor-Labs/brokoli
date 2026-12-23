@@ -376,7 +376,7 @@ func BenchmarkSchemaDiscovery(b *testing.B) {
 
 	// A realistic sample for the inference path to chew on.
 	rows := make([]common.DataRow, 0, 1000)
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		rows = append(rows, common.DataRow{
 			"id": int64(i), "name": fmt.Sprintf("name-%d", i),
 			"amount": "12345.6789", "flag": i%2 == 0,

@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"maps"
 	"net/url"
 	"sort"
 	"strconv"
@@ -355,9 +356,7 @@ func (c *Connection) BuildURI() string {
 	case ConnTypeMSSQL:
 		u := &url.URL{Scheme: "sqlserver", User: c.userinfo(), Host: c.hostPort(1433)}
 		q := url.Values{}
-		for k, v := range opts {
-			q[k] = v
-		}
+		maps.Copy(q, opts)
 		if c.Schema != "" {
 			q.Set("database", c.Schema)
 		}

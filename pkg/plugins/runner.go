@@ -256,9 +256,7 @@ func (r *Runner) Run(ctx context.Context, cmd Command, stdinJSON []byte, extraSt
 	// line becomes an info-level log entry. Plugins that want levels
 	// should emit MsgLog on stdout instead.
 	var stderrWG sync.WaitGroup
-	stderrWG.Add(1)
-	go func() {
-		defer stderrWG.Done()
+	stderrWG.Go(func() {
 		sc := bufio.NewScanner(stderr)
 		sc.Buffer(make([]byte, 1<<16), 1<<20)
 		for sc.Scan() {
@@ -274,7 +272,7 @@ func (r *Runner) Run(ctx context.Context, cmd Command, stdinJSON []byte, extraSt
 			}
 			_, _ = io.Copy(io.Discard, stderr)
 		}
-	}()
+	})
 
 	// Decode stdout into a RunResult.
 	result := &RunResult{}

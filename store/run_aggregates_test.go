@@ -122,7 +122,7 @@ func TestAggregateCountsEveryRun(t *testing.T) {
 	s := aggregateTestStore(t)
 	const n = 300
 	started := time.Now().UTC().Add(-time.Hour)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		seedAggRun(t, s, "p1", fmt.Sprintf("r%04d", i), models.RunStatusSuccess, started)
 	}
 	rows, err := s.AggregateRunsByPipelineStatus(started.Add(-time.Minute), RunScope{})

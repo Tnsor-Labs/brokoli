@@ -30,7 +30,7 @@ import (
 
 func upsertRows(n, offset int, tag string) *common.DataSet {
 	rows := make([]common.DataRow, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		rows = append(rows, common.DataRow{
 			"id": int64(i + offset), "city": fmt.Sprintf("%s-%d", tag, i%20),
 			"amount": 10.25, "note": "note " + tag,
@@ -363,7 +363,7 @@ func benchUpsertBackend(b *testing.B, uri, dialect, createSQL string) {
 
 func upsertRowsBench(n int) *common.DataSet {
 	rows := make([]common.DataRow, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		rows = append(rows, common.DataRow{
 			"id": int64(i), "city": fmt.Sprintf("city-%d", i%50),
 			"amount": 10.25, "note": "some note text here"})

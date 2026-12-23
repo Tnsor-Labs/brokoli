@@ -173,7 +173,7 @@ func TestPipeline_Validate_EmptyName(t *testing.T) {
 
 func TestPipeline_Validate_NameTooLong(t *testing.T) {
 	longName := ""
-	for i := 0; i < 256; i++ {
+	for range 256 {
 		longName += "a"
 	}
 	p := &Pipeline{Name: longName}
@@ -184,7 +184,7 @@ func TestPipeline_Validate_NameTooLong(t *testing.T) {
 
 func TestPipeline_Validate_DescriptionTooLong(t *testing.T) {
 	longDesc := ""
-	for i := 0; i < 2001; i++ {
+	for range 2001 {
 		longDesc += "a"
 	}
 	p := &Pipeline{Name: "Valid Name", Description: longDesc}

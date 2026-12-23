@@ -33,10 +33,7 @@ func batchesOf(ds *common.DataSet, n int) func() (*common.DataSet, error) {
 		if i >= len(ds.Rows) {
 			return nil, io.EOF
 		}
-		end := i + n
-		if end > len(ds.Rows) {
-			end = len(ds.Rows)
-		}
+		end := min(i+n, len(ds.Rows))
 		b := &common.DataSet{Columns: ds.Columns, Rows: ds.Rows[i:end]}
 		i = end
 		return b, nil

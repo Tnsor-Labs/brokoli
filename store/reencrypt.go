@@ -159,7 +159,7 @@ func collectChanges(ctx context.Context, db *sql.DB, cfg *crypto.Config, st secr
 		}
 		scopeKey := asString(cells[0])
 		ch := rowChange{}
-		for i := 0; i < nkeys; i++ {
+		for i := range nkeys {
 			ch.keyVals = append(ch.keyVals, asString(cells[1+i]))
 		}
 		for i, col := range st.cols {
@@ -291,8 +291,8 @@ func classifyManaged(v string) (cipher, prefix string, managed bool) {
 	if v == "" || v == "********" {
 		return "", "", false
 	}
-	if strings.HasPrefix(v, "encrypted://") {
-		return strings.TrimPrefix(v, "encrypted://"), "encrypted://", true
+	if after, ok := strings.CutPrefix(v, "encrypted://"); ok {
+		return after, "encrypted://", true
 	}
 	if strings.ContainsRune(v, ':') {
 		return "", "", false // some other reference scheme

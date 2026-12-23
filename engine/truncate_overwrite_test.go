@@ -98,7 +98,7 @@ func TestTruncateOverwriteLeavesNoBloat(t *testing.T) {
 
 	rows := func(n int) *common.DataSet {
 		ds := &common.DataSet{Columns: []string{"id", "payload"}}
-		for i := 0; i < n; i++ {
+		for i := range n {
 			ds.Rows = append(ds.Rows, common.DataRow{"id": i, "payload": strings.Repeat("x", 200)})
 		}
 		return ds
@@ -115,7 +115,7 @@ func TestTruncateOverwriteLeavesNoBloat(t *testing.T) {
 		t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE IF EXISTS ` + table) })
 
 		cfg := SQLGenConfig{Dialect: "postgres", Table: table, Mode: ModeOverwrite, Truncate: truncate}
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			if _, err := copyBatchesToPostgres(context.Background(), uri, cfg,
 				[]string{"id", "payload"}, oneShot(rows(5000))); err != nil {
 				t.Fatalf("overwrite %d: %v", i, err)

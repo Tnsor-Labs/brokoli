@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"os"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -420,12 +422,8 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 
 	// Initialize variable context — merge pipeline default params with runtime params
 	mergedParams := make(map[string]string)
-	for k, v := range r.pipe.Params {
-		mergedParams[k] = v
-	}
-	for k, v := range r.params {
-		mergedParams[k] = v
-	}
+	maps.Copy(mergedParams, r.pipe.Params)
+	maps.Copy(mergedParams, r.params)
 	r.varCtx = NewVariableContext(mergedParams, r.run.ID, now)
 	// ADR-028: the run's data interval, resolvable as ${interval.start}
 	// and ${interval.end}. Taken from the run row rather than the runner
@@ -624,8 +622,7 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 			}
 		}
 		if runErr != nil {
-			var park *WaitParkError
-			if errors.As(runErr, &park) {
+			if park, ok := errors.AsType[*WaitParkError](runErr); ok {
 				return r.run, r.parkRun(park)
 			}
 			return r.run, r.failRun(runErr)
@@ -675,8 +672,7 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 	// This keeps that true should a later change add an exit: a failure
 	// has one way out, so what a failed run does is decided in one place.
 	if runErr != nil {
-		var park *WaitParkError
-		if errors.As(runErr, &park) {
+		if park, ok := errors.AsType[*WaitParkError](runErr); ok {
 			return r.run, r.parkRun(park)
 		}
 		return r.run, r.failRun(runErr)
@@ -1937,10 +1933,8 @@ var externalExecutorSinkTypes = map[models.NodeType]bool{
 // declared capability is a stronger statement of intent than the type
 // name, and an SDK can tag a `code` node as a sink.
 func externalExecutorMustReturnData(n models.Node) bool {
-	for _, c := range n.Capabilities {
-		if c == models.CapabilitySink {
-			return false
-		}
+	if slices.Contains(n.Capabilities, models.CapabilitySink) {
+		return false
 	}
 	return !externalExecutorSinkTypes[n.Type]
 }
@@ -2592,13 +2586,7 @@ func defaultMaxParallelNodes(r *Runner) int {
 		}
 	}
 
-	n := 4 * runtime.GOMAXPROCS(0)
-	if n < minMaxParallelNodes {
-		n = minMaxParallelNodes
-	}
-	if n > maxMaxParallelNodes {
-		n = maxMaxParallelNodes
-	}
+	n := min(max(4*runtime.GOMAXPROCS(0), minMaxParallelNodes), maxMaxParallelNodes)
 
 	// Memory clamp. debug.SetMemoryLimit(-1) reports the live limit
 	// without changing it — cmd sets it from the container's cgroup at

@@ -41,7 +41,7 @@ func streamGateContract(action string) contract.Contract {
 // contract, big enough to cross more than one batch.
 func gateInput(n int) *common.DataSet {
 	in := &common.DataSet{Columns: []string{"id", "email"}}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		row := common.DataRow{"id": fmt.Sprintf("r%d", i)}
 		if i%3 != 0 {
 			row["email"] = fmt.Sprintf("u%d@example.com", i)

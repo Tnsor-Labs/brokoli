@@ -36,6 +36,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 )
@@ -328,12 +329,7 @@ func schemaVersion(url string) (int, error) {
 }
 
 func supported(v int) bool {
-	for _, s := range SupportedSchemaVersions {
-		if s == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(SupportedSchemaVersions, v)
 }
 
 func orUnknown(s string) string {

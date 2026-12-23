@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -199,10 +200,7 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 
 	// Generate INSERT (or upsert) statements in batches.
 	for i := 0; i < len(ds.Rows); i += cfg.BatchSize {
-		end := i + cfg.BatchSize
-		if end > len(ds.Rows) {
-			end = len(ds.Rows)
-		}
+		end := min(i+cfg.BatchSize, len(ds.Rows))
 		batch := ds.Rows[i:end]
 		if mode == ModeUpsert {
 			stmt, err := d.upsertBatch(cfg.Table, ds.Columns, cfg.KeyColumns, batch)
@@ -269,10 +267,7 @@ func inferColumnType(col string, rows []common.DataRow) string {
 	// every column of a one-row load was declared INTEGER -- including a
 	// text one, which then failed to insert its own rows. A threshold of
 	// zero cannot mean "everything qualifies".
-	threshold := int(float64(total) * 0.8)
-	if threshold < 1 {
-		threshold = 1
-	}
+	threshold := max(int(float64(total)*0.8), 1)
 	if intCount >= threshold {
 		if wide {
 			return "BIGINT"
@@ -555,10 +550,8 @@ func validateIdentifier(s string) error {
 	// empty one ("a..b", ".t", "t.") would produce an empty quoted
 	// token rather than a name.
 	if strings.Contains(s, ".") {
-		for _, part := range strings.Split(s, ".") {
-			if part == "" {
-				return fmt.Errorf("qualified identifier has an empty part")
-			}
+		if slices.Contains(strings.Split(s, "."), "") {
+			return fmt.Errorf("qualified identifier has an empty part")
 		}
 	}
 	return nil

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
 	"strings"
 )
@@ -205,7 +206,7 @@ func ExtractPath(root interface{}, path string) (interface{}, bool) {
 		return root, true
 	}
 	current := root
-	for _, key := range strings.Split(path, ".") {
+	for key := range strings.SplitSeq(path, ".") {
 		m, ok := current.(map[string]interface{})
 		if !ok {
 			return nil, false
@@ -292,11 +293,9 @@ func ConvertToDataSetOrdered(data []map[string]interface{}, order map[string]int
 	rows := make([]DataRow, 0, len(data))
 	for _, obj := range data {
 		row := make(DataRow)
-		for key, value := range obj {
-			// Keep native types — Python code nodes need dicts/lists as-is.
-			// Stringification happens at the output boundary (CSV, SQL, JSON preview).
-			row[key] = value
-		}
+		// Keep native types — Python code nodes need dicts/lists as-is.
+		// Stringification happens at the output boundary (CSV, SQL, JSON preview).
+		maps.Copy(row, obj)
 		rows = append(rows, row)
 	}
 

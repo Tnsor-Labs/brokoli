@@ -443,9 +443,7 @@ func (s *Scheduler) catchUpPerInterval(p models.Pipeline, sched cron.Schedule) {
 
 	// Sequential, oldest first, joined to the engine's background group so
 	// shutdown waits for the run in flight instead of orphaning it.
-	s.engine.bg.Add(1)
-	go func() {
-		defer s.engine.bg.Done()
+	s.engine.bg.Go(func() {
 		for _, iv := range kept {
 			if s.engine.closing() {
 				return
@@ -474,7 +472,7 @@ func (s *Scheduler) catchUpPerInterval(p models.Pipeline, sched cron.Schedule) {
 					common.PipelineAttr(p.ID), "interval_start", start, "error", err)
 			}
 		}
-	}()
+	})
 }
 
 // Stop gracefully stops the scheduler.

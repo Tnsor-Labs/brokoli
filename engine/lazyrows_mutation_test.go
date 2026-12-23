@@ -190,7 +190,7 @@ output_data = {"columns": columns, "rows": rows}
 func TestLazyRowsJournalsAreCleanedUp(t *testing.T) {
 	before, _ := filepath.Glob(filepath.Join(os.TempDir(), "brokoli-rows-*"))
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		eng, s := newExecCtxTestEngine(t)
 		eng.ArtifactStore = NewLocalDiskArtifactStore(filepath.Join(t.TempDir(), "artifacts"))
 		eng.SpillThresholdBytes = 1

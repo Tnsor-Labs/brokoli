@@ -78,7 +78,7 @@ func TestClaimAttemptCASOnlyOneWinnerAmongConcurrentClaims(t *testing.T) {
 	wins := 0
 	generations := make(map[int64]int)
 
-	for i := 0; i < workers; i++ {
+	for i := range workers {
 		wg.Add(1)
 		go func(worker int) {
 			defer wg.Done()

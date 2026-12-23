@@ -26,7 +26,6 @@ func TestVarStoreAdapterReportsSecretsAsSecret(t *testing.T) {
 		{Key: "delivered", Value: "already-plain", Type: models.VarTypeSecret, WorkspaceID: "ws", CreatedAt: now, UpdatedAt: now},
 		{Key: "plain", Value: "hello", Type: models.VarTypeString, WorkspaceID: "ws", CreatedAt: now, UpdatedAt: now},
 	} {
-		v := v
 		if err := st.SetVariable(&v); err != nil {
 			t.Fatal(err)
 		}

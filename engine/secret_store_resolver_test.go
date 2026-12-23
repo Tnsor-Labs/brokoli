@@ -76,7 +76,6 @@ func newStoreFixture(t *testing.T) *storeFixture {
 		{ID: "st-b", Name: "vault-prod", WorkspaceID: "ws-b", Provider: "fakekv", Settings: map[string]string{"address": "https://other"},
 			AuthMethod: "token", CredentialRef: "encrypted://" + sealed},
 	} {
-		s := s
 		s.CreatedAt, s.UpdatedAt = now, now
 		if err := st.CreateSecretStore(&s); err != nil {
 			t.Fatal(err)
@@ -171,7 +170,7 @@ func TestSecretStoreValuesAreCachedPerRun(t *testing.T) {
 	f := newStoreFixture(t)
 	ctx := context.Background()
 	ref := "secret://vault-prod/warehouse/loader#password"
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		if _, err := f.chain.ResolveIn(ctx, secrets.Scope{WorkspaceID: "ws-a", RunID: "run-cache-1"}, ref); err != nil {
 			t.Fatal(err)
 		}
@@ -203,7 +202,6 @@ func TestExtraFieldReferencesResolve(t *testing.T) {
 		{ID: "c1", ConnID: "s3-store", Type: models.ConnTypeS3, WorkspaceID: "ws-a", Extra: sealed, ExtraRef: "encrypted://" + sealed},
 		{ID: "c2", ConnID: "s3-bad", Type: models.ConnTypeS3, WorkspaceID: "ws-a", Extra: bad, ExtraRef: "encrypted://" + bad},
 	} {
-		c := c
 		c.CreatedAt, c.UpdatedAt = now, now
 		if err := f.st.CreateConnection(&c); err != nil {
 			t.Fatal(err)

@@ -28,7 +28,6 @@ func twoWorkspaceStore(t *testing.T) *store.SQLiteStore {
 		{ID: "a", ConnID: "wh-a", Type: models.ConnTypePostgres, Host: "a.example", Port: 5432, Schema: "db", Login: "u", Password: "pa", WorkspaceID: "ws-a"},
 		{ID: "b", ConnID: "wh-b", Type: models.ConnTypePostgres, Host: "b.example", Port: 5432, Schema: "db", Login: "u", Password: "pb", WorkspaceID: "ws-b"},
 	} {
-		c := c
 		c.CreatedAt, c.UpdatedAt = time.Now().UTC(), time.Now().UTC()
 		if err := st.CreateConnection(&c); err != nil {
 			t.Fatal(err)
@@ -179,7 +178,6 @@ func TestEachWorkspaceResolvesItsOwnConnectionOfACommonName(t *testing.T) {
 		{ID: "a", ConnID: "warehouse", Type: models.ConnTypePostgres, Host: "a.example", Port: 5432, Schema: "db", Login: "u", Password: "pa", WorkspaceID: "ws-a"},
 		{ID: "b", ConnID: "warehouse", Type: models.ConnTypePostgres, Host: "b.example", Port: 5432, Schema: "db", Login: "u", Password: "pb", WorkspaceID: "ws-b"},
 	} {
-		c := c
 		c.CreatedAt, c.UpdatedAt = time.Now().UTC(), time.Now().UTC()
 		if err := st.CreateConnection(&c); err != nil {
 			t.Fatal(err)

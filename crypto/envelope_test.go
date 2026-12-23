@@ -276,7 +276,7 @@ func TestDEKManagerProvisionsOnceAndCaches(t *testing.T) {
 
 func TestEnsureDefaultIsIdempotent(t *testing.T) {
 	cfg, st := newEnvelopeConfig(t)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if err := cfg.dek.EnsureDefault(context.Background()); err != nil {
 			t.Fatalf("ensure %d: %v", i, err)
 		}

@@ -58,7 +58,7 @@ func stagedRows(t *testing.T, path string) []common.DataRow {
 // is what essentially every real table has.
 func datasetWithIntegerColumn(n int) *common.DataSet {
 	ds := &common.DataSet{Columns: []string{"id", "name"}}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		ds.Rows = append(ds.Rows, common.DataRow{
 			"id":   int64(i),
 			"name": "row",

@@ -38,8 +38,7 @@ func pageRetryable(err error) bool {
 	if errors.Is(err, ErrSSRFBlocked) || errors.Is(err, ErrInvalidURL) || errors.Is(err, ErrResponseTooLarge) {
 		return false
 	}
-	var se *statusError
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*statusError](err); ok {
 		switch {
 		case se.code == http.StatusRequestTimeout, se.code == http.StatusTooEarly,
 			se.code == http.StatusTooManyRequests, se.code >= 500:

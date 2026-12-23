@@ -134,7 +134,7 @@ func FromEnv() Policy {
 		}
 	}
 	if v := os.Getenv("BROKOLI_OUTBOUND_ALLOW_CIDRS"); v != "" {
-		for _, raw := range strings.Split(v, ",") {
+		for raw := range strings.SplitSeq(v, ",") {
 			raw = strings.TrimSpace(raw)
 			if raw == "" {
 				continue

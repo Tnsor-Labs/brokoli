@@ -34,7 +34,7 @@ func seedRuns(t *testing.T, s store.Store, pipelineID, name string, n int, statu
 		t.Fatalf("create pipeline: %v", err)
 	}
 	started := time.Now().UTC().Add(-age)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		finished := started.Add(time.Second)
 		if err := s.CreateRun(&models.Run{
 			ID:         pipelineID + "-run-" + string(rune('a'+i)),

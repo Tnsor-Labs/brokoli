@@ -35,13 +35,13 @@ func TestAJSONSourceWritesTheSameCSVHeaderEveryRun(t *testing.T) {
 	if err := st.CreatePipeline(p); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		run, err := eng.RunPipeline(p.ID)
 		if err != nil || run.Status != models.RunStatusSuccess {
 			t.Fatalf("run %d: %v %v", i, run, err)
 		}
 		got, _ := os.ReadFile(out)
-		if header := strings.SplitN(string(got), "\n", 2)[0]; header != "zeta,alpha,mid,beta" {
+		if header, _, _ := strings.Cut(string(got), "\n"); header != "zeta,alpha,mid,beta" {
 			t.Fatalf("run %d wrote header %q, want the file's order zeta,alpha,mid,beta", i, header)
 		}
 	}

@@ -165,7 +165,7 @@ func TestPostgresLeaderElectorRenewExtendsLeaseWithoutBumpingGeneration(t *testi
 	}
 	gen1 := e.FencingGeneration()
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if err := e.Acquire(ctx); err != nil { // renew path, since already leader
 			t.Fatalf("renew attempt %d: %v", i, err)
 		}
@@ -191,7 +191,7 @@ func TestPostgresLeaderElectorOnlyOneWinnerAmongConcurrentAcquire(t *testing.T) 
 
 	const n = 8
 	electors := make([]*PostgresLeaderElector, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		electors[i] = NewPostgresLeaderElector(db, "racer-"+string(rune('a'+i)), 5*time.Second, time.Second)
 	}
 

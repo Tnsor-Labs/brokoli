@@ -3,8 +3,10 @@ package engine
 import (
 	"database/sql"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +29,7 @@ func sqlRecordSourceDB(t *testing.T, rows int) string {
 	if _, err := db.Exec(`CREATE TABLE t (id INTEGER, name TEXT)`); err != nil {
 		t.Fatalf("create table: %v", err)
 	}
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		if _, err := db.Exec(`INSERT INTO t (id, name) VALUES (?, ?)`,
 			i, fmt.Sprintf("row-%d-%s", i, strings.Repeat("x", 60))); err != nil {
 			t.Fatalf("seed row %d: %v", i, err)
@@ -352,7 +354,7 @@ func TestRecordedSQL_DryRunRecordsNothing(t *testing.T) {
 	if err := st.CreatePipeline(p); err != nil {
 		t.Fatalf("create pipeline: %v", err)
 	}
-	run := &models.Run{ID: "run-dry", PipelineID: p.ID, Status: models.RunStatusRunning, StartedAt: ptrTime(time.Now().UTC())}
+	run := &models.Run{ID: "run-dry", PipelineID: p.ID, Status: models.RunStatusRunning, StartedAt: new(time.Now().UTC())}
 	if err := st.CreateRun(run); err != nil {
 		t.Fatalf("create run: %v", err)
 	}
@@ -372,7 +374,8 @@ func TestRecordedSQL_DryRunRecordsNothing(t *testing.T) {
 	}
 }
 
-func ptrTime(t time.Time) *time.Time { return &t }
+//go:fix inline
+func ptrTime(t time.Time) *time.Time { return new(t) }
 
 // forceBatch disables ADR-019 reference passing, so a source_db takes the
 // materialising path (runSourceDB) instead of the streamed one
@@ -587,12 +590,7 @@ func TestRecordedSQLSecrets_EncryptedVariablesOnly(t *testing.T) {
 
 	got := r.recordedSQLSecrets("src")
 	has := func(v string) bool {
-		for _, g := range got {
-			if g == v {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(got, v)
 	}
 	if !has("an-env-secret-value") {
 		t.Error("a BROKED_SECRET_* value was not collected")
@@ -653,9 +651,7 @@ func TestRecordedSQL_PushdownRecordsItsComposedStatement(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sinkCfg := map[string]interface{}{"uri": pg, "table": "brokoli_sqlrec_dst"}
-			for k, v := range tc.config {
-				sinkCfg[k] = v
-			}
+			maps.Copy(sinkCfg, tc.config)
 			run, st := runSQLRecordPipeline(t, []models.Node{
 				{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]interface{}{
 					"uri": pg, "query": "SELECT id, city FROM brokoli_sqlrec_src"}},

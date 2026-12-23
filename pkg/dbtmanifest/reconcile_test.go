@@ -215,7 +215,7 @@ func TestReconcileOrderIsStable(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := Reconcile(p, rr)
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		again := Reconcile(p, rr)
 		if len(again) != len(first) {
 			t.Fatalf("outcome count changed: %d then %d", len(first), len(again))

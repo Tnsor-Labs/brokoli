@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,9 +75,7 @@ func newGCSFixture(t *testing.T) *gcsFixture {
 
 func (f *gcsFixture) extra(overrides map[string]interface{}) string {
 	cfg := map[string]interface{}{"bucket": f.bucket, "auth_method": "oidc", "provider": gcsFixtureProvider}
-	for k, v := range overrides {
-		cfg[k] = v
-	}
+	maps.Copy(cfg, overrides)
 	out, _ := json.Marshal(cfg)
 	return string(out)
 }

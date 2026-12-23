@@ -244,7 +244,7 @@ func bindItemPath(pattern string, item common.DataRow) (string, error) {
 	if bad != "" {
 		return "", fmt.Errorf("'path': the item value %s cannot be part of a file name: it is empty, or has a slash or a control character", bad)
 	}
-	for _, part := range strings.Split(path, "/") {
+	for part := range strings.SplitSeq(path, "/") {
 		if part == "." || part == ".." {
 			return "", fmt.Errorf("'path': an item value made the part %q, which names another directory", part)
 		}

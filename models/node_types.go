@@ -11,6 +11,8 @@ package models
 // TestAllNodeTypesIsComplete, which parses this package's source. So the
 // list cannot silently fall behind the constants it mirrors.
 
+import "slices"
+
 // AllNodeTypes is every node type the engine recognises.
 //
 // Order is the declaration order in pipeline.go, which groups them by
@@ -48,10 +50,5 @@ var AllNodeTypes = []NodeType{
 
 // IsKnownNodeType reports whether the engine recognises this type.
 func IsKnownNodeType(t NodeType) bool {
-	for _, known := range AllNodeTypes {
-		if known == t {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(AllNodeTypes, t)
 }

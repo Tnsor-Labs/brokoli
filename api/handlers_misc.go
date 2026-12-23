@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,8 +166,7 @@ func webhookTriggerHandler(s store.Store, e *engine.Engine) http.HandlerFunc {
 				Parameters map[string]interface{} `json:"parameters"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-				var maxErr *http.MaxBytesError
-				if errors.As(err, &maxErr) {
+				if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 					writeError(w, http.StatusRequestEntityTooLarge, "request body too large (max 64 KiB)")
 					return
 				}
@@ -807,10 +807,10 @@ func dashboardHandler(s store.Store) http.HandlerFunc {
 		// fell outside the sample simply has none, which is honest: the
 		// alternative was taking it from a 200-run window and calling a run
 		// the latest when it was not.
-		for i := len(recentRuns) - 1; i >= 0; i-- {
-			if ru, ok := rollupByPipeline[recentRuns[i].PipelineID]; ok {
-				ru.LastStatus = recentRuns[i].Status
-				ru.LastStartedAt = recentRuns[i].StartedAt
+		for _, recentRun := range slices.Backward(recentRuns) {
+			if ru, ok := rollupByPipeline[recentRun.PipelineID]; ok {
+				ru.LastStatus = recentRun.Status
+				ru.LastStartedAt = recentRun.StartedAt
 			}
 		}
 		sort.Strings(rollupOrder)

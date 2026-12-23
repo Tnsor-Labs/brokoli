@@ -238,9 +238,9 @@ func TestRESTFetcher_Params_MergedWithExistingURLQuery(t *testing.T) {
 // small paginated fixture server until max_records/end_flag terminates it,
 // and verifies the combined dataset across all pages.
 func TestRESTFetcher_Pagination_Offset(t *testing.T) {
-	var requestCount int32
+	var requestCount atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&requestCount, 1)
+		requestCount.Add(1)
 		offset := r.URL.Query().Get("offset")
 		limit := r.URL.Query().Get("limit")
 		if limit != "2" {
@@ -275,7 +275,7 @@ func TestRESTFetcher_Pagination_Offset(t *testing.T) {
 	if len(ds.Rows) != 5 {
 		t.Fatalf("expected 5 combined rows across 3 pages, got %d: %+v", len(ds.Rows), ds.Rows)
 	}
-	if got := atomic.LoadInt32(&requestCount); got != 3 {
+	if got := requestCount.Load(); got != 3 {
 		t.Errorf("expected exactly 3 page requests, got %d", got)
 	}
 }
@@ -453,12 +453,12 @@ func TestRESTFetcher_Pagination_LinkHeader(t *testing.T) {
 // page-level retry: a page that fails once (500) and succeeds on retry must
 // not fail the whole node.
 func TestRESTFetcher_Pagination_PageRetry_SucceedsAfterTransientFailure(t *testing.T) {
-	var attempts int32
+	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		offset := r.URL.Query().Get("offset")
 		w.Header().Set("Content-Type", "application/json")
 		if offset == "0" || offset == "" {
-			n := atomic.AddInt32(&attempts, 1)
+			n := attempts.Add(1)
 			if n == 1 {
 				w.WriteHeader(http.StatusInternalServerError)
 				errors.CheckErrorMultiple(w.Write([]byte(`{"error":"transient"}`)))
@@ -486,7 +486,7 @@ func TestRESTFetcher_Pagination_PageRetry_SucceedsAfterTransientFailure(t *testi
 	if len(ds.Rows) != 1 {
 		t.Fatalf("expected 1 row after retry recovery, got %d", len(ds.Rows))
 	}
-	if got := atomic.LoadInt32(&attempts); got != 2 {
+	if got := attempts.Load(); got != 2 {
 		t.Errorf("expected exactly 2 attempts (1 failure + 1 success), got %d", got)
 	}
 }
@@ -495,9 +495,9 @@ func TestRESTFetcher_Pagination_PageRetry_SucceedsAfterTransientFailure(t *testi
 // half: a page that fails on every attempt must fail the whole node once
 // max_retries is exhausted, without retrying forever.
 func TestRESTFetcher_Pagination_PageRetry_FailsPastRetryLimit(t *testing.T) {
-	var attempts int32
+	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&attempts, 1)
+		attempts.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
 		errors.CheckErrorMultiple(w.Write([]byte(`{"error":"down"}`)))
 	}))
@@ -517,7 +517,7 @@ func TestRESTFetcher_Pagination_PageRetry_FailsPastRetryLimit(t *testing.T) {
 		t.Fatal("expected error once retries are exhausted, got nil")
 	}
 	// max_retries=1 means 1 retry after the first attempt => 2 total attempts.
-	if got := atomic.LoadInt32(&attempts); got != 2 {
+	if got := attempts.Load(); got != 2 {
 		t.Errorf("expected exactly 2 attempts (1 initial + 1 retry), got %d", got)
 	}
 }

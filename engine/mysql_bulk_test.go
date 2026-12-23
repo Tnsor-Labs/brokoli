@@ -268,7 +268,7 @@ func TestSinkDBMySQLBulkEndToEnd(t *testing.T) {
 	csv := dir + "/rows.csv"
 	var sb strings.Builder
 	sb.WriteString("id,name\n")
-	for i := 0; i < 500; i++ {
+	for i := range 500 {
 		fmt.Fprintf(&sb, "%d,name-%d\n", i, i)
 	}
 	writeSinkCSV(t, csv, sb.String())

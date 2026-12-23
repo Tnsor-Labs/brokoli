@@ -107,7 +107,7 @@ func TestWebhookLimiterRecordsNothingForUnknownPipelines(t *testing.T) {
 	const id, token = "wh-unknown", "whk_unknowntoken0123456789abcdef0123456"
 	s, e := newWebhookPipeline(t, id, token)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		if code := postWebhook(t, s, e, "no-such-pipeline", "whk_whatever"); code != http.StatusNotFound {
 			t.Fatalf("request for a missing pipeline = %d, want 404", code)
 		}

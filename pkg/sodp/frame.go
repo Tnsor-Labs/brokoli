@@ -8,6 +8,7 @@ package sodp
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/vmihailenco/msgpack/v5"
 )
@@ -135,12 +136,7 @@ const SODPVersionParam = "sodp_version"
 // IsSODPVersionSupported reports whether this server can speak the given
 // client-declared SODP protocol version.
 func IsSODPVersionSupported(v string) bool {
-	for _, ok := range SupportedSODPVersions {
-		if ok == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(SupportedSODPVersions, v)
 }
 
 // WatchBody is the client's subscription request.

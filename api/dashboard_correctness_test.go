@@ -29,7 +29,7 @@ func seedRunsAt(t *testing.T, s store.Store, pipelineID, name string, n int, sta
 			t.Fatalf("create pipeline: %v", err)
 		}
 	}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		run := &models.Run{
 			ID:         fmt.Sprintf("%s-%s-%04d", pipelineID, status, i),
 			PipelineID: pipelineID,

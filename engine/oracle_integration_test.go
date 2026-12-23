@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -97,9 +98,7 @@ func TestOracleStreamingQuery(t *testing.T) {
 	var first common.DataRow
 	_, total, err := StreamQueryDatabase(context.Background(), uri, oracleTypesQuery, 10, func(b *common.DataSet) error {
 		first = common.DataRow{}
-		for k, v := range b.Rows[0] {
-			first[k] = v
-		}
+		maps.Copy(first, b.Rows[0])
 		return nil
 	})
 	if err != nil {

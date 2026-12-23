@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -153,9 +154,7 @@ func TestConnectionsUseSecretStores(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			body := map[string]interface{}{"conn_id": "pg-" + strings.ReplaceAll(name, " ", "-"), "type": "postgres", "host": "db.invalid", "port": 5432, "login": "u"}
-			for k, v := range tc.body {
-				body[k] = v
-			}
+			maps.Copy(body, tc.body)
 			got := doJSON(t, r, "POST", "/api/connections", body)
 			if got.Code != http.StatusBadRequest || !strings.Contains(errOf(got.Body.Bytes()), tc.want) {
 				t.Fatalf("%d %s, want 400 with %q", got.Code, got.Body.String(), tc.want)

@@ -446,15 +446,12 @@ func estimateEncodedSize(ds *common.DataSet) int64 {
 	if ds == nil || len(ds.Rows) == 0 {
 		return 0
 	}
-	sample := len(ds.Rows)
-	if sample > sizeEstimateSampleRows {
-		sample = sizeEstimateSampleRows
-	}
+	sample := min(len(ds.Rows), sizeEstimateSampleRows)
 
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false) // match EncodeNDJSON, so the estimate tracks the real encoding
-	for i := 0; i < sample; i++ {
+	for i := range sample {
 		if err := enc.Encode(ds.Rows[i]); err != nil {
 			// A row that will not encode here will not encode when spilled
 			// either. Report zero so the caller keeps it in memory and the

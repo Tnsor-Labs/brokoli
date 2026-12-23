@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -64,10 +65,7 @@ func (r *Runner) runMigrate(ctx context.Context, node models.Node, attempt int) 
 	sem := make(chan struct{}, partition.MaxParallel)
 	var wg sync.WaitGroup
 	for i := range ranges {
-		i := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			select {
 			case sem <- struct{}{}:
 			case <-ctx.Done():
@@ -81,7 +79,7 @@ func (r *Runner) runMigrate(ctx context.Context, node models.Node, attempt int) 
 				return
 			}
 			results[i] = result
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)
@@ -259,8 +257,6 @@ func containsStringFold(values []string, wanted string) bool {
 
 func cloneConfig(input map[string]interface{}) map[string]interface{} {
 	output := make(map[string]interface{}, len(input)+1)
-	for key, value := range input {
-		output[key] = value
-	}
+	maps.Copy(output, input)
 	return output
 }

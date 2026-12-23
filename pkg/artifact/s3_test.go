@@ -178,7 +178,7 @@ func TestS3Store_DeleteNamespaceHandlesManyKeys(t *testing.T) {
 
 	const n = 1500
 	var lastRef *ArtifactRef
-	for i := 0; i < n; i++ {
+	for i := range n {
 		ref, err := st.Put(ctx, "big-run", strings.NewReader(uniqueContent(i)), PutOptions{})
 		if err != nil {
 			t.Fatalf("put %d: %v", i, err)

@@ -2327,7 +2327,7 @@ func (s *PostgresStore) GetNodePreview(runID, nodeID string) (NodePreview, error
 func (s *PostgresStore) SavePipelineVersion(pipelineID string, snapshot string, message string) (int, error) {
 	const maxAttempts = 100
 	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for range maxAttempts {
 		var maxVer sql.NullInt64
 		s.db.QueryRow(`SELECT MAX(version) FROM pipeline_versions WHERE pipeline_id = $1`, pipelineID).Scan(&maxVer)
 		nextVer := 1

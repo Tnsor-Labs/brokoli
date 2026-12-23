@@ -137,7 +137,7 @@ func TestScheduledDispatchIsIdempotentPerInterval(t *testing.T) {
 				t.Fatalf("a non-scheduled run at the same interval must be allowed: %v", err)
 			}
 			// And interval-less runs never collide, however many exist.
-			for i := 0; i < 2; i++ {
+			for i := range 2 {
 				if err := s.CreateRun(mkIntervalRun(pipe, "", nil, nil)); err != nil {
 					t.Fatalf("interval-less run %d refused: %v", i, err)
 				}

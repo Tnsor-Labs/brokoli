@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -62,13 +63,7 @@ func EvaluateCondition(expr string, ds *common.DataSet) ConditionResult {
 	// column_exists("name")
 	if m := reColExists.FindStringSubmatch(expr); m != nil {
 		colName := m[1]
-		found := false
-		for _, c := range ds.Columns {
-			if c == colName {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(ds.Columns, colName)
 		reason := fmt.Sprintf("column %q exists=%v", colName, found)
 		return ConditionResult{Passed: found, Reason: reason, Value: fmt.Sprintf("%v", found)}
 	}

@@ -37,8 +37,7 @@ type codeBundleSpec struct {
 // error shapes the legacy path produces, so callers and tests see one
 // contract regardless of lifecycle.
 func scriptErrorToEngineError(err error, language string, limits codeexec.Limits, stderr string) error {
-	var scriptErr *codeexec.ErrScript
-	if errors.As(err, &scriptErr) {
+	if scriptErr, ok := errors.AsType[*codeexec.ErrScript](err); ok {
 		switch scriptErr.Kind {
 		case codeexec.ErrKindResourceLimit:
 			if limits.MemoryMB > 0 {
@@ -69,8 +68,7 @@ func scriptErrorToEngineError(err error, language string, limits codeexec.Limits
 	// and a C-level allocator giving up under RLIMIT_AS exits without a
 	// Python traceback. The unframed detail died with the process, so
 	// name the plausible ceilings rather than reporting a bare EOF.
-	var workerDied *codeexec.ErrWorkerDied
-	if errors.As(err, &workerDied) {
+	if workerDied, ok := errors.AsType[*codeexec.ErrWorkerDied](err); ok {
 		var hints []string
 		if limits.CPUSeconds > 0 {
 			hints = append(hints, fmt.Sprintf("the CPU limit (%d s)", limits.CPUSeconds))

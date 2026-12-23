@@ -62,7 +62,7 @@ func TestMigrationsRunOnceInOrder(t *testing.T) {
 			return err
 		}},
 	}
-	for start := 0; start < 3; start++ {
+	for range 3 {
 		if err := runMigrations(db, sqliteMigrationDialect, list); err != nil {
 			t.Fatal(err)
 		}

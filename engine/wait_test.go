@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,9 +40,7 @@ func mkWaitPipeline(t *testing.T, st store.Store, dir, id, gate string, extra ma
 		t.Fatal(err)
 	}
 	cfg := map[string]interface{}{"condition": "file_exists", "path": gate}
-	for k, v := range extra {
-		cfg[k] = v
-	}
+	maps.Copy(cfg, extra)
 	p := &models.Pipeline{
 		ID: id, Name: id, Enabled: true,
 		Nodes: []models.Node{
@@ -289,10 +288,7 @@ func TestThousandParkedWaitsHoldNothing(t *testing.T) {
 	// Settled first: goroutines from earlier tests can still be winding
 	// down when this one finishes, and a single instantaneous sample
 	// cannot tell that apart from a leak.
-	budget := n / 4
-	if budget < 25 {
-		budget = 25
-	}
+	budget := max(n/4, 25)
 	after := runtime.NumGoroutine()
 	for waited := 0; after > before+budget && waited < 2000; waited += 50 {
 		time.Sleep(50 * time.Millisecond)

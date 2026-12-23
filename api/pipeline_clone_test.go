@@ -108,7 +108,7 @@ func TestCloningAPipelineWithoutASlugKeepsItEmpty(t *testing.T) {
 	if err := s.CreatePipeline(p); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if code, copy := clonePipeline(t, h, "no-slug"); code != http.StatusCreated || copy.PipelineID != "" {
 			t.Fatalf("clone %d: status=%d pipeline_id=%q", i, code, copy.PipelineID)
 		}

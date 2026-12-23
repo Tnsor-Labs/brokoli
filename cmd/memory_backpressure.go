@@ -123,10 +123,7 @@ func admissionDecision(lastAdmission time.Time) (admit bool, wait time.Duration)
 		return true, 0
 	}
 
-	margin := int64(float64(limit) * memoryBackpressureSafetyMarginFraction)
-	if margin < memoryBackpressureMinMarginBytes {
-		margin = memoryBackpressureMinMarginBytes
-	}
+	margin := max(int64(float64(limit)*memoryBackpressureSafetyMarginFraction), memoryBackpressureMinMarginBytes)
 	headroom := limit - current
 
 	if headroom <= margin {

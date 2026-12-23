@@ -11,7 +11,7 @@ func holdConnections(t *testing.T, s *PostgresStore, n int) {
 	t.Helper()
 	ctx := context.Background()
 	conns := make([]interface{ Close() error }, 0, n)
-	for i := 0; i < n; i++ {
+	for range n {
 		c, err := s.db.Conn(ctx)
 		if err != nil {
 			t.Fatal(err)

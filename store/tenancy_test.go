@@ -38,7 +38,7 @@ func newWorld(t *testing.T) world {
 var seeders = map[string]func(t *testing.T, w world, pipelineID, org string) string{
 	"pipelines": func(t *testing.T, w world, pipelineID, _ string) string { return pipelineID },
 	"runs": func(t *testing.T, w world, pipelineID, org string) string {
-		r := &models.Run{ID: common.NewID(), PipelineID: pipelineID, Status: models.RunStatusSuccess, OrgID: org, StartedAt: ptrTime(time.Now())}
+		r := &models.Run{ID: common.NewID(), PipelineID: pipelineID, Status: models.RunStatusSuccess, OrgID: org, StartedAt: new(time.Now())}
 		if err := w.st.CreateRun(r); err != nil {
 			t.Fatalf("CreateRun: %v", err)
 		}
@@ -191,7 +191,8 @@ func TestScopedListMethods(t *testing.T) {
 	}
 }
 
-func ptrTime(t time.Time) *time.Time { return &t }
+//go:fix inline
+func ptrTime(t time.Time) *time.Time { return new(t) }
 
 // Pipelines read, changed and listed through the scope (ADR-049): a member
 // of both workspaces, working in wsA, reads wsB's pipeline but changes only

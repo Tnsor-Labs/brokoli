@@ -305,7 +305,7 @@ func BenchmarkClickHouseWrite(b *testing.B) {
 
 	for _, size := range []int{1000, 10000, 50000} {
 		rows := make([]common.DataRow, 0, size)
-		for i := 0; i < size; i++ {
+		for i := range size {
 			rows = append(rows, common.DataRow{
 				"id": int64(i), "city": fmt.Sprintf("city-%d", i%50),
 				"amount": 10.25, "note": "some note text here"})

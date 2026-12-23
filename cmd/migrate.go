@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,9 +130,9 @@ func runMigrate(cmd *cobra.Command, args []string) error {
 	// Phase 2: Clear target
 	log.Println("")
 	log.Println("Clearing target tables...")
-	for i := len(tables) - 1; i >= 0; i-- {
+	for _, table := range slices.Backward(tables) {
 		// #nosec G201 -- table and column names come from the fixed list in this file
-		dstDB.Exec(fmt.Sprintf("DELETE FROM %s", tables[i].name))
+		dstDB.Exec(fmt.Sprintf("DELETE FROM %s", table.name))
 	}
 
 	// Phase 3: Migrate
@@ -298,12 +299,7 @@ func isTimestampCol(col string) bool {
 		"last_used_at", "resolved_at", "trial_starts_at", "trial_ends_at",
 		"plan_started_at", "suspended_at", "timestamp",
 	}
-	for _, t := range ts {
-		if col == t {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ts, col)
 }
 
 func isBoolCol(col string) bool {

@@ -152,14 +152,12 @@ func TestExecuteQueuedRunUsesAcceptedIDAndDeduplicatesDelivery(t *testing.T) {
 	var wg sync.WaitGroup
 	results := make(chan *models.Run, 2)
 	errs := make(chan error, 2)
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 			run, executeErr := eng.ExecuteQueuedRun(runID, pipelineID, nil)
 			results <- run
 			errs <- executeErr
-		}()
+		})
 	}
 	wg.Wait()
 	close(results)

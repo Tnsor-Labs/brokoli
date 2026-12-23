@@ -38,7 +38,6 @@ func bigQueryStore(t *testing.T) *store.SQLiteStore {
 		{ID: "1", ConnID: "warehouse", Type: models.ConnTypeBigQuery, Schema: "acme.analytics", Extra: bigQueryTestKey, WorkspaceID: "ws-a"},
 		{ID: "2", ConnID: "pg", Type: models.ConnTypePostgres, Host: "db.invalid", Port: 5432, Schema: "db", Login: "u", WorkspaceID: "ws-a"},
 	} {
-		c := c
 		c.CreatedAt, c.UpdatedAt = now, now
 		if err := st.CreateConnection(&c); err != nil {
 			t.Fatal(err)

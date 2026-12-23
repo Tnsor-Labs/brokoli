@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"strconv"
@@ -759,9 +760,7 @@ func MeHandler(s store.Store) http.HandlerFunc {
 			return
 		}
 		out := make(map[string]any, len(*mc)+2)
-		for k, v := range *mc {
-			out[k] = v
-		}
+		maps.Copy(out, *mc)
 		// /api/auth/ skips the workspace middleware, so the header is
 		// unchecked here: report it only when the caller belongs to it.
 		wsID, ok := effectiveWorkspace(r)
@@ -1070,7 +1069,7 @@ func JWTAuth(us *UserStore) func(http.Handler) http.Handler {
 					allowedOrigins := os.Getenv("BROKOLI_CORS_ORIGINS")
 					if allowedOrigins != "" && allowedOrigins != "*" {
 						originAllowed := false
-						for _, allowed := range strings.Split(allowedOrigins, ",") {
+						for allowed := range strings.SplitSeq(allowedOrigins, ",") {
 							if strings.TrimSpace(allowed) == origin {
 								originAllowed = true
 								break

@@ -132,10 +132,7 @@ output_data = {"columns": ["id", "name"], "rows": [{"id": i, "name": "n" + str(i
 			if err := json.Unmarshal([]byte(materialized.bodies[0]), &first); err != nil {
 				t.Fatal(err)
 			}
-			want := batchSize
-			if want > rows {
-				want = rows
-			}
+			want := min(batchSize, rows)
 			if len(first) != want {
 				t.Errorf("first batch had %d rows, want %d", len(first), want)
 			}

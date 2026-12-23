@@ -225,7 +225,7 @@ func TestTheMigrationIsIdempotent(t *testing.T) {
 	forgetMigrations(t, s.db)
 	s.Close()
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		s2, err := NewSQLiteStore(path)
 		if err != nil {
 			t.Fatalf("reopen %d: %v", i, err)

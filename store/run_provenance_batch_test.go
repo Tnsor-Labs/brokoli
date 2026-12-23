@@ -43,7 +43,6 @@ func seedProvenanceRuns(t *testing.T, s provenanceBatchStore, prefix string) (ru
 		{RunID: runs[1], NodeID: "a", Output: &models.DatasetFact{Digest: "sha256:1a", RowCount: 2}},
 		{RunID: runs[2], NodeID: "a", Output: &models.DatasetFact{Digest: "sha256:2a"}},
 	} {
-		rec := rec
 		if err := s.SaveNodeProvenance(&rec); err != nil {
 			t.Fatalf("save provenance: %v", err)
 		}

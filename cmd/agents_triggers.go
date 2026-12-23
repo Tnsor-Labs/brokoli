@@ -34,11 +34,12 @@ type triggerRecord struct {
 }
 
 func triggersPath(agentID string, rest ...string) string {
-	p := "/api/agents/" + url.PathEscape(agentID) + "/triggers"
+	var p strings.Builder
+	p.WriteString("/api/agents/" + url.PathEscape(agentID) + "/triggers")
 	for _, r := range rest {
-		p += "/" + url.PathEscape(r)
+		p.WriteString("/" + url.PathEscape(r))
 	}
-	return p
+	return p.String()
 }
 
 // triggerBody is what the flags that were set say about a trigger.

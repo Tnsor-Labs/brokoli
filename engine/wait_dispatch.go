@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -92,12 +93,8 @@ func dispatchableWaits(pipe *models.Pipeline) []models.Node {
 // stored variables scoped to the pipeline's workspace.
 func runVariableContext(pipe *models.Pipeline, run *models.Run, params map[string]string, vars VariableStore, now time.Time) *VariableContext {
 	merged := make(map[string]string)
-	for k, v := range pipe.Params {
-		merged[k] = v
-	}
-	for k, v := range params {
-		merged[k] = v
-	}
+	maps.Copy(merged, pipe.Params)
+	maps.Copy(merged, params)
 	vc := NewVariableContext(merged, run.ID, now)
 	vc.IntervalStart = run.DataIntervalStart
 	vc.IntervalEnd = run.DataIntervalEnd

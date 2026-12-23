@@ -23,7 +23,7 @@ func seedRuns(t *testing.T, s *SQLiteStore, pipelineID string, n int) []string {
 		t.Fatalf("CreatePipeline %s: %v", pipelineID, err)
 	}
 	ids := make([]string, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		started := time.Now().UTC().Add(time.Duration(i) * time.Second)
 		r := &models.Run{
 			ID:         common.NewID(),

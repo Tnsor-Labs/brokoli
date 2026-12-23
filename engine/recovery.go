@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/Tnsor-Labs/brokoli/extensions"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -501,12 +502,12 @@ func (e *Engine) externalClaimHeld(runID string) (held bool) {
 // dead worker had left mid-flight sat "running" with since_last_event under
 // 5ms on every 20s sweep tick for minutes straight.
 func lastGenuineActivity(events []models.RunEvent) (time.Time, bool) {
-	for i := len(events) - 1; i >= 0; i-- {
-		switch events[i].EventType {
+	for _, event := range slices.Backward(events) {
+		switch event.EventType {
 		case models.RunEventRecoveryStarted, models.RunEventRecoveryCompleted, models.RunEventRecoveryFailed:
 			continue
 		default:
-			return events[i].CreatedAt, true
+			return event.CreatedAt, true
 		}
 	}
 	return time.Time{}, false

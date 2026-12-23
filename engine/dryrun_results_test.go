@@ -13,7 +13,7 @@ func TestDryRunResultsAreRecordedConcurrently(t *testing.T) {
 	r := &Runner{}
 	const nodes = 32
 	var wg sync.WaitGroup
-	for i := 0; i < nodes; i++ {
+	for i := range nodes {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,9 +108,7 @@ func (e *Engine) Backfill(pipelineID string, req BackfillRequest) (*BackfillPlan
 		Note:        "runs dispatch sequentially, oldest interval first; concurrency rises when pools (#398) exist",
 	}
 
-	e.bg.Add(1)
-	go func() {
-		defer e.bg.Done()
+	e.bg.Go(func() {
 		failed := 0
 		for i, iv := range intervals {
 			if e.closing() {
@@ -146,7 +145,7 @@ func (e *Engine) Backfill(pipelineID string, req BackfillRequest) (*BackfillPlan
 		}
 		common.SLog().Info("backfill complete",
 			common.PipelineAttr(pipelineID), "intervals", len(intervals), "failed", failed)
-	}()
+	})
 
 	return plan, nil
 }
@@ -196,10 +195,8 @@ func pipelineReferencesInterval(p *models.Pipeline) bool {
 				}
 			}
 		case []interface{}:
-			for _, vv := range t {
-				if walk(vv) {
-					return true
-				}
+			if slices.ContainsFunc(t, walk) {
+				return true
 			}
 		}
 		return false

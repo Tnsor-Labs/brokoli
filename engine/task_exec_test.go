@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1067,10 +1068,8 @@ public final class FixtureTask {
 // The JVM is advertised as a supported runtime class, or a bundle
 // declaring only a jvm payload is refused before it ever runs.
 func TestJVMIsASupportedTaskRuntime(t *testing.T) {
-	for _, r := range supportedTaskRuntimes {
-		if r == taskbundlev2.RuntimeJVM {
-			return
-		}
+	if slices.Contains(supportedTaskRuntimes, taskbundlev2.RuntimeJVM) {
+		return
 	}
 	t.Fatal("jvm is not in supportedTaskRuntimes; SelectPayload would skip every jvm payload")
 }

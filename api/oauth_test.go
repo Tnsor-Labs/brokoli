@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -78,17 +79,13 @@ func TestAnMCPClientConnectsWithOAuth(t *testing.T) {
 		t.Fatalf("authorize: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	bad := url.Values{}
-	for k, v := range query {
-		bad[k] = v
-	}
+	maps.Copy(bad, query)
 	bad.Set("redirect_uri", "http://localhost:4444/elsewhere")
 	if rec := serve(b.srv, http.MethodGet, "/oauth/authorize?"+bad.Encode(), "", ""); rec.Code != http.StatusBadRequest || rec.Header().Get("Location") != "" {
 		t.Fatalf("an unregistered redirect: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	noPKCE := url.Values{}
-	for k, v := range query {
-		noPKCE[k] = v
-	}
+	maps.Copy(noPKCE, query)
 	noPKCE.Del("code_challenge")
 	if rec := serve(b.srv, http.MethodGet, "/oauth/authorize?"+noPKCE.Encode(), "", ""); rec.Code != http.StatusFound ||
 		!strings.Contains(rec.Header().Get("Location"), "error=invalid_request") {

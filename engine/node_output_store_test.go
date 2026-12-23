@@ -85,7 +85,7 @@ func TestNodeOutputs_SpilledOutputReadableRepeatedly(t *testing.T) {
 	if err := out.Put("n1", ds); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		got, ok, err := out.Get("n1")
 		if err != nil || !ok {
 			t.Fatalf("read %d: ok=%v err=%v", i, ok, err)

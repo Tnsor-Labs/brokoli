@@ -15,7 +15,7 @@ func TestJSONLoaderKeepsTheFilesColumnOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"zeta", "alpha", "mid", "late"}
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		ds, err := (&JSONLoader{}).Load(p)
 		if err != nil {
 			t.Fatal(err)

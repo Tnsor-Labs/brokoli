@@ -117,7 +117,7 @@ func TestPasswordWithYAMLMetacharactersIsQuoted(t *testing.T) {
 		t.Error("the newline was not escaped")
 	}
 	// And the whole value stays on the password line.
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if strings.Contains(line, "password:") {
 			if !strings.Contains(line, `\"`) {
 				t.Errorf("the quote in the password was not escaped: %s", line)

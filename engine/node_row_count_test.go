@@ -10,7 +10,7 @@ import (
 func TestNodeRowCount(t *testing.T) {
 	ds := func(n int) *common.DataSet {
 		d := &common.DataSet{Columns: []string{"a"}}
-		for i := 0; i < n; i++ {
+		for i := range n {
 			d.Rows = append(d.Rows, common.DataRow{"a": i})
 		}
 		return d

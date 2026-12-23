@@ -9,6 +9,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -68,9 +69,7 @@ func (e *tbTestEngine) runPipeline(t *testing.T, id, digest string, nodeOverride
 	codeConfig := map[string]interface{}{
 		"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundle.Format},
 	}
-	for k, v := range nodeOverrides {
-		codeConfig[k] = v
-	}
+	maps.Copy(codeConfig, nodeOverrides)
 	pipeline := &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: tbOrg,
 		Nodes: []models.Node{
@@ -225,9 +224,7 @@ func TestTaskBundleRunsOncePerMappedItem(t *testing.T) {
 			codeConfig := map[string]interface{}{
 				"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundle.Format},
 			}
-			for k, v := range block {
-				codeConfig[k] = v
-			}
+			maps.Copy(codeConfig, block)
 			pipeline := &models.Pipeline{
 				ID: "p-tb-map-" + name, Name: name, Enabled: true, OrgID: tbOrg,
 				Nodes: []models.Node{

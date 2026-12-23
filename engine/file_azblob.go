@@ -16,7 +16,6 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
@@ -226,7 +225,7 @@ func (c *azureBlobFileClient) checkContainer(ctx context.Context) error {
 // list yields the blobs directly under dir whose names begin with prefix.
 func (c *azureBlobFileClient) list(ctx context.Context, dir, prefix string) fileListing {
 	return func(yield func(listedFile, error) bool) {
-		pager := c.container.NewListBlobsHierarchyPager("/", &container.ListBlobsHierarchyOptions{Prefix: to.Ptr(dir + prefix)})
+		pager := c.container.NewListBlobsHierarchyPager("/", &container.ListBlobsHierarchyOptions{Prefix: new(dir + prefix)})
 		for pager.More() {
 			page, err := pager.NextPage(ctx)
 			if err != nil {
@@ -344,8 +343,8 @@ func (c *azureBlobFileClient) version(ctx context.Context, blobName string) (str
 func (c *azureBlobFileClient) move(ctx context.Context, from, dest, version string) error {
 	src, dst := c.container.NewBlobClient(from), c.container.NewBlobClient(dest)
 	started, err := dst.StartCopyFromURL(ctx, src.URL(), &blob.StartCopyFromURLOptions{
-		SourceModifiedAccessConditions: &blob.SourceModifiedAccessConditions{SourceIfMatch: to.Ptr(azcore.ETag(version))},
-		AccessConditions:               &blob.AccessConditions{ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfNoneMatch: to.Ptr(azcore.ETagAny)}},
+		SourceModifiedAccessConditions: &blob.SourceModifiedAccessConditions{SourceIfMatch: new(azcore.ETag(version))},
+		AccessConditions:               &blob.AccessConditions{ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfNoneMatch: new(azcore.ETagAny)}},
 	})
 	if err != nil {
 		return fmt.Errorf("copy Azure blob %q to %q: %w", from, dest, explainAzureError(err))
@@ -367,7 +366,7 @@ func (c *azureBlobFileClient) move(ctx context.Context, from, dest, version stri
 		return fmt.Errorf("copy Azure blob %q to %q: the service did not complete it", from, dest)
 	}
 	if _, err := src.Delete(ctx, &blob.DeleteOptions{AccessConditions: &blob.AccessConditions{
-		ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfMatch: to.Ptr(azcore.ETag(version))},
+		ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfMatch: new(azcore.ETag(version))},
 	}}); err != nil {
 		return fmt.Errorf("copied Azure blob %q to %q, but could not delete the original: %w", from, dest, explainAzureError(err))
 	}

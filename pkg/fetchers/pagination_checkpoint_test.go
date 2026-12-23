@@ -114,7 +114,7 @@ func TestFetchPaginatedResumable_Offset_ResumesFromCheckpoint(t *testing.T) {
 	if len(ids) != 10 {
 		t.Fatalf("got %d records, want 10 (6 resumed + 4 newly fetched): %v", len(ids), ids)
 	}
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		if ids[i] != i {
 			t.Errorf("record %d: got id %d, want %d", i, ids[i], i)
 		}

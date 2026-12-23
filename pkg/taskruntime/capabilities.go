@@ -15,6 +15,8 @@
 // one).
 package taskruntime
 
+import "slices"
+
 import "encoding/json"
 
 // RuntimeClass is ADR-033 section 3's closed runtime-class vocabulary --
@@ -83,32 +85,17 @@ type WorkerCapabilities struct {
 
 // HasProtocol reports whether the worker advertises protocol.
 func (c WorkerCapabilities) HasProtocol(protocol string) bool {
-	for _, p := range c.Protocols {
-		if p == protocol {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.Protocols, protocol)
 }
 
 // HasIsolation reports whether the worker advertises mechanism.
 func (c WorkerCapabilities) HasIsolation(mechanism string) bool {
-	for _, m := range c.Isolation {
-		if m == mechanism {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.Isolation, mechanism)
 }
 
 // HasIO reports whether the worker advertises mode.
 func (c WorkerCapabilities) HasIO(mode IOMode) bool {
-	for _, m := range c.IO {
-		if m == mode {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.IO, mode)
 }
 
 // Runtime returns the worker's capability entry for class, if any.
@@ -130,12 +117,7 @@ func (c WorkerCapabilities) HasRuntimeVersion(class RuntimeClass, version string
 	if !ok {
 		return false
 	}
-	for _, v := range rc.Versions {
-		if v == version {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(rc.Versions, version)
 }
 
 // ParseWorkerCapabilities decodes a worker-capabilities-v1.json document.

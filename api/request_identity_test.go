@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -79,9 +80,7 @@ func TestRequestIdentityRefinesWhatPermissionChecksRead(t *testing.T) {
 
 	RequestIdentityFunc = func(_ *http.Request, claims *jwt.MapClaims) IdentityRefinement {
 		refined := jwt.MapClaims{}
-		for k, v := range *claims {
-			refined[k] = v
-		}
+		maps.Copy(refined, *claims)
 		refined["role"] = "viewer"
 		return IdentityRefinement{Claims: &refined}
 	}
@@ -128,9 +127,7 @@ func TestRequestIdentityPermissionsReplaceTheRoleLookup(t *testing.T) {
 	refineTo := func(role string, perms []models.Permission) {
 		RequestIdentityFunc = func(_ *http.Request, claims *jwt.MapClaims) IdentityRefinement {
 			refined := jwt.MapClaims{}
-			for k, v := range *claims {
-				refined[k] = v
-			}
+			maps.Copy(refined, *claims)
 			refined["role"] = role
 			return IdentityRefinement{Claims: &refined, Permissions: perms}
 		}

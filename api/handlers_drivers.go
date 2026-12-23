@@ -367,10 +367,7 @@ func (h *DriverHandler) pinnedConnections(targets []models.DriverIdentity, works
 			total++
 		}
 	}
-	elsewhere := total - len(pinned)
-	if elsewhere < 0 {
-		elsewhere = 0
-	}
+	elsewhere := max(total-len(pinned), 0)
 	sort.Strings(pinned)
 	return pinned, elsewhere, nil
 }

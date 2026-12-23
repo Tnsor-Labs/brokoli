@@ -399,10 +399,7 @@ func addGetRunLogs(s *mcp.Server, c Caller) {
 			if start > len(lines) {
 				start = len(lines)
 			}
-			end := start + limit
-			if end > len(lines) {
-				end = len(lines)
-			}
+			end := min(start+limit, len(lines))
 			out := map[string]any{"total": len(lines), "offset": start, "lines": lines[start:end]}
 			if start > 0 || end < len(lines) {
 				out["more"] = fmt.Sprintf("lines %d to %d of %d; pass offset (and limit) for others", start, end, len(lines))

@@ -292,7 +292,7 @@ func dbtProjectProfileName(projectDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read %s to find which profile the project wants: %w", path, err)
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if !strings.HasPrefix(trimmed, "profile:") {
 			continue

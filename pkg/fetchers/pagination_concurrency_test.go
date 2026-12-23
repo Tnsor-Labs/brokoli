@@ -17,21 +17,21 @@ import (
 // max_concurrency bound was respected and that concurrency actually
 // happened (not just that it didn't exceed the bound trivially).
 type concurrencyTracker struct {
-	inFlight int32
-	peak     int32
+	inFlight atomic.Int32
+	peak     atomic.Int32
 	total    int64
 }
 
 func (c *concurrencyTracker) enter() func() {
-	cur := atomic.AddInt32(&c.inFlight, 1)
+	cur := c.inFlight.Add(1)
 	for {
-		old := atomic.LoadInt32(&c.peak)
-		if cur <= old || atomic.CompareAndSwapInt32(&c.peak, old, cur) {
+		old := c.peak.Load()
+		if cur <= old || c.peak.CompareAndSwap(old, cur) {
 			break
 		}
 	}
 	atomic.AddInt64(&c.total, 1)
-	return func() { atomic.AddInt32(&c.inFlight, -1) }
+	return func() { c.inFlight.Add(-1) }
 }
 
 // offsetPageServer wraps each page's records in an {"items": [...], "end_flag":
@@ -136,7 +136,7 @@ func TestFetchPaginated_Offset_SequentialByDefault(t *testing.T) {
 		}
 	}
 
-	if peak := atomic.LoadInt32(&tracker.peak); peak != 1 {
+	if peak := tracker.peak.Load(); peak != 1 {
 		t.Errorf("max_concurrency unset: expected peak concurrency 1, got %d", peak)
 	}
 }
@@ -173,10 +173,10 @@ func TestFetchPaginated_Offset_BoundedConcurrency(t *testing.T) {
 		}
 	}
 
-	if peak := atomic.LoadInt32(&tracker.peak); peak < 2 {
+	if peak := tracker.peak.Load(); peak < 2 {
 		t.Errorf("expected pages to actually be fetched concurrently (peak > 1), got peak=%d", peak)
 	}
-	if peak := atomic.LoadInt32(&tracker.peak); peak > 3 {
+	if peak := tracker.peak.Load(); peak > 3 {
 		t.Errorf("max_concurrency=3 exceeded: peak concurrent requests was %d", peak)
 	}
 
@@ -256,7 +256,7 @@ func TestFetchPaginated_Numbered_BoundedConcurrency(t *testing.T) {
 	if len(ids) != 12 {
 		t.Fatalf("got %d records, want 12: %v", len(ids), ids)
 	}
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		if ids[i] != i {
 			t.Errorf("record %d: got id %d, want %d — ordering must be preserved", i, ids[i], i)
 		}
@@ -269,7 +269,7 @@ func TestFetchPaginated_Numbered_BoundedConcurrency(t *testing.T) {
 	if total := atomic.LoadInt64(&tracker.total); total != 4 {
 		t.Errorf("expected exactly 4 requests, got %d", total)
 	}
-	if peak := atomic.LoadInt32(&tracker.peak); peak < 2 {
+	if peak := tracker.peak.Load(); peak < 2 {
 		t.Errorf("expected concurrent dispatch (peak > 1), got peak=%d", peak)
 	}
 }
@@ -323,7 +323,7 @@ func TestFetchPaginated_CursorStrategy_IgnoresMaxConcurrency(t *testing.T) {
 		t.Fatalf("got %d records, want 4: %v", len(ds.Rows), ds.Rows)
 	}
 
-	if peak := atomic.LoadInt32(&tracker.peak); peak != 1 {
+	if peak := tracker.peak.Load(); peak != 1 {
 		t.Errorf("cursor strategy must stay sequential regardless of max_concurrency, got peak concurrency %d", peak)
 	}
 }

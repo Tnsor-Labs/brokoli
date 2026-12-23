@@ -333,10 +333,7 @@ func BenchmarkSQLServerReadGenerateWrite(b *testing.B) {
 func seedSQLServerRows(tb testing.TB, ctx context.Context, db *sql.DB, table string, count int) {
 	tb.Helper()
 	for start := 1; start <= count; start += 500 {
-		end := start + 500
-		if end > count+1 {
-			end = count + 1
-		}
+		end := min(start+500, count+1)
 		var sqlText strings.Builder
 		fmt.Fprintf(&sqlText, "INSERT INTO [%s] ([id], [payload], [amount], [optional]) VALUES ", table)
 		for id := start; id < end; id++ {

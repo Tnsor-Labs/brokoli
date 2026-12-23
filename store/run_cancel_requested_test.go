@@ -27,7 +27,7 @@ func seedRunWithNodes(t testing.TB, s Store, nodes int) string {
 	if err := s.CreateRun(run); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < nodes; i++ {
+	for i := range nodes {
 		if err := s.CreateNodeRun(&models.NodeRun{ID: fmt.Sprintf("%s-n%d", run.ID, i), RunID: run.ID, NodeID: fmt.Sprintf("n%d", i), Status: models.RunStatusSuccess, Attempt: 1}); err != nil {
 			t.Fatal(err)
 		}

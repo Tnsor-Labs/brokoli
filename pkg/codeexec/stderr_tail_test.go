@@ -23,13 +23,11 @@ func TestStderrTailConcurrentWrites(t *testing.T) {
 	tail := &stderrTail{}
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 100 {
 				_, _ = tail.Write([]byte("worker output\n"))
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if len(tail.String()) == 0 {

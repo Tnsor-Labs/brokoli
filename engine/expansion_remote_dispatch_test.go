@@ -351,7 +351,7 @@ func TestPipeline_ExpandRemoteDispatch_InstancesDispatchConcurrently(t *testing.
 	dir := t.TempDir()
 	const itemCount = 8
 	csv := "path\n"
-	for i := 0; i < itemCount; i++ {
+	for i := range itemCount {
 		csv += fmt.Sprintf("f%d.csv\n", i)
 	}
 	filesCSV := writeCSV(t, dir, "files.csv", csv)

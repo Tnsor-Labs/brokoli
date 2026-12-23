@@ -17,7 +17,7 @@ func TestAResponsesColumnsKeepItsKeyOrder(t *testing.T) {
 	}))
 	defer srv.Close()
 	want := []string{"zeta", "alpha", "mid"}
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		ds, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]interface{}{})
 		if err != nil {
 			t.Fatal(err)
@@ -34,10 +34,10 @@ func TestPaginatedColumnsKeepFirstAppearanceAcrossPages(t *testing.T) {
 		`{"data": [{"alpha": 3, "zeta": 4, "added": 5}], "total_pages": 2}`,
 	}
 	want := []string{"zeta", "alpha", "added"}
-	for i := 0; i < 20; i++ {
-		var n int32
+	for i := range 20 {
+		var n atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			k := atomic.AddInt32(&n, 1) - 1
+			k := n.Add(1) - 1
 			if int(k) >= len(pages) {
 				k = int32(len(pages) - 1)
 			}

@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
@@ -451,12 +452,7 @@ func functionRefConfigError(cfg map[string]interface{}, kind string) string {
 // as before.
 func nodeIsSourceCapable(n models.Node, executors []extensions.NodeExecutor) bool {
 	if len(n.Capabilities) > 0 {
-		for _, c := range n.Capabilities {
-			if c == models.CapabilitySource {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(n.Capabilities, models.CapabilitySource)
 	}
 	for _, exec := range executors {
 		declarer, ok := exec.(extensions.NodeKindDeclarer)
@@ -467,12 +463,7 @@ func nodeIsSourceCapable(n models.Node, executors []extensions.NodeExecutor) boo
 		if !found {
 			continue
 		}
-		for _, c := range caps {
-			if c == models.CapabilitySource {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(caps, models.CapabilitySource)
 	}
 	switch n.Type {
 	case models.NodeTypeTask:

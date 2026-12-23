@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -267,12 +268,7 @@ func IsIRVersionSupported(v string) bool {
 	if v == "" {
 		return true
 	}
-	for _, ok := range SupportedIRVersions {
-		if ok == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(SupportedIRVersions, v)
 }
 
 // irVersionRank maps an ir_version string to a comparable integer

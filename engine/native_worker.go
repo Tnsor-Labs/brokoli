@@ -219,8 +219,7 @@ func serveNativeADBC(ctx context.Context, in io.Reader, data io.Writer) NativeAD
 	rows, columns, err := streamNativeADBC(ctx, manifest.LibraryPath(), manifest.Entrypoint, request, data)
 	if err != nil {
 		stage := nativeStageQuery
-		var staged *nativeStageError
-		if errors.As(err, &staged) {
+		if staged, ok := errors.AsType[*nativeStageError](err); ok {
 			stage, err = staged.stage, staged.err
 		}
 		return NativeADBCResult{Stage: stage, Error: err.Error()}

@@ -57,7 +57,7 @@ func TestAccountLockoutWorksOnBothDialects(t *testing.T) {
 		if us.IsLocked("lockme") {
 			t.Fatal("a fresh account must not be locked")
 		}
-		for i := 0; i < lockoutThreshold-1; i++ {
+		for range lockoutThreshold - 1 {
 			us.RecordLoginAttempt("lockme", "10.0.0.1", false)
 		}
 		if us.IsLocked("lockme") {

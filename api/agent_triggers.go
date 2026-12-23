@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -146,12 +147,7 @@ func (t *AgentTrigger) Watches(event, pipelineID string) bool {
 	if !t.Enabled || (t.PipelineID != "" && t.PipelineID != pipelineID) {
 		return false
 	}
-	for _, e := range t.Events {
-		if e == event {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(t.Events, event)
 }
 
 // TriggerStore keeps triggers next to the agents they belong to.

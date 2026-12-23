@@ -65,17 +65,17 @@ func seedInterruptedRun(t *testing.T, s *store.SQLiteStore, pipeID, runID string
 	})
 	for _, nodeID := range completed {
 		appendRecoveryEvent(t, s, &models.RunEvent{
-			RunID: run.ID, NodeID: nodeID, Attempt: attemptPtr(0), EventType: models.AttemptStarted,
+			RunID: run.ID, NodeID: nodeID, Attempt: new(0), EventType: models.AttemptStarted,
 			Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: nodeID + "-nr"},
 		})
 		appendRecoveryEvent(t, s, &models.RunEvent{
-			RunID: run.ID, NodeID: nodeID, Attempt: attemptPtr(0), EventType: models.AttemptCompleted,
+			RunID: run.ID, NodeID: nodeID, Attempt: new(0), EventType: models.AttemptCompleted,
 			Payload: models.RunEventPayload{Status: models.RunStatusSuccess, NodeRunID: nodeID + "-nr", RowCount: 1},
 		})
 	}
 	if inFlight != "" {
 		appendRecoveryEvent(t, s, &models.RunEvent{
-			RunID: run.ID, NodeID: inFlight, Attempt: attemptPtr(0), EventType: models.AttemptStarted,
+			RunID: run.ID, NodeID: inFlight, Attempt: new(0), EventType: models.AttemptStarted,
 			Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: inFlight + "-nr"},
 		})
 	}
@@ -251,7 +251,7 @@ func TestRecoveryRequeueIsBounded(t *testing.T) {
 	run := seedInterruptedRun(t, s, "p-bounded", "run-bounded", "source")
 
 	// Every prior re-queue this run has already had.
-	for i := 0; i < maxRecoveryRequeues; i++ {
+	for range maxRecoveryRequeues {
 		appendRecoveryEvent(t, s, &models.RunEvent{
 			RunID: run.ID, EventType: models.RunEventRecoveryRequeued,
 			Payload: models.RunEventPayload{Status: models.RunStatusPending},
@@ -271,7 +271,7 @@ func TestRecoveryRequeueIsBounded(t *testing.T) {
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, StartedAt: &started},
 	})
 	appendRecoveryEvent(t, s, &models.RunEvent{
-		RunID: run.ID, NodeID: "source", Attempt: attemptPtr(1), EventType: models.AttemptStarted,
+		RunID: run.ID, NodeID: "source", Attempt: new(1), EventType: models.AttemptStarted,
 		Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: "source-nr-2"},
 	})
 

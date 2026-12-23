@@ -81,7 +81,7 @@ func TestListNonTerminalRunsCursorPaginationSurvivesMutation(t *testing.T) {
 	s := newTestStore(t)
 	const n = 5
 	ids := make([]string, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		id := common.NewID()
 		ids[i] = id
 		seedRunWithStatus(t, s, "pipe-cursor", id, models.RunStatusRunning)
@@ -139,7 +139,7 @@ func TestListNonTerminalRunsCursorPaginationSurvivesMutation(t *testing.T) {
 
 func TestListNonTerminalRunsPaginatesWithHasNext(t *testing.T) {
 	s := newTestStore(t)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		seedRunWithStatus(t, s, "pipe-page", common.NewID(), models.RunStatusRunning)
 	}
 

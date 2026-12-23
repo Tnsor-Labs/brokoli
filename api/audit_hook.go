@@ -1,6 +1,7 @@
 package api
 
 import (
+	"maps"
 	"net/http"
 	"time"
 
@@ -22,9 +23,7 @@ func AuditAuthEvent(username, ip, action string, success bool, extra map[string]
 		return
 	}
 	after := map[string]interface{}{"success": success}
-	for k, v := range extra {
-		after[k] = v
-	}
+	maps.Copy(after, extra)
 	auditLogger.Log(extensions.AuditEntry{
 		Timestamp:  time.Now(),
 		Username:   username,

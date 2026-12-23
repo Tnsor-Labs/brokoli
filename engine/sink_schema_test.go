@@ -490,7 +490,7 @@ func BenchmarkSchemaCarry(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer db.Exec("DROP TABLE IF EXISTS bench_carry_src")
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		if _, err := db.Exec(
 			"INSERT INTO bench_carry_src VALUES ($1, $2, $3, now())",
 			int64(i), fmt.Sprintf("city-%d", i%20), 10.25); err != nil {

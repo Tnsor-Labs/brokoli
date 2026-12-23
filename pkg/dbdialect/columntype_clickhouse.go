@@ -189,10 +189,7 @@ func (clickhouse) DDLType(c ColumnType) (string, bool) {
 		if c.Precision <= 0 || c.Precision > 76 {
 			return "", false
 		}
-		s := c.Scale
-		if s > c.Precision {
-			s = c.Precision
-		}
+		s := min(c.Scale, c.Precision)
 		base = "Decimal(" + itoa(c.Precision) + ", " + itoa(s) + ")"
 	case TypeText, TypeBytes:
 		base = "String"

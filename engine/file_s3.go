@@ -275,8 +275,7 @@ const maxS3Copy = 5 << 30
 // head is what S3 knows of an object, or nil when there is none.
 func (c *s3FileClient) head(ctx context.Context, key string) (*s3.HeadObjectOutput, error) {
 	head, err := c.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(key)})
-	var missing *types.NotFound
-	if errors.As(err, &missing) {
+	if _, ok := errors.AsType[*types.NotFound](err); ok {
 		return nil, nil
 	}
 	if err != nil {

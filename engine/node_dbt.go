@@ -146,7 +146,7 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionRes
 	duration := time.Since(start)
 	outputStr := string(output)
 
-	for _, line := range strings.Split(outputStr, "\n") {
+	for line := range strings.SplitSeq(outputStr, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			r.log(node.ID, models.LogLevelInfo, "[dbt] %s", dbtLogLine(line))
 		}

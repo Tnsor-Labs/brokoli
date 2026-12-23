@@ -702,7 +702,7 @@ func unionPipeline(edgesToUnion int) *models.Pipeline {
 		},
 		Edges: []models.Edge{{From: "u1", To: "sink"}},
 	}
-	for i := 0; i < edgesToUnion; i++ {
+	for i := range edgesToUnion {
 		id := fmt.Sprintf("src%d", i)
 		p.Nodes = append(p.Nodes, models.Node{
 			ID: id, Type: models.NodeTypeSourceFile, Name: id, Config: map[string]interface{}{"path": "/" + id + ".csv"},

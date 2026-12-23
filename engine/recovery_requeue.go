@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -82,10 +83,8 @@ var requeueSafeNodeTypes = map[models.NodeType]bool{
 // type: the SDK can declare capabilities on a node, and a declared sink is
 // a stronger statement about intent than the type name.
 func nodeCannotWriteExternally(n models.Node) bool {
-	for _, c := range n.Capabilities {
-		if c == models.CapabilitySink {
-			return false
-		}
+	if slices.Contains(n.Capabilities, models.CapabilitySink) {
+		return false
 	}
 	return requeueSafeNodeTypes[n.Type]
 }

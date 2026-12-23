@@ -115,7 +115,7 @@ func TestMigratePartitionsSQLiteTargetInParallel(t *testing.T) {
 	engine := NewEngine(meta)
 	defer engine.Close(ctx)
 
-	for run := 0; run < runs; run++ {
+	for run := range runs {
 		destPath := filepath.Join(dir, fmt.Sprintf("dest-%d.db", run))
 		dest, err := sql.Open("sqlite", destPath)
 		if err != nil {

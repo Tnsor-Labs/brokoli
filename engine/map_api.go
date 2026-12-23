@@ -24,6 +24,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"sort"
@@ -171,9 +172,7 @@ func bindAPIItem(cfg map[string]interface{}, item common.DataRow) (map[string]in
 		return nil, fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
 	out := make(map[string]interface{}, len(cfg))
-	for k, v := range cfg {
-		out[k] = v
-	}
+	maps.Copy(out, cfg)
 	if raw, ok := cfg["url"].(string); ok && containsItemReference(raw) {
 		bound, err := bindURLItem(raw, item)
 		if err != nil {
@@ -232,7 +231,7 @@ func bindURLItem(raw string, item common.DataRow) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("'url': %w", err)
 	}
-	for _, segment := range strings.Split(path, "/") {
+	for segment := range strings.SplitSeq(path, "/") {
 		if segment == "." || segment == ".." {
 			return "", fmt.Errorf("'url': an item value made the path segment %q, which would move the request to another path", segment)
 		}

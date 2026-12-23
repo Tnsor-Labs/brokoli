@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 
 	"github.com/Tnsor-Labs/brokoli/crypto"
@@ -118,9 +119,7 @@ func runReencrypt(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("re-encrypt (enterprise tables): %w", err)
 		}
-		for k, v := range extra {
-			stats[k] = v
-		}
+		maps.Copy(stats, extra)
 	}
 
 	cols := make([]string, 0, len(stats))

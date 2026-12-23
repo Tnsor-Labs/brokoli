@@ -67,7 +67,7 @@ func TestSourceFileStreamedRunMatchesMaterialized(t *testing.T) {
 		t.Fatal(err)
 	}
 	const rows = 12000 // more than one default batch
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		note := "note text"
 		if i%11 == 0 {
 			note = ""

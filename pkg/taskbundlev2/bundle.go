@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/archiveextract"
@@ -262,12 +263,7 @@ func cleanRelativePath(name string) (string, bool) {
 // than a package-level list.
 func SelectPayload(m *Manifest, runtimes []string) (*Payload, error) {
 	supported := func(r string) bool {
-		for _, want := range runtimes {
-			if r == want {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(runtimes, r)
 	}
 	var reasons []string
 	for i := range m.Payloads {
@@ -310,7 +306,7 @@ func ReadManifest(b []byte) (*Manifest, error) {
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
-	for entries := 0; entries < MaxArchiveEntries; entries++ {
+	for range MaxArchiveEntries {
 		h, err := tr.Next()
 		if err == io.EOF {
 			break

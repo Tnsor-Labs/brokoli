@@ -2,6 +2,7 @@ package fetchers
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -16,9 +17,7 @@ func statusServer(t *testing.T, status int, header http.Header) (*httptest.Serve
 	var requests int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&requests, 1)
-		for k, v := range header {
-			w.Header()[k] = v
-		}
+		maps.Copy(w.Header(), header)
 		w.WriteHeader(status)
 	}))
 	t.Cleanup(server.Close)
@@ -138,7 +137,7 @@ func TestPageRetryDelayFollowsTheConfiguredBackoff(t *testing.T) {
 func TestPageRetryDelayIsCapped(t *testing.T) {
 	for _, backoff := range []string{"exponential", "linear"} {
 		prev := time.Duration(0)
-		for attempt := 0; attempt < 5000; attempt++ {
+		for attempt := range 5000 {
 			got := pageRetryDelay(backoff, attempt)
 			if got < prev || got > maxPageRetryDelay {
 				t.Fatalf("pageRetryDelay(%q, %d) = %v after %v; want non-decreasing and at most %v", backoff, attempt, got, prev, maxPageRetryDelay)

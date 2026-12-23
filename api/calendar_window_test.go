@@ -39,7 +39,7 @@ func seedCalendarRuns(t *testing.T, s store.Store, pipelineID, name string, n in
 		t.Fatalf("create pipeline: %v", err)
 	}
 	finished := started.Add(time.Second)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if err := s.CreateRun(&models.Run{
 			ID:         pipelineID + "-run-" + string(rune('a'+i)),
 			PipelineID: pipelineID,

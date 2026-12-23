@@ -422,8 +422,8 @@ func decodePipelineStrict(r io.Reader) (*models.Pipeline, error) {
 	dec.DisallowUnknownFields()
 	var p models.Pipeline
 	if err := dec.Decode(&p); err != nil {
-		if strings.HasPrefix(err.Error(), "json: unknown field ") {
-			field := strings.TrimPrefix(err.Error(), "json: unknown field ")
+		if after, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			field := after
 			return nil, fmt.Errorf(
 				"unknown field %s: this server's IR contract is fail-closed; put forward-compatible data under \"extensions\"",
 				field,

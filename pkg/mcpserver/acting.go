@@ -68,10 +68,7 @@ func addTriggerRun(s *mcp.Server, c Caller) {
 			if err := call(ctx, c, http.MethodPost, "/api/pipelines/"+esc(in.Pipeline)+"/run", body, &started); err != nil {
 				return nil, nil, err
 			}
-			wait := in.WaitSeconds
-			if wait > maxWait {
-				wait = maxWait
-			}
+			wait := min(in.WaitSeconds, maxWait)
 			out := map[string]any{"run_id": started.ID}
 			if wait <= 0 {
 				out["status"] = "pending"

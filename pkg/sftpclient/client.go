@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -212,8 +213,7 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 	handshakeTimer.Stop()
 	if err != nil {
 		_ = raw.Close()
-		var hk *HostKeyError
-		if errors.As(err, &hk) {
+		if hk, ok := errors.AsType[*HostKeyError](err); ok {
 			return nil, hk
 		}
 		return nil, fmt.Errorf("sftp: %s: %w", addr, err)
@@ -387,10 +387,8 @@ func (c *Client) Resolve(p string) (string, error) {
 	}
 	// Backslash counts as a separator too: a Windows server may treat it
 	// as one, and "..\\x" must not walk out where "../x" cannot.
-	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == ".." {
-			return "", ErrPathEscapes
-		}
+	if slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }), "..") {
+		return "", ErrPathEscapes
 	}
 	base := c.cfg.BaseDir
 	if base != "" && !strings.HasPrefix(base, "/") {

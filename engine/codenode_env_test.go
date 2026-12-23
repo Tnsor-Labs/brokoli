@@ -27,7 +27,7 @@ func TestWorkerEnvWithholdsTheControlPlanesSecrets(t *testing.T) {
 
 	for _, kv := range codeexec.WorkerEnv() {
 		if strings.Contains(kv, "the-actual-secret-value") {
-			name := strings.SplitN(kv, "=", 2)[0]
+			name, _, _ := strings.Cut(kv, "=")
 			t.Errorf("%s reached a code node's environment", name)
 		}
 	}

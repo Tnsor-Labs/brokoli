@@ -60,7 +60,7 @@ func collect(t *testing.T, path string, batchSize int) *common.DataSet {
 // or on a single row, is where an off-by-one lives.
 func TestStreamBatchesMatchesLoad(t *testing.T) {
 	rows := [][]string{{"id", " name ", "email", "note"}}
-	for i := 0; i < 250; i++ {
+	for i := range 250 {
 		note := "a note"
 		if i%7 == 0 {
 			note = "" // empty fields must become nil, as Load does
@@ -143,7 +143,7 @@ func TestStreamBatchesReportsMalformedRows(t *testing.T) {
 // boundary, which for a large file and a large batch is most of the file.
 func TestStreamBatchesHonoursCancellation(t *testing.T) {
 	rows := [][]string{{"id"}}
-	for i := 0; i < 5000; i++ {
+	for i := range 5000 {
 		rows = append(rows, []string{fmt.Sprint(i)})
 	}
 	path := writeCSV(t, "cancel.csv", rows)
@@ -164,7 +164,7 @@ func TestStreamBatchesHonoursCancellation(t *testing.T) {
 // must not keep reading the rest of the file.
 func TestStreamBatchesPropagatesEmitError(t *testing.T) {
 	rows := [][]string{{"id"}}
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		rows = append(rows, []string{fmt.Sprint(i)})
 	}
 	path := writeCSV(t, "emiterr.csv", rows)

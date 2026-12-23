@@ -43,7 +43,7 @@ func TestResolveExecutionRecordAnnouncesAStoreThatCannotPin(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("0", 62) + "aa"
 	s := plainStore{newExpansionTestStore(t, "fallback-pin")}
 
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if _, _, err := resolveExecutionRecord(s, "run-1", "task", digest, resolveTestManifest(digest)); err != nil {
 			t.Fatalf("resolveExecutionRecord: %v", err)
 		}
@@ -74,7 +74,7 @@ func TestTaskJobCapabilitiesAnnouncesEachFallback(t *testing.T) {
 	t.Run("store without bundles", func(t *testing.T) {
 		logged := captureFallbackLog(t)
 		r := &Runner{store: plainStore{real}, pipe: &models.Pipeline{}}
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			if got := r.taskJobCapabilities(digest); len(got) != 1 || got[0] != taskRuntimeCapability {
 				t.Fatalf("capabilities = %v, want only the protocol tag", got)
 			}
@@ -99,7 +99,7 @@ func TestTaskJobCapabilitiesAnnouncesEachFallback(t *testing.T) {
 			t.Fatalf("PutTaskBundleV2: %v", err)
 		}
 		r := &Runner{store: real, pipe: &models.Pipeline{}}
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			r.taskJobCapabilities(junkDigest)
 		}
 		if lines := logged(); len(lines) != 1 || !strings.Contains(lines[0], "has no readable manifest") || !strings.Contains(lines[0], junkDigest) {

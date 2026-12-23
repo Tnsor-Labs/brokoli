@@ -100,7 +100,7 @@ func seedBuiltinTemplates(
 // as offered, or dropping and restoring a template would resurrect it.
 func parseSeedMarker(marker string) map[string]bool {
 	ids := make(map[string]bool)
-	for _, raw := range strings.Split(marker, ",") {
+	for raw := range strings.SplitSeq(marker, ",") {
 		if id := strings.TrimSpace(raw); id != "" {
 			ids[id] = true
 		}
