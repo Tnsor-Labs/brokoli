@@ -31,7 +31,7 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 		`DROP TABLE IF EXISTS brokoli_pd_src`,
 		`CREATE TABLE brokoli_pd_src (id bigint, city text, amount numeric, note text)`,
 		`INSERT INTO brokoli_pd_src
-		 SELECT g, 'city' || (g % 7), (g % 1000)::numeric / 4,
+		 SELECT g, CASE WHEN g % 14 = 0 THEN E'\u2003city0\t ' ELSE 'city' || (g % 7) END, (g % 1000)::numeric / 4,
 		        CASE WHEN g % 11 = 0 THEN NULL ELSE 'note ' || g END
 		 FROM generate_series(1, 5000) g`,
 	}
@@ -67,6 +67,17 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 			},
 			wantPushed:  true,
 			destColumns: "id bigint, town text, amount numeric",
+		},
+		{
+			name: "with a trim, a filter on it and a count",
+			rules: []TransformRule{
+				{Type: "apply_function", Column: "city", Function: "trim"},
+				{Type: "filter_rows", Condition: "city = city0"},
+				{Type: "aggregate", GroupBy: []string{"city"},
+					AggFields: []AggField{{Function: "count", Column: "id", Alias: "n"}}},
+			},
+			wantPushed:  true,
+			destColumns: "city text, n bigint",
 		},
 		{
 			name: "with an aggregate",
@@ -212,6 +223,9 @@ func transformRuleToMap(r TransformRule) map[string]interface{} {
 	m := map[string]interface{}{"type": r.Type}
 	if r.Column != "" {
 		m["column"] = r.Column
+	}
+	if r.Function != "" {
+		m["function"] = r.Function
 	}
 	if r.Condition != "" {
 		m["condition"] = r.Condition

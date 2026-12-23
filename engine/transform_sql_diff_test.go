@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
@@ -115,6 +117,12 @@ func (c prefixDiffCase) reason(dialect string) string {
 
 func yes() map[string]bool { return map[string]bool{"default": true} }
 func no() map[string]bool  { return map[string]bool{"default": false} }
+func onlyPostgres() map[string]bool {
+	return map[string]bool{"default": false, "postgres": true}
+}
+
+var noTrimSet = because("this backend's TRIM removes one string, not any of a set of characters")
+
 func because(s string) map[string]string {
 	return map[string]string{"default": s}
 }
@@ -164,10 +172,39 @@ var prefixDiffCorpus = []prefixDiffCase{
 		name:     "apply_function upper",
 		rules:    []TransformRule{{Type: "apply_function", Column: "name", Function: "upper"}},
 		compiled: no(),
-		why: because("on a text column this now matches SQL exactly, since NULLs are left alone; what still blocks it is that " +
-			"the compiler has no column types, and on a non-text column Go renders the value with %v where SQL needs an " +
-			"explicit cast whose formatting has to be shown to agree. This is the next rule to push down, once types are threaded through."),
+		why:      because("Go maps one rune to one rune and the database follows its collation, so they differ on letters such as the German sharp s (#326)"),
 	},
+	{
+		name:     "apply_function trim",
+		rules:    []TransformRule{{Type: "apply_function", Column: "name", Function: "Trim"}},
+		compiled: onlyPostgres(),
+		why:      noTrimSet,
+	},
+	{
+		name:     "trim on a number is refused",
+		rules:    []TransformRule{{Type: "apply_function", Column: "amount", Function: "trim"}},
+		compiled: no(),
+		why:      because("the engine turns the number into text, in a spelling SQL would have to match"),
+	},
+	{
+		name:     "trim of a column that is not there",
+		rules:    []TransformRule{{Type: "apply_function", Column: "gone", Function: "trim"}},
+		compiled: onlyPostgres(),
+		why:      noTrimSet,
+	},
+	{name: "a filter after a trim reads the trimmed value", rules: []TransformRule{
+		{Type: "apply_function", Column: "name", Function: "trim"},
+		{Type: "filter_rows", Condition: "name = carol"},
+	}, compiled: onlyPostgres(), why: noTrimSet},
+	{name: "a filter before a trim reads the value as it was", rules: []TransformRule{
+		{Type: "filter_rows", Condition: "name = carol"},
+		{Type: "apply_function", Column: "name", Function: "trim"},
+	}, compiled: onlyPostgres(), why: noTrimSet},
+	{name: "trim after a rename", rules: []TransformRule{
+		{Type: "rename_columns", Mapping: map[string]string{"name": "full_name"}},
+		{Type: "apply_function", Column: "full_name", Function: "trim"},
+		{Type: "drop_columns", Columns: []string{"note"}},
+	}, compiled: onlyPostgres(), why: noTrimSet},
 	{
 		name:     "replace_values",
 		rules:    []TransformRule{{Type: "replace_values", Column: "city", Mapping: map[string]string{"porto": "Porto"}}},
@@ -428,10 +465,8 @@ func TestApplyFunctionLeavesNullAlone(t *testing.T) {
 	}
 }
 
-// The counterpart to the divergence test: apply_function on a text column now
-// produces exactly what SQL does. It is not pushed down yet only because the
-// compiler cannot tell a text column from a numeric one -- this pins the
-// semantic half so that when types arrive, the remaining question is narrow.
+// On letters both sides know, apply_function produces what SQL does. What
+// keeps upper and lower in the engine is the letters where they differ (#326).
 func TestApplyFunctionOnTextNowMatchesSQL(t *testing.T) {
 	uri := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
 	if uri == "" {
@@ -467,5 +502,139 @@ func TestApplyFunctionOnTextNowMatchesSQL(t *testing.T) {
 				t.Errorf("%s still differs from SQL on a text column:\n  go  %v\n  sql %v", fn.rule, gotGo, gotSQL)
 			}
 		})
+	}
+}
+
+// Every character Go trims, at both ends and inside, and some it does not:
+// the two have to agree on each of them, not only on the ordinary space.
+func TestTrimAgreesOnEverySpace(t *testing.T) {
+	uri := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
+	if uri == "" {
+		t.Skip("BROKOLI_TEST_POSTGRES_URL not set")
+	}
+	db, err := sql.Open("pgx", uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const table = "brokoli_trim_spaces"
+	exec := func(stmt string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(stmt, args...); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	exec(`DROP TABLE IF EXISTS ` + table)
+	exec(`CREATE TABLE ` + table + ` (id int, v text, fixed char(6))`)
+	t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE IF EXISTS ` + table) })
+
+	// Not spaces to Go: zero width space, word joiner, byte order mark, a
+	// Mongolian vowel separator, a backslash and a quote.
+	chars := append([]rune(trimmedSpace()), '\u200b', '\u2060', '\ufeff', '\u180e', '\\', '\'')
+	for i, r := range chars {
+		c := string(r)
+		exec(`INSERT INTO `+table+` VALUES ($1, $2, $3)`, i, c+c+"a"+c+"b"+c, c+"x"+c)
+	}
+	exec(`INSERT INTO `+table+` VALUES ($1, $2, '')`, len(chars), trimmedSpace())
+
+	d, _ := dbdialect.For("postgres")
+	const src = `SELECT id, v, fixed FROM ` + table
+	kinds, err := describeQueryColumns(context.Background(), uri, src, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := []TransformRule{
+		{Type: "apply_function", Column: "v", Function: "trim"},
+		{Type: "apply_function", Column: "fixed", Function: "trim"},
+	}
+	compiled, ok := compilePrefixToSQLTyped(rules, src, []string{"id", "v", "fixed"}, "postgres", kinds)
+	if !ok {
+		t.Fatal("trim was not compiled")
+	}
+	inSQL, err := QueryDatabase(uri, compiled.Query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inGo, err := QueryDatabase(uri, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyTransforms(rules, inGo); err != nil {
+		t.Fatal(err)
+	}
+	quoted := func(ds *common.DataSet) []string {
+		out := make([]string, len(ds.Rows))
+		for i, r := range ds.Rows {
+			out[i] = fmt.Sprintf("%v %+q %+q", r["id"], r["v"], r["fixed"])
+		}
+		sort.Strings(out)
+		return out
+	}
+	if a, b := quoted(inSQL), quoted(inGo); len(a) != len(chars)+1 || !reflect.DeepEqual(a, b) {
+		t.Errorf("trimmed in SQL %v\nin the engine %v", a, b)
+	}
+}
+
+// A LATIN1 database reads each of the wider spaces as three letters, and would
+// trim those: an accented a is one of them. The planner has to notice and
+// leave the transform to the engine.
+func TestATrimTheDatabaseWouldMisreadRunsInTheEngine(t *testing.T) {
+	uri := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
+	if uri == "" {
+		t.Skip("BROKOLI_TEST_POSTGRES_URL not set")
+	}
+	db, err := sql.Open("pgx", uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const latin = "brokoli_latin1"
+	_, _ = db.Exec(`DROP DATABASE IF EXISTS ` + latin)
+	if _, err := db.Exec(`CREATE DATABASE ` + latin + ` ENCODING 'LATIN1' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`); err != nil {
+		t.Skipf("cannot create a LATIN1 database: %v", err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`DROP DATABASE IF EXISTS ` + latin + ` WITH (FORCE)`) })
+	u, err := url.Parse(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	trim := TransformRule{Type: "apply_function", Column: "v", Function: "trim"}
+	count := TransformRule{Type: "aggregate", GroupBy: []string{"v"}, AggFields: []AggField{{Function: "count", Column: "v", Alias: "n"}}}
+	pushed := func(uri string, rules ...TransformRule) bool {
+		maps := make([]interface{}, len(rules))
+		for i, rule := range rules {
+			maps[i] = transformRuleToMap(rule)
+		}
+		transform := models.Node{ID: "clean", Type: models.NodeTypeTransform, Config: map[string]interface{}{"rules": maps}}
+		r := &Runner{ctx: context.Background(), pipe: &models.Pipeline{
+			Nodes: []models.Node{transform, {ID: "save", Type: models.NodeTypeSinkDB}},
+			Edges: []models.Edge{{From: "clean", To: "save"}},
+		}}
+		_, ok := r.composeTransformOntoTableRef(transform, &TableRef{
+			ConnURI: uri, Query: `SELECT 'x'::text AS v`, Columns: []string{"v"}, Dialect: "postgres",
+		})
+		return ok
+	}
+	for _, c := range []struct {
+		database, options string
+		want              bool
+	}{
+		{u.Path, "", true},
+		{"/" + latin, "", false},
+		{"/" + latin, "&client_encoding=UTF8", false},
+	} {
+		at := *u
+		at.Path = c.database
+		at.RawQuery += c.options
+		if got := pushed(at.String(), trim); got != c.want {
+			t.Errorf("in %s%s the trim was pushed down: %v, want %v", c.database, c.options, got, c.want)
+		}
+		if got := pushed(at.String(), trim, count); got != c.want {
+			t.Errorf("in %s%s the trim and count were pushed down: %v, want %v", c.database, c.options, got, c.want)
+		}
+		if !pushed(at.String(), count) {
+			t.Errorf("in %s%s a transform that trims nothing was not pushed down", c.database, c.options)
+		}
 	}
 }

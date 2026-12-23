@@ -1,8 +1,10 @@
 package dbdialect
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // postgres is the reference implementation. Every capability the compiler has
@@ -73,6 +75,15 @@ func (postgres) CastToFloat(expr string) string { return "CAST(" + expr + " AS D
 // ByteOrderedText compares under the C collation, because Go compares bytes
 // and the database's default collation does not.
 func (postgres) ByteOrderedText(expr string) string { return expr + ` COLLATE "C"` }
+
+// TrimText uses BTRIM, whose second argument is a set of characters.
+func (p postgres) TrimText(expr, chars string) string {
+	return "BTRIM(" + expr + ", " + p.QuoteLiteral(chars) + ")"
+}
+
+func (p postgres) ReadsCharsSQL(chars string) string {
+	return fmt.Sprintf("SELECT char_length(%s) = %d", p.QuoteLiteral(chars), utf8.RuneCountInString(chars))
+}
 
 // SameServer reports whether two resolved URIs address the same database on
 // the same Postgres server.

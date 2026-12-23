@@ -68,6 +68,12 @@ reconstruct from git archaeology.
 
 ### Changed
 
+- **A `trim` runs inside Postgres.** When a source, its transforms and the sink are on
+  the same Postgres server, a transform that trims a text column no longer brings the
+  rows into the engine. The result is the same: every character the engine trims is
+  trimmed, not only the space. `upper`, `lower` and `title` still run in the engine.
+  Part of #326. _hc12r_
+
 - **The database-write refusal is one exported rule.** Validation restated parts
   of the rule the run applies, with its own wording for Oracle and ClickHouse,
   so the two could drift apart. `engine.RefuseUnearnedWrite` is now the only
