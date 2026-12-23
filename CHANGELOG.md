@@ -59,6 +59,10 @@ reconstruct from git archaeology.
   `aggregate` over a large dataset put them in one group, where the same rule over a small
   one did not. Both now use the rules of `deduplicate` and `join`: numbers compare by
   value, and 5 and 5.0 are one group. _hc12r_
+- **Waiting for a connection no longer uses up a node's timeout.** The timeout started before
+  the wait for a `max_concurrent` slot, so a node that waited longer than its timeout failed
+  as soon as it got one. A run that was cancelled or failed during the wait also left its
+  node shown as running. _hc12r_
 
 - **Change data capture no longer fills the source's disk.** A node with `cdc: true` never
   told Postgres which changes it had applied, so the source kept all of its write-ahead
@@ -181,6 +185,12 @@ reconstruct from git archaeology.
   _hc12r_
 
 ### Changed
+
+- **A connection's `max_concurrent` covers every server.** Each server used to count only its
+  own nodes, so two servers let twice as many use the connection. Slots are now counted in
+  the database, and a server that dies gives its slots back within 15 seconds. The limit
+  covers all servers once all of them run this version. See `docs/connection-limits.md`.
+  Closes #407. _hc12r_
 
 - **A `trim` runs inside Postgres.** When a source, its transforms and the sink are on
   the same Postgres server, a transform that trims a text column no longer brings the

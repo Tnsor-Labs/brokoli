@@ -76,7 +76,7 @@ func (cr *ConnectionResolver) TokenSource() identity.TokenSource {
 
 // NewConnectionResolver creates a new resolver.
 func NewConnectionResolver(s store.Store, sec *secrets.Chain) *ConnectionResolver {
-	return &ConnectionResolver{store: s, secrets: sec, pools: newConnectionPools()}
+	return &ConnectionResolver{store: s, secrets: sec, pools: newConnectionPools(s)}
 }
 
 // ResolveWithWarnings is Resolve, plus the warnings it would otherwise only

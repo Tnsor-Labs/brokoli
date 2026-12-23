@@ -3,9 +3,13 @@ package engine
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"sync"
+	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/store"
 )
 
 // Connection pools (#398): a named concurrency budget nodes draw from.
@@ -18,11 +22,10 @@ import (
 // node waits -- visibly, in its run log -- rather than failing when the
 // pool is full.
 //
-// PER ENGINE INSTANCE: this is an in-process semaphore. A multi-instance
-// deployment multiplies every budget by the instance count; the
-// store-backed cluster-wide claim (the execution-attempt lease shape) is
-// the follow-on, and this version is deliberately not described as
-// global anywhere it surfaces.
+// The budget covers every server that shares the store (#407). Each process
+// counts its own nodes first, since a process that fills the budget alone
+// has nothing to ask, then claims a leased slot in the store. A store that
+// cannot count slots leaves the budget per process.
 
 // connectionPools tracks in-use slot counts per pool name. Limits are
 // not stored here: the caller passes the limit on every Acquire, read
@@ -33,10 +36,13 @@ type connectionPools struct {
 	mu    sync.Mutex
 	inUse map[string]int
 	conds map[string]*sync.Cond
+	// shared counts slots across servers; nil when the store cannot.
+	shared store.ConnectionSlotStore
 }
 
-func newConnectionPools() *connectionPools {
-	return &connectionPools{inUse: map[string]int{}, conds: map[string]*sync.Cond{}}
+func newConnectionPools(s store.Store) *connectionPools {
+	shared, _ := s.(store.ConnectionSlotStore)
+	return &connectionPools{inUse: map[string]int{}, conds: map[string]*sync.Cond{}, shared: shared}
 }
 
 // Acquire takes one slot in the named pool, blocking while inUse >= limit.
@@ -102,6 +108,107 @@ func (p *connectionPools) Release(pool string) {
 	p.mu.Unlock()
 }
 
+const (
+	// slotPollMin and slotPollMax space out the attempts to claim a slot
+	// another server holds. At most limit nodes per process poll: the rest
+	// wait on the process's own count.
+	slotPollMin = 200 * time.Millisecond
+	slotPollMax = 3 * time.Second
+	// slotStoreGrace is how long the store may keep failing before a node
+	// waiting for a slot fails too.
+	slotStoreGrace = 30 * time.Second
+)
+
+// Take acquires a slot in this process and then, when the store can count
+// them, across servers. The returned release must be called once.
+func (p *connectionPools) Take(ctx context.Context, pool string, limit int, onWait func(inUse, limit int)) (release func(), err error) {
+	if limit <= 0 || pool == "" {
+		return func() {}, nil
+	}
+	var told sync.Once
+	waiting := func(inUse, limit int) {
+		if onWait != nil {
+			told.Do(func() { onWait(inUse, limit) })
+		}
+	}
+	if err := p.Acquire(ctx, pool, limit, waiting); err != nil {
+		return nil, err
+	}
+	if p.shared == nil {
+		return func() { p.Release(pool) }, nil
+	}
+	holder := common.NewID()
+	if err := p.claimShared(ctx, pool, holder, limit, waiting); err != nil {
+		p.Release(pool)
+		return nil, err
+	}
+	stopRenewing := p.renewShared(pool, holder)
+	return func() {
+		// The process's own slot last: the node it wakes then finds the
+		// shared one free.
+		defer p.Release(pool)
+		stopRenewing()
+		if err := p.shared.ReleaseConnectionSlot(pool, holder); err != nil {
+			common.SLog().Warn("connection slot not released; it frees itself when its lease ends", "pool", pool, "error", err)
+		}
+	}, nil
+}
+
+// claimShared polls the store until holder has a slot, ctx ends, or the
+// store has failed for slotStoreGrace.
+func (p *connectionPools) claimShared(ctx context.Context, pool, holder string, limit int, waiting func(inUse, limit int)) error {
+	delay := slotPollMin
+	var failingSince time.Time
+	for {
+		claimed, inUse, err := p.shared.ClaimConnectionSlot(pool, holder, limit, store.DefaultLeaseDuration)
+		switch {
+		case err != nil && failingSince.IsZero():
+			failingSince = time.Now()
+		case err != nil && time.Since(failingSince) > slotStoreGrace:
+			return fmt.Errorf("claim a connection slot: %w", err)
+		case err == nil && claimed:
+			return nil
+		case err == nil:
+			failingSince = time.Time{}
+			waiting(inUse, limit)
+		}
+		// Spread out, so servers that started waiting together do not keep
+		// asking together.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay/2 + rand.N(delay/2)): // #nosec G404 -- spacing between polls, not a secret
+		}
+		delay = min(delay*3/2, slotPollMax)
+	}
+}
+
+// renewShared keeps holder's slot until the returned stop is called. stop
+// waits for a renewal in progress: one that landed after the release would
+// put the slot back.
+func (p *connectionPools) renewShared(pool, holder string) (stop func()) {
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(store.DefaultRenewInterval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-tick.C:
+				if err := p.shared.RenewConnectionSlot(pool, holder, store.DefaultLeaseDuration); err != nil {
+					common.SLog().Warn("connection slot not renewed", "pool", pool, "error", err)
+				}
+			}
+		}
+	}()
+	return func() {
+		close(quit)
+		<-done
+	}
+}
+
 // acquireConnectionSlot resolves the node's pool to a budget and takes a
 // slot, returning the release func. Three shapes come back:
 //
@@ -134,11 +241,18 @@ func (r *Runner) acquireConnectionSlot(node models.Node, pool string, explicit b
 		return func() {}, nil
 	}
 	key := workspaceID + "/" + pool
-	if err := r.connResolver.pools.Acquire(r.ctx, key, conn.MaxConcurrent, func(inUse, limit int) {
+	release, err := r.connResolver.pools.Take(r.ctx, key, conn.MaxConcurrent, func(inUse, limit int) {
 		r.log(node.ID, models.LogLevelInfo,
 			"waiting for connection pool %q (%d/%d in use)", pool, inUse, limit)
-	}); err != nil {
+	})
+	if r.ctx.Err() != nil {
+		if err == nil {
+			release()
+		}
+		return nil, ErrRunCancelled
+	}
+	if err != nil {
 		return nil, fmt.Errorf("wait for connection pool %q (attempt %d): %w", pool, attempt, err)
 	}
-	return func() { r.connResolver.pools.Release(key) }, nil
+	return release, nil
 }

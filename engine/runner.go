@@ -1153,14 +1153,9 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 				"Retry attempt %d for node: %s", attempt, node.Name)
 		}
 
-		// Execute with timeout. attemptCtx is derived from r.ctx (the
-		// pipeline run's own cancellable context) with this attempt's
-		// timeout applied — its Done() channel closes on EITHER pipeline
-		// cancellation or the attempt timing out, whichever comes first.
-		// It is handed to external NodeExecutors (extensions.ExecutionContext.Context)
-		// below via runNodeLogic so they can observe cancellation/deadline
-		// instead of being silently abandoned when this select moves on.
-		attemptCtx, attemptCancel := context.WithTimeout(r.ctx, nodeTimeout)
+		// claimCtx covers the whole attempt, the wait for a connection slot
+		// included: the attempt's lease is renewed for as long as it lasts.
+		claimCtx, attemptCancel := context.WithCancel(r.ctx)
 
 		if execAttemptStore != nil {
 			// AckAttempt records that this Runner is about to actually
@@ -1177,11 +1172,11 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 			// actually still executing, exactly like PostgresLeaderElector.Run
 			// renews leadership (store/postgres_leader.go): renew on a tick
 			// well below the lease duration so one missed tick doesn't cost
-			// the lease, and stop the instant attemptCtx ends (success,
-			// failure, or timeout — attemptCancel() below covers all three),
+			// the lease, and stop when the attempt ends (success, failure,
+			// or timeout — attemptCancel() below covers all three),
 			// so a real process crash simply stops renewing and the lease
 			// expires on its own.
-			go r.renewAttemptLease(attemptCtx, execAttemptStore, node.ID, "", attempt, execFencingGen)
+			go r.renewAttemptLease(claimCtx, execAttemptStore, node.ID, "", attempt, execFencingGen)
 		}
 
 		// Connection pool (#398): take a slot for the duration of this
@@ -1192,14 +1187,24 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 		// keeps holding its slot until it genuinely stops touching the
 		// connection (the pool's whole guarantee).
 		releaseSlot := func() {}
+		var slotErr error // fails the attempt like any other error of the node
 		if poolName != "" && r.connResolver != nil && r.connResolver.pools != nil {
-			rel, poolErr := r.acquireConnectionSlot(node, poolName, poolExplicit, attempt)
-			if poolErr != nil {
-				attemptCancel()
-				return nil, poolErr
+			var rel func()
+			if rel, slotErr = r.acquireConnectionSlot(node, poolName, poolExplicit, attempt); slotErr == nil {
+				releaseSlot = rel
 			}
-			releaseSlot = rel
 		}
+
+		// Execute with timeout. attemptCtx is derived from r.ctx (the
+		// pipeline run's own cancellable context) with this attempt's
+		// timeout applied — its Done() channel closes on EITHER pipeline
+		// cancellation or the attempt timing out, whichever comes first.
+		// It is handed to external NodeExecutors (extensions.ExecutionContext.Context)
+		// below via runNodeLogic so they can observe cancellation/deadline
+		// instead of being silently abandoned when this select moves on.
+		// It starts here, after the wait for a slot, which is not the node
+		// running.
+		attemptCtx, stopTimeout := context.WithTimeout(claimCtx, nodeTimeout)
 
 		resultCh := make(chan nodeResult, 1)
 		go func() {
@@ -1219,6 +1224,10 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 				}
 				resultCh <- nodeResult{result, e}
 			}()
+			if slotErr != nil {
+				e = slotErr
+				return
+			}
 			crashAt(crashPointBeforeNodeExecution, node.ID)
 			// The plan gate is checked here, at the one point both
 			// execution paths pass through, rather than inside either of
@@ -1296,6 +1305,7 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 				}
 			}
 		}
+		stopTimeout()
 		attemptCancel()
 		crashAt(crashPointAfterNodeExecutionBeforePersist, node.ID)
 
@@ -1727,7 +1737,7 @@ func (r *Runner) saveNodeProfile(nodeID string, output *common.DataSet, outputRe
 // M3), renewing on store.DefaultRenewInterval — well below
 // store.DefaultLeaseDuration, so one missed tick under load doesn't cost
 // the lease — until ctx is done (the attempt finished or timed out, see
-// attemptCtx/attemptCancel in executeNode). A renewal failure means the
+// claimCtx/attemptCancel in executeNode). A renewal failure means the
 // fencing generation was already reclaimed by someone else (only possible
 // today via startup recovery deciding this process looked dead); it is
 // logged and this goroutine simply stops — the attempt's own
