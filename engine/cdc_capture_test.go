@@ -57,10 +57,11 @@ func TestCollapseKeepsTheLastStateOfEachKey(t *testing.T) {
 	del := func(id int) ChangeEvent { return ChangeEvent{Op: ChangeDelete, Key: row("id", id)} }
 
 	for name, tc := range map[string]struct {
-		events      []ChangeEvent
-		softDelete  bool
-		wantRows    []common.DataRow
-		wantRemoved []common.DataRow
+		events        []ChangeEvent
+		softDelete    bool
+		wantRows      []common.DataRow
+		wantRemoved   []common.DataRow
+		wantTruncated bool
 	}{
 		"an update keeps the columns it did not send": {
 			events:   []ChangeEvent{ins(row("id", 1, "a", "x", "big", "B")), upd(row("id", 1, "a", "y"))},
@@ -83,22 +84,27 @@ func TestCollapseKeepsTheLastStateOfEachKey(t *testing.T) {
 			events:   []ChangeEvent{{Op: ChangeUpdate, Before: row("id", 1, "a", "x"), After: row("id", 1, "a", "y")}},
 			wantRows: []common.DataRow{row("id", 1, "a", "y")},
 		},
+		"a truncate forgets what came before it": {
+			events:        []ChangeEvent{ins(row("id", 1, "old", "x")), del(2), {Op: ChangeTruncate}, ins(row("id", 1, "a", "new"))},
+			wantRows:      []common.DataRow{row("id", 1, "a", "new")},
+			wantTruncated: true,
+		},
 		"soft delete clears the stamp of a row that is there": {
 			events: []ChangeEvent{ins(row("id", 1))}, softDelete: true,
 			wantRows: []common.DataRow{row("id", 1, deletedAtColumn, nil)},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			groups, removed, err := changeApplier{table: "t", keyColumns: []string{"id"}, softDelete: tc.softDelete}.collapse(tc.events)
+			left, err := changeApplier{table: "t", keyColumns: []string{"id"}, softDelete: tc.softDelete}.collapse(tc.events)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var rows []common.DataRow
-			for _, g := range groups {
+			for _, g := range left.rows {
 				rows = append(rows, g.Rows...)
 			}
-			if !reflect.DeepEqual(rows, tc.wantRows) || !reflect.DeepEqual(removed, tc.wantRemoved) {
-				t.Errorf("rows %v removed %v, want %v and %v", rows, removed, tc.wantRows, tc.wantRemoved)
+			if !reflect.DeepEqual(rows, tc.wantRows) || !reflect.DeepEqual(left.removed, tc.wantRemoved) || left.truncated != tc.wantTruncated {
+				t.Errorf("got %+v, want rows %v, removed %v, truncated %v", left, tc.wantRows, tc.wantRemoved, tc.wantTruncated)
 			}
 		})
 	}
@@ -107,7 +113,7 @@ func TestCollapseKeepsTheLastStateOfEachKey(t *testing.T) {
 // A change that does not name its row must stop the run: a delete without its
 // key would otherwise match nothing and be lost.
 func TestCollapseRefusesAChangeWithoutItsKey(t *testing.T) {
-	_, _, err := changeApplier{table: "orders", keyColumns: []string{"code"}}.collapse(
+	_, err := changeApplier{table: "orders", keyColumns: []string{"code"}}.collapse(
 		[]ChangeEvent{{Op: ChangeDelete, Key: common.DataRow{"id": 1}}})
 	if err == nil || !strings.Contains(err.Error(), `"code"`) {
 		t.Fatalf("err = %v, want one naming the missing key column", err)
@@ -182,6 +188,25 @@ func (b *cdcBed) run() {
 	if r := mustRun(b.t, b.eng, b.pipe.ID); r.Status != models.RunStatusSuccess {
 		b.t.Fatalf("run: %s", r.Error)
 	}
+}
+
+// lastLog is the last line that starts with prefix in the latest run.
+func (b *cdcBed) lastLog(prefix string) (line string) {
+	b.t.Helper()
+	runs, err := b.store.ListRunsByPipeline(b.pipe.ID, 1)
+	if err != nil || len(runs) != 1 {
+		b.t.Fatalf("runs: %v, %v", runs, err)
+	}
+	logs, err := b.store.GetLogs(runs[0].ID)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	for _, l := range logs {
+		if strings.HasPrefix(l.Message, prefix) {
+			line = l.Message
+		}
+	}
+	return line
 }
 
 func (b *cdcBed) watermark(node string) string {
@@ -260,6 +285,110 @@ func TestCDCAppliesATransactionLargerThanTheBatch(t *testing.T) {
 	b.run()
 	if n := b.count(`SELECT count(*) FROM cdc_large_dst`); n != 1201 {
 		t.Fatalf("%d rows after the second run, want 1201", n)
+	}
+}
+
+// A transaction comes in parts no larger than the batch, and the destination
+// gets all of it or nothing.
+func TestCDCAppliesALargeTransactionInParts(t *testing.T) {
+	b := newCDCBed(t, map[string]string{"n": "cdc_parts"})
+	b.pipe.Nodes[0].Config["cdc_max_batch"] = 100
+	if err := b.store.UpdatePipeline(b.pipe); err != nil {
+		t.Fatal(err)
+	}
+	b.run()
+	start := b.watermark("n")
+	mustExec(t, b.db, `INSERT INTO cdc_parts SELECT g, 'x' FROM generate_series(1, 950) g`)
+
+	var parts []int
+	src := newPGCDCSource(b.uri, cdcNamesFor(b.pipe.ID, "n"))
+	if _, err := src.Drain(t.Context(), start, 100, func(events []ChangeEvent) error {
+		parts = append(parts, len(events))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{100, 100, 100, 100, 100, 100, 100, 100, 100, 50}; !reflect.DeepEqual(parts, want) {
+		t.Errorf("the parts were %v, want %v", parts, want)
+	}
+
+	// The last part cannot be written.
+	mustExec(t, b.db, `ALTER TABLE cdc_parts_dst ADD CONSTRAINT small CHECK (id < 940)`)
+	if r, err := b.eng.RunPipeline(b.pipe.ID); err == nil && r.Status == models.RunStatusSuccess {
+		t.Fatal("the run wrote a row the destination refuses")
+	}
+	if n := b.count(`SELECT count(*) FROM cdc_parts_dst`); n != 0 || b.watermark("n") != start {
+		t.Errorf("a failed run left %d rows and moved from %s to %s", n, start, b.watermark("n"))
+	}
+	mustExec(t, b.db, `ALTER TABLE cdc_parts_dst DROP CONSTRAINT small`)
+	b.run()
+	if n := b.count(`SELECT count(*) FROM cdc_parts_dst`); n != 950 {
+		t.Errorf("%d rows, want 950", n)
+	}
+}
+
+// A destination slower than the source's patience does not end the drain.
+func TestCDCKeepsTheSourceWaiting(t *testing.T) {
+	b := newCDCBed(t, map[string]string{"n": "cdc_slow"})
+	b.run()
+	start := b.watermark("n")
+	// More than the sockets between them hold, so the source has to wait.
+	mustExec(t, b.db, `INSERT INTO cdc_slow SELECT g, repeat('x', 1000) FROM generate_series(1, 60000) g`)
+	defer func(d time.Duration) { cdcStatusEvery = d }(cdcStatusEvery)
+	cdcStatusEvery = 300 * time.Millisecond
+
+	uri := b.uri + "&options=-c%20wal_sender_timeout%3D1500"
+	if !strings.Contains(b.uri, "?") {
+		uri = b.uri + "?options=-c%20wal_sender_timeout%3D1500"
+	}
+	parts := 0
+	if _, err := newPGCDCSource(uri, cdcNamesFor(b.pipe.ID, "n")).Drain(t.Context(), start, 10000, func([]ChangeEvent) error {
+		if parts++; parts == 1 {
+			time.Sleep(4 * time.Second)
+		}
+		return nil
+	}); err != nil || parts != 6 {
+		t.Errorf("%d parts, %v", parts, err)
+	}
+}
+
+func TestCDCAppliesATruncate(t *testing.T) {
+	for _, policy := range []string{"", "soft_delete"} {
+		t.Run("policy "+policy, func(t *testing.T) {
+			b := newCDCBed(t, map[string]string{"n": "cdc_trunc"})
+			if policy != "" {
+				b.pipe.Nodes[0].Config["delete_policy"] = policy
+				if err := b.store.UpdatePipeline(b.pipe); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mustExec(t, b.db, `INSERT INTO cdc_trunc VALUES (1,'a'),(2,'b'),(3,'c')`)
+			b.run()
+			mustExec(t, b.db, `INSERT INTO cdc_trunc VALUES (4,'d')`)
+			mustExec(t, b.db, `TRUNCATE cdc_trunc`)
+			mustExec(t, b.db, `INSERT INTO cdc_trunc VALUES (2,'again')`)
+			b.run()
+
+			if log := b.lastLog("cdc: applied"); !strings.Contains(log, "applied 3 change(s) to cdc_trunc_dst (1 row(s) written, 3 removed)") {
+				t.Errorf("the run logged %q", log)
+			}
+
+			all, live := `SELECT count(*) FROM cdc_trunc_dst`, `SELECT count(*) FROM cdc_trunc_dst WHERE id = 2 AND name = 'again'`
+			want := 1
+			if policy != "" {
+				live += ` AND ` + deletedAtColumn + ` IS NULL`
+				want = 3
+				if n := b.count(all + ` WHERE ` + deletedAtColumn + ` IS NOT NULL`); n != 2 {
+					t.Errorf("%d rows are marked as removed, want 2", n)
+				}
+			}
+			if n := b.count(all); n != want {
+				t.Errorf("%d rows, want %d", n, want)
+			}
+			if b.count(live) != 1 {
+				t.Error("the row written after the truncate is missing")
+			}
+		})
 	}
 }
 
