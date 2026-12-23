@@ -74,24 +74,23 @@ Beyond that:
 | Tool | Version | Why |
 | --- | --- | --- |
 | Go | 1.25 or newer (`go.mod` pins the toolchain to 1.26.11) | the engine, API and CLI |
-| Node.js | v20 — the version CI pins | the Svelte UI |
+| Node.js | v20 — the version CI pins | the React UI |
 | Docker | any recent version | Postgres and MySQL for the live tests |
 | Python 3 | 3.9 or newer | code nodes, the Python task harness, and the SDK |
 
 **Build and run**
 
 The UI must be built before the Go binary. `web/embed.go` embeds
-`web/dist` into the binary, and `ui/vite.config.ts` builds directly into
-that directory — so building Go first gives you a binary with a stale or
-empty UI, which looks like a broken frontend rather than a build-order
-mistake.
+`web/dist` into the binary, and `build-ui.sh` builds the UI into that
+directory, so building Go first gives you a binary with a stale or empty
+UI, which looks like a broken frontend rather than a build-order mistake.
 
 ```bash
 git clone https://github.com/Tnsor-Labs/brokoli.git
 cd brokoli
 
-# 1. UI first -- vite writes into web/dist, which the binary embeds
-cd ui && npm ci && npm run build && cd ..
+# 1. UI first -- into web/dist, which the binary embeds
+bash build-ui.sh
 
 # 2. then the binary -- the main package is the repo root, not cmd/
 #    (minicore_disabled leaves the Snowflake driver's native library out,
@@ -113,6 +112,24 @@ proxying API calls to a `brokoli serve` running separately on 8080. You
 do not need to rebuild the Go binary for frontend work — only for a
 build that ships.
 
+### Browser tests
+
+`ui/e2e` drives a real browser against a real server: this checkout's
+binary with the UI embedded, on an empty database.
+
+```bash
+bash build-ui.sh                          # again after every UI change
+cd ui
+npx playwright install chromium           # once
+npm run test:e2e
+npm run test:e2e -- --grep "failed run"   # one of them
+npx playwright show-trace test-results/<test>/trace.zip   # after a failure
+```
+
+The server's log and database are in `ui/e2e/.server`. Go is needed, as the
+tests build the server. A test for a new page or flow belongs here when it
+depends on the server; logic on its own belongs in a vitest test beside it.
+
 **Finding your way around**
 
 | Directory | What lives there |
@@ -122,7 +139,7 @@ build that ships.
 | `store/` | persistence; every backend implemented for both SQLite and Postgres |
 | `models/` | the pipeline IR and its schema |
 | `pkg/` | self-contained libraries: `netguard`, `codeexec`, `taskharness`, `artifact`, `datacap`, `plugins`, and more |
-| `ui/` | the Svelte editor and monitoring UI |
+| `ui/` | the React editor and monitoring UI |
 | `docs/adr/` | architecture decision records — read before changing a design |
 | `docs/schema/` | canonical JSON schemas and their fixtures |
 | `cmd/` | the CLI |
@@ -154,8 +171,8 @@ have you build against a stale description.
 
 - `gofmt` clean, `go vet ./...` clean.
 - `go test -race ./...` passing.
-- If you touched `ui/`, the Playwright e2e suite (`ui/`'s test script)
-  passing too.
+- If you touched `ui/`, `npm run check` and the browser tests passing too
+  (see [Browser tests](#browser-tests)).
 - CI green on the PR.
 
 ## Code review
@@ -214,8 +231,8 @@ Before every push:
 
 1. `./preflight.sh` — replicates CI exactly (gofmt unfiltered, race tests,
    UI build, gosec against the baseline via the CI-pinned image,
-   govulncheck, licenses, the netguard outbound-client check) plus two
-   local-only strictness additions (`go vet`, `svelte-check`).
+   govulncheck, licenses, the netguard outbound-client check) plus
+   `go vet`.
    `PREFLIGHT_FAST=1` skips `npm ci`; `PREFLIGHT_COVERAGE=1` adds the CI
    coverage pass.
 2. For UI work, deploy to the evaluation server and review visually

@@ -78,6 +78,11 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **Home follows the runs.** A pipeline whose run had just failed could be missing from
+  "What needs you", and from the count beside Home, for up to a minute. Both now update
+  within seconds. The UI has browser tests again, in `ui/e2e`. Closes #649.
+  _hc12r_
+
 - **A code node's staged input is private to the server.** When a large input was
   handed to a script, its rows were first written to the shared temp directory
   under a predictable name, readable by other users of the machine. The file is

@@ -12,6 +12,7 @@
     "build": "npm run build -w @brokoli/community",
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "test:e2e": "playwright test -c e2e",
     "check:colors": "node scripts/check-raw-colors.mjs",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check": "npm run typecheck && npm run test && npm run check:colors && npm run build && npm run check:boundaries",
@@ -19,6 +20,7 @@
     "format:check": "prettier --check ."
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.1",
