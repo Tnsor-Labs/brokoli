@@ -8,6 +8,7 @@ package engine
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -558,4 +559,142 @@ func containsSubstr(errs []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// Inner instance keys repeat from one outer item to the next when the inner
+// group declares no key, or when its key holds the same values in each. Each
+// outer item must still get its own rows, whether the outer items run one
+// after another or together, and so must two groups that name their inner
+// group alike.
+func TestNestedGroupsKeepEachOuterItemsResults(t *testing.T) {
+	inner := func(over map[string]interface{}) []models.Node {
+		return []models.Node{
+			{ID: "parts", Type: models.NodeTypeCode, Name: "Partitions", Config: map[string]interface{}{"script": `
+output_data = {"columns": ["r", "n"], "rows": [{"r": rows[0]["r"], "n": 1}, {"r": rows[0]["r"], "n": 2}]}
+`, "timeout": float64(60)}},
+			{
+				ID: "perpart", Type: models.NodeTypeGroup, Name: "Per partition", Collect: models.CollectUnion,
+				Config: map[string]interface{}{"map": over},
+				Nodes: []models.Node{{ID: "tag", Type: models.NodeTypeCode, Name: "Tag", Config: map[string]interface{}{"script": `
+output_data = {"columns": ["p"], "rows": [{"p": f"{rows[0]['r']}{rows[0]['n']}"}]}
+`, "timeout": float64(60)}}},
+			},
+		}
+	}
+	for name, tc := range map[string]struct {
+		outerParallel float64
+		inner         map[string]interface{}
+	}{
+		"index keys, one outer item at a time": {1, map[string]interface{}{"over": "parts"}},
+		"index keys, outer items together":     {4, map[string]interface{}{"over": "parts"}},
+		"key column repeating per outer item":  {1, map[string]interface{}{"over": "parts", "key": "n"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newExpansionTestStore(t, "nested-keys").(*store.SQLiteStore)
+			dir := t.TempDir()
+			p := &models.Pipeline{ID: "nested-keys", Name: "nested-keys", IRVersion: models.IRGroupsVersion, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+			want := map[string][]string{"first": {"a1", "a2", "b1", "b2"}, "second": {"c1", "c2", "d1", "d2"}}
+			for group, regions := range map[string]string{"first": "r\na\nb\n", "second": "r\nc\nd\n"} {
+				p.Nodes = append(p.Nodes,
+					models.Node{ID: group + "-src", Type: models.NodeTypeSourceFile, Name: "Regions", Config: map[string]interface{}{"path": writeCSV(t, dir, group+"-in.csv", regions), "format": "csv"}},
+					models.Node{
+						ID: group, Type: models.NodeTypeGroup, Name: group, Collect: models.CollectUnion,
+						Config: map[string]interface{}{"map": map[string]interface{}{"over": group + "-src", "max_parallel": tc.outerParallel}},
+						Nodes:  inner(tc.inner), Edges: []models.Edge{{From: "parts", To: "perpart"}},
+					},
+					models.Node{ID: group + "-out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": filepath.Join(dir, group+".csv"), "format": "csv"}},
+				)
+				p.Edges = append(p.Edges, models.Edge{From: group + "-src", To: group}, models.Edge{From: group, To: group + "-out"})
+			}
+			if err := s.CreatePipeline(p); err != nil {
+				t.Fatal(err)
+			}
+			run, err := drainEngineOnCleanup(t, NewEngine(s)).RunPipeline(p.ID)
+			if err != nil || run.Status != models.RunStatusSuccess {
+				t.Fatalf("run = %+v, err = %v", run, err)
+			}
+			for group, want := range want {
+				ds, err := readCSVFile(filepath.Join(dir, group+".csv"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, row := range ds.Rows {
+					got = append(got, toStr(row["p"]))
+				}
+				slices.Sort(got)
+				if !slices.Equal(got, want) {
+					t.Errorf("group %s delivered %v, want %v", group, got, want)
+				}
+			}
+		})
+	}
+}
+
+// A list group's rows carry the item's own key, not the path to it.
+func TestNestedListGroupKeepsItsItemsOwnKeys(t *testing.T) {
+	s := newExpansionTestStore(t, "nested-list").(*store.SQLiteStore)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out.csv")
+	script := func(body string) map[string]interface{} {
+		return map[string]interface{}{"script": body, "timeout": float64(60)}
+	}
+	p := &models.Pipeline{ID: "nested-list", Name: "nested-list", IRVersion: models.IRGroupsVersion, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+		Nodes: []models.Node{
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Regions", Config: map[string]interface{}{"path": writeCSV(t, dir, "in.csv", "r\na\n"), "format": "csv"}},
+			{
+				ID: "outer", Type: models.NodeTypeGroup, Name: "Outer", Collect: models.CollectUnion,
+				Config: map[string]interface{}{"map": map[string]interface{}{"over": "src", "key": "r"}},
+				Edges:  []models.Edge{{From: "parts", To: "inner"}, {From: "inner", To: "keys"}},
+				Nodes: []models.Node{
+					{ID: "parts", Type: models.NodeTypeCode, Name: "Partitions", Config: script(`
+output_data = {"columns": ["n"], "rows": [{"n": "x"}, {"n": "y"}]}
+`)},
+					{ID: "inner", Type: models.NodeTypeGroup, Name: "Inner", Collect: models.CollectList,
+						Config: map[string]interface{}{"map": map[string]interface{}{"over": "parts", "key": "n"}},
+						Nodes: []models.Node{{ID: "pass", Type: models.NodeTypeCode, Name: "Pass", Config: script(`
+output_data = {"columns": ["n"], "rows": rows}
+`)}}},
+					{ID: "keys", Type: models.NodeTypeCode, Name: "Keys", Config: script(`
+output_data = {"columns": ["keys"], "rows": [{"keys": " ".join(r["key"] for r in rows)}]}
+`)},
+				},
+			},
+			{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": out, "format": "csv"}},
+		},
+		Edges: []models.Edge{{From: "src", To: "outer"}, {From: "outer", To: "out"}},
+	}
+	if err := s.CreatePipeline(p); err != nil {
+		t.Fatal(err)
+	}
+	run, err := drainEngineOnCleanup(t, NewEngine(s)).RunPipeline(p.ID)
+	if err != nil || run.Status != models.RunStatusSuccess {
+		t.Fatalf("run = %+v, err = %v", run, err)
+	}
+	ds, err := readCSVFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ds.Rows) != 1 || toStr(ds.Rows[0]["keys"]) != "key:x key:y" {
+		t.Errorf("list rows carry the keys %v, want key:x key:y", ds.Rows)
+	}
+}
+
+func TestItemScopeKeepsKeysApart(t *testing.T) {
+	scope := func(pairs ...string) string {
+		ctx := t.Context()
+		for i := 0; i < len(pairs); i += 2 {
+			ctx = withItemScope(ctx, pairs[i], itemScope(ctx)+pairs[i+1])
+		}
+		return itemScope(ctx)
+	}
+	if got := scope("g", "key:a", "h", "idx:0"); got != "g/key:a/h/idx:0/" {
+		t.Errorf("scope = %q", got)
+	}
+	if a, b := scope("g", "key:a/h/idx:0"), scope("g", "key:a", "h", "idx:0"); a == b {
+		t.Errorf("a key holding a slash reads as two levels: %q", a)
+	}
+	if a, b := scope("g", "key:a~1b"), scope("g", "key:a/b"); a == b {
+		t.Errorf("two keys share the scope %q", a)
+	}
 }

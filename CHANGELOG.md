@@ -104,6 +104,12 @@ reconstruct from git archaeology.
 - **An unreadable remote file is named by its own location.** The error called a file
   from S3, Google Cloud Storage or Azure `sftp://`. _hc12r_
 
+- **A group inside a group no longer hands one item another item's rows.** An inner
+  group with no `key`, or with a key that repeats from one outer item to the next, gave
+  later outer items the first one's inner results, and the run succeeded. With outer
+  items running together the run could also fail with "already claimed". Pipelines whose
+  inner keys are unique across all outer items were not affected. _hc12r_
+
 - **Home follows the runs.** A pipeline whose run had just failed could be missing from
   "What needs you", and from the count beside Home, for up to a minute. Both now update
   within seconds. The UI has browser tests again, in `ui/e2e`. Closes #649.
