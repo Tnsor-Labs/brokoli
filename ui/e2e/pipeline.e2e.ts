@@ -110,7 +110,7 @@ test('a pipeline is built on the canvas, saved, and still there after a reload',
   await expect(nodes).toHaveCount(2)
 })
 
-test('a file source set to the newest match reads it', async ({ page }, info) => {
+test('a file source reads the newest match and moves it aside', async ({ page }, info) => {
   const now = Date.now() / 1000
   for (const [name, minutesAgo] of [
     ['orders_1.csv', 60],
@@ -145,6 +145,7 @@ test('a file source set to the newest match reads it', async ({ page }, info) =>
   await page.locator('.react-flow__node').filter({ hasText: 'Read orders' }).click()
   await page.getByLabel('Which file').selectOption('The newest that matches')
   await expect(page.getByText('The file name in the path is a pattern')).toBeVisible()
+  await page.getByLabel('Move to after the run').fill(info.outputPath('done'))
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByText('Saved just now')).toBeVisible()
 
@@ -153,4 +154,6 @@ test('a file source set to the newest match reads it', async ({ page }, info) =>
   await page.getByRole('button', { name: 'Run now' }).first().click()
   await expect(page.getByRole('region', { name: /^Run / }).getByText('2 succeeded')).toBeVisible()
   expect(await readFile(output, 'utf8')).toBe('file\norders_2.csv\n')
+  expect(await readFile(info.outputPath('done/orders_2.csv'), 'utf8')).toBe('file\norders_2.csv\n')
+  await expect(readFile(info.outputPath('orders_2.csv'))).rejects.toThrow()
 })

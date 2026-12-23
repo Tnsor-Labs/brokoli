@@ -244,7 +244,8 @@ for disk equal to the file's size in that directory. A worker killed
 while reading leaves the copy behind.
 
 To read the newest of several files, such as `inbound/orders_*.csv`, see
-[Reading the newest file](newest-file.md).
+[Reading the newest file](newest-file.md). To move a file aside once the run
+has succeeded, see [Moving a file after it is read](file-after-read.md).
 
 The run log names the file it fetched:
 

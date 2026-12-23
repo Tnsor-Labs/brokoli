@@ -480,6 +480,10 @@ them, and `BTRIM` would remove those from real data. The query asks whether
 the server reads the characters as they are, and any other answer leaves the
 transform to the engine.
 
-`upper`, `lower` and `title` stay in the engine. Go and the database map some
-letters differently (`straße` becomes `STRAßE` in one and `STRAẞE` in the
-other), and which is right is still open in #326.
+`upper`, `lower` and `title` stay in the engine, for good. Go and the database
+map some letters differently: `straße` becomes `STRAßE` in one and `STRAẞE` in
+the other. The engine's answer is the right one (#326), because it is what
+existing pipelines produce, and it does not depend on a database's collation or
+on where a transform happens to run. A letter is mapped on its own, to one
+letter. The cost is that a transform with one of these three is not pushed
+down.

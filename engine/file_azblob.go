@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -260,15 +262,15 @@ func (c *azureBlobFileClient) download(ctx context.Context, blobName, destinatio
 	if blobName == "" {
 		return 0, fmt.Errorf("Azure Blob name is required")
 	}
-	blob := c.container.NewBlobClient(blobName)
-	props, err := blob.GetProperties(ctx, nil)
+	source := c.container.NewBlobClient(blobName)
+	props, err := source.GetProperties(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("read Azure blob %q: %w", blobName, explainAzureError(err))
 	}
 	if props.ContentLength != nil && *props.ContentLength > c.limit {
 		return 0, fmt.Errorf("Azure blob %q is %d bytes, over the %d-byte download limit", blobName, *props.ContentLength, c.limit)
 	}
-	resp, err := blob.DownloadStream(ctx, nil)
+	resp, err := source.DownloadStream(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("download Azure blob %q: %w", blobName, explainAzureError(err))
 	}
@@ -338,6 +340,56 @@ func (c *azureBlobFileClient) upload(ctx context.Context, blobName string, write
 	return counted.n, nil
 }
 
+// version is the blob's ETag, or "" when there is no blob.
+func (c *azureBlobFileClient) version(ctx context.Context, blobName string) (string, error) {
+	props, err := c.container.NewBlobClient(blobName).GetProperties(ctx, nil)
+	if bloberror.HasCode(err, bloberror.BlobNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("look at Azure blob %q: %w", blobName, explainAzureError(err))
+	}
+	if props.ETag == nil {
+		return "", fmt.Errorf("Azure blob %q has no ETag", blobName)
+	}
+	return string(*props.ETag), nil
+}
+
+// move copies a blob, if the destination is still free, and deletes the
+// version it copied. The service copies on its own time, so this waits.
+func (c *azureBlobFileClient) move(ctx context.Context, from, dest, version string) error {
+	src, dst := c.container.NewBlobClient(from), c.container.NewBlobClient(dest)
+	started, err := dst.StartCopyFromURL(ctx, src.URL(), &blob.StartCopyFromURLOptions{
+		SourceModifiedAccessConditions: &blob.SourceModifiedAccessConditions{SourceIfMatch: to.Ptr(azcore.ETag(version))},
+		AccessConditions:               &blob.AccessConditions{ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfNoneMatch: to.Ptr(azcore.ETagAny)}},
+	})
+	if err != nil {
+		return fmt.Errorf("copy Azure blob %q to %q: %w", from, dest, explainAzureError(err))
+	}
+	status := started.CopyStatus
+	for status != nil && *status == blob.CopyStatusTypePending {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("copy Azure blob %q to %q: %w", from, dest, context.Cause(ctx))
+		case <-time.After(time.Second):
+		}
+		props, err := dst.GetProperties(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("copy Azure blob %q to %q: %w", from, dest, explainAzureError(err))
+		}
+		status = props.CopyStatus
+	}
+	if status == nil || *status != blob.CopyStatusTypeSuccess {
+		return fmt.Errorf("copy Azure blob %q to %q: the service did not complete it", from, dest)
+	}
+	if _, err := src.Delete(ctx, &blob.DeleteOptions{AccessConditions: &blob.AccessConditions{
+		ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfMatch: to.Ptr(azcore.ETag(version))},
+	}}); err != nil {
+		return fmt.Errorf("copied Azure blob %q to %q, but could not delete the original: %w", from, dest, explainAzureError(err))
+	}
+	return nil
+}
+
 // explainAzureError puts the storage error code first, where it says what
 // to fix, ahead of the SDK's long request dump.
 func explainAzureError(err error) error {
@@ -383,6 +435,14 @@ func (t *azureBlobTransport) upload(ctx context.Context, remotePath, _ string, w
 		return fileDelivery{}, err
 	}
 	return fileDelivery{bytes: n, path: remotePath}, nil
+}
+
+func (t *azureBlobTransport) version(ctx context.Context, path string) (string, error) {
+	return t.client.version(ctx, path)
+}
+
+func (t *azureBlobTransport) move(ctx context.Context, from, to, version string) error {
+	return t.client.move(ctx, from, to, version)
 }
 
 func (t *azureBlobTransport) close() error { return nil }

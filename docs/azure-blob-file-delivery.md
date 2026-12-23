@@ -135,9 +135,10 @@ resolved in the worker's workspace when the run executes.
 }
 ```
 
-Virtual directories are just part of the name. There is no implicit prefix,
-directory creation, delete, or archive operation. A source can also read
-[the newest blob matching a pattern](newest-file.md). Path
+Virtual directories are just part of the name. There is no implicit prefix
+or directory creation. A source can also read
+[the newest blob matching a pattern](newest-file.md), and
+[move the blob aside](file-after-read.md) once the run has succeeded. Path
 interpolation supported by the file-node IR still applies before execution.
 
 ## Reads and writes

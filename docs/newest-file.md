@@ -60,7 +60,7 @@ Picked inbound/orders_1203.csv, modified 2026-12-03T02:14:09Z: the newest of 31 
 - **"Newest" is the modification time the server reports.** Of two files with
   the same time, the one whose name sorts last is read.
 - **The same file is read again** if no newer one has arrived since the last
-  run. Nothing is moved or deleted after reading.
+  run, unless each run [moves its file aside](file-after-read.md).
 - **A retry looks again**, so it may read a file that arrived in between. To
   tie a run to one day's file, put the date in the pattern as above.
 - **A file still being written can be picked**, if it already has its final

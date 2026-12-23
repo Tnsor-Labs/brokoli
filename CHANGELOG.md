@@ -44,6 +44,13 @@ reconstruct from git archaeology.
   `brokoli plugins rollback <name>` and `POST /api/plugins/{name}/rollback` return to
   the version before. ADR-016 records the design. Closes #511. _hc12r_
 
+- **A file source can move its file aside after the run.** `"after_read":
+  {"move_to": "archive/"}` on `source_file` moves the file that was read once every
+  node has succeeded, on the server, over SFTP, and in S3, Google Cloud Storage and
+  Azure Blob Storage. A resumed run moves the file the first run read, a file that
+  changed since stays, and nothing in the archive is overwritten. A move that fails
+  is a warning in the run's log. See `docs/file-after-read.md`. Closes #538. _hc12r_
+
 - **A file source can read the newest file a pattern matches.** `"pick": "newest"` on
   `source_file` makes the last part of `path` a pattern, such as
   `inbound/orders_*.csv`, for files on the server, over SFTP, and in S3, Google Cloud

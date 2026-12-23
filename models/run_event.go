@@ -190,6 +190,24 @@ const (
 	RunEventResumedFromNode RunEventType = "run.resumed_from_node"
 )
 
+// RunEventFileRead records which file a source_file node with after_read
+// read, so the run that delivers its rows can move it aside. A node may have
+// several, one per attempt; the last is the one that counts. NodeID is set
+// without an Attempt, and engine.ProjectRun ignores it: it changes neither
+// the run nor the node.
+const RunEventFileRead RunEventType = "run.file_read"
+
+// FileRead is a file a node read, and where it goes afterwards.
+type FileRead struct {
+	// ConnID is the connection the file is at, or "" for this server's data
+	// directories.
+	ConnID string `json:"conn_id,omitempty"`
+	Path   string `json:"path"`
+	// Version identifies the content that was read.
+	Version string `json:"version"`
+	MoveTo  string `json:"move_to"`
+}
+
 // RunEvent is a single immutable, append-only fact about a run or a node
 // attempt within a run. Rows are ordered by ID (monotonically increasing,
 // assigned by the store on insert) — that order is the authoritative replay
@@ -246,6 +264,8 @@ type RunEventPayload struct {
 	// connection URI -- the credential lives there, not in the statement,
 	// and nothing copies it into this field.
 	Statement string `json:"statement,omitempty"`
+	// File is the file a node read (RunEventFileRead only).
+	File *FileRead `json:"file,omitempty"`
 	// BackoffMs is the computed retry delay (RetryScheduled only).
 	BackoffMs int64             `json:"backoff_ms,omitempty"`
 	Params    map[string]string `json:"params,omitempty"`

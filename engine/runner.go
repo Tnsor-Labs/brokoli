@@ -139,6 +139,7 @@ type Runner struct {
 	// have changed by the next.
 	unitPlans          sync.Map // item scope + node ID -> *extensions.UnitPlan
 	expansionResultsMu sync.RWMutex
+	filesRead          sync.Map // node ID -> *models.FileRead (file_archive.go)
 	expansionResults   map[string]map[string]*common.DataSet
 
 	// pipelineVersion pins a freshly created run (acceptedRun == nil) to the
@@ -681,6 +682,9 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 		return r.run, r.failRun(runErr)
 	}
 
+	// Before the run is marked successful, so the next one does not find the
+	// files still there.
+	r.archiveFiles(r.ctx)
 	r.flushLogs()
 	r.run.Status = models.RunStatusSuccess
 	r.run.FinishedAt = &finishTime

@@ -256,5 +256,31 @@ guide.
   An interval in the pattern pins a run to its own day.
 
 Not built: reading every file added since the last run, which needs a record
-of what was read, and acting on a file after pickup, which makes the source
-change what a retry would find.
+of what was read.
+
+## Update (2026-12-23): moving a file after the run
+
+The second half of the deferred pickup item is decided and built.
+`"after_read": {"move_to": "archive/"}` on `source_file` moves the file to
+another directory (#538). [Moving a file after it is
+read](../file-after-read.md) is the guide.
+
+- **Move, and no delete.** Neither can be undone by a retry, but a moved file
+  can be put back by hand.
+- **After the run, not after the node.** Until every node has succeeded, a
+  retry or a resumed run may have to read the file again.
+- **The run's event log records the file**, as `run.file_read`: where it is,
+  which version was read, where it goes. The move may happen in another run
+  than the read, after a resume. Looking for
+  the newest file again at that point could move one nobody read. The last
+  record of a node counts, because its last attempt is the one whose rows went
+  on.
+- **The version is taken before the file is read and compared before it is
+  moved.** It is the ETag on S3 and Azure, the generation on Google Cloud
+  Storage, and size and modification time elsewhere. A file replaced in between
+  stays and is read by the next run.
+- **A failed move is a warning.** The rows are delivered, and failing the run
+  would invite a retry that delivers them twice.
+  Recovery does not move files either: it runs before the server serves, and
+  must not wait for a partner's.
+- **Nothing in the archive is overwritten**, which would be a delete.

@@ -238,6 +238,12 @@ func checkNewestInStore(t *testing.T, store fileTransport) {
 }
 
 func TestS3FilePicksTheNewest(t *testing.T) {
+	checkNewestInStore(t, newS3TestTransport(t))
+}
+
+// newS3TestTransport is an S3 connection to an empty bucket of its own.
+func newS3TestTransport(t *testing.T) *s3Transport {
+	t.Helper()
 	endpoint := os.Getenv("BROKOLI_TEST_S3_ENDPOINT")
 	if endpoint == "" {
 		t.Skip("set BROKOLI_TEST_S3_ENDPOINT to run the MinIO integration test")
@@ -256,7 +262,7 @@ func TestS3FilePicksTheNewest(t *testing.T) {
 	if _, err := client.client.CreateBucket(t.Context(), &s3.CreateBucketInput{Bucket: aws.String(bucket)}); err != nil {
 		t.Fatal(err)
 	}
-	checkNewestInStore(t, &s3Transport{client: client, connID: "c"})
+	return &s3Transport{client: client, connID: "c"}
 }
 
 func TestAzureBlobPicksTheNewest(t *testing.T) {

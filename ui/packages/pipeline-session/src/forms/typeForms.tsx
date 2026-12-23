@@ -141,6 +141,7 @@ function DatabaseTarget({
 function SourceFile({ ctx }: TypeFormProps) {
   const connId = str(ctx.get('conn_id'))
   const picks = str(ctx.get('pick')) === 'newest'
+  const moveTo = str((ctx.get('after_read') as { move_to?: unknown } | undefined)?.move_to)
   const remote = !!connId
   const location = FILE_LOCATIONS[useConnectionType(connId) ?? '']
   return (
@@ -191,6 +192,26 @@ function SourceFile({ ctx }: TypeFormProps) {
             : undefined
         }
       />
+      <Field
+        label="Move to after the run"
+        hint={
+          moveTo
+            ? 'Moved once every step has succeeded. A run that fails leaves the file where it is.'
+            : 'A directory, or empty to leave the file in place.'
+        }
+      >
+        <Input
+          mono
+          value={moveTo}
+          placeholder={remote ? 'archive/' : '/data/archive/'}
+          onChange={(e) =>
+            ctx.set(
+              { after_read: e.target.value ? { move_to: e.target.value } : undefined },
+              `field:${ctx.node.id}:after_read`,
+            )
+          }
+        />
+      </Field>
       <LegacyKeyNotice ctx={ctx} name="format">
         The engine picks the reader from the file extension and ignores this setting.
       </LegacyKeyNotice>
