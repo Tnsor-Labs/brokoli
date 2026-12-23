@@ -135,96 +135,30 @@ func JoinDatasetsWithOptions(left, right *common.DataSet, leftKey, rightKey stri
 	if leftKey == "" || rightKey == "" {
 		return nil, fmt.Errorf("join requires key columns")
 	}
-	outCols, rightOutputNames, err := planJoinColumns(left.Columns, right.Columns, leftKey, rightKey, options)
+	plan, err := newJoinPlan(left.Columns, right.Columns, leftKey, rightKey, joinType, options)
 	if err != nil {
 		return nil, err
 	}
-
-	// Index right dataset by key
-	rightIndex := make(map[string][]common.DataRow)
+	index := newJoinIndex(plan)
 	for _, row := range right.Rows {
 		key, ok := joinValueKey(row[rightKey])
-		if !ok {
-			continue
-		}
-		rightIndex[key] = append(rightIndex[key], row)
+		index.add(joinInput{key: key, hasKey: ok, row: row})
 	}
-
-	var outRows []common.DataRow
-	rightMatched := make(map[string]bool)
-
-	// Process left rows
-	for _, leftRow := range left.Rows {
-		leftVal, leftKeyPresent := joinValueKey(leftRow[leftKey])
-		if !leftKeyPresent {
-			if joinType == JoinLeft || joinType == JoinFull {
-				outRows = append(outRows, mergeUnmatchedLeft(leftRow, right.Columns, rightKey, leftKey, rightOutputNames))
-			}
-			continue
-		}
-		rightRows, found := rightIndex[leftVal]
-
-		if found {
-			rightMatched[leftVal] = true
-			for _, rightRow := range rightRows {
-				merged := mergeRows(leftRow, rightRow, right.Columns, rightKey, leftKey, rightOutputNames)
-				outRows = append(outRows, merged)
-			}
-		} else if joinType == JoinLeft || joinType == JoinFull {
-			// Left row with nulls for right columns
-			merged := make(common.DataRow)
-			for k, v := range leftRow {
-				merged[k] = v
-			}
-			for _, c := range right.Columns {
-				if c == rightKey && leftKey == rightKey {
-					continue
-				}
-				merged[rightOutputNames[c]] = nil
-			}
-			outRows = append(outRows, merged)
+	out := &common.DataSet{Columns: plan.columns}
+	emit := func(_ int64, row common.DataRow) error {
+		out.Rows = append(out.Rows, row)
+		return nil
+	}
+	for _, row := range left.Rows {
+		key, ok := joinValueKey(row[leftKey])
+		if err := index.probe(joinInput{key: key, hasKey: ok, row: row}, emit); err != nil {
+			return nil, err
 		}
 	}
-
-	// For right/full join, add unmatched right rows
-	if joinType == JoinRight || joinType == JoinFull {
-		for _, rightRow := range right.Rows {
-			rightVal, present := joinValueKey(rightRow[rightKey])
-			if !present {
-				if joinType == JoinRight || joinType == JoinFull {
-					merged := make(common.DataRow)
-					for _, c := range left.Columns {
-						merged[c] = nil
-					}
-					for k, v := range rightRow {
-						if k == rightKey && leftKey == rightKey {
-							merged[k] = v
-						} else {
-							merged[rightOutputNames[k]] = v
-						}
-					}
-					outRows = append(outRows, merged)
-				}
-				continue
-			}
-			if !rightMatched[rightVal] {
-				merged := make(common.DataRow)
-				for _, c := range left.Columns {
-					merged[c] = nil
-				}
-				for k, v := range rightRow {
-					if k == rightKey && leftKey == rightKey {
-						merged[k] = v
-					} else {
-						merged[rightOutputNames[k]] = v
-					}
-				}
-				outRows = append(outRows, merged)
-			}
-		}
+	if err := index.unmatched(emit); err != nil {
+		return nil, err
 	}
-
-	return &common.DataSet{Columns: outCols, Rows: outRows}, nil
+	return out, nil
 }
 
 func joinValueKey(value interface{}) (string, bool) {
@@ -232,34 +166,6 @@ func joinValueKey(value interface{}) (string, bool) {
 		return "", false
 	}
 	return valueKey(value), true
-}
-
-func mergeUnmatchedLeft(leftRow common.DataRow, rightColumns []string, rightKey, leftKey string, rightOutputNames map[string]string) common.DataRow {
-	merged := make(common.DataRow)
-	for k, v := range leftRow {
-		merged[k] = v
-	}
-	for _, c := range rightColumns {
-		if c == rightKey && leftKey == rightKey {
-			continue
-		}
-		merged[rightOutputNames[c]] = nil
-	}
-	return merged
-}
-
-func mergeRows(leftRow, rightRow common.DataRow, rightCols []string, rightKey, leftKey string, rightOutputNames map[string]string) common.DataRow {
-	merged := make(common.DataRow)
-	for k, v := range leftRow {
-		merged[k] = v
-	}
-	for _, c := range rightCols {
-		if c == rightKey && leftKey == rightKey {
-			continue
-		}
-		merged[rightOutputNames[c]] = rightRow[c]
-	}
-	return merged
 }
 
 // ParseJoinType converts a string to JoinType, defaulting to inner.

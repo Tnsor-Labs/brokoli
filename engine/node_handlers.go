@@ -584,55 +584,65 @@ func splitLines(s string) []string {
 	return lines
 }
 
+// joinConfig is a join node's settings.
+type joinConfig struct {
+	leftKey, rightKey string
+	joinType          JoinType
+	options           JoinOptions
+}
+
+func parseJoinConfig(node models.Node) (joinConfig, error) {
+	var c joinConfig
+	c.leftKey, _ = node.Config["left_key"].(string)
+	c.rightKey, _ = node.Config["right_key"].(string)
+	joinType, _ := node.Config["join_type"].(string)
+	policy, policyIsString := node.Config["collision_policy"].(string)
+	if raw, present := node.Config["collision_policy"]; present && raw != nil && !policyIsString {
+		return c, fmt.Errorf("join node 'collision_policy' must be a string")
+	}
+	alias, aliasIsString := node.Config["right_alias"].(string)
+	if raw, present := node.Config["right_alias"]; present && raw != nil && !aliasIsString {
+		return c, fmt.Errorf("join node 'right_alias' must be a string")
+	}
+	if c.leftKey == "" {
+		return c, fmt.Errorf("join node requires 'left_key' config")
+	}
+	if c.rightKey == "" {
+		c.rightKey = c.leftKey
+	}
+	c.joinType = ParseJoinType(joinType)
+	c.options = JoinOptions{CollisionPolicy: JoinCollisionPolicy(policy), RightAlias: alias}
+	return c, nil
+}
+
+// outputSchema is the types of the join's columns, as far as its inputs'
+// are known.
+func (c joinConfig) outputSchema(inputs []columnSchema, left, right []string) (columnSchema, error) {
+	if len(inputs) < 2 {
+		return nil, nil
+	}
+	return joinSchema(inputs[0], inputs[1], left, right, c.leftKey, c.rightKey, c.options)
+}
+
 func (r *Runner) runJoin(node models.Node, inputs []*common.DataSet, inputSchemas []columnSchema) (nodeExecutionResult, error) {
 	if len(inputs) < 2 {
 		return nodeExecutionResult{}, fmt.Errorf("join node requires exactly 2 inputs, got %d", len(inputs))
 	}
-
-	leftKey, _ := node.Config["left_key"].(string)
-	rightKey, _ := node.Config["right_key"].(string)
-	joinTypeStr, _ := node.Config["join_type"].(string)
-	collisionPolicy, policyIsString := node.Config["collision_policy"].(string)
-	if raw, present := node.Config["collision_policy"]; present && raw != nil && !policyIsString {
-		return nodeExecutionResult{}, fmt.Errorf("join node 'collision_policy' must be a string")
-	}
-	rightAlias, aliasIsString := node.Config["right_alias"].(string)
-	if raw, present := node.Config["right_alias"]; present && raw != nil && !aliasIsString {
-		return nodeExecutionResult{}, fmt.Errorf("join node 'right_alias' must be a string")
-	}
-
-	if leftKey == "" {
-		return nodeExecutionResult{}, fmt.Errorf("join node requires 'left_key' config")
-	}
-	if rightKey == "" {
-		rightKey = leftKey
-	}
-	if collisionPolicy == "" {
-		collisionPolicy = string(JoinCollisionPrefix)
-	}
-
-	jt := ParseJoinType(joinTypeStr)
-	result, err := JoinDatasetsWithOptions(inputs[0], inputs[1], leftKey, rightKey, jt, JoinOptions{
-		CollisionPolicy: JoinCollisionPolicy(collisionPolicy),
-		RightAlias:      rightAlias,
-	})
+	cfg, err := parseJoinConfig(node)
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}
-	var outputSchema columnSchema
-	if len(inputSchemas) >= 2 {
-		outputSchema, err = joinSchema(inputSchemas[0], inputSchemas[1], inputs[0].Columns, inputs[1].Columns, leftKey, rightKey, JoinOptions{
-			CollisionPolicy: JoinCollisionPolicy(collisionPolicy),
-			RightAlias:      rightAlias,
-		})
-		if err != nil {
-			return nodeExecutionResult{}, err
-		}
+	result, err := JoinDatasetsWithOptions(inputs[0], inputs[1], cfg.leftKey, cfg.rightKey, cfg.joinType, cfg.options)
+	if err != nil {
+		return nodeExecutionResult{}, err
 	}
-
+	schema, err := cfg.outputSchema(inputSchemas, inputs[0].Columns, inputs[1].Columns)
+	if err != nil {
+		return nodeExecutionResult{}, err
+	}
 	r.log(node.ID, models.LogLevelInfo, "%s join on %s=%s: %d + %d -> %d rows",
-		jt, leftKey, rightKey, len(inputs[0].Rows), len(inputs[1].Rows), len(result.Rows))
-	return nodeExecutionResult{output: result, outputSchema: outputSchema}, nil
+		cfg.joinType, cfg.leftKey, cfg.rightKey, len(inputs[0].Rows), len(inputs[1].Rows), len(result.Rows))
+	return nodeExecutionResult{output: result, outputSchema: schema}, nil
 }
 
 // runUnion concatenates all of a union node's upstream datasets into one.

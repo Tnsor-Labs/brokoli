@@ -575,6 +575,14 @@ func (o *nodeOutputs) GetRef(nodeID string) (*artifact.DatasetRef, bool) {
 	return ref, ok
 }
 
+// inlineOutput returns a node's output if it is held in memory.
+func (o *nodeOutputs) inlineOutput(nodeID string) (*common.DataSet, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	ds, ok := o.inline[nodeID]
+	return ds, ok
+}
+
 // OpenBatches opens a batch reader over a reference previously returned by
 // GetRef, using the ref's own recorded column order. Caller closes the
 // returned closer when done (also on error paths — the reader holds an

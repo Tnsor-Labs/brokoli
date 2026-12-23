@@ -562,20 +562,24 @@ func previewFromRef(outputs *nodeOutputs, ref *artifact.DatasetRef, previewRows 
 	return out, nil
 }
 
+// canStream reports whether this run can pass any data to node by
+// reference. A node with a `map` block takes the batch path, where
+// runNodeLogic either fans it out or refuses a type that cannot map.
+func (r *Runner) canStream(node models.Node, outputs *nodeOutputs) bool {
+	_, mapped := node.Config["map"]
+	return !r.dryRun && !mapped && outputs.spillEnabled() && outputs.streamThreshold > 0
+}
+
 // streamEligible reports whether node's TYPE can take the reference-
 // passing path at all — the static half of the decision executeNode makes
 // (the dynamic half is whether the input actually arrives as a ref).
 // Deliberately conservative: dry runs never stream (they truncate and
 // preview in-memory), disabled spilling means there is no blob store to
 // reference, expansion code nodes resolve upstream data by node ID, and
-// every type not listed here simply keeps its batch path.
+// every type not listed here simply keeps its batch path. A join has two
+// inputs, which nothing here can describe, so joinSides decides for it.
 func (r *Runner) streamEligible(node models.Node, outputs *nodeOutputs) bool {
-	if r.dryRun || !outputs.spillEnabled() || outputs.streamThreshold <= 0 {
-		return false
-	}
-	// A node with a `map` block takes the batch path, where runNodeLogic
-	// either fans it out or refuses a type that cannot map.
-	if _, mapped := node.Config["map"]; mapped {
+	if !r.canStream(node, outputs) {
 		return false
 	}
 	switch node.Type {

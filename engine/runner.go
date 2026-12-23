@@ -835,8 +835,10 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 	// nodes (#31) to resolve expansion.over[param], which names upstream
 	// nodes by ID rather than relying on edge order the way allInputs does.
 	edgeInputsByFrom := make(map[string]*common.DataSet)
+	// A join of stored inputs reads them itself, a batch at a time.
+	joinSides := r.joinSides(node, outputs, edgeStates)
 	for edgeIndex, edge := range r.pipe.Edges {
-		if edge.To == node.ID && edgeStates[edgeIndex] == edgeActive {
+		if edge.To == node.ID && edgeStates[edgeIndex] == edgeActive && joinSides == nil {
 			// An upstream that stayed in its database offers a TableRef.
 			// Taking it is what lets this node keep the work there too.
 			if inputTable == nil {
@@ -1253,6 +1255,8 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 					} else {
 						result, e = r.runNodeLogic(node, ds, inputSchema, []*common.DataSet{ds}, []columnSchema{inputSchema}, edgeInputsByFrom, attempt, idempotencyKey, attemptCtx, execFencingGen)
 					}
+				} else if joinSides != nil {
+					result, e = r.runJoinStreamed(attemptCtx, node, joinSides, outputs)
 				} else if streamable {
 					result, e = r.runNodeStreamed(attemptCtx, node, inputRef, inputSchema, outputs, attempt)
 				} else {

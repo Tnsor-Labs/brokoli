@@ -241,3 +241,27 @@ func TestJoin_KeysMustExistInInputSchemas(t *testing.T) {
 		t.Fatalf("expected missing right key error, got %v", err)
 	}
 }
+
+func TestFullJoinRows(t *testing.T) {
+	left := &common.DataSet{Columns: []string{"k", "a"}, Rows: []common.DataRow{
+		{"k": 1, "a": "one"}, {"k": nil, "a": "no key"}, {"k": 2, "a": "two"},
+	}}
+	right := &common.DataSet{Columns: []string{"k", "a"}, Rows: []common.DataRow{
+		{"k": 3, "a": "three"}, {"k": 2.0, "a": "zwei"}, {"k": nil, "a": "kein"}, {"k": 2, "a": "dos"},
+	}}
+	got, err := JoinDatasets(left, right, "k", "k", JoinFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []common.DataRow{
+		{"k": 1, "a": "one", "right_a": nil},
+		{"k": nil, "a": "no key", "right_a": nil},
+		{"k": 2, "a": "two", "right_a": "zwei"},
+		{"k": 2, "a": "two", "right_a": "dos"},
+		{"k": 3, "a": nil, "right_a": "three"}, // the shared key comes from the right
+		{"k": nil, "a": nil, "right_a": "kein"},
+	}
+	if !reflect.DeepEqual(got.Rows, want) {
+		t.Errorf("got  %v\nwant %v", got.Rows, want)
+	}
+}

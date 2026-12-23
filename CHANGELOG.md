@@ -37,6 +37,13 @@ reconstruct from git archaeology.
 
 ### Changed
 
+- **A `join` of large inputs runs in bounded memory.** It used to hold both inputs and the
+  result in memory. Now the right input is held if it needs less than about 128 MB, while
+  the left one streams past it. If it needs more, the join goes through temporary files.
+  Joining two inputs of two million rows peaked at 3.1 GB before and 0.4 GB now, and can take
+  up to half as long again. The rows and their order are the same. Put the smaller input on the right
+  for the fastest join. Closes #328. _hc12r_
+
 - **A sum no longer depends on the order of the rows.** `sum` and `avg` in an `aggregate`
   rule are exact and rounded once, so the same data gives the same total however it
   arrives. Before, a different query plan or a resumed run could change it, sometimes by

@@ -202,6 +202,11 @@ Users never choose a mode; streaming is an optimization the engine
 applies where provably safe — the same out-of-the-box doctrine as
 every ADR-018 default.
 
+*Update (#328):* a join with a stored input no longer materialises both
+sides. It holds the right side in memory if that fits, and otherwise splits
+both sides by key into partitions on disk and joins them one at a time. The
+order of the output is unchanged. See `engine/join_stream.go`.
+
 **2. Milestone 1 — reference-passing dataflow (disk-pipelined, not
 yet concurrent).** The scheduler, retries, attempts, leases, events,
 and per-node bookkeeping stay exactly as they are. What changes is
