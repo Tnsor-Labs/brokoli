@@ -4,7 +4,7 @@ package engine
 //
 // Reading Arrow was the easy direction: the stream carries its own
 // schema. Writing has to invent one, because common.DataRow is
-// map[string]interface{} and the types live only in the values. That
+// map[string]any and the types live only in the values. That
 // inference is the whole risk here -- get it wrong and a dataset comes
 // back differently than it went in, which is precisely what section 8
 // forbids ("transport choice ... does not change the logical dataset
@@ -148,11 +148,11 @@ func arrowSchemaFor(ds *common.DataSet) (*arrow.Schema, string) {
 
 // arrowValueKind names a value's kind for a refusal message, in the
 // words of the data rather than of Go's types.
-func arrowValueKind(v interface{}) string {
+func arrowValueKind(v any) string {
 	switch v.(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		return "nested object"
-	case []interface{}:
+	case []any:
 		return "list"
 	default:
 		return fmt.Sprintf("%T", v)

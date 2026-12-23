@@ -22,11 +22,11 @@ import (
 func TestSourceAPIColumnsAreNotKnownUntilTheLastRecord(t *testing.T) {
 	// Two records a paginated source could plausibly return on different
 	// pages: the second carries a field the first does not.
-	page1 := []map[string]interface{}{{"id": 1, "name": "a"}}
-	page2 := []map[string]interface{}{{"id": 2, "name": "b", "nickname": "bee"}}
+	page1 := []map[string]any{{"id": 1, "name": "a"}}
+	page2 := []map[string]any{{"id": 2, "name": "b", "nickname": "bee"}}
 
 	firstPageOnly := common.ConvertToDataSet(page1)
-	both := common.ConvertToDataSet(append(append([]map[string]interface{}{}, page1...), page2...))
+	both := common.ConvertToDataSet(append(append([]map[string]any{}, page1...), page2...))
 
 	if len(firstPageOnly.Columns) == len(both.Columns) {
 		t.Fatalf("this fixture no longer demonstrates the problem: first page gave %v, both gave %v",

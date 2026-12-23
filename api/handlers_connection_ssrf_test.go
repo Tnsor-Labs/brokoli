@@ -12,7 +12,7 @@ import (
 // fix: testGeneric's webhook_url path previously made an outbound
 // request with zero target validation at all.
 func TestTestGeneric_BlocksLoopbackWebhookURL(t *testing.T) {
-	result := testGeneric(context.Background(), &models.Connection{}, map[string]interface{}{
+	result := testGeneric(context.Background(), &models.Connection{}, map[string]any{
 		"webhook_url": "http://127.0.0.1:1/should-be-blocked",
 	})
 	success, _ := result["success"].(bool)
@@ -45,7 +45,7 @@ func TestTestHTTPAuth_BlocksLoopbackConnection(t *testing.T) {
 // TestTestS3_BlocksLoopbackEndpointInjection proves this S3 connection
 // testing cannot be redirected to a loopback address through bucket input.
 func TestTestS3_BlocksLoopbackEndpointInjection(t *testing.T) {
-	result := testS3(context.Background(), map[string]interface{}{
+	result := testS3(context.Background(), map[string]any{
 		"bucket":     "ignored@127.0.0.1:1/",
 		"region":     "us-east-1",
 		"access_key": "test-key",

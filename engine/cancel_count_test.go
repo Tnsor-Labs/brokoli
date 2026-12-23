@@ -22,7 +22,7 @@ func TestACancelledRunIsCountedAsCancelledNotFailed(t *testing.T) {
 			pipe := &models.Pipeline{
 				ID: "p-cancel-count-" + path, Name: "Cancel count", Enabled: true,
 				Nodes: []models.Node{
-					{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": execCtxSourceCSV(t), "format": "csv"}},
+					{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": execCtxSourceCSV(t), "format": "csv"}},
 					{ID: "blocking", Type: models.NodeType("blocking"), Name: "Blocking"},
 				},
 				Edges: []models.Edge{{From: "source", To: "blocking"}},

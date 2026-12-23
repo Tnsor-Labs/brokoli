@@ -409,7 +409,7 @@ func markOpaque(nodes map[string]LineageNode, id, reason string) {
 
 // --- Asset extraction helpers ---
 
-func extractFileAsset(config map[string]interface{}, nodes map[string]LineageNode) string {
+func extractFileAsset(config map[string]any, nodes map[string]LineageNode) string {
 	path, _ := config["path"].(string)
 	if path == "" {
 		return ""
@@ -429,7 +429,7 @@ func extractFileAsset(config map[string]interface{}, nodes map[string]LineageNod
 	return id
 }
 
-func extractAPIAsset(config map[string]interface{}, nodes map[string]LineageNode) string {
+func extractAPIAsset(config map[string]any, nodes map[string]LineageNode) string {
 	url, _ := config["url"].(string)
 	if url == "" {
 		return ""
@@ -446,7 +446,7 @@ func extractAPIAsset(config map[string]interface{}, nodes map[string]LineageNode
 	return id
 }
 
-func extractSourceDBAsset(config map[string]interface{}, nodes map[string]LineageNode) string {
+func extractSourceDBAsset(config map[string]any, nodes map[string]LineageNode) string {
 	query, _ := config["query"].(string)
 	table := extractTableFromQuery(query)
 	id := "table:" + table
@@ -454,7 +454,7 @@ func extractSourceDBAsset(config map[string]interface{}, nodes map[string]Lineag
 	return id
 }
 
-func extractSinkDBAsset(config map[string]interface{}, upstreamTable string, nodes map[string]LineageNode) string {
+func extractSinkDBAsset(config map[string]any, upstreamTable string, nodes map[string]LineageNode) string {
 	// Prefer the table name from upstream sql_generate
 	tableName := upstreamTable
 	if tableName == "" {

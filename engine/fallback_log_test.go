@@ -18,12 +18,12 @@ func captureFallbackLog(t *testing.T) func() []string {
 	var mu sync.Mutex
 	var lines []string
 	previous := fallbackLogf
-	fallbackLogf = func(format string, args ...interface{}) {
+	fallbackLogf = func(format string, args ...any) {
 		mu.Lock()
 		defer mu.Unlock()
 		lines = append(lines, fmt.Sprintf(format, args...))
 	}
-	announcedFallbacks.Range(func(k, _ interface{}) bool { announcedFallbacks.Delete(k); return true })
+	announcedFallbacks.Range(func(k, _ any) bool { announcedFallbacks.Delete(k); return true })
 	t.Cleanup(func() { fallbackLogf = previous })
 	return func() []string {
 		mu.Lock()

@@ -163,9 +163,9 @@ func TestDeletePipeline_ConflictListsOnlySameOrgDependents(t *testing.T) {
 	if w.Code != http.StatusConflict {
 		t.Fatalf("want 409, got %d body=%s", w.Code, w.Body.String())
 	}
-	var resp map[string]interface{}
+	var resp map[string]any
 	json.Unmarshal(w.Body.Bytes(), &resp)
-	deps, _ := resp["dependents"].([]interface{})
+	deps, _ := resp["dependents"].([]any)
 	if len(deps) != 1 {
 		t.Fatalf("want 1 same-org dependent in conflict, got %d: %v", len(deps), deps)
 	}
@@ -220,7 +220,7 @@ func TestDependentsHandler_ScopedToOrg(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", w.Code)
 	}
-	var out []map[string]interface{}
+	var out []map[string]any
 	json.Unmarshal(w.Body.Bytes(), &out)
 	if len(out) != 1 {
 		t.Errorf("want 1 same-org dependent, got %d: %v", len(out), out)
@@ -244,9 +244,9 @@ func TestDependencyGraphHandler_ScopedToOrg(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", w.Code)
 	}
-	var out map[string]interface{}
+	var out map[string]any
 	json.Unmarshal(w.Body.Bytes(), &out)
-	nodes := out["nodes"].([]interface{})
+	nodes := out["nodes"].([]any)
 	if len(nodes) != 2 {
 		t.Errorf("org-a should see only its 2 pipelines, got %d", len(nodes))
 	}

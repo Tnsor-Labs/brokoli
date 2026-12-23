@@ -193,7 +193,7 @@ var whoamiCmd = &cobra.Command{
 			return nil
 		}
 
-		var me map[string]interface{}
+		var me map[string]any
 		json.NewDecoder(resp.Body).Decode(&me)
 		username, _ := me["username"].(string)
 		role, _ := me["role"].(string)

@@ -34,7 +34,7 @@ func newDispatchOutboxTestEngine(t *testing.T) (*Engine, *faultInjectingStore, *
 			ID:     "source",
 			Type:   models.NodeTypeSourceFile,
 			Name:   "Source",
-			Config: map[string]interface{}{"path": filepath.Join(dir, "unused.csv"), "format": "csv"},
+			Config: map[string]any{"path": filepath.Join(dir, "unused.csv"), "format": "csv"},
 		}},
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),

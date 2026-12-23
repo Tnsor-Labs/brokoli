@@ -52,11 +52,11 @@ func TestArrowEncodableSchema_RefusesWhatItCannotRoundTrip(t *testing.T) {
 		},
 		"nested value": {
 			Columns: []string{"v"},
-			Rows:    []common.DataRow{{"v": map[string]interface{}{"a": 1}}},
+			Rows:    []common.DataRow{{"v": map[string]any{"a": 1}}},
 		},
 		"slice value": {
 			Columns: []string{"v"},
-			Rows:    []common.DataRow{{"v": []interface{}{1, 2}}},
+			Rows:    []common.DataRow{{"v": []any{1, 2}}},
 		},
 		// "int rather than float64" used to be refused here. It is
 		// accepted now (#521): Arrow Int64 holds it exactly and the
@@ -209,7 +209,7 @@ func TestArrowRoundTripsLargeIntegersExactly(t *testing.T) {
 	if len(cols) != 2 {
 		t.Fatalf("columns = %v", cols)
 	}
-	for i, want := range []interface{}{
+	for i, want := range []any{
 		int64(9007199254740993), int64(math.MaxInt64), int64(math.MinInt64), nil,
 	} {
 		if got := rows[i]["id"]; got != want {

@@ -5,12 +5,12 @@ import "encoding/json"
 // mustParseInterface decodes a literal ADR-032 task-interface JSON object
 // at package init. A JSON literal, not a nested Go map literal, because
 // the nesting depth here (port -> value -> record -> fields -> type) makes
-// a hand-built map[string]interface{} error-prone in ways a typo in JSON
+// a hand-built map[string]any error-prone in ways a typo in JSON
 // is not: models/node_interfaces_test.go validates every entry below
 // against docs/schema/task-interface-v1.json, so a mistake here fails a
 // test rather than shipping silently.
-func mustParseInterface(doc string) map[string]interface{} {
-	var v map[string]interface{}
+func mustParseInterface(doc string) map[string]any {
+	var v map[string]any
 	if err := json.Unmarshal([]byte(doc), &v); err != nil {
 		panic("models: invalid task-interface literal: " + err.Error())
 	}
@@ -48,7 +48,7 @@ func mustParseInterface(doc string) map[string]interface{} {
 //     control-flow nodes; deferred rather than guessed.
 //   - sql_generate, code: not yet investigated / genuinely not knowable
 //     ahead of a schema-derivation mechanism (code) respectively.
-var NodeTypeInterfaces = map[NodeType]map[string]interface{}{
+var NodeTypeInterfaces = map[NodeType]map[string]any{
 	NodeTypeSourceFile: mustParseInterface(`{
 		"contract": "brokoli.task-interface/v1",
 		"inputs": {},

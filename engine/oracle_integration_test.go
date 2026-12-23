@@ -53,7 +53,7 @@ FROM dual`
 
 func assertOracleTypes(t *testing.T, row common.DataRow) {
 	t.Helper()
-	want := map[string]interface{}{
+	want := map[string]any{
 		"SMALL_INT":        int64(1),
 		"NEGATIVE":         int64(-7),
 		"MAX_INT64":        int64(9223372036854775807),
@@ -176,9 +176,9 @@ func TestOracleConnectionReadsThroughRunner(t *testing.T) {
 	p := &models.Pipeline{
 		ID: "ora-read", Name: "oracle read", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceDB, Name: "Read", Config: map[string]interface{}{
+			{ID: "src", Type: models.NodeTypeSourceDB, Name: "Read", Config: map[string]any{
 				"conn_id": "ora", "query": "SELECT 9223372036854775807 AS id, 'lisbon' AS city FROM dual"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Write", Config: map[string]interface{}{
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Write", Config: map[string]any{
 				"path": out, "format": "json"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sink"}},

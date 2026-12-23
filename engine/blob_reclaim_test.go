@@ -44,7 +44,7 @@ func streamedReclaimPipeline(id string) *models.Pipeline {
 		Nodes: []models.Node{
 			{ID: "gen", Type: models.NodeTypeCode, Name: "Gen",
 				Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-				Config:       map[string]interface{}{"language": "python", "script": script}},
+				Config:       map[string]any{"language": "python", "script": script}},
 		},
 	}
 }
@@ -124,9 +124,9 @@ func TestTransientBlobsReclaimedOnFailedRun(t *testing.T) {
 		Nodes: []models.Node{
 			{ID: "gen", Type: models.NodeTypeCode, Name: "Gen",
 				Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-				Config:       map[string]interface{}{"language": "python", "script": script}},
+				Config:       map[string]any{"language": "python", "script": script}},
 			{ID: "boom", Type: models.NodeTypeCode, Name: "Boom",
-				Config: map[string]interface{}{"language": "python", "script": "raise RuntimeError(\"boom\")\n", "max_retries": float64(0)}},
+				Config: map[string]any{"language": "python", "script": "raise RuntimeError(\"boom\")\n", "max_retries": float64(0)}},
 		},
 		Edges: []models.Edge{{From: "gen", To: "boom"}},
 	}
@@ -153,7 +153,7 @@ func TestBlobsRetainedOnLocalDiskArtifactStore(t *testing.T) {
 	localStore := NewLocalDiskArtifactStore(artDir)
 	eng.ArtifactStore = localStore
 
-	if _, isJanitor := interface{}(localStore).(TransientBlobJanitor); isJanitor {
+	if _, isJanitor := any(localStore).(TransientBlobJanitor); isJanitor {
 		t.Fatal("LocalDiskArtifactStore must NOT implement TransientBlobJanitor — its blobs are its artifacts")
 	}
 

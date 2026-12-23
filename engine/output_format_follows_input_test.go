@@ -46,10 +46,10 @@ func runStoredPipeline(t *testing.T, codec string, nodes []models.Node, edges []
 			if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			nodes[i].Config = map[string]interface{}{"path": path, "format": "csv"}
+			nodes[i].Config = map[string]any{"path": path, "format": "csv"}
 		}
 		if nodes[i].Type == models.NodeTypeSinkFile {
-			nodes[i].Config = map[string]interface{}{"path": filepath.Join(dir, nodes[i].ID+".out.csv"), "format": "csv"}
+			nodes[i].Config = map[string]any{"path": filepath.Join(dir, nodes[i].ID+".out.csv"), "format": "csv"}
 		}
 	}
 	pipe := &models.Pipeline{ID: "p-fmt", Name: "p-fmt", Enabled: true, Nodes: nodes, Edges: edges,
@@ -83,8 +83,8 @@ func TestANoOpNodeKeepsItsInputsFormatAndDigest(t *testing.T) {
 			by := runStoredPipeline(t, codec,
 				[]models.Node{
 					{ID: "src", Type: models.NodeTypeSourceFile},
-					{ID: "dedup", Type: models.NodeTypeTransform, Config: map[string]interface{}{"rules": []interface{}{
-						map[string]interface{}{"type": "deduplicate", "columns": []interface{}{"id"}},
+					{ID: "dedup", Type: models.NodeTypeTransform, Config: map[string]any{"rules": []any{
+						map[string]any{"type": "deduplicate", "columns": []any{"id"}},
 					}}},
 					{ID: "dst", Type: models.NodeTypeSinkFile},
 				},

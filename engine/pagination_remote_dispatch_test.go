@@ -17,8 +17,8 @@ import (
 
 func TestSourceAPIRemotePaginationFallsBackWhenTerminationNeedsMetadata(t *testing.T) {
 	r := &Runner{instanceJobQueue: newChannelJobQueue()}
-	node := models.Node{ID: "source", Config: map[string]interface{}{}}
-	_, handled, err := r.runSourceAPIRemotePages(node, "https://example.com", "rest", map[string]interface{}{
+	node := models.Node{ID: "source", Config: map[string]any{}}
+	_, handled, err := r.runSourceAPIRemotePages(node, "https://example.com", "rest", map[string]any{
 		"strategy":  "offset",
 		"page_size": float64(2),
 		"end_flag":  "done",
@@ -32,7 +32,7 @@ func TestSourceAPIRemotePaginationFallsBackWhenTerminationNeedsMetadata(t *testi
 }
 
 func TestBuildRemotePageSpecNumbered(t *testing.T) {
-	spec := buildRemotePageSpec("numbered", map[string]interface{}{
+	spec := buildRemotePageSpec("numbered", map[string]any{
 		"start":      float64(3),
 		"page_param": "page_number",
 	}, 2)
@@ -68,17 +68,17 @@ func TestPipeline_SourceAPIPaginationRemoteDispatch(t *testing.T) {
 		Nodes: []models.Node{
 			{
 				ID: "source", Type: models.NodeTypeSourceAPI, Name: "Source",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"url":     server.URL,
 					"records": "results",
-					"pagination": map[string]interface{}{
+					"pagination": map[string]any{
 						"strategy":  "offset",
 						"page_size": float64(2),
 					},
-					"execution": map[string]interface{}{"max_concurrency": float64(2)},
+					"execution": map[string]any{"max_concurrency": float64(2)},
 				},
 			},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": outPath, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": outPath, "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "source", To: "sink"}},
 	}
@@ -158,12 +158,12 @@ func TestPipeline_SourceAPIPaginationRemoteDispatchRetriesPage(t *testing.T) {
 		ID: "remote-pagination-retry", Name: "Remote pagination retry", Enabled: true,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Source", Config: map[string]interface{}{
+			{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Source", Config: map[string]any{
 				"url": server.URL, "records": "results", "max_retries": float64(0),
-				"pagination": map[string]interface{}{"strategy": "offset", "page_size": float64(1)},
-				"execution":  map[string]interface{}{"page_max_retries": float64(1)},
+				"pagination": map[string]any{"strategy": "offset", "page_size": float64(1)},
+				"execution":  map[string]any{"page_max_retries": float64(1)},
 			}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": outPath, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": outPath, "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "source", To: "sink"}},
 	}

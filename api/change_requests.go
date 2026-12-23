@@ -682,7 +682,7 @@ func (h *changeRequestsAPI) create(w http.ResponseWriter, r *http.Request) {
 			_ = h.cs.setDelivery(cr.ID, d)
 		}
 	}
-	AuditLog(r, "propose", "pipeline", p.ID, nil, map[string]interface{}{"change_request": cr.ID, "title": cr.Title})
+	AuditLog(r, "propose", "pipeline", p.ID, nil, map[string]any{"change_request": cr.ID, "title": cr.Title})
 	h.present(cr, p, cr.BaseVersion, true)
 	writeJSON(w, http.StatusCreated, cr)
 }
@@ -816,8 +816,8 @@ func (h *changeRequestsAPI) apply(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "the change was saved, but this request was settled meanwhile")
 		return
 	}
-	AuditLog(r, "apply_change", "pipeline", p.ID, nil, map[string]interface{}{"change_request": cr.ID, "version": version})
-	writeJSON(w, http.StatusOK, map[string]interface{}{"pipeline": saved, "version": version})
+	AuditLog(r, "apply_change", "pipeline", p.ID, nil, map[string]any{"change_request": cr.ID, "version": version})
+	writeJSON(w, http.StatusOK, map[string]any{"pipeline": saved, "version": version})
 }
 
 func (h *changeRequestsAPI) decline(w http.ResponseWriter, r *http.Request) {
@@ -849,7 +849,7 @@ func (h *changeRequestsAPI) decline(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "this change request is "+cr.Status)
 		return
 	}
-	AuditLog(r, "decline_change", "pipeline", p.ID, nil, map[string]interface{}{"change_request": cr.ID})
+	AuditLog(r, "decline_change", "pipeline", p.ID, nil, map[string]any{"change_request": cr.ID})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -916,6 +916,6 @@ func (h *changeRequestsAPI) test(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "the proposed pipeline could not be previewed: "+err.Error())
 		return
 	}
-	AuditLog(r, "test_change", "pipeline", p.ID, nil, map[string]interface{}{"change_request": cr.ID})
-	writeJSON(w, http.StatusOK, map[string]interface{}{"rows": req.Rows, "current": current, "proposed": proposed})
+	AuditLog(r, "test_change", "pipeline", p.ID, nil, map[string]any{"change_request": cr.ID})
+	writeJSON(w, http.StatusOK, map[string]any{"rows": req.Rows, "current": current, "proposed": proposed})
 }

@@ -152,10 +152,10 @@ func TestPipeline_UnionEndToEnd(t *testing.T) {
 		ID:   "union-e2e-pipeline",
 		Name: "Union e2e",
 		Nodes: []models.Node{
-			{ID: "srcA", Type: models.NodeTypeSourceFile, Name: "A", Config: map[string]interface{}{"path": csvA, "format": "csv"}},
-			{ID: "srcB", Type: models.NodeTypeSourceFile, Name: "B", Config: map[string]interface{}{"path": csvB, "format": "csv"}},
-			{ID: "union1", Type: models.NodeTypeUnion, Name: "Combine", Config: map[string]interface{}{"mode": "union"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": outPath, "format": "csv"}},
+			{ID: "srcA", Type: models.NodeTypeSourceFile, Name: "A", Config: map[string]any{"path": csvA, "format": "csv"}},
+			{ID: "srcB", Type: models.NodeTypeSourceFile, Name: "B", Config: map[string]any{"path": csvB, "format": "csv"}},
+			{ID: "union1", Type: models.NodeTypeUnion, Name: "Combine", Config: map[string]any{"mode": "union"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": outPath, "format": "csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "srcA", To: "union1"},

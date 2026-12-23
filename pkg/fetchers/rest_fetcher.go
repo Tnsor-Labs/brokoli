@@ -84,7 +84,7 @@ func (f *RESTFetcher) SetArtifactSink(sink ArtifactSink) { f.artifacts = sink }
 type RequestOptions struct {
 	Method  string
 	Headers map[string]string
-	Body    interface{}
+	Body    any
 	Params  map[string]string
 	Timeout time.Duration
 	// AuthUser/AuthPassword carry HTTP Basic Auth resolved from a
@@ -98,26 +98,26 @@ type RequestOptions struct {
 	MaxResponseBytes int64
 }
 
-func (f *RESTFetcher) Fetch(source string, options map[string]interface{}) (*common.DataSet, error) {
+func (f *RESTFetcher) Fetch(source string, options map[string]any) (*common.DataSet, error) {
 	return f.FetchContext(context.Background(), source, options)
 }
 
 // FetchContext is Fetch bounded by ctx: when ctx ends, the request in
 // flight is abandoned, no further page is fetched, and a wait between
 // pages or retries ends early.
-func (f *RESTFetcher) FetchContext(ctx context.Context, source string, options map[string]interface{}) (*common.DataSet, error) {
+func (f *RESTFetcher) FetchContext(ctx context.Context, source string, options map[string]any) (*common.DataSet, error) {
 	return f.FetchPaginatedResumableContext(ctx, source, options, nil, nil, nil)
 }
 
 // FetchPaginatedResumable implements CheckpointingFetcher. For a
 // non-paginated source (no "pagination" in options), resume/resumeRecords/
 // onCheckpoint are simply unused — this is exactly Fetch's original body.
-func (f *RESTFetcher) FetchPaginatedResumable(source string, options map[string]interface{}, resume *PaginationCheckpoint, resumeRecords []map[string]interface{}, onCheckpoint CheckpointSaver) (*common.DataSet, error) {
+func (f *RESTFetcher) FetchPaginatedResumable(source string, options map[string]any, resume *PaginationCheckpoint, resumeRecords []map[string]any, onCheckpoint CheckpointSaver) (*common.DataSet, error) {
 	return f.FetchPaginatedResumableContext(context.Background(), source, options, resume, resumeRecords, onCheckpoint)
 }
 
 // FetchPaginatedResumableContext is FetchPaginatedResumable bounded by ctx.
-func (f *RESTFetcher) FetchPaginatedResumableContext(ctx context.Context, source string, options map[string]interface{}, resume *PaginationCheckpoint, resumeRecords []map[string]interface{}, onCheckpoint CheckpointSaver) (*common.DataSet, error) {
+func (f *RESTFetcher) FetchPaginatedResumableContext(ctx context.Context, source string, options map[string]any, resume *PaginationCheckpoint, resumeRecords []map[string]any, onCheckpoint CheckpointSaver) (*common.DataSet, error) {
 	if source == "" {
 		return nil, ErrInvalidURL
 	}
@@ -145,12 +145,12 @@ func (f *RESTFetcher) FetchPaginatedResumableContext(ctx context.Context, source
 // multi-page coordinator. It is the worker-side primitive for a source_api
 // page WorkOrder; pageURL is used by link-based callers while pageParams are
 // merged into the source node's configured params for offset/numbered pages.
-func (f *RESTFetcher) FetchPage(source string, options map[string]interface{}, pageURL string, pageParams map[string]string) (*common.DataSet, error) {
+func (f *RESTFetcher) FetchPage(source string, options map[string]any, pageURL string, pageParams map[string]string) (*common.DataSet, error) {
 	return f.FetchPageContext(context.Background(), source, options, pageURL, pageParams)
 }
 
 // FetchPageContext executes one pagination request while honoring ctx.
-func (f *RESTFetcher) FetchPageContext(ctx context.Context, source string, options map[string]interface{}, pageURL string, pageParams map[string]string) (*common.DataSet, error) {
+func (f *RESTFetcher) FetchPageContext(ctx context.Context, source string, options map[string]any, pageURL string, pageParams map[string]string) (*common.DataSet, error) {
 	if source == "" {
 		return nil, ErrInvalidURL
 	}
@@ -196,7 +196,7 @@ func SetOutboundPolicyForTesting(p netguard.Policy) (restore func()) {
 	return func() { outboundPolicy = prev }
 }
 
-func (f *RESTFetcher) ensureClientInitialized(options map[string]interface{}) {
+func (f *RESTFetcher) ensureClientInitialized(options map[string]any) {
 	timeout := 30 * time.Second // Default timeout
 	if t, ok := options["timeout"].(time.Duration); ok {
 		timeout = t
@@ -213,7 +213,7 @@ func (f *RESTFetcher) ensureClientInitialized(options map[string]interface{}) {
 	}
 }
 
-func (f *RESTFetcher) extractRequestOptions(options map[string]interface{}) (RequestOptions, error) {
+func (f *RESTFetcher) extractRequestOptions(options map[string]any) (RequestOptions, error) {
 	requestOptions := RequestOptions{
 		Method: "GET", // Default method
 	}
@@ -225,7 +225,7 @@ func (f *RESTFetcher) extractRequestOptions(options map[string]interface{}) (Req
 	switch h := options["headers"].(type) {
 	case map[string]string:
 		requestOptions.Headers = h
-	case map[string]interface{}:
+	case map[string]any:
 		requestOptions.Headers = make(map[string]string, len(h))
 		for k, v := range h {
 			requestOptions.Headers[k] = fmt.Sprintf("%v", v)
@@ -239,7 +239,7 @@ func (f *RESTFetcher) extractRequestOptions(options map[string]interface{}) (Req
 	switch p := options["params"].(type) {
 	case map[string]string:
 		requestOptions.Params = p
-	case map[string]interface{}:
+	case map[string]any:
 		requestOptions.Params = make(map[string]string, len(p))
 		for k, v := range p {
 			requestOptions.Params[k] = fmt.Sprintf("%v", v)
@@ -413,7 +413,7 @@ func readResponseBody(resp *http.Response, limit int64) ([]byte, error) {
 // back to ParseJSONData's auto-detection when none of those fields are set
 // — preserving exact pre-existing behavior for pipelines built before these
 // fields existed (brokoli-sdk#1).
-func (f *RESTFetcher) parseResponseContract(responseBody []byte, options map[string]interface{}, contentType string) (*common.DataSet, error) {
+func (f *RESTFetcher) parseResponseContract(responseBody []byte, options map[string]any, contentType string) (*common.DataSet, error) {
 	responseType, hasResponse := options["response"].(string)
 	recordsPath, hasRecords := options["records"].(string)
 	valuePath, hasValuePath := options["value_path"].(string)
@@ -518,12 +518,12 @@ func artifactDataSet(responseBody []byte) *common.DataSet {
 // expects to see it as "0 records", not an error (see appendPage's
 // `len(records) == 0` check). Deliberately narrower than changing
 // ParseJSONData itself, which stays as-is for its other two callers.
-func extractDatasetRecords(responseBody []byte, options map[string]interface{}) ([]map[string]interface{}, error) {
+func extractDatasetRecords(responseBody []byte, options map[string]any) ([]map[string]any, error) {
 	if recordsPath, ok := options["records"].(string); ok && recordsPath != "" {
 		return common.ExtractRecordsAtPath(responseBody, recordsPath)
 	}
 	if bytes.Equal(bytes.TrimSpace(responseBody), []byte("[]")) {
-		return []map[string]interface{}{}, nil
+		return []map[string]any{}, nil
 	}
 	return common.ParseJSONData(responseBody)
 }
@@ -573,7 +573,7 @@ func extractDatasetRecords(responseBody []byte, options map[string]interface{}) 
 // meant a pipeline author couldn't configure them independently. Falling
 // back to the shared key keeps existing pipelines' behavior unchanged —
 // this is purely additive.
-func (f *RESTFetcher) fetchPaginated(ctx context.Context, source string, baseOptions RequestOptions, paginationCfg map[string]interface{}, fullOptions map[string]interface{}, resume *PaginationCheckpoint, resumeRecords []map[string]interface{}, onCheckpoint CheckpointSaver) (*common.DataSet, error) {
+func (f *RESTFetcher) fetchPaginated(ctx context.Context, source string, baseOptions RequestOptions, paginationCfg map[string]any, fullOptions map[string]any, resume *PaginationCheckpoint, resumeRecords []map[string]any, onCheckpoint CheckpointSaver) (*common.DataSet, error) {
 	strategy, _ := paginationCfg["strategy"].(string)
 
 	execCfg, _ := asStringMap(fullOptions["execution"])
@@ -645,7 +645,7 @@ func (f *RESTFetcher) fetchPaginated(ctx context.Context, source string, baseOpt
 
 	maxRecords := intOpt(paginationCfg, "max_records", 0)
 
-	var allRecords []map[string]interface{}
+	var allRecords []map[string]any
 	if len(resumeRecords) > 0 {
 		allRecords = append(allRecords, resumeRecords...)
 	}
@@ -686,7 +686,7 @@ func (f *RESTFetcher) fetchPaginated(ctx context.Context, source string, baseOpt
 		pos.Strategy = strategy
 		pos.PagesFetched = pagesFetched
 		pos.RecordCount = len(allRecords)
-		delta := make([]map[string]interface{}, len(allRecords)-lastCheckpointedCount)
+		delta := make([]map[string]any, len(allRecords)-lastCheckpointedCount)
 		copy(delta, allRecords[lastCheckpointedCount:])
 		if err := onCheckpoint(pos, delta); err == nil {
 			lastCheckpointedCount = len(allRecords)
@@ -757,7 +757,7 @@ func fetchBatch(fetchPage fetchPageFunc, source string, opts []RequestOptions) [
 type fetchPageFunc func(pageURL string, opts RequestOptions) ([]byte, http.Header, error)
 type appendPageFunc func(body []byte) (stop bool, err error)
 
-func (f *RESTFetcher) paginateOffset(source string, baseOptions RequestOptions, cfg map[string]interface{}, fetchPage fetchPageFunc, appendPage appendPageFunc, maxConcurrency int, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
+func (f *RESTFetcher) paginateOffset(source string, baseOptions RequestOptions, cfg map[string]any, fetchPage fetchPageFunc, appendPage appendPageFunc, maxConcurrency int, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
 	pageSize := intOpt(cfg, "page_size", 0)
 	if pageSize <= 0 {
 		return fmt.Errorf("pagination strategy \"offset\" requires a positive page_size")
@@ -824,7 +824,7 @@ func (f *RESTFetcher) paginateOffset(source string, baseOptions RequestOptions, 
 	return errTooManyPages()
 }
 
-func (f *RESTFetcher) paginateNumbered(source string, baseOptions RequestOptions, cfg map[string]interface{}, fetchPage fetchPageFunc, appendPage appendPageFunc, maxConcurrency int, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
+func (f *RESTFetcher) paginateNumbered(source string, baseOptions RequestOptions, cfg map[string]any, fetchPage fetchPageFunc, appendPage appendPageFunc, maxConcurrency int, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
 	pageParam := stringOpt(cfg, "page_param", "page")
 	start := intOpt(cfg, "start", 1)
 	totalPagesPath, _ := cfg["total_pages_path"].(string)
@@ -889,7 +889,7 @@ func (f *RESTFetcher) paginateNumbered(source string, baseOptions RequestOptions
 	return errTooManyPages()
 }
 
-func (f *RESTFetcher) paginateCursor(source string, baseOptions RequestOptions, cfg map[string]interface{}, fetchPage fetchPageFunc, appendPage appendPageFunc, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
+func (f *RESTFetcher) paginateCursor(source string, baseOptions RequestOptions, cfg map[string]any, fetchPage fetchPageFunc, appendPage appendPageFunc, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
 	cursorPath, _ := cfg["cursor_path"].(string)
 	cursorParam, _ := cfg["cursor_param"].(string)
 	if cursorPath == "" || cursorParam == "" {
@@ -939,7 +939,7 @@ func (f *RESTFetcher) paginateCursor(source string, baseOptions RequestOptions, 
 	return errTooManyPages()
 }
 
-func (f *RESTFetcher) paginateNextLink(source string, baseOptions RequestOptions, cfg map[string]interface{}, fetchPage fetchPageFunc, appendPage appendPageFunc, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
+func (f *RESTFetcher) paginateNextLink(source string, baseOptions RequestOptions, cfg map[string]any, fetchPage fetchPageFunc, appendPage appendPageFunc, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
 	nextPath, _ := cfg["next_path"].(string)
 	if nextPath == "" {
 		return fmt.Errorf("pagination strategy \"next_link\" requires next_path")
@@ -988,7 +988,7 @@ func (f *RESTFetcher) paginateNextLink(source string, baseOptions RequestOptions
 	return errTooManyPages()
 }
 
-func (f *RESTFetcher) paginateLinkHeader(source string, baseOptions RequestOptions, cfg map[string]interface{}, fetchPage fetchPageFunc, appendPage appendPageFunc, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
+func (f *RESTFetcher) paginateLinkHeader(source string, baseOptions RequestOptions, cfg map[string]any, fetchPage fetchPageFunc, appendPage appendPageFunc, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
 	rel := stringOpt(cfg, "rel", "next")
 
 	nextURL := source
@@ -1058,7 +1058,7 @@ func parseLinkHeader(header, rel string) string {
 
 // requestInterval converts an execution config's requests_per_second into
 // the minimum delay to enforce between successive page requests.
-func requestInterval(execCfg map[string]interface{}) time.Duration {
+func requestInterval(execCfg map[string]any) time.Duration {
 	rps, ok := numOpt(execCfg, "requests_per_second")
 	if !ok || rps <= 0 {
 		return 0
@@ -1073,12 +1073,12 @@ func mergeParams(base map[string]string, extra map[string]string) map[string]str
 	return merged
 }
 
-func asStringMap(v interface{}) (map[string]interface{}, bool) {
-	m, ok := v.(map[string]interface{})
+func asStringMap(v any) (map[string]any, bool) {
+	m, ok := v.(map[string]any)
 	return m, ok
 }
 
-func numOpt(m map[string]interface{}, key string) (float64, bool) {
+func numOpt(m map[string]any, key string) (float64, bool) {
 	if m == nil {
 		return 0, false
 	}
@@ -1094,21 +1094,21 @@ func numOpt(m map[string]interface{}, key string) (float64, bool) {
 	return 0, false
 }
 
-func intOpt(m map[string]interface{}, key string, def int) int {
+func intOpt(m map[string]any, key string, def int) int {
 	if v, ok := numOpt(m, key); ok {
 		return int(v)
 	}
 	return def
 }
 
-func stringOpt(m map[string]interface{}, key, def string) string {
+func stringOpt(m map[string]any, key, def string) string {
 	if v, ok := m[key].(string); ok && v != "" {
 		return v
 	}
 	return def
 }
 
-func toFloat(v interface{}) (float64, bool) {
+func toFloat(v any) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
 		return n, true
@@ -1125,7 +1125,7 @@ func toFloat(v interface{}) (float64, bool) {
 
 // stringifyScalar renders a JSON scalar value (string/number/bool) as a
 // string suitable for use as a query-param value, e.g. a cursor token.
-func stringifyScalar(v interface{}) string {
+func stringifyScalar(v any) string {
 	switch s := v.(type) {
 	case string:
 		return s

@@ -30,18 +30,18 @@ const (
 
 // Check defines a single data quality assertion.
 type Check struct {
-	Column    string                 `json:"column"`
-	Rule      RuleType               `json:"rule"`
-	Params    map[string]interface{} `json:"params"`
-	OnFailure string                 `json:"on_failure"` // "block" or "warn"
+	Column    string         `json:"column"`
+	Rule      RuleType       `json:"rule"`
+	Params    map[string]any `json:"params"`
+	OnFailure string         `json:"on_failure"` // "block" or "warn"
 }
 
 // CheckResult contains the outcome of a single check.
 type CheckResult struct {
-	Check   Check       `json:"check"`
-	Passed  bool        `json:"passed"`
-	Message string      `json:"message"`
-	Value   interface{} `json:"value,omitempty"` // actual measured value
+	Check   Check  `json:"check"`
+	Passed  bool   `json:"passed"`
+	Message string `json:"message"`
+	Value   any    `json:"value,omitempty"` // actual measured value
 }
 
 // RunCheck evaluates a single check against a dataset.
@@ -241,7 +241,7 @@ func checkRowCount(check Check, ds *common.DataSet) CheckResult {
 
 // Helpers
 
-func getParamFloat(params map[string]interface{}, key string, defaultVal float64) float64 {
+func getParamFloat(params map[string]any, key string, defaultVal float64) float64 {
 	if v, ok := params[key]; ok {
 		if f, ok := toFloat(v); ok {
 			return f
@@ -250,7 +250,7 @@ func getParamFloat(params map[string]interface{}, key string, defaultVal float64
 	return defaultVal
 }
 
-func toFloat(v interface{}) (float64, bool) {
+func toFloat(v any) (float64, bool) {
 	switch val := v.(type) {
 	case float64:
 		return val, true

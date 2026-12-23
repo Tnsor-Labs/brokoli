@@ -122,16 +122,16 @@ func TestStreamedSinkFileEmptyInput(t *testing.T) {
 
 func TestSinkFileFormatResolution(t *testing.T) {
 	cases := []struct {
-		cfg  map[string]interface{}
+		cfg  map[string]any
 		want string
 	}{
-		{map[string]interface{}{"path": "/tmp/a.csv"}, "csv"},
-		{map[string]interface{}{"path": "/tmp/a.tsv"}, "csv"},
-		{map[string]interface{}{"path": "/tmp/a.sql"}, "sql"},
-		{map[string]interface{}{"path": "/tmp/a.json"}, "json"},
-		{map[string]interface{}{"path": "/tmp/a.txt"}, "json"},
+		{map[string]any{"path": "/tmp/a.csv"}, "csv"},
+		{map[string]any{"path": "/tmp/a.tsv"}, "csv"},
+		{map[string]any{"path": "/tmp/a.sql"}, "sql"},
+		{map[string]any{"path": "/tmp/a.json"}, "json"},
+		{map[string]any{"path": "/tmp/a.txt"}, "json"},
 		// An explicit format wins over the extension.
-		{map[string]interface{}{"path": "/tmp/a.csv", "format": "json"}, "json"},
+		{map[string]any{"path": "/tmp/a.csv", "format": "json"}, "json"},
 	}
 	for _, c := range cases {
 		if got := sinkFileFormat(models.Node{Config: c.cfg}); got != c.want {
@@ -154,7 +154,7 @@ func TestSinkFileFormatResolution(t *testing.T) {
 func writeStreamedLocal(path, format string, columns []string, next func() (*common.DataSet, error)) (int64, int64, error) {
 	r := &Runner{}
 	var rows int64
-	out, err := r.writeFileOutput(context.Background(), models.Node{ID: "sink", Config: map[string]interface{}{"path": path}}, path, func(w io.Writer) error {
+	out, err := r.writeFileOutput(context.Background(), models.Node{ID: "sink", Config: map[string]any{"path": path}}, path, func(w io.Writer) error {
 		var encErr error
 		rows, encErr = encodeSinkFile(w, format, columns, next)
 		return encErr

@@ -17,7 +17,7 @@ func rangeDataset(values ...float64) *common.DataSet {
 // A lower bound on its own means "at least this", not "exactly this".
 // It used to read as [min, 0] and flag every value above zero.
 func TestRangeWithOnlyMinIsUnboundedAbove(t *testing.T) {
-	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]interface{}{"min": 0.0}}
+	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]any{"min": 0.0}}
 	res := RunCheck(check, rangeDataset(0, 12.5, 4000, 1e9))
 	if !res.Passed {
 		t.Fatalf("expected all non-negative values to pass, got: %s", res.Message)
@@ -29,7 +29,7 @@ func TestRangeWithOnlyMinIsUnboundedAbove(t *testing.T) {
 
 // The lower bound is still enforced.
 func TestRangeWithOnlyMinCatchesValuesBelow(t *testing.T) {
-	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]interface{}{"min": 10.0}}
+	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]any{"min": 10.0}}
 	res := RunCheck(check, rangeDataset(9.99, 10, 11))
 	if res.Passed {
 		t.Fatal("expected the value below the minimum to be flagged")
@@ -41,7 +41,7 @@ func TestRangeWithOnlyMinCatchesValuesBelow(t *testing.T) {
 
 // An upper bound on its own means "at most this", including negatives.
 func TestRangeWithOnlyMaxIsUnboundedBelow(t *testing.T) {
-	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]interface{}{"max": 100.0}}
+	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]any{"max": 100.0}}
 	res := RunCheck(check, rangeDataset(-500, 0, 100))
 	if !res.Passed {
 		t.Fatalf("expected values at or below the maximum to pass, got: %s", res.Message)
@@ -50,7 +50,7 @@ func TestRangeWithOnlyMaxIsUnboundedBelow(t *testing.T) {
 
 // Both bounds behave as before.
 func TestRangeWithBothBounds(t *testing.T) {
-	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]interface{}{"min": 1.0, "max": 5.0}}
+	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]any{"min": 1.0, "max": 5.0}}
 	res := RunCheck(check, rangeDataset(0.5, 1, 5, 5.5))
 	if res.Passed {
 		t.Fatal("expected the out-of-range values to be flagged")
@@ -64,7 +64,7 @@ func TestRangeWithBothBounds(t *testing.T) {
 // misconfiguration — reporting it as a pass would hide a gate that is
 // not actually checking anything.
 func TestRangeWithNoBoundsIsReportedAsMisconfigured(t *testing.T) {
-	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]interface{}{}}
+	check := Check{Column: "amount", Rule: RuleRange, Params: map[string]any{}}
 	res := RunCheck(check, rangeDataset(1, 2, 3))
 	if res.Passed {
 		t.Fatal("expected a bound-less range check to be reported as failed")
@@ -76,11 +76,11 @@ func TestRangeWithNoBoundsIsReportedAsMisconfigured(t *testing.T) {
 
 // The message names the bound that applies rather than printing an infinity.
 func TestRangeMessageDescribesOpenBounds(t *testing.T) {
-	res := RunCheck(Check{Column: "amount", Rule: RuleRange, Params: map[string]interface{}{"min": 0.0}}, rangeDataset(-1))
+	res := RunCheck(Check{Column: "amount", Rule: RuleRange, Params: map[string]any{"min": 0.0}}, rangeDataset(-1))
 	if got := res.Message; got == "" || !contains(got, ">= 0.00") {
 		t.Fatalf("expected an open lower-bound description, got %q", got)
 	}
-	res = RunCheck(Check{Column: "amount", Rule: RuleRange, Params: map[string]interface{}{"max": 7.0}}, rangeDataset(9))
+	res = RunCheck(Check{Column: "amount", Rule: RuleRange, Params: map[string]any{"max": 7.0}}, rangeDataset(9))
 	if got := res.Message; !contains(got, "<= 7.00") {
 		t.Fatalf("expected an open upper-bound description, got %q", got)
 	}

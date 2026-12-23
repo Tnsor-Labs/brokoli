@@ -73,7 +73,7 @@ func (q dataKeySQL) ph(n int) string {
 	return "?"
 }
 
-func (q dataKeySQL) timeArg(t time.Time) interface{} {
+func (q dataKeySQL) timeArg(t time.Time) any {
 	if q.pg {
 		return t.UTC()
 	}
@@ -94,7 +94,7 @@ func uint32ID(id int64) (uint32, error) {
 	return uint32(id), nil // #nosec G115 -- guarded immediately above: id is in [0, math.MaxUint32].
 }
 
-func (q dataKeySQL) scan(row interface{ Scan(...interface{}) error }) (crypto.DataKey, error) {
+func (q dataKeySQL) scan(row interface{ Scan(...any) error }) (crypto.DataKey, error) {
 	var dk crypto.DataKey
 	var id int64
 	if err := row.Scan(&id, &dk.Tenant, &dk.WrappedDEK, &dk.KEKID, &dk.State); err != nil {

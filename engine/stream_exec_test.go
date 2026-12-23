@@ -262,14 +262,14 @@ func TestPipeline_StreamedCodeChain_RefsEndToEnd(t *testing.T) {
 		Nodes: []models.Node{
 			{ID: "gen", Type: models.NodeTypeCode, Name: "Generate",
 				Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-				Config: map[string]interface{}{"script": `
+				Config: map[string]any{"script": `
 out = []
 for i in range(5000):
     out.append({"id": i, "value": i * 2})
 output_data = {"columns": ["id", "value"], "rows": out}
 `}},
 			{ID: "double", Type: models.NodeTypeCode, Name: "Double",
-				Config: map[string]interface{}{"script": `
+				Config: map[string]any{"script": `
 out = []
 for r in rows:
     out.append({"id": r["id"], "value": r["value"] * 2})
@@ -361,21 +361,21 @@ func TestPipeline_StreamedTransformAfterCode(t *testing.T) {
 		Nodes: []models.Node{
 			{ID: "gen", Type: models.NodeTypeCode, Name: "Generate",
 				Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-				Config: map[string]interface{}{"script": `
+				Config: map[string]any{"script": `
 out = []
 for i in range(3000):
     out.append({"id": i, "region": "r" + str(i % 3), "amount": float(i)})
 output_data = {"columns": ["id", "region", "amount"], "rows": out}
 `}},
 			{ID: "tag", Type: models.NodeTypeTransform, Name: "Tag",
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"type": "filter_rows", "condition": "id >= 1000"},
-					map[string]interface{}{"type": "add_column", "name": "tag", "expression": "'kept'"},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"type": "filter_rows", "condition": "id >= 1000"},
+					map[string]any{"type": "add_column", "name": "tag", "expression": "'kept'"},
 				}}},
 			{ID: "agg", Type: models.NodeTypeTransform, Name: "Aggregate",
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"type": "aggregate", "group_by": []interface{}{"region"},
-						"agg_fields": []interface{}{map[string]interface{}{"column": "amount", "function": "sum"}}},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"type": "aggregate", "group_by": []any{"region"},
+						"agg_fields": []any{map[string]any{"column": "amount", "function": "sum"}}},
 				}}},
 		},
 		Edges: []models.Edge{{From: "gen", To: "tag"}, {From: "tag", To: "agg"}},
@@ -425,7 +425,7 @@ func TestPipeline_LazyRows_CompatAndIdioms(t *testing.T) {
 
 	gen := models.Node{ID: "gen", Type: models.NodeTypeCode, Name: "Generate",
 		Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-		Config: map[string]interface{}{"script": `
+		Config: map[string]any{"script": `
 out = []
 for i in range(4000):
     out.append({"id": i, "v": i * 3})
@@ -492,7 +492,7 @@ output_data = {"columns": ["id"], "rows": ({"id": r["id"]} for r in rows if r["i
 			pipe := &models.Pipeline{
 				ID: pipeID, Name: pipeID, Enabled: true,
 				Nodes: []models.Node{gen, {ID: "consume", Type: models.NodeTypeCode, Name: "Consume",
-					Config: map[string]interface{}{"script": tc.script}}},
+					Config: map[string]any{"script": tc.script}}},
 				Edges: []models.Edge{{From: "gen", To: "consume"}},
 			}
 			if err := s.CreatePipeline(pipe); err != nil {
@@ -529,12 +529,12 @@ func TestPipeline_EmitZeroRows(t *testing.T) {
 		Nodes: []models.Node{
 			{ID: "gen", Type: models.NodeTypeCode, Name: "Gen",
 				Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-				Config: map[string]interface{}{"script": `
+				Config: map[string]any{"script": `
 out = [{"id": i} for i in range(2000)]
 output_data = {"columns": ["id"], "rows": out}
 `}},
 			{ID: "consume", Type: models.NodeTypeCode, Name: "Consume",
-				Config: map[string]interface{}{"script": `
+				Config: map[string]any{"script": `
 begin_emit(["id"])
 for r in rows:
     if r["id"] > 99999:
@@ -629,7 +629,7 @@ func TestStreamAggregation_EquivalentToBatch(t *testing.T) {
 			outputs := newStreamTestOutputs(t)
 			in := &common.DataSet{Columns: []string{"id", "region", "kind", "amount", "mixed", "ordered_on"}}
 			for i := range 3200 {
-				var mixed interface{} = float64(i)
+				var mixed any = float64(i)
 				if i%3 == 0 {
 					mixed = "not-a-number" // exercised the toAggFloat-rejected path
 				}
@@ -732,19 +732,19 @@ func TestPipeline_FanOutReplayFromRef(t *testing.T) {
 		Nodes: []models.Node{
 			{ID: "gen", Type: models.NodeTypeCode, Name: "Gen",
 				Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-				Config: map[string]interface{}{"script": `
+				Config: map[string]any{"script": `
 begin_emit(["id", "region", "amount"])
 for i in range(3000):
     emit({"id": i, "region": "r" + str(i % 4), "amount": float(i)})
 `}},
 			{ID: "sum_by_region", Type: models.NodeTypeTransform, Name: "Sum",
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"type": "aggregate", "group_by": []interface{}{"region"},
-						"agg_fields": []interface{}{map[string]interface{}{"column": "amount", "function": "sum", "alias": "total"}}},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"type": "aggregate", "group_by": []any{"region"},
+						"agg_fields": []any{map[string]any{"column": "amount", "function": "sum", "alias": "total"}}},
 				}}},
 			{ID: "big_only", Type: models.NodeTypeTransform, Name: "Big",
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"type": "filter_rows", "condition": "id >= 2900"},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"type": "filter_rows", "condition": "id >= 2900"},
 				}}},
 		},
 		Edges: []models.Edge{{From: "gen", To: "sum_by_region"}, {From: "gen", To: "big_only"}},
@@ -782,7 +782,7 @@ for i in range(3000):
 // has crossed a JSON boundary comes back as int64 where an in-memory one is a
 // float64 (#334), and these assertions are about the value, not which of the
 // two representations carried it.
-func numIs(v interface{}, want float64) bool {
+func numIs(v any, want float64) bool {
 	switch n := v.(type) {
 	case int64:
 		return float64(n) == want

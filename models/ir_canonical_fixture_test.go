@@ -42,7 +42,7 @@ func TestIRCanonicalRenderingVectorsAreTheirInputsValues(t *testing.T) {
 		if !strings.HasSuffix(c.Canonical, "\n") || strings.HasSuffix(c.Canonical, "\n\n") {
 			t.Errorf("%s: canonical text must end in exactly one newline", c.Name)
 		}
-		var in, out interface{}
+		var in, out any
 		if err := json.Unmarshal([]byte(c.Input), &in); err != nil {
 			t.Errorf("%s: input is not JSON: %v", c.Name, err)
 			continue

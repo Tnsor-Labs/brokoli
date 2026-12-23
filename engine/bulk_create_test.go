@@ -309,13 +309,13 @@ func runMigrateWithLogs(t *testing.T, srcURI, srcQuery, destURI, destTable, mode
 	t.Cleanup(func() { st.Close() })
 	eng := drainEngineOnCleanup(t, NewEngine(st))
 
-	cfg := map[string]interface{}{
+	cfg := map[string]any{
 		"source_uri": srcURI, "source_query": srcQuery,
 		"dest_uri": destURI, "dest_table": destTable,
 		"mode": mode,
 	}
 	if mode == "upsert" {
-		cfg["key_columns"] = []interface{}{"id"}
+		cfg["key_columns"] = []any{"id"}
 	} else {
 		cfg["create_table"] = true
 	}

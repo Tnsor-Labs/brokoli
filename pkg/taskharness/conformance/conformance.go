@@ -119,11 +119,11 @@ func Run(t *testing.T, runtimeClass string, run Runner) {
 
 // port pulls the single "result" output port out of a task-result-v1
 // document.
-func port(t *testing.T, resultJSON []byte) map[string]interface{} {
+func port(t *testing.T, resultJSON []byte) map[string]any {
 	t.Helper()
 	var doc struct {
-		Contract string                            `json:"contract"`
-		Outputs  map[string]map[string]interface{} `json:"outputs"`
+		Contract string                    `json:"contract"`
+		Outputs  map[string]map[string]any `json:"outputs"`
 	}
 	if err := json.Unmarshal(resultJSON, &doc); err != nil {
 		t.Fatalf("result is not valid JSON: %v\n%s", err, resultJSON)
@@ -138,7 +138,7 @@ func port(t *testing.T, resultJSON []byte) map[string]interface{} {
 	return p
 }
 
-func wantKind(t *testing.T, p map[string]interface{}, kind string) {
+func wantKind(t *testing.T, p map[string]any, kind string) {
 	t.Helper()
 	if p["kind"] != kind {
 		t.Errorf("output kind = %v, want %q", p["kind"], kind)
@@ -264,14 +264,14 @@ func Cases() []Case {
 			Assert: func(t *testing.T, _ taskharness.Result, raw []byte) {
 				p := port(t, raw)
 				wantKind(t, p, "collection")
-				items, _ := p["items"].([]interface{})
+				items, _ := p["items"].([]any)
 				if len(items) != 2 {
 					t.Fatalf("items = %#v, want two", items)
 				}
 				// The key is what makes an item separately addressable
 				// (ADR-032 section 6) -- required, never positional.
 				for _, it := range items {
-					m, _ := it.(map[string]interface{})
+					m, _ := it.(map[string]any)
 					if k, _ := m["item_key"].(string); k == "" {
 						t.Errorf("item has no item_key: %#v", m)
 					}

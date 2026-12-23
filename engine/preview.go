@@ -89,13 +89,13 @@ func previewRuns(n models.Node) (bool, string) {
 
 // PreviewNode is what a preview shows of one node.
 type PreviewNode struct {
-	NodeID  string                   `json:"node_id"`
-	Name    string                   `json:"name"`
-	Type    string                   `json:"type"`
-	Status  string                   `json:"status"`
-	Columns []string                 `json:"columns,omitempty"`
-	Rows    []map[string]interface{} `json:"rows,omitempty"`
-	Error   string                   `json:"error,omitempty"`
+	NodeID  string           `json:"node_id"`
+	Name    string           `json:"name"`
+	Type    string           `json:"type"`
+	Status  string           `json:"status"`
+	Columns []string         `json:"columns,omitempty"`
+	Rows    []map[string]any `json:"rows,omitempty"`
+	Error   string           `json:"error,omitempty"`
 	// Reason says why a held or not-run node did not run.
 	Reason string `json:"reason,omitempty"`
 }

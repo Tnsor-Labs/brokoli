@@ -117,8 +117,8 @@ func TestExecutionContext_AttemptAndIdempotencyKeyMatchEngineTracking(t *testing
 	pipeline := &models.Pipeline{
 		ID: "p-execctx-attempt", Name: "ExecCtx Attempt", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
-			{ID: "flaky", Type: models.NodeType("flaky"), Name: "Flaky", Config: map[string]interface{}{
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
+			{ID: "flaky", Type: models.NodeType("flaky"), Name: "Flaky", Config: map[string]any{
 				"max_retries": float64(2),
 				"retry_delay": float64(1), // ms — keep the test fast
 			}},
@@ -205,8 +205,8 @@ func TestExecutionContext_ContextIsUsable(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "p-execctx-context", Name: "ExecCtx Context", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
-			{ID: "flaky", Type: models.NodeType("flaky"), Name: "Flaky", Config: map[string]interface{}{
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
+			{ID: "flaky", Type: models.NodeType("flaky"), Name: "Flaky", Config: map[string]any{
 				"timeout": float64(60), // seconds
 			}},
 		},
@@ -305,7 +305,7 @@ func TestExecutionContext_ObservesRunCancellation(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "p-execctx-cancel", Name: "ExecCtx Cancel", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
 			{ID: "blocking", Type: models.NodeType("blocking"), Name: "Blocking"},
 		},
 		Edges: []models.Edge{{From: "source", To: "blocking"}},

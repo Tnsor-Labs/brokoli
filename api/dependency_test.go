@@ -66,12 +66,12 @@ func TestDeletePipeline_AbortWhenDependentsExist(t *testing.T) {
 	if w.Code != http.StatusConflict {
 		t.Errorf("expected 409, got %d body=%s", w.Code, w.Body.String())
 	}
-	var resp map[string]interface{}
+	var resp map[string]any
 	json.Unmarshal(w.Body.Bytes(), &resp)
 	if resp["error"] == nil {
 		t.Error("expected error in response")
 	}
-	deps, ok := resp["dependents"].([]interface{})
+	deps, ok := resp["dependents"].([]any)
 	if !ok || len(deps) != 1 {
 		t.Errorf("expected 1 dependent, got %v", resp["dependents"])
 	}
@@ -171,7 +171,7 @@ func TestDependentsHandler(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", w.Code)
 	}
-	var out []map[string]interface{}
+	var out []map[string]any
 	json.Unmarshal(w.Body.Bytes(), &out)
 	if len(out) != 2 {
 		t.Errorf("expected 2 dependents, got %d: %v", len(out), out)
@@ -192,10 +192,10 @@ func TestDependencyGraphHandler(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", w.Code)
 	}
-	var out map[string]interface{}
+	var out map[string]any
 	json.Unmarshal(w.Body.Bytes(), &out)
-	nodes := out["nodes"].([]interface{})
-	edges := out["edges"].([]interface{})
+	nodes := out["nodes"].([]any)
+	edges := out["edges"].([]any)
 	if len(nodes) != 3 {
 		t.Errorf("expected 3 nodes, got %d", len(nodes))
 	}

@@ -67,8 +67,8 @@ func seedRecoveryPipeline(t *testing.T, s *store.SQLiteStore, pipelineID string)
 		ID: pipelineID, Name: "Recovery Pipeline", Enabled: true,
 		CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "unused.csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": "unused-out.csv", "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "unused.csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": "unused-out.csv", "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "source", To: "sink"}},
 	}

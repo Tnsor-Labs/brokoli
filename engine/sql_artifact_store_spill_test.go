@@ -61,10 +61,10 @@ func TestPipeline_SQLArtifactStore_SpillsWithoutChangingResults(t *testing.T) {
 		ID: "p-sql-spill", Name: "SQL Artifact Store Spill", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Big Source",
-				Config: map[string]interface{}{"url": srv.URL}},
+				Config: map[string]any{"url": srv.URL}},
 			{ID: "keep", Type: models.NodeTypeTransform, Name: "Passthrough",
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"type": "add_column", "name": "tag", "expression": "'seen'"},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"type": "add_column", "name": "tag", "expression": "'seen'"},
 				}}},
 		},
 		Edges: []models.Edge{{From: "source", To: "keep"}},

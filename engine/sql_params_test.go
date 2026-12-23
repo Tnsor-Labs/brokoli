@@ -29,36 +29,36 @@ func TestBindSQLParams(t *testing.T) {
 		d     sqlParamDialect
 		query string
 		want  string
-		args  []interface{}
+		args  []any
 	}{
 		{"no references", pg, "SELECT 1", "SELECT 1", nil},
 		{"whole literal binds as text", pg,
 			"SELECT * FROM t WHERE name = '${param.name}'",
-			"SELECT * FROM t WHERE name = $1", []interface{}{"x' OR '1'='1"}},
+			"SELECT * FROM t WHERE name = $1", []any{"x' OR '1'='1"}},
 		{"bare whole number binds as an integer", pg,
-			"SELECT * FROM t LIMIT ${param.n}", "SELECT * FROM t LIMIT $1", []interface{}{int64(42)}},
+			"SELECT * FROM t LIMIT ${param.n}", "SELECT * FROM t LIMIT $1", []any{int64(42)}},
 		{"bare decimal binds as exact text", pg,
-			"SELECT * FROM t WHERE amount > ${param.min}", "SELECT * FROM t WHERE amount > $1", []interface{}{"1.50"}},
+			"SELECT * FROM t WHERE amount > ${param.min}", "SELECT * FROM t WHERE amount > $1", []any{"1.50"}},
 		{"placeholders number in order, repeats bind again", pg,
 			"SELECT '${param.region}', ${param.n}, '${param.region}'", "SELECT $1, $2, $3",
-			[]interface{}{"eu west", int64(42), "eu west"}},
+			[]any{"eu west", int64(42), "eu west"}},
 		{"question style", sqlParamDialect{style: placeholderQuestion},
-			"WHERE a = '${param.region}' AND b < ${param.n}", "WHERE a = ? AND b < ?", []interface{}{"eu west", int64(42)}},
+			"WHERE a = '${param.region}' AND b < ${param.n}", "WHERE a = ? AND b < ?", []any{"eu west", int64(42)}},
 		{"sql server style, N prefix dropped", sqlParamDialect{style: placeholderAtP},
-			"WHERE a = N'${param.region}'", "WHERE a = @p1", []interface{}{"eu west"}},
+			"WHERE a = N'${param.region}'", "WHERE a = @p1", []any{"eu west"}},
 		{"oracle style", sqlParamDialect{style: placeholderColon},
-			"WHERE a = '${param.region}'", "WHERE a = :1", []interface{}{"eu west"}},
+			"WHERE a = '${param.region}'", "WHERE a = :1", []any{"eu west"}},
 		{"postgres E prefix dropped, a word ending in e is not", pg,
 			"SELECT E'${param.region}', name FROM t WHERE type='${param.region}'",
-			"SELECT $1, name FROM t WHERE type=$2", []interface{}{"eu west", "eu west"}},
+			"SELECT $1, name FROM t WHERE type=$2", []any{"eu west", "eu west"}},
 		{"double-quoted string where the dialect has them", sqlParamDialect{style: placeholderQuestion, doubleQuotedStrings: true},
-			`WHERE a = "${param.region}"`, "WHERE a = ?", []interface{}{"eu west"}},
+			`WHERE a = "${param.region}"`, "WHERE a = ?", []any{"eu west"}},
 		{"comments keep their references", pg,
 			"SELECT 1 -- ${param.name}\n/* ${param.name} */ WHERE a = '${param.region}'",
-			"SELECT 1 -- ${param.name}\n/* ${param.name} */ WHERE a = $1", []interface{}{"eu west"}},
+			"SELECT 1 -- ${param.name}\n/* ${param.name} */ WHERE a = $1", []any{"eu west"}},
 		{"other literals and doubled quotes pass through", pg,
 			"SELECT 'it''s', '${x}', a FROM t WHERE b = '${param.region}'",
-			"SELECT 'it''s', '${x}', a FROM t WHERE b = $1", []interface{}{"eu west"}},
+			"SELECT 'it''s', '${x}', a FROM t WHERE b = $1", []any{"eu west"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,7 +109,7 @@ func TestSQLParamPositionsAreCheckedAtValidation(t *testing.T) {
 		}
 	}
 	pipe := policyTestPipeline("sql-partial", models.Node{ID: "db", Type: models.NodeTypeSourceDB, Name: "DB",
-		Config: map[string]interface{}{"uri": "postgres://h/db", "query": "SELECT * FROM t WHERE a LIKE '%${param.x}%'"}})
+		Config: map[string]any{"uri": "postgres://h/db", "query": "SELECT * FROM t WHERE a LIKE '%${param.x}%'"}})
 	if ve := ValidatePipeline(pipe); !strings.Contains(ve.Error(), "inside a longer string literal") {
 		t.Fatalf("validation = %v", ve)
 	}
@@ -123,8 +123,8 @@ func TestSourceSQLKeepsParametersForBinding(t *testing.T) {
 		node models.Node
 		key  string
 	}{
-		{models.Node{Type: models.NodeTypeSourceDB, Config: map[string]interface{}{"query": "SELECT '${param.x}', '${run.id}'", "label": "${param.x}"}}, "query"},
-		{models.Node{Type: models.NodeTypeMigrate, Config: map[string]interface{}{"source_query": "SELECT '${param.x}', '${run.id}'", "label": "${param.x}"}}, "source_query"},
+		{models.Node{Type: models.NodeTypeSourceDB, Config: map[string]any{"query": "SELECT '${param.x}', '${run.id}'", "label": "${param.x}"}}, "query"},
+		{models.Node{Type: models.NodeTypeMigrate, Config: map[string]any{"source_query": "SELECT '${param.x}', '${run.id}'", "label": "${param.x}"}}, "source_query"},
 	} {
 		got := resolveNodeConfig(vc, tc.node)
 		if got[tc.key] != "SELECT '${param.x}', 'run-9'" {
@@ -284,9 +284,9 @@ func sourceDBBindsRunParameters(t *testing.T) {
 	p := &models.Pipeline{
 		ID: "bind-run", Name: "bind-run", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceDB, Name: "Source", Config: map[string]interface{}{
+			{ID: "src", Type: models.NodeTypeSourceDB, Name: "Source", Config: map[string]any{
 				"uri": "sqlite://" + dbPath, "query": "SELECT id, name FROM people WHERE name = '${param.name}'"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": out, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": out, "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -348,9 +348,9 @@ func TestParameterisedSourceIsNotPushedDown(t *testing.T) {
 	eng.ArtifactStore = NewLocalDiskArtifactStore(filepath.Join(t.TempDir(), "artifacts"))
 	p := &models.Pipeline{ID: "p-pp", Name: "p-pp", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]interface{}{
+			{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]any{
 				"uri": uri, "query": "SELECT id, city FROM brokoli_pp_src WHERE city = '${param.city}'"}},
-			{ID: "dst", Type: models.NodeTypeSinkDB, Name: "Dst", Config: map[string]interface{}{
+			{ID: "dst", Type: models.NodeTypeSinkDB, Name: "Dst", Config: map[string]any{
 				"uri": uri, "table": "brokoli_pp_dst", "mode": "append"}},
 		},
 		Edges: []models.Edge{{From: "src", To: "dst"}},
@@ -398,7 +398,7 @@ func TestMigrateBindsRunParameters(t *testing.T) {
 	eng := drainEngineOnCleanup(t, NewEngine(st))
 	p := &models.Pipeline{
 		ID: "bind-migrate", Name: "bind-migrate", Enabled: true,
-		Nodes: []models.Node{{ID: "mig", Type: models.NodeTypeMigrate, Name: "Migrate", Config: map[string]interface{}{
+		Nodes: []models.Node{{ID: "mig", Type: models.NodeTypeMigrate, Name: "Migrate", Config: map[string]any{
 			"source_uri": "sqlite://" + src, "source_query": "SELECT id, name FROM people WHERE name = '${param.name}'",
 			"dest_uri": "sqlite://" + dst, "dest_table": "copied", "create_table": true}}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

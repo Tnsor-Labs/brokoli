@@ -42,10 +42,10 @@ func TestMigrateRoutesRejectedRows(t *testing.T) {
 		ID: "rej-1", Name: "rej", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "m", Type: models.NodeTypeMigrate, Name: "t",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"source_uri": srcPath, "source_query": "SELECT * FROM t",
 				"dest_uri": dstPath, "dest_table": "t",
-				"mode": "upsert", "key_columns": []interface{}{"id"}, "create_table": true,
+				"mode": "upsert", "key_columns": []any{"id"}, "create_table": true,
 				"route_rejects": true,
 			},
 		}},

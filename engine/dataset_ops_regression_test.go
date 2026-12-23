@@ -27,9 +27,9 @@ func TestPipeline_UnknownNodeType_FailsClosed(t *testing.T) {
 		ID:   "unknown-type-pipeline",
 		Name: "Unknown type passthrough",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
-			{ID: "mystery", Type: models.NodeType("totally_unrecognized_future_type"), Name: "Mystery", Config: map[string]interface{}{}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": csvPath, "format": "csv"}},
+			{ID: "mystery", Type: models.NodeType("totally_unrecognized_future_type"), Name: "Mystery", Config: map[string]any{}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "src", To: "mystery"},
@@ -70,11 +70,11 @@ func TestPipeline_DatasetMapEndToEnd(t *testing.T) {
 		ID:   "dataset-map-e2e-pipeline",
 		Name: "dataset_map e2e",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": csvPath, "format": "csv"}},
 			{
 				ID: "map1", Type: models.NodeTypeDatasetMap, Name: "Double",
-				Config: map[string]interface{}{
-					"function": map[string]interface{}{
+				Config: map[string]any{
+					"function": map[string]any{
 						"name": "double_amount",
 						"script": `
 for r in rows:
@@ -84,7 +84,7 @@ output_data = {"columns": columns, "rows": rows}
 					},
 				},
 			},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": outPath, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": outPath, "format": "csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "src", To: "map1"},

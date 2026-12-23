@@ -161,7 +161,7 @@ func JoinDatasetsWithOptions(left, right *common.DataSet, leftKey, rightKey stri
 	return out, nil
 }
 
-func joinValueKey(value interface{}) (string, bool) {
+func joinValueKey(value any) (string, bool) {
 	if value == nil {
 		return "", false
 	}

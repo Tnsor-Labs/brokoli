@@ -116,14 +116,14 @@ func (h *DriverHandler) Installed(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "managed drivers: "+err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"native_worker_enabled": engine.NativeADBCWorkerEnabled(),
 			"managed":               true,
 			"drivers":               managedDrivers(set),
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"native_worker_enabled": engine.NativeADBCWorkerEnabled(),
 		"managed":               false,
 		"drivers":               installedDrivers(manager),
@@ -155,7 +155,7 @@ func (h *DriverHandler) Catalog(w http.ResponseWriter, r *http.Request) {
 			entries = append(entries, catalogDriver{Name: identity.Name, Version: identity.Version,
 				OS: runtime.GOOS, Arch: runtime.GOARCH, Installed: true, UsableBy: usableBy(identity.Name)})
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"configured": false, "managed": true, "native_worker_enabled": engine.NativeADBCWorkerEnabled(), "platform": platform, "drivers": entries})
+		writeJSON(w, http.StatusOK, map[string]any{"configured": false, "managed": true, "native_worker_enabled": engine.NativeADBCWorkerEnabled(), "platform": platform, "drivers": entries})
 		return
 	}
 	index, err := drivers.CachedIndex(r.Context())
@@ -164,7 +164,7 @@ func (h *DriverHandler) Catalog(w http.ResponseWriter, r *http.Request) {
 		for _, manifest := range manager.List() {
 			entries = append(entries, installedEntry(manifest))
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"configured": false, "managed": false, "native_worker_enabled": engine.NativeADBCWorkerEnabled(), "platform": platform, "drivers": entries})
+		writeJSON(w, http.StatusOK, map[string]any{"configured": false, "managed": false, "native_worker_enabled": engine.NativeADBCWorkerEnabled(), "platform": platform, "drivers": entries})
 		return
 	}
 	if err != nil {
@@ -211,7 +211,7 @@ func (h *DriverHandler) Catalog(w http.ResponseWriter, r *http.Request) {
 		}
 		return drivers.CompareVersions(entries[i].Version, entries[j].Version) > 0
 	})
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"configured":            true,
 		"native_worker_enabled": engine.NativeADBCWorkerEnabled(),
 		"version":               index.Version,
@@ -298,7 +298,7 @@ func (h *DriverHandler) Remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(pinned) > 0 || elsewhere > 0 {
-		writeJSON(w, http.StatusConflict, map[string]interface{}{
+		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": "connections are pinned to this driver release",
 			// Only connections in the caller's own workspace are named; the
 			// rest are counted. The driver is host-wide, its users are not.

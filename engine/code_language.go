@@ -8,7 +8,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/plugins"
 )
 
-func codeLanguage(config map[string]interface{}) (string, error) {
+func codeLanguage(config map[string]any) (string, error) {
 	raw, ok := config["language"]
 	if !ok {
 		return "python", nil
@@ -23,7 +23,7 @@ func codeLanguage(config map[string]interface{}) (string, error) {
 	return language, nil
 }
 
-func resolveCodeRuntime(config map[string]interface{}) (language, interpreter string, err error) {
+func resolveCodeRuntime(config map[string]any) (language, interpreter string, err error) {
 	language, err = codeLanguage(config)
 	if err != nil {
 		return "", "", err
@@ -51,7 +51,7 @@ func resolveCodeRuntime(config map[string]interface{}) (language, interpreter st
 	return language, "python3", nil
 }
 
-func validateCodeRuntimeConstraint(config map[string]interface{}) (string, error) {
+func validateCodeRuntimeConstraint(config map[string]any) (string, error) {
 	language, err := codeLanguage(config)
 	if err != nil {
 		return "", err

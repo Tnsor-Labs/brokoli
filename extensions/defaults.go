@@ -56,14 +56,14 @@ func (c *CommunityLicense) Edition() string                { return "community" 
 // CommunityContracts is the default (no contract validation).
 type CommunityContracts struct{}
 
-func (c *CommunityContracts) Validate(contract DataContract, columns []string, rows []map[string]interface{}) []ContractViolation {
+func (c *CommunityContracts) Validate(contract DataContract, columns []string, rows []map[string]any) []ContractViolation {
 	return nil
 }
 
 // CommunityPII is the default (no PII detection).
 type CommunityPII struct{}
 
-func (c *CommunityPII) Scan(columns []string, rows []map[string]interface{}, sampleSize int) []PIIDetection {
+func (c *CommunityPII) Scan(columns []string, rows []map[string]any, sampleSize int) []PIIDetection {
 	return nil
 }
 
@@ -83,19 +83,19 @@ func (c *CommunityOpenLineage) EmitRunFail(pipelineID, pipelineName, runID strin
 // noopPlatform is the default (no platform features).
 type noopPlatform struct{}
 
-func (n *noopPlatform) Enabled() bool                                           { return false }
-func (n *noopPlatform) RegisterRoutes(r, s, us interface{}, eng ...interface{}) {}
-func (n *noopPlatform) StartServices(s interface{}, engine ...interface{})      {}
-func (n *noopPlatform) StopServices()                                           {}
-func (n *noopPlatform) MigrateDB(db interface{})                                {}
+func (n *noopPlatform) Enabled() bool                           { return false }
+func (n *noopPlatform) RegisterRoutes(r, s, us any, eng ...any) {}
+func (n *noopPlatform) StartServices(s any, engine ...any)      {}
+func (n *noopPlatform) StopServices()                           {}
+func (n *noopPlatform) MigrateDB(db any)                        {}
 
 // noopTeam is the default (no team features).
 type noopTeam struct{}
 
-func (n *noopTeam) Enabled() bool                                      { return false }
-func (n *noopTeam) RegisterRoutes(r, s interface{})                    {}
-func (n *noopTeam) PermissionMiddleware(permission string) interface{} { return nil }
-func (n *noopTeam) MigrateDB(db interface{})                           {}
+func (n *noopTeam) Enabled() bool                              { return false }
+func (n *noopTeam) RegisterRoutes(r, s any)                    {}
+func (n *noopTeam) PermissionMiddleware(permission string) any { return nil }
+func (n *noopTeam) MigrateDB(db any)                           {}
 
 // ── In-memory EventBus (single-process default) ──
 

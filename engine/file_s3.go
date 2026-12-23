@@ -40,7 +40,7 @@ type S3FileConfig struct {
 // S3FileConfigFromExtra parses the same fields used by the S3 connection form.
 // Credentials may be omitted when the worker's AWS environment provides them.
 func S3FileConfigFromExtra(extra string) (S3FileConfig, error) {
-	var raw map[string]interface{}
+	var raw map[string]any
 	if strings.TrimSpace(extra) == "" {
 		return S3FileConfig{}, fmt.Errorf("S3 extra config is required")
 	}
@@ -122,7 +122,7 @@ func validS3BucketName(bucket string) bool {
 
 // TestS3Connection authenticates against the configured bucket using the same
 // AWS SDK path that file nodes use at runtime.
-func TestS3Connection(ctx context.Context, extra map[string]interface{}) error {
+func TestS3Connection(ctx context.Context, extra map[string]any) error {
 	encoded, err := json.Marshal(extra)
 	if err != nil {
 		return fmt.Errorf("encode S3 config: %w", err)

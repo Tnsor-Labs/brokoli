@@ -14,7 +14,7 @@ import (
 
 func policyTestPipeline(id string, nodes ...models.Node) *models.Pipeline {
 	all := append([]models.Node{{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source",
-		Config: map[string]interface{}{"path": "/data/in.csv", "format": "csv"}}}, nodes...)
+		Config: map[string]any{"path": "/data/in.csv", "format": "csv"}}}, nodes...)
 	var edges []models.Edge
 	for _, n := range nodes {
 		edges = append(edges, models.Edge{From: "src", To: n.ID})
@@ -40,8 +40,8 @@ func TestDisabledNodeTypesAreParsed(t *testing.T) {
 // setting, are unaffected.
 func TestDisabledNodeTypesFailValidation(t *testing.T) {
 	pipe := policyTestPipeline("disabled",
-		models.Node{ID: "sh", Type: models.NodeTypeBash, Name: "Shell", Config: map[string]interface{}{"command": "true"}},
-		models.Node{ID: "py", Type: models.NodeTypeCode, Name: "Py", Config: map[string]interface{}{"language": "python", "script": "pass"}},
+		models.Node{ID: "sh", Type: models.NodeTypeBash, Name: "Shell", Config: map[string]any{"command": "true"}},
+		models.Node{ID: "py", Type: models.NodeTypeCode, Name: "Py", Config: map[string]any{"language": "python", "script": "pass"}},
 	)
 	t.Setenv(DisabledNodeTypesEnv, "")
 	if ve := ValidatePipeline(pipe); strings.Contains(ve.Error(), "disabled on this deployment") {
@@ -82,7 +82,7 @@ func TestDisabledNodeTypeIsRefusedWhereItWouldRun(t *testing.T) {
 	}
 	pipe := policyTestPipeline("disabled-runtime",
 		models.Node{ID: "sh", Type: models.NodeTypeBash, Name: "Shell",
-			Config: map[string]interface{}{"command": "touch ran", "working_dir": dir}})
+			Config: map[string]any{"command": "touch ran", "working_dir": dir}})
 	pipe.Nodes[0].Config["path"] = csv
 	if err := st.CreatePipeline(pipe); err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestDisabledNodeTypeIsRefusedWhereItWouldRun(t *testing.T) {
 // still resolve, and every other field still resolves parameters.
 func TestCodeScriptDoesNotSubstituteParameters(t *testing.T) {
 	vc := NewVariableContext(map[string]string{"name": `"; import os #`}, "run-7", time.Now())
-	node := models.Node{Type: models.NodeTypeCode, Config: map[string]interface{}{
+	node := models.Node{Type: models.NodeTypeCode, Config: map[string]any{
 		"script": `x = "${param.name}"; y = "${param.name|date:YYYY}"; run = "${run.id}"`,
 		"label":  "${param.name}",
 	}}
@@ -120,7 +120,7 @@ func TestCodeScriptDoesNotSubstituteParameters(t *testing.T) {
 	if !strings.Contains(msg, "${param.name}, which is not substituted in code") || !strings.Contains(msg, `params["name"]`) {
 		t.Fatalf("validation message = %q", msg)
 	}
-	if msg := codeScriptParamError(map[string]interface{}{"script": `name = params["name"]`}); msg != "" {
+	if msg := codeScriptParamError(map[string]any{"script": `name = params["name"]`}); msg != "" {
 		t.Fatalf("a script reading params was refused: %s", msg)
 	}
 	pipe := policyTestPipeline("code-param", models.Node{ID: "py", Type: models.NodeTypeCode, Name: "Py", Config: node.Config})
@@ -147,7 +147,7 @@ func TestCodeRunnerDoesNotSpliceParametersIntoTheScript(t *testing.T) {
 	}
 	pwned := filepath.Join(dir, "pwned")
 	pipe := policyTestPipeline("code-unvalidated",
-		models.Node{ID: "py", Type: models.NodeTypeCode, Name: "Py", Config: map[string]interface{}{
+		models.Node{ID: "py", Type: models.NodeTypeCode, Name: "Py", Config: map[string]any{
 			"language": "python",
 			"script":   "x = \"${param.name}\"\noutput_data = {\"columns\": columns, \"rows\": rows}\n",
 		}})

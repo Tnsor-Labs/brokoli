@@ -11,7 +11,7 @@ import (
 func TestLocalDiskPaginationCheckpointStore_SaveLoadRoundTrip(t *testing.T) {
 	store := NewLocalDiskPaginationCheckpointStore(t.TempDir())
 	cp := fetchers.PaginationCheckpoint{Strategy: "offset", Offset: 40, PagesFetched: 20, RecordCount: 2}
-	records := []map[string]interface{}{
+	records := []map[string]any{
 		{"id": float64(1)},
 		{"id": float64(2)},
 	}
@@ -52,10 +52,10 @@ func TestLocalDiskPaginationCheckpointStore_RepeatedSaveAppendsRecords(t *testin
 	early := fetchers.PaginationCheckpoint{Strategy: "offset", Offset: 10, PagesFetched: 5, RecordCount: 1}
 	later := fetchers.PaginationCheckpoint{Strategy: "offset", Offset: 30, PagesFetched: 15, RecordCount: 3}
 
-	if err := store.SaveCheckpoint("run-1", "node-a", early, []map[string]interface{}{{"id": float64(1)}}); err != nil {
+	if err := store.SaveCheckpoint("run-1", "node-a", early, []map[string]any{{"id": float64(1)}}); err != nil {
 		t.Fatalf("save early: %v", err)
 	}
-	if err := store.SaveCheckpoint("run-1", "node-a", later, []map[string]interface{}{{"id": float64(2)}, {"id": float64(3)}}); err != nil {
+	if err := store.SaveCheckpoint("run-1", "node-a", later, []map[string]any{{"id": float64(2)}, {"id": float64(3)}}); err != nil {
 		t.Fatalf("save later: %v", err)
 	}
 
@@ -80,7 +80,7 @@ func TestLocalDiskPaginationCheckpointStore_LoadTruncatesToRecordCount(t *testin
 	store := NewLocalDiskPaginationCheckpointStore(t.TempDir())
 	cp := fetchers.PaginationCheckpoint{Strategy: "offset", Offset: 10, PagesFetched: 5, RecordCount: 2}
 
-	if err := store.SaveCheckpoint("run-1", "node-a", cp, []map[string]interface{}{{"id": float64(1)}, {"id": float64(2)}}); err != nil {
+	if err := store.SaveCheckpoint("run-1", "node-a", cp, []map[string]any{{"id": float64(1)}, {"id": float64(2)}}); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 
@@ -113,7 +113,7 @@ func TestLocalDiskPaginationCheckpointStore_LoadRejectsShortRecordsFile(t *testi
 	store := NewLocalDiskPaginationCheckpointStore(t.TempDir())
 	cp := fetchers.PaginationCheckpoint{Strategy: "offset", Offset: 10, PagesFetched: 5, RecordCount: 5}
 
-	if err := store.SaveCheckpoint("run-1", "node-a", cp, []map[string]interface{}{{"id": float64(1)}, {"id": float64(2)}}); err != nil {
+	if err := store.SaveCheckpoint("run-1", "node-a", cp, []map[string]any{{"id": float64(1)}, {"id": float64(2)}}); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 
@@ -127,7 +127,7 @@ func TestLocalDiskPaginationCheckpointStore_DeleteThenLoadIsNotFound(t *testing.
 	store := NewLocalDiskPaginationCheckpointStore(t.TempDir())
 	cp := fetchers.PaginationCheckpoint{Strategy: "numbered", Page: 3, PagesFetched: 2, RecordCount: 1}
 
-	if err := store.SaveCheckpoint("run-1", "node-a", cp, []map[string]interface{}{{"id": float64(1)}}); err != nil {
+	if err := store.SaveCheckpoint("run-1", "node-a", cp, []map[string]any{{"id": float64(1)}}); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	if err := store.DeleteCheckpoint("run-1", "node-a"); err != nil {
@@ -149,7 +149,7 @@ func TestLocalDiskPaginationCheckpointStore_DeleteMissingIsNotAnError(t *testing
 func TestLocalDiskPaginationCheckpointStore_DeleteRunCheckpoints_RemovesAllNodesForRun(t *testing.T) {
 	store := NewLocalDiskPaginationCheckpointStore(t.TempDir())
 	cp := fetchers.PaginationCheckpoint{Strategy: "offset", Offset: 10, PagesFetched: 5, RecordCount: 1}
-	records := []map[string]interface{}{{"id": float64(1)}}
+	records := []map[string]any{{"id": float64(1)}}
 
 	if err := store.SaveCheckpoint("run-1", "node-a", cp, records); err != nil {
 		t.Fatalf("save run-1/node-a: %v", err)
@@ -188,7 +188,7 @@ func TestLocalDiskPaginationCheckpointStore_DifferentKeysDoNotCollide(t *testing
 	store := NewLocalDiskPaginationCheckpointStore(t.TempDir())
 	cpA := fetchers.PaginationCheckpoint{Strategy: "offset", Offset: 10, PagesFetched: 5, RecordCount: 1}
 	cpB := fetchers.PaginationCheckpoint{Strategy: "offset", Offset: 20, PagesFetched: 10, RecordCount: 1}
-	records := []map[string]interface{}{{"id": float64(1)}}
+	records := []map[string]any{{"id": float64(1)}}
 
 	if err := store.SaveCheckpoint("run-1", "node-a", cpA, records); err != nil {
 		t.Fatalf("save A: %v", err)

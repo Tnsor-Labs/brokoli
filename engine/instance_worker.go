@@ -98,7 +98,7 @@ func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrd
 	if err != nil {
 		return nil, err
 	}
-	config := map[string]interface{}{
+	config := map[string]any{
 		"source_uri":          sourceURI,
 		"dest_uri":            destURI,
 		"source_query":        query,
@@ -125,7 +125,7 @@ func resolveMigrateWorkOrderURI(cr *ConnectionResolver, workspaceID, runID, conn
 	if cr == nil {
 		return "", fmt.Errorf("connection resolver is required for %q", connID)
 	}
-	config, warnings, err := cr.ResolveWithWarningsScoped(map[string]interface{}{"conn_id": connID}, nodeType, secrets.Scope{WorkspaceID: workspaceID, RunID: "workorder:" + runID})
+	config, warnings, err := cr.ResolveWithWarningsScoped(map[string]any{"conn_id": connID}, nodeType, secrets.Scope{WorkspaceID: workspaceID, RunID: "workorder:" + runID})
 	if err != nil {
 		return "", err
 	}

@@ -43,7 +43,7 @@ func TestRunResolvesVaultSecretStoreReference(t *testing.T) {
 	_, _ = rand.Read(b)
 	path := "brokoli-engine-" + hex.EncodeToString(b) + "/api"
 	const value = "vault-api-token-0123456789"
-	body, _ := json.Marshal(map[string]interface{}{"data": map[string]string{"token": value}})
+	body, _ := json.Marshal(map[string]any{"data": map[string]string{"token": value}})
 	req, _ := http.NewRequest(http.MethodPost, addr+"/v1/secret/data/"+path, bytes.NewReader(body))
 	req.Header.Set("X-Vault-Token", root)
 	resp, err := http.DefaultClient.Do(req)
@@ -101,7 +101,7 @@ func TestRunResolvesVaultSecretStoreReference(t *testing.T) {
 		_, _ = w.Write([]byte(`[{"id":1}]`))
 	}))
 	t.Cleanup(srv.Close)
-	extra, _ := json.Marshal(map[string]interface{}{"headers": map[string]string{"X-Api-Token": "secret://vault-dev/" + path + "#token"}})
+	extra, _ := json.Marshal(map[string]any{"headers": map[string]string{"X-Api-Token": "secret://vault-dev/" + path + "#token"}})
 	sealed, _ := key.Encrypt(string(extra))
 	if err := st.CreateConnection(&models.Connection{ID: "c-vault", ConnID: "vault-api", Type: models.ConnTypeHTTP, Host: "unused",
 		WorkspaceID: "ws-v", Extra: sealed, ExtraRef: "encrypted://" + sealed, CreatedAt: now, UpdatedAt: now}); err != nil {
@@ -109,7 +109,7 @@ func TestRunResolvesVaultSecretStoreReference(t *testing.T) {
 	}
 	pipe := &models.Pipeline{ID: "vault-run", Name: "vault-run", Enabled: true, WorkspaceID: "ws-v",
 		Nodes: []models.Node{{ID: "api", Type: models.NodeTypeSourceAPI, Name: "API",
-			Config: map[string]interface{}{"conn_id": "vault-api", "url": srv.URL, "method": "GET"}}},
+			Config: map[string]any{"conn_id": "vault-api", "url": srv.URL, "method": "GET"}}},
 		CreatedAt: now, UpdatedAt: now}
 	if err := st.CreatePipeline(pipe); err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestRunResolvesVaultSecretStoreReference(t *testing.T) {
 	}
 
 	// A field the secret does not have fails the run, naming the reference.
-	extra, _ = json.Marshal(map[string]interface{}{"headers": map[string]string{"X-Api-Token": "secret://vault-dev/" + path + "#nope"}})
+	extra, _ = json.Marshal(map[string]any{"headers": map[string]string{"X-Api-Token": "secret://vault-dev/" + path + "#nope"}})
 	sealed, _ = key.Encrypt(string(extra))
 	conn, err := st.GetConnection("vault-api")
 	if err != nil {

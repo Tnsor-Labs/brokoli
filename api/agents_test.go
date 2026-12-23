@@ -122,7 +122,7 @@ func TestAnAgentActsWithItsOwnTokenAndRole(t *testing.T) {
 
 	// A run it starts is the agent's, for its owner.
 	p := &models.Pipeline{ID: "p1", Name: "p1", Enabled: true, WorkspaceID: models.DefaultWorkspaceID,
-		Nodes: []models.Node{{ID: "n", Type: "source_api", Name: "N", Config: map[string]interface{}{"url": "https://example.invalid/x"}}}, Edges: []models.Edge{}}
+		Nodes: []models.Node{{ID: "n", Type: "source_api", Name: "N", Config: map[string]any{"url": "https://example.invalid/x"}}}, Edges: []models.Edge{}}
 	if err := b.s.CreatePipeline(p); err != nil {
 		t.Fatal(err)
 	}
@@ -582,8 +582,8 @@ func TestAnAgentRunsAPipelineOverMCP(t *testing.T) {
 	}
 	p := &models.Pipeline{ID: "p-run", Name: "p-run", Enabled: true, WorkspaceID: models.DefaultWorkspaceID,
 		Nodes: []models.Node{
-			{ID: "src", Type: "source_file", Name: "In", Config: map[string]interface{}{"path": in, "format": "csv"}},
-			{ID: "dst", Type: "sink_file", Name: "Out", Config: map[string]interface{}{"path": out, "format": "csv"}},
+			{ID: "src", Type: "source_file", Name: "In", Config: map[string]any{"path": in, "format": "csv"}},
+			{ID: "dst", Type: "sink_file", Name: "Out", Config: map[string]any{"path": out, "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "src", To: "dst"}}}
 	if err := b.s.CreatePipeline(p); err != nil {

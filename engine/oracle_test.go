@@ -20,9 +20,9 @@ func TestOracleSinkRefusedAtValidation(t *testing.T) {
 			ID: "oraval", Name: "oraval",
 			Nodes: []models.Node{
 				{ID: "src", Type: models.NodeTypeSourceDB, Name: "S",
-					Config: map[string]interface{}{"uri": "oracle://u:p@h:1521/svc", "query": "SELECT 1 FROM dual"}},
+					Config: map[string]any{"uri": "oracle://u:p@h:1521/svc", "query": "SELECT 1 FROM dual"}},
 				{ID: "sink", Type: models.NodeTypeSinkDB, Name: "K",
-					Config: map[string]interface{}{"uri": sinkURI, "table": "t", "mode": "append"}},
+					Config: map[string]any{"uri": sinkURI, "table": "t", "mode": "append"}},
 			},
 			Edges: []models.Edge{{From: "src", To: "sink"}},
 		}
@@ -63,8 +63,8 @@ func TestOracleSinkThroughConnectionIsRefusedInTheRun(t *testing.T) {
 	p := &models.Pipeline{
 		ID: "ora-write", Name: "oracle write", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Read", Config: map[string]interface{}{"path": csv, "format": "csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Write", Config: map[string]interface{}{
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Read", Config: map[string]any{"path": csv, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Write", Config: map[string]any{
 				"conn_id": "ora", "table": "cities", "mode": "overwrite"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sink"}},

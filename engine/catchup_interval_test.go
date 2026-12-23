@@ -28,9 +28,9 @@ func catchupFixture(t *testing.T, st store.Store, dir string, catchup bool, hour
 		ID: "cu", Name: "cu", Enabled: true, Schedule: "0 * * * *", Catchup: catchup,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-				Config: map[string]interface{}{"path": csv, "format": "csv"}},
+				Config: map[string]any{"path": csv, "format": "csv"}},
 			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "K",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"path":   filepath.Join(dir, "out-${interval.start}.csv"),
 					"format": "csv"}},
 		},

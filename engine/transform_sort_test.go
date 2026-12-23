@@ -11,7 +11,7 @@ import (
 // The sort transform orders numbers as numbers (#642). It used to compare
 // every value as text, so ascending 2, 10 came out 10, 2.
 
-func sortValues(t *testing.T, values []interface{}, ascending bool) []interface{} {
+func sortValues(t *testing.T, values []any, ascending bool) []any {
 	t.Helper()
 	ds := &common.DataSet{Columns: []string{"v"}}
 	for _, v := range values {
@@ -20,7 +20,7 @@ func sortValues(t *testing.T, values []interface{}, ascending bool) []interface{
 	if err := ApplyTransforms([]TransformRule{{Type: "sort", Columns: []string{"v"}, Ascending: ascending}}, ds); err != nil {
 		t.Fatalf("sort: %v", err)
 	}
-	out := make([]interface{}, len(ds.Rows))
+	out := make([]any, len(ds.Rows))
 	for i, row := range ds.Rows {
 		out[i] = row["v"]
 	}
@@ -30,25 +30,25 @@ func sortValues(t *testing.T, values []interface{}, ascending bool) []interface{
 func TestSortOrdersEachKindOfValueCorrectly(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		in   []interface{}
-		asc  []interface{}
+		in   []any
+		asc  []any
 	}{
-		{"integers", []interface{}{2, 10, 1}, []interface{}{1, 2, 10}},
+		{"integers", []any{2, 10, 1}, []any{1, 2, 10}},
 		// CSV sources often hold numbers as text.
-		{"numbers held as text", []interface{}{"2", "10", "1"}, []interface{}{"1", "2", "10"}},
-		{"decimals", []interface{}{9.5, 10.5, -1.0}, []interface{}{-1.0, 9.5, 10.5}},
-		{"negatives", []interface{}{-1, -10}, []interface{}{-10, -1}},
+		{"numbers held as text", []any{"2", "10", "1"}, []any{"1", "2", "10"}},
+		{"decimals", []any{9.5, 10.5, -1.0}, []any{-1.0, 9.5, 10.5}},
+		{"negatives", []any{-1, -10}, []any{-10, -1}},
 		// Adjacent integers a float64 cannot tell apart.
-		{"large integers", []interface{}{int64(9007199254740993), int64(9007199254740992)},
-			[]interface{}{int64(9007199254740992), int64(9007199254740993)}},
+		{"large integers", []any{int64(9007199254740993), int64(9007199254740992)},
+			[]any{int64(9007199254740992), int64(9007199254740993)}},
 		// Numbers, then text, then empty values.
-		{"mixed", []interface{}{"b", 10, "a", 2, nil}, []interface{}{2, 10, "a", "b", nil}},
+		{"mixed", []any{"b", 10, "a", 2, nil}, []any{2, 10, "a", "b", nil}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := sortValues(t, tc.in, true); fmt.Sprint(got) != fmt.Sprint(tc.asc) {
 				t.Errorf("ascending: got %v, want %v", got, tc.asc)
 			}
-			desc := make([]interface{}, len(tc.asc))
+			desc := make([]any, len(tc.asc))
 			for i := range tc.asc {
 				desc[i] = tc.asc[len(tc.asc)-1-i]
 			}
@@ -93,8 +93,8 @@ func TestSortByTwoColumnsUsesTheSecondOnlyForTies(t *testing.T) {
 // -- produces cycles, and this catches the arbitrary output that follows.
 func TestSortProducesAConsistentTotalOrder(t *testing.T) {
 	rng := rand.New(rand.NewSource(642))
-	pool := []interface{}{nil, "", "a", "b", "10", "9", "5a", "-1", 3, -7, 2.5, int64(9007199254740993), "Z", "true"}
-	values := make([]interface{}, 200)
+	pool := []any{nil, "", "a", "b", "10", "9", "5a", "-1", 3, -7, 2.5, int64(9007199254740993), "Z", "true"}
+	values := make([]any, 200)
 	for i := range values {
 		values[i] = pool[rng.Intn(len(pool))]
 	}

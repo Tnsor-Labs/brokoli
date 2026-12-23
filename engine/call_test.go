@@ -34,8 +34,8 @@ func mkChildPipeline(t *testing.T, st store.Store, dir, id string) {
 	p := &models.Pipeline{
 		ID: id, Name: id, Enabled: true,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S", Config: map[string]interface{}{"path": csv, "format": "csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "K", Config: map[string]interface{}{"path": filepath.Join(dir, "child-out-"+id+".csv"), "format": "csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S", Config: map[string]any{"path": csv, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "K", Config: map[string]any{"path": filepath.Join(dir, "child-out-"+id+".csv"), "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -52,8 +52,8 @@ func mkCallPipeline(t *testing.T, st store.Store, dir, id, childID string) {
 	p := &models.Pipeline{
 		ID: id, Name: id, Enabled: true,
 		Nodes: []models.Node{
-			{ID: "call", Type: models.NodeTypeCall, Name: "Call child", Config: map[string]interface{}{"pipeline_id": childID}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "K", Config: map[string]interface{}{"path": filepath.Join(dir, "call-out-"+id+".csv"), "format": "csv"}},
+			{ID: "call", Type: models.NodeTypeCall, Name: "Call child", Config: map[string]any{"pipeline_id": childID}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "K", Config: map[string]any{"path": filepath.Join(dir, "call-out-"+id+".csv"), "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "call", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -155,7 +155,7 @@ func TestCallNodeFailsWhenChildFails(t *testing.T) {
 	bad := &models.Pipeline{
 		ID: "badchild", Name: "badchild", Enabled: true,
 		Nodes: []models.Node{{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-			Config: map[string]interface{}{"path": filepath.Join(dir, "does-not-exist.csv"), "format": "csv"}}},
+			Config: map[string]any{"path": filepath.Join(dir, "does-not-exist.csv"), "format": "csv"}}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
 	if err := st.CreatePipeline(bad); err != nil {
@@ -182,7 +182,7 @@ func TestCancellingParentCancelsChild(t *testing.T) {
 	st, eng, dir := waitTestEngine(t)
 	// A child that parks on a gate that never opens, so it stays non-terminal
 	// while we cancel the parent.
-	mkWaitPipeline(t, st, dir, "child3", filepath.Join(dir, "never.flag"), map[string]interface{}{"poll_interval": "50ms"})
+	mkWaitPipeline(t, st, dir, "child3", filepath.Join(dir, "never.flag"), map[string]any{"poll_interval": "50ms"})
 	mkCallPipeline(t, st, dir, "parent3", "child3")
 
 	run, err := eng.RunPipeline("parent3")
@@ -232,14 +232,14 @@ func awaitChildWaiting(t *testing.T, st *store.SQLiteStore, parentRunID, nodeID 
 func TestCallConfigValidation(t *testing.T) {
 	cases := []struct {
 		name   string
-		config map[string]interface{}
+		config map[string]any
 		errSub string
 	}{
-		{"missing pipeline_id", map[string]interface{}{}, "pipeline_id"},
-		{"empty pipeline_id", map[string]interface{}{"pipeline_id": ""}, "pipeline_id"},
-		{"pinned version refused", map[string]interface{}{"pipeline_id": "x", "version": 3}, "pinned"},
-		{"current version ok", map[string]interface{}{"pipeline_id": "x", "version": "current"}, ""},
-		{"ok", map[string]interface{}{"pipeline_id": "x"}, ""},
+		{"missing pipeline_id", map[string]any{}, "pipeline_id"},
+		{"empty pipeline_id", map[string]any{"pipeline_id": ""}, "pipeline_id"},
+		{"pinned version refused", map[string]any{"pipeline_id": "x", "version": 3}, "pinned"},
+		{"current version ok", map[string]any{"pipeline_id": "x", "version": "current"}, ""},
+		{"ok", map[string]any{"pipeline_id": "x"}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

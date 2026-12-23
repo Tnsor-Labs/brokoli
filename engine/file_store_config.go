@@ -10,7 +10,7 @@ import (
 
 // positiveWholeNumber reads a setting that JSON may carry as a number or as
 // text.
-func positiveWholeNumber(value interface{}) (int64, error) {
+func positiveWholeNumber(value any) (int64, error) {
 	switch v := value.(type) {
 	case float64:
 		if v < 1 || v != float64(int64(v)) {

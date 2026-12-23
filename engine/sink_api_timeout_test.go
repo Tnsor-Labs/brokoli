@@ -44,9 +44,9 @@ func TestSinkAPIStopsSendingWhenItsAttemptTimesOut(t *testing.T) {
 	now := time.Now().UTC()
 	pipe := &models.Pipeline{ID: "sink-api-timeout", Name: "sink api timeout", CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "src", Config: map[string]interface{}{"path": csv, "format": "csv"}},
-			{ID: "busy", Type: sleeperNode, Name: "busy", Config: map[string]interface{}{}},
-			{ID: "sink", Type: models.NodeTypeSinkAPI, Name: "sink", Config: map[string]interface{}{
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "src", Config: map[string]any{"path": csv, "format": "csv"}},
+			{ID: "busy", Type: sleeperNode, Name: "busy", Config: map[string]any{}},
+			{ID: "sink", Type: models.NodeTypeSinkAPI, Name: "sink", Config: map[string]any{
 				"url": srv.URL, "method": "POST", "batch_size": float64(1), "timeout": float64(2),
 			}},
 		},

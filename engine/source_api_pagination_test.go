@@ -41,10 +41,10 @@ func TestSourceAPI_Pagination_EndToEnd(t *testing.T) {
 		Nodes: []models.Node{
 			{
 				ID: "source", Type: models.NodeTypeSourceAPI, Name: "GBIF Occurrences",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"url":     server.URL,
 					"records": "results",
-					"pagination": map[string]interface{}{
+					"pagination": map[string]any{
 						"strategy":  "offset",
 						"page_size": float64(2),
 						"end_flag":  "endOfRecords",
@@ -53,7 +53,7 @@ func TestSourceAPI_Pagination_EndToEnd(t *testing.T) {
 			},
 			{
 				ID: "sink", Type: models.NodeTypeSinkFile, Name: "Write CSV",
-				Config: map[string]interface{}{"path": outPath, "format": "csv"},
+				Config: map[string]any{"path": outPath, "format": "csv"},
 			},
 		},
 		Edges: []models.Edge{{From: "source", To: "sink"}},

@@ -30,9 +30,9 @@ func mkDispatchPipeline(t *testing.T, st store.Store, dir, id string, waits ...m
 		Params: map[string]string{"upstream": "upstream"},
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-				Config: map[string]interface{}{"path": csv, "format": "csv"}},
+				Config: map[string]any{"path": csv, "format": "csv"}},
 			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "K",
-				Config: map[string]interface{}{"path": filepath.Join(dir, "out-"+id+".csv"), "format": "csv"}},
+				Config: map[string]any{"path": filepath.Join(dir, "out-"+id+".csv"), "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -77,7 +77,7 @@ func pendingRun(t *testing.T, st store.Store, pipelineID string) *models.Run {
 }
 
 func pipelineWait(id, pipelineID string) models.Node {
-	return models.Node{ID: id, Config: map[string]interface{}{
+	return models.Node{ID: id, Config: map[string]any{
 		"condition": "pipeline", "pipeline_id": pipelineID, "poll_interval": "50ms"}}
 }
 
@@ -131,7 +131,7 @@ func TestParkBeforeDispatchLeavesARunWhoseWaitsAreMet(t *testing.T) {
 func TestParkBeforeDispatchLeavesFileWaitsAndDownstreamWaitsAlone(t *testing.T) {
 	st, eng, dir := waitTestEngine(t)
 	mkUpstream(t, st, models.RunStatusFailed)
-	p := mkDispatchPipeline(t, st, dir, "pbl", models.Node{ID: "file", Config: map[string]interface{}{
+	p := mkDispatchPipeline(t, st, dir, "pbl", models.Node{ID: "file", Config: map[string]any{
 		"condition": "file_exists", "path": filepath.Join(dir, "never.flag")}})
 	// A pipeline wait downstream of src, unmet.
 	p.Nodes = append(p.Nodes, models.Node{ID: "later", Type: models.NodeTypeWait, Name: "later",

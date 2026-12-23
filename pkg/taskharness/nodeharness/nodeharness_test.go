@@ -99,7 +99,7 @@ func buildFixtureBundle(t *testing.T, moduleSource string) (extractedRoot, modul
 	return dest, "fixture_task"
 }
 
-func runFixture(t *testing.T, root, module, symbol string, kwargs map[string]interface{}) (taskharness.Result, string) {
+func runFixture(t *testing.T, root, module, symbol string, kwargs map[string]any) (taskharness.Result, string) {
 	t.Helper()
 	node := nodeBinary(t)
 
@@ -137,7 +137,7 @@ func runFixture(t *testing.T, root, module, symbol string, kwargs map[string]int
 
 func TestOfflineEndToEnd_TaskBundleThroughHarnessToResult(t *testing.T) {
 	root, module := buildFixtureBundle(t, "export function run({ x }) {\n  return x * 2;\n}\n")
-	res, resultPath := runFixture(t, root, module, "run", map[string]interface{}{"x": float64(21)})
+	res, resultPath := runFixture(t, root, module, "run", map[string]any{"x": float64(21)})
 	if res.Failure != nil {
 		t.Fatalf("expected success, got failure: %+v", res.Failure)
 	}

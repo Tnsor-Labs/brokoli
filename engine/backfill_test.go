@@ -70,7 +70,7 @@ func TestBackfillRefusals(t *testing.T) {
 	st := backfillTestStore(t, dir)
 	eng := drainEngineOnCleanup(t, NewEngine(st))
 
-	mk := func(id, schedule string, cfg map[string]interface{}) {
+	mk := func(id, schedule string, cfg map[string]any) {
 		t.Helper()
 		p := &models.Pipeline{
 			ID: id, Name: id, Enabled: true, Schedule: schedule,
@@ -86,20 +86,20 @@ func TestBackfillRefusals(t *testing.T) {
 	end := start.Add(3 * time.Hour)
 
 	// No schedule: no interval grid to walk.
-	mk("nosched", "", map[string]interface{}{"path": "x-${interval.start}.csv", "format": "csv"})
+	mk("nosched", "", map[string]any{"path": "x-${interval.start}.csv", "format": "csv"})
 	if _, err := eng.Backfill("nosched", BackfillRequest{Start: start, End: end}); err == nil {
 		t.Error("a schedule-less pipeline must be refused")
 	}
 
 	// Empty range.
-	mk("sched", "0 * * * *", map[string]interface{}{"path": "x-${interval.start}.csv", "format": "csv"})
+	mk("sched", "0 * * * *", map[string]any{"path": "x-${interval.start}.csv", "format": "csv"})
 	if _, err := eng.Backfill("sched", BackfillRequest{Start: end, End: start}); err == nil {
 		t.Error("an inverted range must be refused")
 	}
 
 	// Never references the interval (or the grandfathered ${param.date}):
 	// refused without force, accepted with it.
-	mk("noref", "0 * * * *", map[string]interface{}{"path": "static.csv", "format": "csv"})
+	mk("noref", "0 * * * *", map[string]any{"path": "static.csv", "format": "csv"})
 	if _, err := eng.Backfill("noref", BackfillRequest{Start: start, End: end}); err == nil {
 		t.Error("a pipeline with no slice scoping must be refused without force")
 	}
@@ -108,7 +108,7 @@ func TestBackfillRefusals(t *testing.T) {
 	}
 
 	// The pre-ADR-028 convention counts as slice-scoped.
-	mk("legacy", "0 * * * *", map[string]interface{}{"path": "x-${param.date}.csv", "format": "csv"})
+	mk("legacy", "0 * * * *", map[string]any{"path": "x-${param.date}.csv", "format": "csv"})
 	if _, err := eng.Backfill("legacy", BackfillRequest{Start: start, End: end}); err != nil {
 		t.Errorf("${param.date} pipelines are slice-scoped and must not need force: %v", err)
 	}
@@ -129,9 +129,9 @@ func TestBackfillRunsEachIntervalOldestFirst(t *testing.T) {
 		ID: "bf", Name: "bf", Enabled: true, Schedule: "0 * * * *",
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-				Config: map[string]interface{}{"path": csv, "format": "csv"}},
+				Config: map[string]any{"path": csv, "format": "csv"}},
 			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "K",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"path":   filepath.Join(dir, "out-${interval.start}.csv"),
 					"format": "csv"}},
 		},

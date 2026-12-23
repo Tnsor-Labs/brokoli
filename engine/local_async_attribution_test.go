@@ -39,9 +39,9 @@ func TestTheInProcessPathRecordsWhoStartedTheRun(t *testing.T) {
 		ID: "p-local", Name: "p-local", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile,
-				Config: map[string]interface{}{"path": in, "format": "csv"}},
+				Config: map[string]any{"path": in, "format": "csv"}},
 			{ID: "dst", Type: models.NodeTypeSinkFile,
-				Config: map[string]interface{}{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
+				Config: map[string]any{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "dst"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

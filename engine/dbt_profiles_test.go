@@ -294,7 +294,7 @@ func TestDBTRunsFromAConnectionWithNoProjectProfile(t *testing.T) {
 		ID: "dbt-conn", Name: "dbt from connection", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "dbt", Type: models.NodeTypeDBT, Name: "Run",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"command": "run", "project_dir": projectDir,
 				"conn_id": "wh", "target_schema": "dbt_conn_test",
 			},

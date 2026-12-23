@@ -62,7 +62,7 @@ func seedPipeline(t *testing.T, s store.Store, id, wsID string) *models.Pipeline
 		Enabled:     true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceAPI, Name: "src",
-				Config: map[string]interface{}{"url": "/api/samples/data/employees.json", "method": "GET"}},
+				Config: map[string]any{"url": "/api/samples/data/employees.json", "method": "GET"}},
 		},
 		Edges: []models.Edge{},
 	}
@@ -238,7 +238,7 @@ func TestPipelineGet_SingleTenantUnaffected(t *testing.T) {
 	p := &models.Pipeline{
 		ID: "solo", PipelineID: "solo", Name: "solo", WorkspaceID: wsBeta, Enabled: true,
 		Nodes: []models.Node{{ID: "src", Type: models.NodeTypeSourceAPI, Name: "src",
-			Config: map[string]interface{}{"url": "/api/samples/data/employees.json", "method": "GET"}}},
+			Config: map[string]any{"url": "/api/samples/data/employees.json", "method": "GET"}}},
 		Edges: []models.Edge{},
 	}
 	if err := s.CreatePipeline(p); err != nil {

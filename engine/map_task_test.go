@@ -27,20 +27,20 @@ import (
 // so a test can tell the task got exactly its one item.
 const mappedTaskSource = "def run(input):\n    rows = list(input)\n    return [{'id': r['id'], 'doubled': int(r['n']) * 2, 'seen': len(rows)} for r in rows]\n"
 
-func mappedTaskInterface() map[string]interface{} {
-	dataset := map[string]interface{}{"value": map[string]interface{}{"kind": "dataset"}}
-	return map[string]interface{}{"contract": "brokoli.task-interface/v1",
-		"inputs": map[string]interface{}{"input": dataset}, "outputs": map[string]interface{}{"result": dataset}}
+func mappedTaskInterface() map[string]any {
+	dataset := map[string]any{"value": map[string]any{"kind": "dataset"}}
+	return map[string]any{"contract": "brokoli.task-interface/v1",
+		"inputs": map[string]any{"input": dataset}, "outputs": map[string]any{"result": dataset}}
 }
 
-func mappedTaskPipeline(t *testing.T, id, orgID, csvPath, digest string, block map[string]interface{}) *models.Pipeline {
+func mappedTaskPipeline(t *testing.T, id, orgID, csvPath, digest string, block map[string]any) *models.Pipeline {
 	t.Helper()
 	return &models.Pipeline{
 		ID: id, Name: id, Enabled: true, OrgID: orgID,
 		Nodes: []models.Node{
-			{ID: "items", Type: models.NodeTypeSourceFile, Name: "Items", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
-			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]interface{}{
-				"task_bundle": map[string]interface{}{"digest": digest, "format": taskbundlev2.Format},
+			{ID: "items", Type: models.NodeTypeSourceFile, Name: "Items", Config: map[string]any{"path": csvPath, "format": "csv"}},
+			{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]any{
+				"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format},
 				"map":         block,
 			}, Interface: mappedTaskInterface()},
 		},
@@ -67,7 +67,7 @@ func TestMappedTaskRunsTheBundleOncePerItemLocally(t *testing.T) {
 	e := newTaskEngine(t)
 	digest := e.bundle(t, mappedTaskSource)
 	csv := writeCSV(t, t.TempDir(), "items.csv", "id,n\na,1\nb,2\nc,3\n")
-	p := mappedTaskPipeline(t, "map-task-local", taskOrg, csv, digest, map[string]interface{}{"over": "items", "key": "id"})
+	p := mappedTaskPipeline(t, "map-task-local", taskOrg, csv, digest, map[string]any{"over": "items", "key": "id"})
 	if ve := ValidatePipeline(p); ve.HasErrors() {
 		t.Fatalf("refused: %v", ve.Error())
 	}
@@ -98,7 +98,7 @@ func TestMappedTaskSkipsAFailingItem(t *testing.T) {
 	e := newTaskEngine(t)
 	digest := e.bundle(t, mappedTaskSource)
 	csv := writeCSV(t, t.TempDir(), "items.csv", "id,n\na,1\nbad,oops\nc,3\n")
-	p := mappedTaskPipeline(t, "map-task-skip", taskOrg, csv, digest, map[string]interface{}{"over": "items", "key": "id", "on_item_failure": "skip"})
+	p := mappedTaskPipeline(t, "map-task-skip", taskOrg, csv, digest, map[string]any{"over": "items", "key": "id", "on_item_failure": "skip"})
 	if err := e.s.CreatePipeline(p); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestMappedTaskDispatchesEachItemRemotely(t *testing.T) {
 	real := realStore.(*store.SQLiteStore)
 	digest := seedRemoteTaskBundle(t, real, mappedTaskSource)
 	csv := writeCSV(t, t.TempDir(), "items.csv", "id,n\na,1\nb,2\nc,3\n")
-	p := mappedTaskPipeline(t, "map-task-remote-pipeline", taskRemoteOrg, csv, digest, map[string]interface{}{"over": "items", "key": "id"})
+	p := mappedTaskPipeline(t, "map-task-remote-pipeline", taskRemoteOrg, csv, digest, map[string]any{"over": "items", "key": "id"})
 	if err := real.CreatePipeline(p); err != nil {
 		t.Fatal(err)
 	}
@@ -174,21 +174,21 @@ func TestMappedTaskDispatchesEachItemRemotely(t *testing.T) {
 }
 
 func TestMappedTaskValidation(t *testing.T) {
-	node := func(iface map[string]interface{}) models.Node {
-		return models.Node{ID: "task", Name: "Task", Type: models.NodeTypeTask, Interface: iface, Config: map[string]interface{}{
-			"task_bundle": map[string]interface{}{"digest": "sha256:" + strings.Repeat("a", 64), "format": taskbundlev2.Format},
-			"map":         map[string]interface{}{"over": "items"},
+	node := func(iface map[string]any) models.Node {
+		return models.Node{ID: "task", Name: "Task", Type: models.NodeTypeTask, Interface: iface, Config: map[string]any{
+			"task_bundle": map[string]any{"digest": "sha256:" + strings.Repeat("a", 64), "format": taskbundlev2.Format},
+			"map":         map[string]any{"over": "items"},
 		}}
 	}
 	if errs := mappedTaskErrors(node(mappedTaskInterface())); len(errs) != 0 {
 		t.Fatalf("a dataset-in, dataset-out task refused: %v", errs)
 	}
-	noInput := map[string]interface{}{"contract": "brokoli.task-interface/v1", "inputs": map[string]interface{}{},
-		"outputs": map[string]interface{}{"result": map[string]interface{}{"value": map[string]interface{}{"kind": "dataset"}}}}
+	noInput := map[string]any{"contract": "brokoli.task-interface/v1", "inputs": map[string]any{},
+		"outputs": map[string]any{"result": map[string]any{"value": map[string]any{"kind": "dataset"}}}}
 	if errs := strings.Join(mappedTaskErrors(node(noInput)), ""); !strings.Contains(errs, "declares no input port") {
 		t.Fatalf("no input: %q", errs)
 	}
-	for _, value := range []map[string]interface{}{artifactValue, artifactCollectionValue} {
+	for _, value := range []map[string]any{artifactValue, artifactCollectionValue} {
 		if errs := mappedTaskErrors(node(mappedTaskInterfaceReturning(value))); len(errs) != 0 {
 			t.Errorf("a task returning %v refused: %v", value, errs)
 		}
@@ -196,14 +196,14 @@ func TestMappedTaskValidation(t *testing.T) {
 }
 
 var (
-	artifactValue           = map[string]interface{}{"kind": "artifact"}
-	artifactCollectionValue = map[string]interface{}{"kind": "collection", "items": artifactValue,
-		"ordered": true, "item_key": map[string]interface{}{"kind": "string"}}
+	artifactValue           = map[string]any{"kind": "artifact"}
+	artifactCollectionValue = map[string]any{"kind": "collection", "items": artifactValue,
+		"ordered": true, "item_key": map[string]any{"kind": "string"}}
 )
 
-func mappedTaskInterfaceReturning(value map[string]interface{}) map[string]interface{} {
+func mappedTaskInterfaceReturning(value map[string]any) map[string]any {
 	iface := mappedTaskInterface()
-	iface["outputs"] = map[string]interface{}{"result": map[string]interface{}{"value": value}}
+	iface["outputs"] = map[string]any{"result": map[string]any{"value": value}}
 	return iface
 }
 
@@ -213,23 +213,23 @@ func TestMappedTaskStoresTheFilesOfEveryItem(t *testing.T) {
 	skipIfNoPython3(t)
 	for name, c := range map[string]struct {
 		source string
-		value  map[string]interface{}
-		block  map[string]interface{}
+		value  map[string]any
+		block  map[string]any
 		want   string
 	}{
 		"one file per item": {
 			"def run(input):\n    return ('report ' + list(input)[0]['id']).encode()\n",
-			artifactValue, map[string]interface{}{"over": "items", "key": "id"},
+			artifactValue, map[string]any{"over": "items", "key": "id"},
 			"a: report a|b: report b",
 		},
 		"no key column": {
 			"def run(input):\n    return ('report ' + list(input)[0]['id']).encode()\n",
-			artifactValue, map[string]interface{}{"over": "items"},
+			artifactValue, map[string]any{"over": "items"},
 			"0: report a|1: report b",
 		},
 		"several files per item": {
 			"def run(input):\n    i = list(input)[0]['id']\n    return {'csv': ('csv ' + i).encode(), 'pdf': ('pdf ' + i).encode()}\n",
-			artifactCollectionValue, map[string]interface{}{"over": "items", "key": "id"},
+			artifactCollectionValue, map[string]any{"over": "items", "key": "id"},
 			"a/csv: csv a|a/pdf: pdf a|b/csv: csv b|b/pdf: pdf b",
 		},
 	} {

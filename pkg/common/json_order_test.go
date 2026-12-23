@@ -39,7 +39,7 @@ func TestWithoutAnOrderColumnsAreAlphabeticalAndStable(t *testing.T) {
 // Keys an order does not know (records from a resumed run, say) come after
 // the known ones, alphabetically.
 func TestUnknownKeysComeAfterKnownOnes(t *testing.T) {
-	data := []map[string]interface{}{{"b": 1, "a": 2, "d": 3, "c": 4}}
+	data := []map[string]any{{"b": 1, "a": 2, "d": 3, "c": 4}}
 	got := ConvertToDataSetOrdered(data, map[string]int{"d": 0, "b": 1}).Columns
 	if want := []string{"d", "b", "a", "c"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v, want %v", got, want)
@@ -61,7 +61,7 @@ func TestMergeKeyOrderKeepsEarliestPositions(t *testing.T) {
 	if want := map[string]int{"b": 0, "a": 1, "c": 2}; !reflect.DeepEqual(order, want) {
 		t.Fatalf("%v, want %v", order, want)
 	}
-	if !strings.Contains(strings.Join(ConvertToDataSetOrdered([]map[string]interface{}{{"a": 1, "b": 2, "c": 3}}, order).Columns, ","), "b,a,c") {
+	if !strings.Contains(strings.Join(ConvertToDataSetOrdered([]map[string]any{{"a": 1, "b": 2, "c": 3}}, order).Columns, ","), "b,a,c") {
 		t.Fatal("merged order not applied")
 	}
 }

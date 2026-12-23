@@ -253,8 +253,8 @@ func TestSnowflakeWritesAreRefused(t *testing.T) {
 	}
 
 	p := &models.Pipeline{ID: "p", Name: "p", Nodes: []models.Node{
-		{ID: "sink", Name: "sink", Type: models.NodeTypeSinkDB, Config: map[string]interface{}{"uri": uri, "table": "t"}},
-		{ID: "mig", Name: "mig", Type: models.NodeTypeMigrate, Config: map[string]interface{}{
+		{ID: "sink", Name: "sink", Type: models.NodeTypeSinkDB, Config: map[string]any{"uri": uri, "table": "t"}},
+		{ID: "mig", Name: "mig", Type: models.NodeTypeMigrate, Config: map[string]any{
 			"source_uri": "postgres://u:p@h/db", "source_query": "SELECT 1", "dest_uri": uri, "dest_table": "t"}},
 	}}
 	ve := ValidatePipeline(p)

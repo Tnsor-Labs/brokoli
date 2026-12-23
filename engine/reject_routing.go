@@ -114,7 +114,7 @@ func (r *Runner) quarantineRow(
 	if err := r.ensureRejectsTable(ctx, destURI, dialect, rejectsTable); err != nil {
 		return fmt.Errorf("create rejects table %s: %w", rejectsTable, err)
 	}
-	ordered := make(map[string]interface{}, len(row))
+	ordered := make(map[string]any, len(row))
 	for _, c := range columns {
 		ordered[c] = row[c]
 	}

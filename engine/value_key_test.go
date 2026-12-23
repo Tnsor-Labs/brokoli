@@ -24,11 +24,11 @@ func TestDedupDropsOnlyRowsWithEqualValues(t *testing.T) {
 	if err := ApplyTransforms([]TransformRule{{Type: "deduplicate", Columns: []string{"id"}}}, ds); err != nil {
 		t.Fatal(err)
 	}
-	var got []interface{}
+	var got []any
 	for _, r := range ds.Rows {
 		got = append(got, r["id"])
 	}
-	want := []interface{}{int64(1), "1", nil, "<nil>", int64(9007199254740993), int64(9007199254740992)}
+	want := []any{int64(1), "1", nil, "<nil>", int64(9007199254740993), int64(9007199254740992)}
 	if len(got) != len(want) {
 		t.Fatalf("kept %#v, want %#v", got, want)
 	}

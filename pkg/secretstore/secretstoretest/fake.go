@@ -18,7 +18,7 @@ import (
 type Provider struct {
 	NameValue string
 	ShapeVal  secretstore.Shape
-	Secrets   map[string]interface{}
+	Secrets   map[string]any
 
 	mu     sync.Mutex
 	opened []secretstore.Identity
@@ -26,7 +26,7 @@ type Provider struct {
 }
 
 // New returns a fake provider called name with the given shape.
-func New(name string, shape secretstore.Shape, secrets map[string]interface{}) *Provider {
+func New(name string, shape secretstore.Shape, secrets map[string]any) *Provider {
 	return &Provider{NameValue: name, ShapeVal: shape, Secrets: secrets}
 }
 

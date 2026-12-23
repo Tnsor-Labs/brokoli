@@ -51,70 +51,70 @@ func TestRESTFetcher_Fetch(t *testing.T) {
 	tests := []struct {
 		name        string
 		source      string
-		options     map[string]interface{}
+		options     map[string]any
 		wantErr     bool
 		expectedLen int
 	}{
 		{
 			name:        "Fetch array of objects",
 			source:      server.URL + "/array",
-			options:     map[string]interface{}{},
+			options:     map[string]any{},
 			wantErr:     false,
 			expectedLen: 2,
 		},
 		{
 			name:        "Fetch single object",
 			source:      server.URL + "/object",
-			options:     map[string]interface{}{},
+			options:     map[string]any{},
 			wantErr:     false,
 			expectedLen: 1,
 		},
 		{
 			name:        "Fetch complex object",
 			source:      server.URL + "/complex",
-			options:     map[string]interface{}{},
+			options:     map[string]any{},
 			wantErr:     false,
 			expectedLen: 1,
 		},
 		{
 			name:        "Fetch with custom headers",
 			source:      server.URL + "/array",
-			options:     map[string]interface{}{"headers": map[string]string{"X-Custom-Header": "test"}},
+			options:     map[string]any{"headers": map[string]string{"X-Custom-Header": "test"}},
 			wantErr:     false,
 			expectedLen: 2,
 		},
 		{
 			name:        "Fetch with timeout",
 			source:      server.URL + "/array",
-			options:     map[string]interface{}{"timeout": 5 * time.Second},
+			options:     map[string]any{"timeout": 5 * time.Second},
 			wantErr:     false,
 			expectedLen: 2,
 		},
 		{
 			name:        "Fetch empty response",
 			source:      server.URL + "/empty",
-			options:     map[string]interface{}{},
+			options:     map[string]any{},
 			wantErr:     true,
 			expectedLen: 0,
 		},
 		{
 			name:        "Fetch error response",
 			source:      server.URL + "/error",
-			options:     map[string]interface{}{},
+			options:     map[string]any{},
 			wantErr:     true,
 			expectedLen: 0,
 		},
 		{
 			name:        "Invalid URL",
 			source:      "invalid-url",
-			options:     map[string]interface{}{},
+			options:     map[string]any{},
 			wantErr:     true,
 			expectedLen: 0,
 		},
 		{
 			name:        "Empty URL",
 			source:      "",
-			options:     map[string]interface{}{},
+			options:     map[string]any{},
 			wantErr:     true,
 			expectedLen: 0,
 		},

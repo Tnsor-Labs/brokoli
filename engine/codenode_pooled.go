@@ -84,7 +84,7 @@ func scriptErrorToEngineError(err error, language string, limits codeexec.Limits
 	return fmt.Errorf("script failed: %w\nstderr: %s", err, stderr)
 }
 
-func executeCodeNodePooled(parent context.Context, script string, bundle *codeBundleSpec, input *common.DataSet, nodeConfig map[string]interface{}, runParams map[string]string, taskParams map[string]interface{}, timeoutSec int, progress func(int, string)) (*common.DataSet, string, error) {
+func executeCodeNodePooled(parent context.Context, script string, bundle *codeBundleSpec, input *common.DataSet, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int, progress func(int, string)) (*common.DataSet, string, error) {
 	limits := codeexec.Resolve(nodeConfig)
 	language, interpreter, err := resolveCodeRuntime(nodeConfig)
 	if err != nil {
@@ -130,9 +130,9 @@ func executeCodeNodePooled(parent context.Context, script string, bundle *codeBu
 		req.InputNDJSON = inputPath
 		req.InputColumns = input.Columns
 	} else if input != nil {
-		rows := make([]map[string]interface{}, len(input.Rows))
+		rows := make([]map[string]any, len(input.Rows))
 		for i, row := range input.Rows {
-			rows[i] = map[string]interface{}(row)
+			rows[i] = map[string]any(row)
 		}
 		req.InlineRows = rows
 		req.InputColumns = input.Columns
@@ -179,7 +179,7 @@ func executeCodeNodePooled(parent context.Context, script string, bundle *codeBu
 	return ds, stderrStr, nil
 }
 
-func executeCodeNodeStreamedPooled(parent context.Context, script string, bundle *codeBundleSpec, inputNDJSONPath string, inputColumns []string, nodeConfig map[string]interface{}, runParams map[string]string, taskParams map[string]interface{}, timeoutSec int, progress func(int, string)) (*codeStreamResult, error) {
+func executeCodeNodeStreamedPooled(parent context.Context, script string, bundle *codeBundleSpec, inputNDJSONPath string, inputColumns []string, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int, progress func(int, string)) (*codeStreamResult, error) {
 	limits := codeexec.Resolve(nodeConfig)
 	language, interpreter, err := resolveCodeRuntime(nodeConfig)
 	if err != nil {
@@ -242,7 +242,7 @@ func executeCodeNodeStreamedPooled(parent context.Context, script string, bundle
 	}
 	// Inline (zero-emit) result: hand the caller the same JSON shape the
 	// legacy stdout fallback produced.
-	payload, marshalErr := json.Marshal(map[string]interface{}{
+	payload, marshalErr := json.Marshal(map[string]any{
 		"columns": res.Columns, "rows": res.Rows,
 	})
 	if marshalErr != nil {

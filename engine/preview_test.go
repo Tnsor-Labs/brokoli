@@ -35,12 +35,12 @@ func previewBed(t *testing.T, srcPath string) (*Engine, *store.SQLiteStore, *mod
 		ID: "p", Name: "p", Enabled: true,
 		Hooks: map[string]models.Hook{"on_start": hook, "on_success": hook, "on_failure": hook},
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "orders", Config: map[string]interface{}{"path": srcPath, "format": "csv"}},
-			{ID: "tf", Type: models.NodeTypeTransform, Name: "total", Config: map[string]interface{}{"rules": []interface{}{
-				map[string]interface{}{"type": "add_column", "name": "total", "expression": "price * qty"},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "orders", Config: map[string]any{"path": srcPath, "format": "csv"}},
+			{ID: "tf", Type: models.NodeTypeTransform, Name: "total", Config: map[string]any{"rules": []any{
+				map[string]any{"type": "add_column", "name": "total", "expression": "price * qty"},
 			}}},
-			{ID: "dst", Type: models.NodeTypeSinkFile, Name: "out", Config: map[string]interface{}{"path": out, "format": "csv"}},
-			{ID: "after", Type: models.NodeTypeFilter, Name: "after the sink", Config: map[string]interface{}{}},
+			{ID: "dst", Type: models.NodeTypeSinkFile, Name: "out", Config: map[string]any{"path": out, "format": "csv"}},
+			{ID: "after", Type: models.NodeTypeFilter, Name: "after the sink", Config: map[string]any{}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "tf"}, {From: "tf", To: "dst"}, {From: "dst", To: "after"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

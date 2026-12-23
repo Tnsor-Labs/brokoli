@@ -98,11 +98,11 @@ type Run struct {
 	// Distinct from Params above and never silently merged with it. Empty
 	// when the pipeline declares no typed parameters -- not every run has
 	// one, and absence here is honest, not an omission.
-	Parameters map[string]interface{} `json:"parameters,omitempty"`
-	StartedAt  *time.Time             `json:"started_at"`
-	FinishedAt *time.Time             `json:"finished_at"`
-	TraceID    string                 `json:"trace_id,omitempty"` // unique correlation ID for distributed tracing
-	NodeRuns   []NodeRun              `json:"node_runs"`
+	Parameters map[string]any `json:"parameters,omitempty"`
+	StartedAt  *time.Time     `json:"started_at"`
+	FinishedAt *time.Time     `json:"finished_at"`
+	TraceID    string         `json:"trace_id,omitempty"` // unique correlation ID for distributed tracing
+	NodeRuns   []NodeRun      `json:"node_runs"`
 
 	// PipelineVersion pins this run to the exact store.PipelineVersion
 	// snapshot (store.Store.GetPipelineVersion) of the pipeline definition

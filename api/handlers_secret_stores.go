@@ -72,12 +72,12 @@ func (h *SecretStoreHandler) available(w http.ResponseWriter) bool {
 // Providers lists the providers this server offers, with their shapes and
 // auth methods, for the form.
 func (h *SecretStoreHandler) Providers(w http.ResponseWriter, r *http.Request) {
-	out := []map[string]interface{}{}
+	out := []map[string]any{}
 	if h.resolver != nil {
 		for _, name := range h.resolver.Providers().Names() {
 			p, _ := h.resolver.Providers().Get(name)
 			shape := map[secretstore.Shape]string{secretstore.ShapeString: "string", secretstore.ShapeMap: "map", secretstore.ShapeEither: "either"}[p.Shape()]
-			out = append(out, map[string]interface{}{"name": name, "shape": shape, "auth_methods": p.AuthMethods()})
+			out = append(out, map[string]any{"name": name, "shape": shape, "auth_methods": p.AuthMethods()})
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -204,7 +204,7 @@ func (h *SecretStoreHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	AuditLog(r, "create", "secret_store", s.Name, nil, map[string]interface{}{"provider": s.Provider, "auth_method": s.AuthMethod})
+	AuditLog(r, "create", "secret_store", s.Name, nil, map[string]any{"provider": s.Provider, "auth_method": s.AuthMethod})
 	writeJSON(w, http.StatusCreated, viewOf(s))
 }
 
@@ -253,7 +253,7 @@ func (h *SecretStoreHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	AuditLog(r, "update", "secret_store", s.Name, nil, map[string]interface{}{"provider": s.Provider, "auth_method": s.AuthMethod})
+	AuditLog(r, "update", "secret_store", s.Name, nil, map[string]any{"provider": s.Provider, "auth_method": s.AuthMethod})
 	writeJSON(w, http.StatusOK, viewOf(s))
 }
 
@@ -302,14 +302,14 @@ func (h *SecretStoreHandler) Test(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	out := map[string]interface{}{
+	out := map[string]any{
 		"note": "tested from this server, with its identity; a worker resolves with its own, which may differ",
 	}
 	secret, err := h.resolver.Fetch(ctx, secrets.Scope{WorkspaceID: s.WorkspaceID}, s, req.Path, req.Version)
 	// Audit the secret read, success or failure: a signed-in actor pulled a
 	// value from a secret store. The path identifies what was read; the value
 	// itself (secret.Fields) is never logged.
-	AuditLog(r, "secret.store_read", "secret_store", s.ID, nil, map[string]interface{}{"path": req.Path, "success": err == nil})
+	AuditLog(r, "secret.store_read", "secret_store", s.ID, nil, map[string]any{"path": req.Path, "success": err == nil})
 	if err != nil {
 		out["success"], out["error"] = false, err.Error()
 		writeJSON(w, http.StatusOK, out)

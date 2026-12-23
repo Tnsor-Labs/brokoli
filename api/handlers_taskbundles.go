@@ -143,7 +143,7 @@ func (h *TaskBundleHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 		state = "stored"
 	}
-	writeJSON(w, status, map[string]interface{}{
+	writeJSON(w, status, map[string]any{
 		"status":     state,
 		"digest":     digest,
 		"format":     taskbundle.Format,

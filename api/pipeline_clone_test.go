@@ -14,7 +14,7 @@ func validClonablePipeline(name string) *models.Pipeline {
 	return &models.Pipeline{
 		Name: name,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/tmp/in.csv", "format": "csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/in.csv", "format": "csv"}},
 		},
 		Edges: []models.Edge{},
 	}

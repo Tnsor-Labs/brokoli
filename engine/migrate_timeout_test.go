@@ -43,7 +43,7 @@ func TestMigrateTimeoutCancelsTheWrite(t *testing.T) {
 	defer s.Close()
 	now := time.Now().UTC()
 	pipe := &models.Pipeline{ID: "migrate-timeout", Name: "migrate timeout", CreatedAt: now, UpdatedAt: now,
-		Nodes: []models.Node{{ID: "migrate", Type: models.NodeTypeMigrate, Name: "migrate", Config: map[string]interface{}{
+		Nodes: []models.Node{{ID: "migrate", Type: models.NodeTypeMigrate, Name: "migrate", Config: map[string]any{
 			"source_uri": uri, "source_query": "SELECT id, name FROM " + src,
 			"dest_uri": uri, "dest_table": dst, "mode": "append", "create_table": false,
 			"timeout": float64(2), "max_retries": float64(1), "retry_delay": float64(10),

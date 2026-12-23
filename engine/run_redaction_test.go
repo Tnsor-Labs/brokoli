@@ -83,7 +83,7 @@ func TestRunDoesNotRecordResolvedCredentials(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	key := testKey(3)
-	extra, _ := json.Marshal(map[string]interface{}{"headers": map[string]string{"X-Api-Token": token}})
+	extra, _ := json.Marshal(map[string]any{"headers": map[string]string{"X-Api-Token": token}})
 	sealed, err := key.Encrypt(string(extra))
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestRunDoesNotRecordResolvedCredentials(t *testing.T) {
 	}
 	pipe := &models.Pipeline{ID: "redact-p", Name: "redact-p", Enabled: true,
 		Nodes: []models.Node{{ID: "api", Type: models.NodeTypeSourceAPI, Name: "API",
-			Config: map[string]interface{}{"conn_id": "echoing-api", "url": srv.URL + "/items", "method": "GET"}}},
+			Config: map[string]any{"conn_id": "echoing-api", "url": srv.URL + "/items", "method": "GET"}}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	if err := st.CreatePipeline(pipe); err != nil {
 		t.Fatal(err)
@@ -176,10 +176,10 @@ func TestRemotePageErrorsAreRedacted(t *testing.T) {
 	cr := NewConnectionResolver(st, secrets.NewChain(enc, enc))
 
 	before := 0
-	runRedactions.Range(func(_, _ interface{}) bool { before++; return true })
+	runRedactions.Range(func(_, _ any) bool { before++; return true })
 	_, err = executeSourceAPIPageWorkOrder(context.Background(), &extensions.InstanceWorkOrder{
 		NodeType: string(models.NodeTypeSourceAPI), SourceType: "rest", PageURL: srv.URL,
-		Config: map[string]interface{}{"conn_id": "page-api", "url": srv.URL},
+		Config: map[string]any{"conn_id": "page-api", "url": srv.URL},
 	}, cr)
 	if err == nil || !strings.Contains(err.Error(), "denied?key=") {
 		t.Fatalf("the leak path was not exercised: %v", err)
@@ -188,7 +188,7 @@ func TestRemotePageErrorsAreRedacted(t *testing.T) {
 		t.Fatalf("the page error carries the API key: %v", err)
 	}
 	after := 0
-	runRedactions.Range(func(_, _ interface{}) bool { after++; return true })
+	runRedactions.Range(func(_, _ any) bool { after++; return true })
 	if after != before {
 		t.Errorf("the page's redaction set outlived the call (%d sets before, %d after)", before, after)
 	}

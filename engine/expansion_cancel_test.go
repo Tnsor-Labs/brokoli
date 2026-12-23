@@ -26,14 +26,14 @@ func TestCodeExpansionInstanceStopsWhenTheRunIsCancelled(t *testing.T) {
 	now := time.Now().UTC()
 	pipe := &models.Pipeline{ID: "expand-cancel", Name: "expand cancel", CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "items", Type: models.NodeTypeSourceFile, Name: "items", Config: map[string]interface{}{"path": items, "format": "csv"}},
-			{ID: "slow", Type: models.NodeTypeCode, Name: "slow", Config: map[string]interface{}{
+			{ID: "items", Type: models.NodeTypeSourceFile, Name: "items", Config: map[string]any{"path": items, "format": "csv"}},
+			{ID: "slow", Type: models.NodeTypeCode, Name: "slow", Config: map[string]any{
 				"script": "import time\n" +
 					"open(" + pyQuote(marks) + ", 'a').write('started\\n')\n" +
 					"time.sleep(10)\n" +
 					"open(" + pyQuote(marks) + ", 'a').write('finished\\n')\n" +
 					"output_data = {'columns': columns, 'rows': rows}\n",
-				"expansion": map[string]interface{}{"over": map[string]interface{}{"file": "items"}},
+				"expansion": map[string]any{"over": map[string]any{"file": "items"}},
 			}},
 		},
 		Edges: []models.Edge{{From: "items", To: "slow"}},

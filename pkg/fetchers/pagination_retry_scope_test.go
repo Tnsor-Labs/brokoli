@@ -25,8 +25,8 @@ func TestFetchPaginated_PageMaxRetries_OverridesTopLevelMaxRetries(t *testing.T)
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	_, err := f.Fetch(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	_, err := f.Fetch(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": 2,
 		},
@@ -34,7 +34,7 @@ func TestFetchPaginated_PageMaxRetries_OverridesTopLevelMaxRetries(t *testing.T)
 		// the old shared-key behavior — execution.page_max_retries must
 		// win instead, proving the two are now independent (issue #47).
 		"max_retries": 10,
-		"execution": map[string]interface{}{
+		"execution": map[string]any{
 			"page_max_retries": 1,
 		},
 	})
@@ -54,8 +54,8 @@ func TestFetchPaginated_PageMaxRetries_FallsBackToTopLevelMaxRetries(t *testing.
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	_, err := f.Fetch(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	_, err := f.Fetch(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": 2,
 		},
@@ -79,8 +79,8 @@ func TestFetchPaginated_PageMaxRetries_DefaultUnchanged(t *testing.T) {
 	defer server.Close()
 
 	f := &RESTFetcher{}
-	_, err := f.Fetch(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	_, err := f.Fetch(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": 2,
 		},

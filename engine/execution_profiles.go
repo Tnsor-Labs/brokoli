@@ -8,12 +8,12 @@ const executionProfileVersion = 1
 // the already-expanded execution values. It deliberately does not prescribe
 // profile names: SDKs may define organization-specific profiles as long as
 // they emit the same versioned shape and explicit values.
-func executionProfileErrors(config map[string]interface{}) []string {
+func executionProfileErrors(config map[string]any) []string {
 	raw, present := config["execution"]
 	if !present {
 		return nil
 	}
-	execution, ok := raw.(map[string]interface{})
+	execution, ok := raw.(map[string]any)
 	if !ok {
 		return []string{"'execution' must be an object"}
 	}
@@ -21,7 +21,7 @@ func executionProfileErrors(config map[string]interface{}) []string {
 	if !present {
 		return nil
 	}
-	marker, ok := markerRaw.(map[string]interface{})
+	marker, ok := markerRaw.(map[string]any)
 	if !ok {
 		return []string{"'execution.profile' must be an object"}
 	}
@@ -37,7 +37,7 @@ func executionProfileErrors(config map[string]interface{}) []string {
 			errors = append(errors, "'execution.profile.strict' must be boolean")
 		}
 		if strictValue, ok := strict.(bool); ok && strictValue {
-			pagination, _ := config["pagination"].(map[string]interface{})
+			pagination, _ := config["pagination"].(map[string]any)
 			strategy, _ := pagination["strategy"].(string)
 			if maxConcurrency, ok := numericInt(execution["max_concurrency"]); ok && maxConcurrency > 1 &&
 				(strategy == "cursor" || strategy == "next_link" || strategy == "link_header") {
@@ -59,7 +59,7 @@ func executionProfileErrors(config map[string]interface{}) []string {
 	return errors
 }
 
-func numericInt(value interface{}) (int, bool) {
+func numericInt(value any) (int, bool) {
 	switch v := value.(type) {
 	case int:
 		return v, true
@@ -72,9 +72,9 @@ func numericInt(value interface{}) (int, bool) {
 	}
 }
 
-func strictExecution(config map[string]interface{}) bool {
-	execution, _ := config["execution"].(map[string]interface{})
-	marker, _ := execution["profile"].(map[string]interface{})
+func strictExecution(config map[string]any) bool {
+	execution, _ := config["execution"].(map[string]any)
+	marker, _ := execution["profile"].(map[string]any)
 	strict, _ := marker["strict"].(bool)
 	return strict
 }

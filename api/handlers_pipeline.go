@@ -406,7 +406,7 @@ func (h *PipelineHandler) afterCreate(r *http.Request, p *models.Pipeline, versi
 	if err != nil {
 		log.Printf("save the first version of pipeline %q: %q", p.ID, err) // #nosec G706 -- quoted with %q, so it cannot forge a line
 	}
-	AuditLog(r, "create", "pipeline", p.ID, nil, map[string]interface{}{"name": p.Name, "nodes": len(p.Nodes)})
+	AuditLog(r, "create", "pipeline", p.ID, nil, map[string]any{"name": p.Name, "nodes": len(p.Nodes)})
 	if hook := PipelinePostCreateHook; hook != nil {
 		if err := hook(p, r); err != nil {
 			log.Printf("pipeline %q was created, but its post-create hook failed: %q", p.ID, err) // #nosec G706 -- as above
@@ -643,7 +643,7 @@ func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.
 	h.syncSchedule(&p)
 	h.releaseCaptures(r, existing, &p)
 
-	AuditLog(r, "update", "pipeline", p.ID, map[string]interface{}{"name": existing.Name}, map[string]interface{}{"name": p.Name, "nodes": len(p.Nodes)})
+	AuditLog(r, "update", "pipeline", p.ID, map[string]any{"name": existing.Name}, map[string]any{"name": p.Name, "nodes": len(p.Nodes)})
 	return &p, http.StatusOK, ""
 }
 
@@ -676,7 +676,7 @@ func (h *PipelineHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		for _, d := range deps.visible {
 			respDeps = append(respDeps, map[string]string{"id": d.ID, "name": d.Name})
 		}
-		body := map[string]interface{}{
+		body := map[string]any{
 			"error":      "pipeline has dependents",
 			"dependents": respDeps,
 			"hint":       "retry with ?resolve=cascade to delete dependents, or ?resolve=decouple to strip this dependency from them",
@@ -812,17 +812,17 @@ func (h *PipelineHandler) commitDelete(r *http.Request, target *models.Pipeline,
 	case "cascade":
 		for _, d := range toDelete {
 			AuditLog(r, "delete", "pipeline", d.ID,
-				map[string]interface{}{"name": d.Name},
-				map[string]interface{}{"cascade_from": id})
+				map[string]any{"name": d.Name},
+				map[string]any{"cascade_from": id})
 		}
 	case "decouple":
 		for _, d := range direct {
 			AuditLog(r, "update", "pipeline", d.ID,
-				map[string]interface{}{"name": d.Name},
-				map[string]interface{}{"decoupled_from": id})
+				map[string]any{"name": d.Name},
+				map[string]any{"decoupled_from": id})
 		}
 	}
-	AuditLog(r, "delete", "pipeline", id, nil, map[string]interface{}{
+	AuditLog(r, "delete", "pipeline", id, nil, map[string]any{
 		"resolve":             resolve,
 		"direct_dependents":   len(direct),
 		"cascaded_dependents": len(toDelete),
@@ -1068,9 +1068,9 @@ func (h *PipelineHandler) Validate(w http.ResponseWriter, r *http.Request) {
 
 	ve := engine.ValidatePipeline(p, h.executors...)
 	if ve.HasErrors() {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"valid": false, "errors": ve.Errors})
+		writeJSON(w, http.StatusOK, map[string]any{"valid": false, "errors": ve.Errors})
 	} else {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"valid": true, "errors": []string{}})
+		writeJSON(w, http.StatusOK, map[string]any{"valid": true, "errors": []string{}})
 	}
 }
 
@@ -1091,7 +1091,7 @@ func (h *PipelineHandler) ValidateDocument(w http.ResponseWriter, r *http.Reques
 	if ve := engine.ValidatePipeline(p, h.executors...); ve.HasErrors() {
 		errs = append(errs, ve.Errors...)
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"valid":  len(errs) == 0,
 		"errors": errs,
 	})
@@ -1212,7 +1212,7 @@ func (h *PipelineHandler) Clone(w http.ResponseWriter, r *http.Request) {
 		newNodes[i].ID = newID
 		// Deep copy config
 		configJSON, _ := json.Marshal(n.Config)
-		var newConfig map[string]interface{}
+		var newConfig map[string]any
 		json.Unmarshal(configJSON, &newConfig)
 		newNodes[i].Config = newConfig
 	}
@@ -1287,7 +1287,7 @@ func (h *PipelineHandler) ValidateNodes(w http.ResponseWriter, r *http.Request) 
 	if results == nil {
 		results = []engine.NodeValidationResult{}
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"issues": results,
 	})
 }

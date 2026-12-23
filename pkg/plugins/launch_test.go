@@ -33,7 +33,7 @@ func TestALaunchRunsEveryCallMadeForANode(t *testing.T) {
 			t.Errorf("the call is for node %q with timeout %s", call.Node.NodeID, call.Timeout)
 		}
 		if call.Command == CmdPlan {
-			return &RunResult{WorkUnits: []WorkUnit{{UnitID: "u1", Params: map[string]interface{}{"id": 1}}}}, nil
+			return &RunResult{WorkUnits: []WorkUnit{{UnitID: "u1", Params: map[string]any{"id": 1}}}}, nil
 		}
 		res, err := call.Local(ctx)
 		if call.Command == CmdWrite && err == nil && !strings.Contains(res.Message, "wrote 1 ") {
@@ -42,7 +42,7 @@ func TestALaunchRunsEveryCallMadeForANode(t *testing.T) {
 		return res, err
 	}
 	node := func(nodeType string) extensions.ExecutionContext {
-		return extensions.ExecutionContext{NodeType: nodeType, RunID: "r1", PipelineID: "p1", NodeID: "n1", Config: map[string]interface{}{"stream": "greetings"}}
+		return extensions.ExecutionContext{NodeType: nodeType, RunID: "r1", PipelineID: "p1", NodeID: "n1", Config: map[string]any{"stream": "greetings"}}
 	}
 
 	res, err := host.Execute(node("source_hello"))
@@ -81,7 +81,7 @@ func TestALaunchThatReadsNoRecordsLeavesNothingRunning(t *testing.T) {
 	before := runtime.NumGoroutine()
 	for i := range 20 {
 		_, err := mgr.Execute(extensions.ExecutionContext{
-			NodeType: "sink_hello", NodeID: fmt.Sprint(i), Config: map[string]interface{}{"stream": "greetings"},
+			NodeType: "sink_hello", NodeID: fmt.Sprint(i), Config: map[string]any{"stream": "greetings"},
 			InputData: &common.DataSet{Columns: []string{"id"}, Rows: []common.DataRow{{"id": 1}}},
 		})
 		if !errors.Is(err, refused) {

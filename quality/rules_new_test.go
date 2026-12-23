@@ -15,7 +15,7 @@ func TestTypeCheck_Int(t *testing.T) {
 			{"id": "abc"},
 		},
 	}
-	check := Check{Column: "id", Rule: RuleTypeCheck, Params: map[string]interface{}{"expected_type": "int"}}
+	check := Check{Column: "id", Rule: RuleTypeCheck, Params: map[string]any{"expected_type": "int"}}
 	result := RunCheck(check, ds)
 	if result.Passed {
 		t.Error("expected failure: 'abc' is not int")
@@ -34,7 +34,7 @@ func TestTypeCheck_Email(t *testing.T) {
 			{"email": ""},
 		},
 	}
-	check := Check{Column: "email", Rule: RuleTypeCheck, Params: map[string]interface{}{"expected_type": "email"}}
+	check := Check{Column: "email", Rule: RuleTypeCheck, Params: map[string]any{"expected_type": "email"}}
 	result := RunCheck(check, ds)
 	if result.Passed {
 		t.Error("expected failure: 'bad-email' is not valid email")
@@ -49,7 +49,7 @@ func TestTypeCheck_Date(t *testing.T) {
 			{"date": "not-a-date"},
 		},
 	}
-	check := Check{Column: "date", Rule: RuleTypeCheck, Params: map[string]interface{}{"expected_type": "date"}}
+	check := Check{Column: "date", Rule: RuleTypeCheck, Params: map[string]any{"expected_type": "date"}}
 	result := RunCheck(check, ds)
 	if result.Passed {
 		t.Error("expected failure")
@@ -63,7 +63,7 @@ func TestFreshness_Pass(t *testing.T) {
 			{"ts": "2099-01-01"},
 		},
 	}
-	check := Check{Column: "ts", Rule: RuleFreshness, Params: map[string]interface{}{"max_hours": "999999"}}
+	check := Check{Column: "ts", Rule: RuleFreshness, Params: map[string]any{"max_hours": "999999"}}
 	result := RunCheck(check, ds)
 	if !result.Passed {
 		t.Errorf("expected pass for future date: %s", result.Message)
@@ -77,7 +77,7 @@ func TestFreshness_Fail(t *testing.T) {
 			{"ts": "2020-01-01"},
 		},
 	}
-	check := Check{Column: "ts", Rule: RuleFreshness, Params: map[string]interface{}{"max_hours": "24"}}
+	check := Check{Column: "ts", Rule: RuleFreshness, Params: map[string]any{"max_hours": "24"}}
 	result := RunCheck(check, ds)
 	if result.Passed {
 		t.Error("expected failure: 2020 is definitely stale")

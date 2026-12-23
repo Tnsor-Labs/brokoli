@@ -19,10 +19,10 @@ import (
 // permission and allows every other.
 type refuseOneTeam struct{ refuse string }
 
-func (refuseOneTeam) Enabled() bool                           { return true }
-func (refuseOneTeam) RegisterRoutes(interface{}, interface{}) {}
-func (refuseOneTeam) MigrateDB(interface{})                   {}
-func (t refuseOneTeam) PermissionMiddleware(permission string) interface{} {
+func (refuseOneTeam) Enabled() bool           { return true }
+func (refuseOneTeam) RegisterRoutes(any, any) {}
+func (refuseOneTeam) MigrateDB(any)           {}
+func (t refuseOneTeam) PermissionMiddleware(permission string) any {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if permission == t.refuse {

@@ -67,9 +67,9 @@ func runWithLineageStore(t *testing.T, profileErr, provenanceErr error) (store.S
 		ID: "lineage-gap", PipelineID: "lineage-gap", Name: "lineage-gap", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "first", Name: "First", Type: models.NodeTypeSourceFile,
-				Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
+				Config: map[string]any{"path": csvPath, "format": "csv"}},
 			{ID: "second", Name: "Second", Type: models.NodeTypeSourceFile,
-				Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
+				Config: map[string]any{"path": csvPath, "format": "csv"}},
 		},
 		CreatedAt: now, UpdatedAt: now,
 	}

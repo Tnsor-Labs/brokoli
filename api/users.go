@@ -670,7 +670,7 @@ func ParseToken(tokenStr string) (*jwt.MapClaims, error) {
 	}
 	// Only HS256: the key is a shared secret, and a token naming another
 	// algorithm is not one this server signed.
-	token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
+	token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {
 		return keys, nil
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
 	if err != nil || !token.Valid {
@@ -714,7 +714,7 @@ func LoginHandler(us *UserStore) http.HandlerFunc {
 			// brute force, exactly what an incident responder needs to see. It
 			// does not go through RecordLoginAttempt (that counts toward the
 			// lockout, which has already tripped), so record it directly.
-			AuditAuthEvent(req.Username, r.RemoteAddr, "auth.login", false, map[string]interface{}{"reason": "account_locked"})
+			AuditAuthEvent(req.Username, r.RemoteAddr, "auth.login", false, map[string]any{"reason": "account_locked"})
 			writeError(w, http.StatusTooManyRequests, "account temporarily locked — try again in 15 minutes")
 			return
 		}
@@ -736,7 +736,7 @@ func LoginHandler(us *UserStore) http.HandlerFunc {
 			return
 		}
 
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"token": token,
 			"user":  user,
 		})

@@ -74,7 +74,7 @@ var (
 	}
 )
 
-func (d migrationDialect) appliedAt(t time.Time) interface{} {
+func (d migrationDialect) appliedAt(t time.Time) any {
 	if d.name == "sqlite" {
 		return formatTime(t)
 	}

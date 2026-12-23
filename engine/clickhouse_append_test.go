@@ -229,7 +229,7 @@ func TestClickHouseTableEngineOverride(t *testing.T) {
 	cdb.Exec("DROP TABLE IF EXISTS ch_eng_dst")
 	t.Cleanup(func() { cdb.Exec("DROP TABLE IF EXISTS ch_eng_dst") })
 
-	run := runMigrateWithConfig(t, map[string]interface{}{
+	run := runMigrateWithConfig(t, map[string]any{
 		"source_uri": my, "source_query": "SELECT id, city FROM ch_eng_src",
 		"dest_uri": dsn, "dest_table": "ch_eng_dst",
 		"create_table": true, "mode": "append",
@@ -259,7 +259,7 @@ func TestClickHouseTableEngineOverride(t *testing.T) {
 
 // runMigrateWithConfig drives a migrate node with an explicit config map,
 // for options runMigrate's fixed shape does not carry.
-func runMigrateWithConfig(t *testing.T, cfg map[string]interface{}) *models.Run {
+func runMigrateWithConfig(t *testing.T, cfg map[string]any) *models.Run {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := storetest.NewSQLiteStore(filepath.Join(dir, "mc.db"))

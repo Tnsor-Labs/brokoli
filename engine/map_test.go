@@ -18,12 +18,12 @@ import (
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
-func mapNode(block map[string]interface{}) models.Node {
-	return models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]interface{}{"script": "x", "map": block}}
+func mapNode(block map[string]any) models.Node {
+	return models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]any{"script": "x", "map": block}}
 }
 
 func TestParseMapConfigForms(t *testing.T) {
-	cfg, err := parseExpansionConfig(mapNode(map[string]interface{}{"over": "src"}))
+	cfg, err := parseExpansionConfig(mapNode(map[string]any{"over": "src"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,8 +34,8 @@ func TestParseMapConfigForms(t *testing.T) {
 		t.Fatalf("local parallelism = %d, want %d", got, defaultMapMaxParallel)
 	}
 
-	cfg, err = parseExpansionConfig(mapNode(map[string]interface{}{
-		"over": map[string]interface{}{"file": "files"}, "key": "path",
+	cfg, err = parseExpansionConfig(mapNode(map[string]any{
+		"over": map[string]any{"file": "files"}, "key": "path",
 		"max_items": float64(10), "max_parallel": float64(64), "on_item_failure": "continue",
 	}))
 	if err != nil {
@@ -48,8 +48,8 @@ func TestParseMapConfigForms(t *testing.T) {
 		t.Fatalf("parallelism local=%d remote=%d", cfg.parallelism(false), cfg.parallelism(true))
 	}
 
-	legacy := models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]interface{}{
-		"script": "x", "expansion": map[string]interface{}{"over": map[string]interface{}{"f": "src"}},
+	legacy := models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]any{
+		"script": "x", "expansion": map[string]any{"over": map[string]any{"f": "src"}},
 	}}
 	cfg, err = parseExpansionConfig(legacy)
 	if err != nil {
@@ -65,16 +65,16 @@ func TestParseMapConfigRefusesWhatItCannotHonour(t *testing.T) {
 		node models.Node
 		want string
 	}{
-		"not an object":   {models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]interface{}{"map": "src"}}, "'map' must be an object"},
-		"no over":         {mapNode(map[string]interface{}{}), "'map.over' is required"},
-		"empty over":      {mapNode(map[string]interface{}{"over": ""}), "must name an upstream node"},
-		"unknown setting": {mapNode(map[string]interface{}{"over": "src", "parallel": float64(2)}), "'map.parallel' is not a map setting"},
-		"zero items":      {mapNode(map[string]interface{}{"over": "src", "max_items": float64(0)}), "'map.max_items' must be a whole number"},
-		"fractional":      {mapNode(map[string]interface{}{"over": "src", "max_parallel": 1.5}), "'map.max_parallel' must be a whole number"},
-		"bad policy":      {mapNode(map[string]interface{}{"over": "src", "on_item_failure": "ignore"}), "must be fail, continue or skip"},
-		"blank key":       {mapNode(map[string]interface{}{"over": "src", "key": " "}), "'map.key' must be the name"},
-		"both blocks": {models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]interface{}{
-			"map": map[string]interface{}{"over": "src"}, "expansion": map[string]interface{}{"over": map[string]interface{}{"f": "src"}},
+		"not an object":   {models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]any{"map": "src"}}, "'map' must be an object"},
+		"no over":         {mapNode(map[string]any{}), "'map.over' is required"},
+		"empty over":      {mapNode(map[string]any{"over": ""}), "must name an upstream node"},
+		"unknown setting": {mapNode(map[string]any{"over": "src", "parallel": float64(2)}), "'map.parallel' is not a map setting"},
+		"zero items":      {mapNode(map[string]any{"over": "src", "max_items": float64(0)}), "'map.max_items' must be a whole number"},
+		"fractional":      {mapNode(map[string]any{"over": "src", "max_parallel": 1.5}), "'map.max_parallel' must be a whole number"},
+		"bad policy":      {mapNode(map[string]any{"over": "src", "on_item_failure": "ignore"}), "must be fail, continue or skip"},
+		"blank key":       {mapNode(map[string]any{"over": "src", "key": " "}), "'map.key' must be the name"},
+		"both blocks": {models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]any{
+			"map": map[string]any{"over": "src"}, "expansion": map[string]any{"over": map[string]any{"f": "src"}},
 		}}, "cannot both be set"},
 	} {
 		if _, err := parseExpansionConfig(tc.node); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -84,7 +84,7 @@ func TestParseMapConfigRefusesWhatItCannotHonour(t *testing.T) {
 }
 
 func TestInstanceKeysFromAKeyColumn(t *testing.T) {
-	node := mapNode(map[string]interface{}{"over": "src", "key": "table"})
+	node := mapNode(map[string]any{"over": "src", "key": "table"})
 	cfg, _ := parseExpansionConfig(node)
 	items := []common.DataRow{{"table": "orders"}, {"table": int64(7)}}
 	keys, err := instanceKeys(node, cfg, items)
@@ -107,7 +107,7 @@ func TestInstanceKeysFromAKeyColumn(t *testing.T) {
 			t.Errorf("%s: err = %v, want it to contain %q", name, err, tc.want)
 		}
 	}
-	plain, _ := parseExpansionConfig(mapNode(map[string]interface{}{"over": "src"}))
+	plain, _ := parseExpansionConfig(mapNode(map[string]any{"over": "src"}))
 	keys, _ = instanceKeys(node, plain, items)
 	if keys[0] != "idx:0" || keys[1] != "idx:1" {
 		t.Fatalf("index keys = %v", keys)
@@ -117,8 +117,8 @@ func TestInstanceKeysFromAKeyColumn(t *testing.T) {
 // `map` on a type that cannot fan out is refused at validation, so the
 // node never runs once over its whole input as if the block were absent.
 func TestMapIsRefusedOnTypesThatCannotFanOut(t *testing.T) {
-	n := models.Node{ID: "src", Name: "Src", Type: models.NodeTypeJoin, Config: map[string]interface{}{
-		"map": map[string]interface{}{"over": "up"},
+	n := models.Node{ID: "src", Name: "Src", Type: models.NodeTypeJoin, Config: map[string]any{
+		"map": map[string]any{"over": "up"},
 	}}
 	if err := mapUnsupportedError(n); err == nil || !strings.Contains(err.Error(), "sink_api, sink_db, sink_file, source_api, source_db, task nodes can map") {
 		t.Fatalf("mapUnsupportedError = %v", err)
@@ -133,26 +133,26 @@ func TestMapIsRefusedOnTypesThatCannotFanOut(t *testing.T) {
 	if !strings.Contains(strings.Join(r.Errors, "\n"), "'map' is not supported on join nodes") {
 		t.Fatalf("detailed validation did not refuse map on join: %v", r.Errors)
 	}
-	if mapUnsupportedError(mapNode(map[string]interface{}{"over": "up"})) != nil {
+	if mapUnsupportedError(mapNode(map[string]any{"over": "up"})) != nil {
 		t.Fatal("map on a code node refused")
 	}
 	for _, typ := range []models.NodeType{models.NodeTypeTask, models.NodeTypeSourceDB, models.NodeTypeSourceAPI} {
-		if err := mapUnsupportedError(models.Node{ID: "n", Name: "N", Type: typ, Config: map[string]interface{}{"map": map[string]interface{}{"over": "up"}}}); err != nil {
+		if err := mapUnsupportedError(models.Node{ID: "n", Name: "N", Type: typ, Config: map[string]any{"map": map[string]any{"over": "up"}}}); err != nil {
 			t.Fatalf("map on a %s node refused: %v", typ, err)
 		}
 	}
 }
 
 // mapPipeline is files -> fan (code with the given map block) -> sink.
-func mapPipeline(t *testing.T, id, filesCSV, outPath, script string, block map[string]interface{}) *models.Pipeline {
+func mapPipeline(t *testing.T, id, filesCSV, outPath, script string, block map[string]any) *models.Pipeline {
 	t.Helper()
 	nodes := []models.Node{
-		{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": filesCSV, "format": "csv"}},
-		{ID: "fan", Type: models.NodeTypeCode, Name: "Fan", Config: map[string]interface{}{"script": script, "timeout": float64(60), "map": block}},
+		{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": filesCSV, "format": "csv"}},
+		{ID: "fan", Type: models.NodeTypeCode, Name: "Fan", Config: map[string]any{"script": script, "timeout": float64(60), "map": block}},
 	}
 	edges := []models.Edge{{From: "files", To: "fan"}}
 	if outPath != "" {
-		nodes = append(nodes, models.Node{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": outPath, "format": "csv"}})
+		nodes = append(nodes, models.Node{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": outPath, "format": "csv"}})
 		edges = append(edges, models.Edge{From: "fan", To: "sink"})
 	}
 	return &models.Pipeline{ID: id, Name: id, Nodes: nodes, Edges: edges, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
@@ -193,7 +193,7 @@ func maxOverlap(rows []common.DataRow) int {
 	return most
 }
 
-func mapTestFloat(v interface{}) float64 {
+func mapTestFloat(v any) float64 {
 	switch x := v.(type) {
 	case float64:
 		return x
@@ -206,7 +206,7 @@ func mapTestFloat(v interface{}) float64 {
 	return 0
 }
 
-func runMapPipeline(t *testing.T, name string, block map[string]interface{}, csv, script string) (*models.Run, *store.SQLiteStore, []common.DataRow, error) {
+func runMapPipeline(t *testing.T, name string, block map[string]any, csv, script string) (*models.Run, *store.SQLiteStore, []common.DataRow, error) {
 	t.Helper()
 	real := newExpansionTestStore(t, name).(*store.SQLiteStore)
 	dir := t.TempDir()
@@ -230,7 +230,7 @@ func runMapPipeline(t *testing.T, name string, block map[string]interface{}, csv
 // 3.6s. The `expansion` form of the same node still runs one at a time.
 func TestMapRunsLocalItemsInParallelUpToMaxParallel(t *testing.T) {
 	csv := "path\na\nb\nc\nd\ne\nf\n"
-	run, _, rows, err := runMapPipeline(t, "map-parallel", map[string]interface{}{"over": "files", "key": "path", "max_parallel": float64(3)}, csv, timingScript)
+	run, _, rows, err := runMapPipeline(t, "map-parallel", map[string]any{"over": "files", "key": "path", "max_parallel": float64(3)}, csv, timingScript)
 	if err != nil || run.Status != models.RunStatusSuccess {
 		t.Fatalf("run = %v, err = %v", run, err)
 	}
@@ -249,7 +249,7 @@ func TestExpansionBlockStillRunsLocalItemsOneAtATime(t *testing.T) {
 	outPath := filepath.Join(dir, "out.csv")
 	p := mapPipeline(t, "expansion-sequential", filesCSV, outPath, timingScript, nil)
 	delete(p.Nodes[1].Config, "map")
-	p.Nodes[1].Config["expansion"] = map[string]interface{}{"over": map[string]interface{}{"file": "files"}}
+	p.Nodes[1].Config["expansion"] = map[string]any{"over": map[string]any{"file": "files"}}
 	if err := real.CreatePipeline(p); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func instanceStatuses(t *testing.T, real *store.SQLiteStore, runID string) map[s
 }
 
 func TestMapOnItemFailureContinueRunsEveryItemThenFails(t *testing.T) {
-	run, real, _, err := runMapPipeline(t, "map-continue", map[string]interface{}{"over": "files", "key": "path", "max_parallel": float64(1), "on_item_failure": "continue", "max_items": float64(10)},
+	run, real, _, err := runMapPipeline(t, "map-continue", map[string]any{"over": "files", "key": "path", "max_parallel": float64(1), "on_item_failure": "continue", "max_items": float64(10)},
 		"path\nbad1\na\nbad2\nb\n", failingScript)
 	if err == nil || run == nil || run.Status != models.RunStatusFailed {
 		t.Fatalf("run = %v, err = %v; want a failed run", run, err)
@@ -307,7 +307,7 @@ func TestMapOnItemFailureContinueRunsEveryItemThenFails(t *testing.T) {
 }
 
 func TestMapOnItemFailureFailStopsStartingItems(t *testing.T) {
-	run, real, _, err := runMapPipeline(t, "map-fail", map[string]interface{}{"over": "files", "key": "path", "max_parallel": float64(1)},
+	run, real, _, err := runMapPipeline(t, "map-fail", map[string]any{"over": "files", "key": "path", "max_parallel": float64(1)},
 		"path\nbad1\na\nb\n", failingScript)
 	if err == nil || run == nil || run.Status != models.RunStatusFailed {
 		t.Fatalf("run = %v, err = %v; want a failed run", run, err)
@@ -322,7 +322,7 @@ func TestMapOnItemFailureFailStopsStartingItems(t *testing.T) {
 }
 
 func TestMapOnItemFailureSkipLeavesFailedItemsOut(t *testing.T) {
-	run, _, rows, err := runMapPipeline(t, "map-skip", map[string]interface{}{"over": "files", "key": "path", "on_item_failure": "skip"},
+	run, _, rows, err := runMapPipeline(t, "map-skip", map[string]any{"over": "files", "key": "path", "on_item_failure": "skip"},
 		"path\na\nbad1\nb\n", failingScript)
 	if err != nil || run.Status != models.RunStatusSuccess {
 		t.Fatalf("run = %v, err = %v; want success", run, err)
@@ -339,7 +339,7 @@ func TestMapOnItemFailureSkipLeavesFailedItemsOut(t *testing.T) {
 
 // Skipping every item would turn a broken node into an empty success.
 func TestMapOnItemFailureSkipFailsWhenNoItemSucceeds(t *testing.T) {
-	run, _, _, err := runMapPipeline(t, "map-skip-all", map[string]interface{}{"over": "files", "on_item_failure": "skip"},
+	run, _, _, err := runMapPipeline(t, "map-skip-all", map[string]any{"over": "files", "on_item_failure": "skip"},
 		"path\nbad1\nbad2\n", failingScript)
 	if err == nil || run == nil || run.Status != models.RunStatusFailed {
 		t.Fatalf("run = %v, err = %v; want a failed run when every item failed", run, err)
@@ -354,8 +354,8 @@ func TestRunRefusesMapOnTypesThatCannotFanOut(t *testing.T) {
 	dir := t.TempDir()
 	filesCSV := writeCSV(t, dir, "files.csv", "path\na\n")
 	p := &models.Pipeline{ID: "map-refused", Name: "map-refused", Nodes: []models.Node{
-		{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{
-			"path": filesCSV, "format": "csv", "map": map[string]interface{}{"over": "elsewhere"},
+		{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{
+			"path": filesCSV, "format": "csv", "map": map[string]any{"over": "elsewhere"},
 		}},
 	}, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	if err := real.CreatePipeline(p); err != nil {
@@ -378,8 +378,8 @@ func TestRunNodeLogicRefusesMapOnTypesThatCannotFanOut(t *testing.T) {
 	dir := t.TempDir()
 	filesCSV := writeCSV(t, dir, "files.csv", "path\na\n")
 	r := &Runner{pipe: &models.Pipeline{}}
-	node := models.Node{ID: "files", Name: "Files", Type: models.NodeTypeSourceFile, Config: map[string]interface{}{
-		"path": filesCSV, "format": "csv", "map": map[string]interface{}{"over": "elsewhere"},
+	node := models.Node{ID: "files", Name: "Files", Type: models.NodeTypeSourceFile, Config: map[string]any{
+		"path": filesCSV, "format": "csv", "map": map[string]any{"over": "elsewhere"},
 	}}
 	_, err := r.runNodeLogic(node, nil, nil, nil, nil, nil, 0, "", context.Background(), 0)
 	if err == nil || !strings.Contains(err.Error(), "'map' is not supported on source_file nodes") {

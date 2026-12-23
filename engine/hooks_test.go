@@ -94,8 +94,8 @@ func TestAFailedRunCallsItsFailureHooks(t *testing.T) {
 	pipe := &models.Pipeline{
 		ID: "hooks-fail", Name: "Hooks fail", Hooks: rec.hooks(),
 		Nodes: []models.Node{
-			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]interface{}{"source": true}},
-			{ID: "bad", Type: routingTestNode, Name: "Bad", Config: map[string]interface{}{"fail": true}},
+			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]any{"source": true}},
+			{ID: "bad", Type: routingTestNode, Name: "Bad", Config: map[string]any{"fail": true}},
 		},
 		Edges: []models.Edge{{From: "source", To: "bad"}},
 	}
@@ -128,7 +128,7 @@ func TestACancelledRunCallsNoFailureHook(t *testing.T) {
 	pipe := &models.Pipeline{
 		ID: "hooks-cancel", Name: "Hooks cancel", Hooks: rec.hooks(),
 		Nodes: []models.Node{
-			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]interface{}{"source": true}},
+			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]any{"source": true}},
 			{ID: "blocking", Type: models.NodeType("blocking"), Name: "Blocking"},
 		},
 		Edges: []models.Edge{{From: "source", To: "blocking"}},
@@ -164,7 +164,7 @@ func TestASuccessfulRunCallsOnlyItsSuccessHooks(t *testing.T) {
 	pipe := &models.Pipeline{
 		ID: "hooks-ok", Name: "Hooks ok", Hooks: rec.hooks(),
 		Nodes: []models.Node{
-			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]interface{}{"source": true}},
+			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]any{"source": true}},
 		},
 	}
 	s := hookTestStore(t, pipe)

@@ -19,13 +19,13 @@ type recordingSaver struct {
 
 type recordedCheckpoint struct {
 	checkpoint PaginationCheckpoint
-	records    []map[string]interface{}
+	records    []map[string]any
 }
 
-func (s *recordingSaver) save(cp PaginationCheckpoint, records []map[string]interface{}) error {
+func (s *recordingSaver) save(cp PaginationCheckpoint, records []map[string]any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	recordsCopy := make([]map[string]interface{}, len(records))
+	recordsCopy := make([]map[string]any, len(records))
 	copy(recordsCopy, records)
 	s.calls = append(s.calls, recordedCheckpoint{checkpoint: cp, records: recordsCopy})
 	return nil
@@ -46,13 +46,13 @@ func TestFetchPaginatedResumable_Offset_CheckspointsAtCadence(t *testing.T) {
 
 	saver := &recordingSaver{}
 	f := &RESTFetcher{}
-	ds, err := f.FetchPaginatedResumable(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.FetchPaginatedResumable(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": 2,
 			"end_flag":  "end_flag",
 		},
-		"execution": map[string]interface{}{
+		"execution": map[string]any{
 			"checkpoint_every": 2,
 		},
 		"records": "items",
@@ -93,13 +93,13 @@ func TestFetchPaginatedResumable_Offset_ResumesFromCheckpoint(t *testing.T) {
 
 	f := &RESTFetcher{}
 	resume := &PaginationCheckpoint{Strategy: "offset", Offset: 6, PagesFetched: 3}
-	resumeRecords := []map[string]interface{}{
+	resumeRecords := []map[string]any{
 		{"id": float64(0)}, {"id": float64(1)}, {"id": float64(2)},
 		{"id": float64(3)}, {"id": float64(4)}, {"id": float64(5)},
 	}
 
-	ds, err := f.FetchPaginatedResumable(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.FetchPaginatedResumable(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": 2,
 			"end_flag":  "end_flag",
@@ -128,7 +128,7 @@ func TestFetchPaginatedResumable_Offset_ResumesFromCheckpoint(t *testing.T) {
 }
 
 func TestFetchPaginatedResumable_Cursor_ResumesFromCheckpoint(t *testing.T) {
-	pages := map[string][]map[string]interface{}{
+	pages := map[string][]map[string]any{
 		"":  {{"id": 0}, {"id": 1}},
 		"a": {{"id": 2}, {"id": 3}},
 		"b": {{"id": 4}, {"id": 5}},
@@ -143,7 +143,7 @@ func TestFetchPaginatedResumable_Cursor_ResumesFromCheckpoint(t *testing.T) {
 		requestedCursors = append(requestedCursors, cursor)
 		mu.Unlock()
 
-		body := map[string]interface{}{"items": pages[cursor]}
+		body := map[string]any{"items": pages[cursor]}
 		if n := next[cursor]; n != "" {
 			body["next_cursor"] = n
 		}
@@ -156,10 +156,10 @@ func TestFetchPaginatedResumable_Cursor_ResumesFromCheckpoint(t *testing.T) {
 	// Simulate having already fetched the "" and "a" pages (cursor="a" was
 	// discovered as the next cursor to fetch, 2 pages already in).
 	resume := &PaginationCheckpoint{Strategy: "cursor", Cursor: "a", PagesFetched: 1}
-	resumeRecords := []map[string]interface{}{{"id": float64(0)}, {"id": float64(1)}}
+	resumeRecords := []map[string]any{{"id": float64(0)}, {"id": float64(1)}}
 
-	ds, err := f.FetchPaginatedResumable(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.FetchPaginatedResumable(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":     "cursor",
 			"cursor_path":  "next_cursor",
 			"cursor_param": "cursor",
@@ -196,10 +196,10 @@ func TestFetchPaginatedResumable_StrategyMismatchIgnoresCheckpoint(t *testing.T)
 	// A checkpoint from a different strategy (e.g. pipeline edited between
 	// attempts) must not be misinterpreted — the fetch should start fresh.
 	resume := &PaginationCheckpoint{Strategy: "numbered", Page: 5, PagesFetched: 4}
-	resumeRecords := []map[string]interface{}{{"id": "bogus"}}
+	resumeRecords := []map[string]any{{"id": "bogus"}}
 
-	ds, err := f.FetchPaginatedResumable(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.FetchPaginatedResumable(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": 2,
 			"end_flag":  "end_flag",
@@ -232,8 +232,8 @@ func TestFetchPaginatedResumable_NoCheckpointEvery_NeverCallsSaver(t *testing.T)
 
 	saver := &recordingSaver{}
 	f := &RESTFetcher{}
-	_, err := f.FetchPaginatedResumable(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	_, err := f.FetchPaginatedResumable(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": 2,
 			"end_flag":  "end_flag",
@@ -268,27 +268,27 @@ func TestFetchPaginatedResumable_FailedCheckpointSaveRetriedNextInterval(t *test
 	var callCount int
 	var mu sync.Mutex
 	var calls []recordedCheckpoint
-	saver := func(cp PaginationCheckpoint, records []map[string]interface{}) error {
+	saver := func(cp PaginationCheckpoint, records []map[string]any) error {
 		mu.Lock()
 		defer mu.Unlock()
 		callCount++
 		if callCount == 1 {
 			return errors.New("simulated transient save failure")
 		}
-		recordsCopy := make([]map[string]interface{}, len(records))
+		recordsCopy := make([]map[string]any, len(records))
 		copy(recordsCopy, records)
 		calls = append(calls, recordedCheckpoint{checkpoint: cp, records: recordsCopy})
 		return nil
 	}
 
 	f := &RESTFetcher{}
-	ds, err := f.FetchPaginatedResumable(server.URL, map[string]interface{}{
-		"pagination": map[string]interface{}{
+	ds, err := f.FetchPaginatedResumable(server.URL, map[string]any{
+		"pagination": map[string]any{
 			"strategy":  "offset",
 			"page_size": 2,
 			"end_flag":  "end_flag",
 		},
-		"execution": map[string]interface{}{
+		"execution": map[string]any{
 			"checkpoint_every": 2,
 		},
 		"records": "items",

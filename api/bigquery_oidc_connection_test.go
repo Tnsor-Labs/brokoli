@@ -72,7 +72,7 @@ func TestBigQueryOIDCConnectionTestUsesTheDeploymentTokenSource(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, adminRequest(http.MethodPost, "/api/connections/bq-oidc/test", ""))
-	var out map[string]interface{}
+	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	msg, _ := out["error"].(string)
 	if strings.Contains(msg, "no OIDC token source") {

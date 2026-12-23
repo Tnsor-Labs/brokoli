@@ -110,10 +110,10 @@ func basicConditionalPipeline(expression string) *models.Pipeline {
 	return &models.Pipeline{
 		IRVersion: models.ConditionalEdgesIRVersion,
 		Nodes: []models.Node{
-			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]interface{}{"source": true}},
-			{ID: "check", Type: models.NodeTypeCondition, Name: "Check", Config: map[string]interface{}{"expression": expression}},
-			{ID: "yes", Type: routingTestNode, Name: "Yes", Config: map[string]interface{}{}},
-			{ID: "no", Type: routingTestNode, Name: "No", Config: map[string]interface{}{}},
+			{ID: "source", Type: routingTestNode, Name: "Source", Config: map[string]any{"source": true}},
+			{ID: "check", Type: models.NodeTypeCondition, Name: "Check", Config: map[string]any{"expression": expression}},
+			{ID: "yes", Type: routingTestNode, Name: "Yes", Config: map[string]any{}},
+			{ID: "no", Type: routingTestNode, Name: "No", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{
 			{From: "source", To: "check"},
@@ -188,8 +188,8 @@ func TestConditionalRoutingPropagatesSkipsAndConverges(t *testing.T) {
 	executor := newRoutingTestExecutor()
 	pipeline := basicConditionalPipeline("always_true")
 	pipeline.Nodes = append(pipeline.Nodes,
-		models.Node{ID: "inactive-tail", Type: routingTestNode, Name: "Inactive Tail", Config: map[string]interface{}{}},
-		models.Node{ID: "merge", Type: routingTestNode, Name: "Merge", Config: map[string]interface{}{}},
+		models.Node{ID: "inactive-tail", Type: routingTestNode, Name: "Inactive Tail", Config: map[string]any{}},
+		models.Node{ID: "merge", Type: routingTestNode, Name: "Merge", Config: map[string]any{}},
 	)
 	pipeline.Edges = append(pipeline.Edges,
 		models.Edge{From: "no", To: "inactive-tail"},
@@ -223,7 +223,7 @@ func TestConditionalRoutingPropagatesSkipsAndConverges(t *testing.T) {
 func TestConditionalRoutingFanoutActivatesEveryMatchingEdge(t *testing.T) {
 	executor := newRoutingTestExecutor()
 	pipeline := basicConditionalPipeline("always_true")
-	pipeline.Nodes = append(pipeline.Nodes, models.Node{ID: "yes-2", Type: routingTestNode, Name: "Yes 2", Config: map[string]interface{}{}})
+	pipeline.Nodes = append(pipeline.Nodes, models.Node{ID: "yes-2", Type: routingTestNode, Name: "Yes 2", Config: map[string]any{}})
 	pipeline.Edges = append(pipeline.Edges, models.Edge{From: "check", To: "yes-2", Condition: new(true)})
 
 	runRoutingPipeline(t, pipeline, executor)
@@ -237,7 +237,7 @@ func TestConditionalRoutingRejectsInactiveJoinInput(t *testing.T) {
 	pipeline := basicConditionalPipeline("always_true")
 	pipeline.Nodes = append(pipeline.Nodes, models.Node{
 		ID: "join", Type: models.NodeTypeJoin, Name: "Join",
-		Config: map[string]interface{}{"left_key": "id", "right_key": "id"},
+		Config: map[string]any{"left_key": "id", "right_key": "id"},
 	})
 	pipeline.Edges = append(pipeline.Edges,
 		models.Edge{From: "yes", To: "join"},
@@ -295,8 +295,8 @@ func TestRunnerFailsInsteadOfSucceedingWithUnresolvedNodes(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "stalled", Name: "Stalled", IRVersion: models.ConditionalEdgesIRVersion,
 		Nodes: []models.Node{
-			{ID: "a", Type: routingTestNode, Name: "A", Config: map[string]interface{}{}},
-			{ID: "b", Type: routingTestNode, Name: "B", Config: map[string]interface{}{}},
+			{ID: "a", Type: routingTestNode, Name: "A", Config: map[string]any{}},
+			{ID: "b", Type: routingTestNode, Name: "B", Config: map[string]any{}},
 		},
 		Edges:     []models.Edge{{From: "a", To: "b"}, {From: "b", To: "a"}},
 		CreatedAt: now, UpdatedAt: now,
@@ -378,7 +378,7 @@ func TestConditionDecisionAndArtifactsSurviveRepeatedResumes(t *testing.T) {
 	pipeline.Name = "Conditional Repeated Resume"
 	pipeline.Nodes = append(pipeline.Nodes, models.Node{
 		ID: "later", Type: routingTestNode, Name: "Later",
-		Config: map[string]interface{}{"fail_until": float64(2)},
+		Config: map[string]any{"fail_until": float64(2)},
 	})
 	pipeline.Edges = append(pipeline.Edges, models.Edge{From: "yes", To: "later"})
 	now := time.Now().UTC()

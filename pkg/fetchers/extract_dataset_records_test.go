@@ -7,7 +7,7 @@ import "testing"
 // signal for offset/numbered pagination without a records/end_flag config,
 // and must not make fetchPaginated's stop condition unreachable.
 func TestExtractDatasetRecords_EmptyArrayIsZeroRecordsNotError(t *testing.T) {
-	records, err := extractDatasetRecords([]byte(`[]`), map[string]interface{}{})
+	records, err := extractDatasetRecords([]byte(`[]`), map[string]any{})
 	if err != nil {
 		t.Fatalf("extractDatasetRecords([]): %v", err)
 	}
@@ -17,7 +17,7 @@ func TestExtractDatasetRecords_EmptyArrayIsZeroRecordsNotError(t *testing.T) {
 }
 
 func TestExtractDatasetRecords_EmptyArrayWithSurroundingWhitespaceIsZeroRecords(t *testing.T) {
-	records, err := extractDatasetRecords([]byte("  []\n"), map[string]interface{}{})
+	records, err := extractDatasetRecords([]byte("  []\n"), map[string]any{})
 	if err != nil {
 		t.Fatalf("extractDatasetRecords: %v", err)
 	}
@@ -27,7 +27,7 @@ func TestExtractDatasetRecords_EmptyArrayWithSurroundingWhitespaceIsZeroRecords(
 }
 
 func TestExtractDatasetRecords_NonEmptyArrayUnchanged(t *testing.T) {
-	records, err := extractDatasetRecords([]byte(`[{"id":1},{"id":2}]`), map[string]interface{}{})
+	records, err := extractDatasetRecords([]byte(`[{"id":1},{"id":2}]`), map[string]any{})
 	if err != nil {
 		t.Fatalf("extractDatasetRecords: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestExtractDatasetRecords_NonEmptyArrayUnchanged(t *testing.T) {
 // empty array correctly before this fix and still does — the fix only adds
 // a fast path ahead of the default ParseJSONData fallback.
 func TestExtractDatasetRecords_RecordsPathEmptyArrayUnaffected(t *testing.T) {
-	records, err := extractDatasetRecords([]byte(`{"items":[]}`), map[string]interface{}{"records": "items"})
+	records, err := extractDatasetRecords([]byte(`{"items":[]}`), map[string]any{"records": "items"})
 	if err != nil {
 		t.Fatalf("extractDatasetRecords: %v", err)
 	}

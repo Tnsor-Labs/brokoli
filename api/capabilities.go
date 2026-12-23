@@ -115,7 +115,7 @@ func writeCapabilities(w http.ResponseWriter, generators bool) {
 	if generators {
 		features = append(features, models.FeatureGenerators)
 	}
-	response := map[string]interface{}{
+	response := map[string]any{
 		"ir_version":                         models.CurrentIRVersion,
 		"supported_ir_versions":              models.SupportedIRVersions,
 		"supported_execution_features":       features,

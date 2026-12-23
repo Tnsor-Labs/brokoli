@@ -20,16 +20,16 @@ import (
 const regionOrders = "region,day,id\nnorth,1,a\nsouth,1,b\nnorth,2,c\nsouth,2,d\nnorth,1,e\n"
 
 // mapped is config with a `map` block over the source of a chain.
-func mapped(config map[string]interface{}, block map[string]interface{}) map[string]interface{} {
+func mapped(config map[string]any, block map[string]any) map[string]any {
 	block["over"] = "src"
 	config["map"] = block
 	return config
 }
 
-func runMappedSinkPipeline(t *testing.T, f *sftpFixture, rows string, sink models.NodeType, config map[string]interface{}) (*models.Run, string) {
+func runMappedSinkPipeline(t *testing.T, f *sftpFixture, rows string, sink models.NodeType, config map[string]any) (*models.Run, string) {
 	t.Helper()
 	allowLoopback(t)
-	p := chain("p", fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": f.localFile(t, "orders.csv", rows)}), fileNode("out", sink, config))
+	p := chain("p", fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": f.localFile(t, "orders.csv", rows)}), fileNode("out", sink, config))
 	if ve := ValidatePipeline(p); ve.HasErrors() {
 		t.Fatalf("refused: %v", ve)
 	}
@@ -68,13 +68,13 @@ func TestAMappedSinkFileWritesAFilePerPartition(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newSFTPFixture(t, tc.streamed, nil)
 			root := filepath.Join(f.dir, "out")
-			config := map[string]interface{}{"path": root + "/region=${item.region}/${item.day}.csv"}
+			config := map[string]any{"path": root + "/region=${item.region}/${item.day}.csv"}
 			if tc.remote {
 				root = f.srv.Root
-				config = map[string]interface{}{"conn_id": "partner", "path": "region=${item.region}/${item.day}.csv"}
+				config = map[string]any{"conn_id": "partner", "path": "region=${item.region}/${item.day}.csv"}
 			}
 			run, logs := runMappedSinkPipeline(t, f, regionOrders, models.NodeTypeSinkFile,
-				mapped(config, map[string]interface{}{"group_by": []interface{}{"region", "day"}}))
+				mapped(config, map[string]any{"group_by": []any{"region", "day"}}))
 			if run.Status != models.RunStatusSuccess {
 				t.Fatalf("run %s\n%s", run.Status, logs)
 			}
@@ -93,7 +93,7 @@ func TestAMappedSinkFileWritesAFilePerPartition(t *testing.T) {
 func TestWithoutGroupByEveryRowIsAnItem(t *testing.T) {
 	f := newSFTPFixture(t, false, nil)
 	run, logs := runMappedSinkPipeline(t, f, regionOrders, models.NodeTypeSinkFile,
-		mapped(map[string]interface{}{"path": f.dir + "/out/${item.id}.json"}, map[string]interface{}{"key": "id"}))
+		mapped(map[string]any{"path": f.dir + "/out/${item.id}.json"}, map[string]any{"key": "id"}))
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run %s\n%s", run.Status, logs)
 	}
@@ -105,7 +105,7 @@ func TestWithoutGroupByEveryRowIsAnItem(t *testing.T) {
 func TestTwoItemsNeverWriteOneFile(t *testing.T) {
 	f := newSFTPFixture(t, false, nil)
 	run, logs := runMappedSinkPipeline(t, f, regionOrders, models.NodeTypeSinkFile,
-		mapped(map[string]interface{}{"path": f.dir + "/out/${item.region}.csv"}, map[string]interface{}{"group_by": []interface{}{"region", "day"}}))
+		mapped(map[string]any{"path": f.dir + "/out/${item.region}.csv"}, map[string]any{"group_by": []any{"region", "day"}}))
 	if run.Status != models.RunStatusFailed || !strings.Contains(logs, "items 1 and 3 would both write") {
 		t.Errorf("run %s\n%s", run.Status, logs)
 	}
@@ -137,7 +137,7 @@ func TestAnItemValueStaysInItsPartOfThePath(t *testing.T) {
 
 func TestPartitions(t *testing.T) {
 	cfg := &expansionConfig{GroupBy: []string{"a", "b"}}
-	row := func(a, b interface{}) common.DataRow { return common.DataRow{"a": a, "b": b, "n": 1} }
+	row := func(a, b any) common.DataRow { return common.DataRow{"a": a, "b": b, "n": 1} }
 	items, parts, err := partitionRows(cfg, &common.DataSet{Columns: []string{"a", "b", "n"}, Rows: []common.DataRow{
 		row("x/y", "z"), row("x", "y/z"), row(int64(7), "z"), row(float64(7), "z"), row("x/y", "z"),
 	}})
@@ -158,7 +158,7 @@ func TestPartitions(t *testing.T) {
 }
 
 func TestAMappedSinkDBUpsertsEachPartition(t *testing.T) {
-	newTable := func(t *testing.T, f *sftpFixture) (*sql.DB, map[string]interface{}) {
+	newTable := func(t *testing.T, f *sftpFixture) (*sql.DB, map[string]any) {
 		db := filepath.Join(f.dir, "shop.db")
 		conn, err := sql.Open("sqlite", db)
 		if err != nil {
@@ -168,7 +168,7 @@ func TestAMappedSinkDBUpsertsEachPartition(t *testing.T) {
 		if _, err := conn.Exec("CREATE TABLE orders (region TEXT, day TEXT, id TEXT PRIMARY KEY CHECK (id <> 'd')); INSERT INTO orders VALUES ('old', '0', 'a')"); err != nil {
 			t.Fatal(err)
 		}
-		return conn, map[string]interface{}{"uri": "sqlite://" + db, "table": "orders", "mode": "upsert", "key_columns": []interface{}{"id"}}
+		return conn, map[string]any{"uri": "sqlite://" + db, "table": "orders", "mode": "upsert", "key_columns": []any{"id"}}
 	}
 	ids := func(t *testing.T, conn *sql.DB) string {
 		var got string
@@ -182,7 +182,7 @@ func TestAMappedSinkDBUpsertsEachPartition(t *testing.T) {
 	f := newSFTPFixture(t, false, nil)
 	conn, config := newTable(t, f)
 	run, logs := runMappedSinkPipeline(t, f, regionOrders, models.NodeTypeSinkDB,
-		mapped(config, map[string]interface{}{"group_by": "region", "on_item_failure": "skip", "max_parallel": float64(1)}))
+		mapped(config, map[string]any{"group_by": "region", "on_item_failure": "skip", "max_parallel": float64(1)}))
 	if run.Status != models.RunStatusSuccess || !strings.Contains(logs, "1 of 2 item(s) failed") || !strings.Contains(logs, "1 of 2 item(s) written") {
 		t.Fatalf("run %s\n%s", run.Status, logs)
 	}
@@ -193,7 +193,7 @@ func TestAMappedSinkDBUpsertsEachPartition(t *testing.T) {
 	f = newSFTPFixture(t, false, nil)
 	conn, config = newTable(t, f)
 	run, logs = runMappedSinkPipeline(t, f, "region,day,id\nnorth,1,a\nsouth,1,a\n", models.NodeTypeSinkDB,
-		mapped(config, map[string]interface{}{"group_by": "region"}))
+		mapped(config, map[string]any{"group_by": "region"}))
 	if run.Status != models.RunStatusFailed || !strings.Contains(logs, "both write the row with id = a") {
 		t.Errorf("run %s\n%s", run.Status, logs)
 	}
@@ -228,11 +228,11 @@ func TestARetryWritesOnlyTheItemsThatFailed(t *testing.T) {
 	}))
 	defer srv.Close()
 	f := newSFTPFixture(t, false, nil)
-	run, logs := runMappedSinkPipeline(t, f, "region,id\nn/th,a\nsouth,b\nn/th,c\n", models.NodeTypeSinkAPI, mapped(map[string]interface{}{
-		"url": srv.URL + "/${item.region}/orders", "headers": map[string]interface{}{"X-Region": "${item.region}"},
-		"body_template": map[string]interface{}{"region": "${item.region}", "orders": "{{rows}}"},
+	run, logs := runMappedSinkPipeline(t, f, "region,id\nn/th,a\nsouth,b\nn/th,c\n", models.NodeTypeSinkAPI, mapped(map[string]any{
+		"url": srv.URL + "/${item.region}/orders", "headers": map[string]any{"X-Region": "${item.region}"},
+		"body_template": map[string]any{"region": "${item.region}", "orders": "{{rows}}"},
 		"max_retries":   float64(1), "retry_delay": float64(1),
-	}, map[string]interface{}{"group_by": "region", "on_item_failure": "continue"}))
+	}, map[string]any{"group_by": "region", "on_item_failure": "continue"}))
 	if run.Status != models.RunStatusSuccess {
 		t.Fatalf("run %s\n%s", run.Status, logs)
 	}
@@ -242,15 +242,15 @@ func TestARetryWritesOnlyTheItemsThatFailed(t *testing.T) {
 }
 
 func TestValidationOfAMappedSink(t *testing.T) {
-	block := func(kv ...interface{}) map[string]interface{} {
-		b := map[string]interface{}{"over": "src"}
+	block := func(kv ...any) map[string]any {
+		b := map[string]any{"over": "src"}
 		for i := 0; i < len(kv); i += 2 {
 			b[kv[i].(string)] = kv[i+1]
 		}
 		return b
 	}
-	upsert := func(kv ...interface{}) map[string]interface{} {
-		c := map[string]interface{}{"conn_id": "c", "table": "t", "mode": "upsert", "key_columns": []interface{}{"id"}, "map": block("group_by", "region")}
+	upsert := func(kv ...any) map[string]any {
+		c := map[string]any{"conn_id": "c", "table": "t", "mode": "upsert", "key_columns": []any{"id"}, "map": block("group_by", "region")}
 		for i := 0; i < len(kv); i += 2 {
 			c[kv[i].(string)] = kv[i+1]
 		}
@@ -259,27 +259,27 @@ func TestValidationOfAMappedSink(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		typ    models.NodeType
-		config map[string]interface{}
+		config map[string]any
 		want   string
 	}{
-		{"file", models.NodeTypeSinkFile, map[string]interface{}{"path": "/data/${item.region}.csv", "map": block("group_by", "region")}, ""},
-		{"file, one path", models.NodeTypeSinkFile, map[string]interface{}{"path": "/data/a.csv", "map": block()}, "each would write over the last"},
-		{"file, elsewhere", models.NodeTypeSinkFile, map[string]interface{}{"path": "/data/${item.region}.sql", "table": "${item.region}", "map": block()}, "${item...} in 'table'"},
-		{"file, no map", models.NodeTypeSinkFile, map[string]interface{}{"path": "/data/${item.region}.csv"}, "only available in a node with a 'map' block"},
-		{"key and group_by", models.NodeTypeSinkFile, map[string]interface{}{"path": "/data/${item.a}.csv", "map": block("key", "a", "group_by", "a")}, "cannot both be set"},
-		{"group_by twice", models.NodeTypeSinkFile, map[string]interface{}{"path": "/data/${item.a}.csv", "map": block("group_by", []interface{}{"a", "a"})}, "each once"},
-		{"group_by nothing", models.NodeTypeSinkFile, map[string]interface{}{"path": "/data/${item.a}.csv", "map": block("group_by", []interface{}{})}, "a column name or a list of them"},
-		{"over two", models.NodeTypeSinkFile, map[string]interface{}{"path": "/data/${item.a}.csv", "map": map[string]interface{}{"over": map[string]interface{}{"a": "src", "b": "src"}}}, "maps over one upstream node"},
+		{"file", models.NodeTypeSinkFile, map[string]any{"path": "/data/${item.region}.csv", "map": block("group_by", "region")}, ""},
+		{"file, one path", models.NodeTypeSinkFile, map[string]any{"path": "/data/a.csv", "map": block()}, "each would write over the last"},
+		{"file, elsewhere", models.NodeTypeSinkFile, map[string]any{"path": "/data/${item.region}.sql", "table": "${item.region}", "map": block()}, "${item...} in 'table'"},
+		{"file, no map", models.NodeTypeSinkFile, map[string]any{"path": "/data/${item.region}.csv"}, "only available in a node with a 'map' block"},
+		{"key and group_by", models.NodeTypeSinkFile, map[string]any{"path": "/data/${item.a}.csv", "map": block("key", "a", "group_by", "a")}, "cannot both be set"},
+		{"group_by twice", models.NodeTypeSinkFile, map[string]any{"path": "/data/${item.a}.csv", "map": block("group_by", []any{"a", "a"})}, "each once"},
+		{"group_by nothing", models.NodeTypeSinkFile, map[string]any{"path": "/data/${item.a}.csv", "map": block("group_by", []any{})}, "a column name or a list of them"},
+		{"over two", models.NodeTypeSinkFile, map[string]any{"path": "/data/${item.a}.csv", "map": map[string]any{"over": map[string]any{"a": "src", "b": "src"}}}, "maps over one upstream node"},
 		{"db", models.NodeTypeSinkDB, upsert(), ""},
 		{"db append", models.NodeTypeSinkDB, upsert("mode", "append"), `needs "mode": "upsert"`},
 		{"db default mode", models.NodeTypeSinkDB, upsert("mode", nil), `needs "mode": "upsert"`},
 		{"db create", models.NodeTypeSinkDB, upsert("create_table", true), "'create_table' cannot be used with 'map'"},
 		{"db truncate", models.NodeTypeSinkDB, upsert("truncate", true), "'truncate' cannot be used with 'map'"},
 		{"db table", models.NodeTypeSinkDB, upsert("table", "orders_${item.region}"), "a table name cannot come from data"},
-		{"api", models.NodeTypeSinkAPI, map[string]interface{}{"url": "https://a.example/${item.region}", "map": block()}, ""},
-		{"api host", models.NodeTypeSinkAPI, map[string]interface{}{"url": "https://${item.region}.example/", "map": block()}, "cannot choose the scheme, host or port"},
-		{"api text body", models.NodeTypeSinkAPI, map[string]interface{}{"url": "https://a.example/", "body_template": "${item.region}", "map": block()}, "'body_template' is text"},
-		{"code", models.NodeTypeCode, map[string]interface{}{"script": "pass", "map": block("group_by", "region")}, "'map.group_by' is for sinks"},
+		{"api", models.NodeTypeSinkAPI, map[string]any{"url": "https://a.example/${item.region}", "map": block()}, ""},
+		{"api host", models.NodeTypeSinkAPI, map[string]any{"url": "https://${item.region}.example/", "map": block()}, "cannot choose the scheme, host or port"},
+		{"api text body", models.NodeTypeSinkAPI, map[string]any{"url": "https://a.example/", "body_template": "${item.region}", "map": block()}, "'body_template' is text"},
+		{"code", models.NodeTypeCode, map[string]any{"script": "pass", "map": block("group_by", "region")}, "'map.group_by' is for sinks"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node := fileNode("out", tc.typ, tc.config)
@@ -319,8 +319,8 @@ func TestDistinctItemKeys(t *testing.T) {
 
 func TestAMappedSinkRefusesSQLText(t *testing.T) {
 	f := newSFTPFixture(t, false, nil)
-	run, logs := runMappedSinkPipeline(t, f, "sql_output\nDELETE FROM orders\n", models.NodeTypeSinkDB, mapped(map[string]interface{}{
-		"uri": "sqlite://" + filepath.Join(f.dir, "x.db"), "table": "t", "mode": "upsert", "key_columns": []interface{}{"id"}}, map[string]interface{}{}))
+	run, logs := runMappedSinkPipeline(t, f, "sql_output\nDELETE FROM orders\n", models.NodeTypeSinkDB, mapped(map[string]any{
+		"uri": "sqlite://" + filepath.Join(f.dir, "x.db"), "table": "t", "mode": "upsert", "key_columns": []any{"id"}}, map[string]any{}))
 	if run.Status != models.RunStatusFailed || !strings.Contains(logs, "has no partitions to map over") {
 		t.Errorf("run %s\n%s", run.Status, logs)
 	}

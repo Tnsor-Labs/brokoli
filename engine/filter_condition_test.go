@@ -55,7 +55,7 @@ func referenceMatch(t *testing.T, cond string, row common.DataRow) bool {
 }
 
 func TestConditionMatcherAgreesWithTheTextMatcher(t *testing.T) {
-	values := []interface{}{
+	values := []any{
 		50.0, 49.99999999999999, 0.1, math.Copysign(0, -1), 1e21, 1e-7, math.NaN(), math.Inf(1), math.Inf(-1),
 		int64(50), int64(-3), int64(9007199254740993), int64(math.MaxInt64), 50, -1,
 		float32(0.1), float32(50), json.Number("50.0"),

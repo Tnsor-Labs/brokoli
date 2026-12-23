@@ -17,7 +17,7 @@ func TestRESTFetcherKeepsIntegerIDsExact(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ds, err := (&RESTFetcher{}).Fetch(server.URL, map[string]interface{}{})
+	ds, err := (&RESTFetcher{}).Fetch(server.URL, map[string]any{})
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestRESTFetcherScalarKeepsIntegersExact(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ds, err := (&RESTFetcher{}).Fetch(server.URL, map[string]interface{}{"response": "scalar", "value_path": "stats.max_id"})
+	ds, err := (&RESTFetcher{}).Fetch(server.URL, map[string]any{"response": "scalar", "value_path": "stats.max_id"})
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
@@ -67,9 +67,9 @@ func TestRESTFetcherSendsANumericCursorBackAsWritten(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ds, err := (&RESTFetcher{}).Fetch(server.URL, map[string]interface{}{
+	ds, err := (&RESTFetcher{}).Fetch(server.URL, map[string]any{
 		"records": "data",
-		"pagination": map[string]interface{}{
+		"pagination": map[string]any{
 			"strategy": "cursor", "cursor_path": "next", "cursor_param": "cursor",
 		},
 	})
@@ -92,9 +92,9 @@ func TestRESTFetcherNumberedStopsAtAnIntegerTotalPages(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ds, err := (&RESTFetcher{}).Fetch(server.URL, map[string]interface{}{
+	ds, err := (&RESTFetcher{}).Fetch(server.URL, map[string]any{
 		"records": "data",
-		"pagination": map[string]interface{}{
+		"pagination": map[string]any{
 			"strategy": "numbered", "page_param": "page", "total_pages_path": "total_pages",
 		},
 	})

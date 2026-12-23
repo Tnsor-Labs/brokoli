@@ -69,12 +69,12 @@ func TestValidationSurfacesTheRunsOwnRefusal(t *testing.T) {
 	}
 	for _, c := range cases {
 		source := models.Node{ID: "src", Name: "Read", Type: models.NodeTypeSourceFile,
-			Config: map[string]interface{}{"path": "/in.csv"}}
+			Config: map[string]any{"path": "/in.csv"}}
 		sink := models.Node{ID: "out", Name: "Load", Type: models.NodeTypeSinkDB,
-			Config: map[string]interface{}{"uri": c.uri, "table": "t", "mode": c.mode, "key_columns": []interface{}{"id"}}}
+			Config: map[string]any{"uri": c.uri, "table": "t", "mode": c.mode, "key_columns": []any{"id"}}}
 		migrate := models.Node{ID: "out", Name: "Load", Type: models.NodeTypeMigrate,
-			Config: map[string]interface{}{"source_uri": "postgres://db/a", "source_query": "SELECT 1",
-				"dest_uri": c.uri, "dest_table": "t", "mode": c.mode, "key_columns": []interface{}{"id"}}}
+			Config: map[string]any{"source_uri": "postgres://db/a", "source_query": "SELECT 1",
+				"dest_uri": c.uri, "dest_table": "t", "mode": c.mode, "key_columns": []any{"id"}}}
 
 		for _, check := range []struct {
 			pipeline models.Pipeline

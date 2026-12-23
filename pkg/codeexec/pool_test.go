@@ -27,7 +27,7 @@ func testPool(t *testing.T) *Pool {
 	return p
 }
 
-func inlineReq(script string, rows []map[string]interface{}, out string) Request {
+func inlineReq(script string, rows []map[string]any, out string) Request {
 	return Request{
 		Script:       script,
 		Interpreter:  "python3",
@@ -38,7 +38,7 @@ func inlineReq(script string, rows []map[string]interface{}, out string) Request
 	}
 }
 
-func inlineTSReq(t *testing.T, script string, rows []map[string]interface{}, out string) Request {
+func inlineTSReq(t *testing.T, script string, rows []map[string]any, out string) Request {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -54,11 +54,11 @@ func TestPoolRunsAndReusesTypeScriptWorkers(t *testing.T) {
 	p := testPool(t)
 	dir := t.TempDir()
 	script := `output_data = { columns, rows: rows.map(row => ({ a: row.a * 2 })) };`
-	first, err := p.Exec(context.Background(), inlineTSReq(t, script, []map[string]interface{}{{"a": float64(2)}}, filepath.Join(dir, "one.ndjson")))
+	first, err := p.Exec(context.Background(), inlineTSReq(t, script, []map[string]any{{"a": float64(2)}}, filepath.Join(dir, "one.ndjson")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := p.Exec(context.Background(), inlineTSReq(t, script, []map[string]interface{}{{"a": float64(3)}}, filepath.Join(dir, "two.ndjson")))
+	second, err := p.Exec(context.Background(), inlineTSReq(t, script, []map[string]any{{"a": float64(3)}}, filepath.Join(dir, "two.ndjson")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,14 +171,14 @@ func TestPoolReusesWarmWorkers(t *testing.T) {
 	dir := t.TempDir()
 	script := `output_data = {"columns": columns, "rows": [{"a": r["a"] * 2} for r in rows]}`
 
-	first, err := p.Exec(context.Background(), inlineReq(script, []map[string]interface{}{{"a": float64(1)}}, filepath.Join(dir, "o1.ndjson")))
+	first, err := p.Exec(context.Background(), inlineReq(script, []map[string]any{{"a": float64(1)}}, filepath.Join(dir, "o1.ndjson")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.Meta.Warm {
 		t.Fatal("first exec cannot be warm")
 	}
-	second, err := p.Exec(context.Background(), inlineReq(script, []map[string]interface{}{{"a": float64(2)}}, filepath.Join(dir, "o2.ndjson")))
+	second, err := p.Exec(context.Background(), inlineReq(script, []map[string]any{{"a": float64(2)}}, filepath.Join(dir, "o2.ndjson")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ for r in rows:
     if r["a"] > 100:
         emit(r)
 `
-	res, err := p.Exec(context.Background(), inlineReq(script, []map[string]interface{}{{"a": float64(1)}}, filepath.Join(dir, "z.ndjson")))
+	res, err := p.Exec(context.Background(), inlineReq(script, []map[string]any{{"a": float64(1)}}, filepath.Join(dir, "z.ndjson")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +412,7 @@ func TestReadFrameRefusesBadVersionAndOversize(t *testing.T) {
 func TestFrameRoundTrip(t *testing.T) {
 	var buf bytes.Buffer
 	msg := ExecMsg{ExecID: "x1", Script: "pass", TimeoutMs: 1000,
-		Input: ExecInput{Mode: "inline", Rows: []map[string]interface{}{{"a": 1.0}}}}
+		Input: ExecInput{Mode: "inline", Rows: []map[string]any{{"a": 1.0}}}}
 	if err := WriteFrame(&buf, FrameExec, msg); err != nil {
 		t.Fatal(err)
 	}

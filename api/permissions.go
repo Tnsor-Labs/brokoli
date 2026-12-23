@@ -98,7 +98,7 @@ func (pc *PermissionChecker) RequirePermission(perm models.Permission) func(http
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !pc.HasPermission(r, perm) {
-				AuditAuthzDenial(r, "authz.permission_denied", "permission", string(perm), map[string]interface{}{
+				AuditAuthzDenial(r, "authz.permission_denied", "permission", string(perm), map[string]any{
 					"reason": "insufficient_permissions",
 				})
 				writeJSON(w, http.StatusForbidden, map[string]string{

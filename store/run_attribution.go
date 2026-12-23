@@ -163,7 +163,7 @@ func getRunAttribution(db *sql.DB, dialect string, runIDs []string) (map[string]
 		return out, nil
 	}
 	placeholders := make([]string, len(runIDs))
-	args := make([]interface{}, len(runIDs))
+	args := make([]any, len(runIDs))
 	for i, id := range runIDs {
 		placeholders[i] = "?"
 		args[i] = id
@@ -228,7 +228,7 @@ func deleteRunAttribution(db *sql.DB, dialect string, runIDs []string) error {
 		return nil
 	}
 	placeholders := make([]string, len(runIDs))
-	args := make([]interface{}, len(runIDs))
+	args := make([]any, len(runIDs))
 	for i, id := range runIDs {
 		placeholders[i] = "?"
 		args[i] = id

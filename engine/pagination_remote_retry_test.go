@@ -69,12 +69,12 @@ func TestCancelStopsARemotePageRetrying(t *testing.T) {
 		ID: "remote-pagination-cancel", Name: "Remote pagination cancel", Enabled: true,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Source", Config: map[string]interface{}{
+			{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Source", Config: map[string]any{
 				"url": server.URL, "records": "results", "max_retries": float64(0),
-				"pagination": map[string]interface{}{"strategy": "offset", "page_size": float64(1)},
-				"execution":  map[string]interface{}{"page_max_retries": float64(6), "page_retry_backoff": "exponential"},
+				"pagination": map[string]any{"strategy": "offset", "page_size": float64(1)},
+				"execution":  map[string]any{"page_max_retries": float64(6), "page_retry_backoff": "exponential"},
 			}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": filepath.Join(t.TempDir(), "out.csv"), "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": filepath.Join(t.TempDir(), "out.csv"), "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "source", To: "sink"}},
 	}

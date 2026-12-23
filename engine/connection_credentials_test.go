@@ -93,7 +93,7 @@ func TestAnUnresolvableCredentialIsAnError(t *testing.T) {
 		{"env-extra", models.NodeTypeSourceAPI, []string{`connection "env-extra"`, "extra settings", "env://" + missingExtraVar}},
 	} {
 		t.Run(tc.connID, func(t *testing.T) {
-			cfg := map[string]interface{}{"conn_id": tc.connID}
+			cfg := map[string]any{"conn_id": tc.connID}
 			resolved, _, err := cr.ResolveWithWarningsIn(cfg, tc.nodeType, "")
 			if err == nil {
 				t.Fatalf("an unresolvable credential resolved without error: %v", resolved)
@@ -125,7 +125,7 @@ func TestAnUnresolvableCredentialIsAnError(t *testing.T) {
 	}
 
 	// And a reference that does resolve still does.
-	cfg, _, err := cr.ResolveWithWarningsIn(map[string]interface{}{"conn_id": "resolves"}, models.NodeTypeSourceDB, "")
+	cfg, _, err := cr.ResolveWithWarningsIn(map[string]any{"conn_id": "resolves"}, models.NodeTypeSourceDB, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestWithoutASecretsChainAConnectionIsUsedAsItIs(t *testing.T) {
 	c.Password = "already-resolved"
 	cr := NewConnectionResolver(&oneConnStore{conn: c}, nil)
 
-	cfg, _, err := cr.ResolveWithWarningsIn(map[string]interface{}{"conn_id": "wrong-key"}, models.NodeTypeSourceDB, "")
+	cfg, _, err := cr.ResolveWithWarningsIn(map[string]any{"conn_id": "wrong-key"}, models.NodeTypeSourceDB, "")
 	if err != nil {
 		t.Fatalf("a resolver with no secrets chain refused an already-resolved connection: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestALegacyPlaintextPasswordIsKept(t *testing.T) {
 		ConnID: "legacy", Type: models.ConnTypePostgres, Host: "db.invalid", Port: 5432, Schema: "db", Login: "u",
 		Password: "plain-old-password",
 	}})
-	cfg, _, err := cr.ResolveWithWarningsIn(map[string]interface{}{"conn_id": "legacy"}, models.NodeTypeSourceDB, "")
+	cfg, _, err := cr.ResolveWithWarningsIn(map[string]any{"conn_id": "legacy"}, models.NodeTypeSourceDB, "")
 	if err != nil {
 		t.Fatalf("a legacy plaintext password was refused: %v", err)
 	}
@@ -181,9 +181,9 @@ func TestARunFailsOnAnUnresolvableCredentialAndSaysWhy(t *testing.T) {
 		want string
 	}{
 		{"source_db", models.Node{ID: "q", Name: "q", Type: models.NodeTypeSourceDB,
-			Config: map[string]interface{}{"conn_id": "env-password", "query": "select 1"}}, "env://" + missingEnvVar},
+			Config: map[string]any{"conn_id": "env-password", "query": "select 1"}}, "env://" + missingEnvVar},
 		{"migrate", models.Node{ID: "m", Name: "m", Type: models.NodeTypeMigrate,
-			Config: map[string]interface{}{"source_conn_id": "wrong-key", "dest_conn_id": "resolves",
+			Config: map[string]any{"source_conn_id": "wrong-key", "dest_conn_id": "resolves",
 				"source_query": "select 1", "dest_table": "t"}}, "source: connection \"wrong-key\""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

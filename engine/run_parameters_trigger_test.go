@@ -35,11 +35,11 @@ func newParameterizedTestEngine(t *testing.T) (*Engine, *store.SQLiteStore, stri
 			ID:     "source",
 			Type:   models.NodeTypeSourceFile,
 			Name:   "Source",
-			Config: map[string]interface{}{"path": csvPath, "format": "csv"},
+			Config: map[string]any{"path": csvPath, "format": "csv"},
 		}},
-		Parameters: map[string]interface{}{
-			"region":    map[string]interface{}{"type": map[string]interface{}{"kind": "string"}, "required": true},
-			"threshold": map[string]interface{}{"type": map[string]interface{}{"kind": "float64"}, "required": false, "default": 0.5},
+		Parameters: map[string]any{
+			"region":    map[string]any{"type": map[string]any{"kind": "string"}, "required": true},
+			"threshold": map[string]any{"type": map[string]any{"kind": "float64"}, "required": false, "default": 0.5},
 		},
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),
@@ -55,7 +55,7 @@ func newParameterizedTestEngine(t *testing.T) (*Engine, *store.SQLiteStore, stri
 func TestRunPipelineAsyncWithParameters_ResolvesAndPersistsOnInProcessPath(t *testing.T) {
 	eng, s, pipelineID := newParameterizedTestEngine(t)
 
-	runID, err := eng.RunPipelineAsyncWithParameters(pipelineID, nil, map[string]interface{}{"region": "us-east"})
+	runID, err := eng.RunPipelineAsyncWithParameters(pipelineID, nil, map[string]any{"region": "us-east"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestRunPipelineAsyncWithParameters_ResolvesAndPersistsOnJobQueuePath(t *tes
 	queue := &recordingJobQueue{}
 	eng.JobQueue = queue
 
-	runID, err := eng.RunPipelineAsyncWithParameters(pipelineID, nil, map[string]interface{}{"region": "eu-west", "threshold": 0.9})
+	runID, err := eng.RunPipelineAsyncWithParameters(pipelineID, nil, map[string]any{"region": "eu-west", "threshold": 0.9})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestRunPipelineAsyncWithParameters_MissingRequired_RejectsBeforeCreatingRun
 		t.Fatal(err)
 	}
 
-	_, err = eng.RunPipelineAsyncWithParameters(pipelineID, nil, map[string]interface{}{})
+	_, err = eng.RunPipelineAsyncWithParameters(pipelineID, nil, map[string]any{})
 	if !errors.Is(err, ErrParameterResolution) {
 		t.Fatalf("err = %v, want ErrParameterResolution", err)
 	}
@@ -147,7 +147,7 @@ func TestRunPipelineAsyncWithParameters_NoDeclaredParameters_TypedParamsIgnored(
 			ID:     "source",
 			Type:   models.NodeTypeSourceFile,
 			Name:   "Source",
-			Config: map[string]interface{}{"path": csvPath, "format": "csv"},
+			Config: map[string]any{"path": csvPath, "format": "csv"},
 		}},
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),
@@ -160,7 +160,7 @@ func TestRunPipelineAsyncWithParameters_NoDeclaredParameters_TypedParamsIgnored(
 	// Submitting a typed parameter that the pipeline never declared must not
 	// error: ResolveParameters is skipped entirely when len(pipe.Parameters)
 	// == 0 (engine.go's own documented short-circuit).
-	if _, err := eng.RunPipelineAsyncWithParameters(pipeline.ID, nil, map[string]interface{}{"whatever": true}); err != nil {
+	if _, err := eng.RunPipelineAsyncWithParameters(pipeline.ID, nil, map[string]any{"whatever": true}); err != nil {
 		t.Fatalf("unexpected error for an unparameterized pipeline: %v", err)
 	}
 }

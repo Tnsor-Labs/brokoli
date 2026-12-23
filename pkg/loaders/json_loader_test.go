@@ -121,7 +121,7 @@ func TestJSONLoader_Load(t *testing.T) {
 				}
 
 				// Nested objects are kept as maps (not stringified)
-				addressMap, ok := ds.Rows[0]["address"].(map[string]interface{})
+				addressMap, ok := ds.Rows[0]["address"].(map[string]any)
 				if !ok {
 					t.Errorf("Expected address to be a map, got %T", ds.Rows[0]["address"])
 				}

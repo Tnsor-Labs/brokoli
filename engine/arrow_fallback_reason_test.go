@@ -9,7 +9,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
-func oneColumn(vals ...interface{}) *common.DataSet {
+func oneColumn(vals ...any) *common.DataSet {
 	ds := &common.DataSet{Columns: []string{"c"}}
 	for _, v := range vals {
 		ds.Rows = append(ds.Rows, common.DataRow{"c": v})
@@ -25,8 +25,8 @@ func TestArrowSchemaForSaysWhyItDeclined(t *testing.T) {
 		ds   *common.DataSet
 		want []string
 	}{
-		{"nested object", oneColumn(map[string]interface{}{"a": 1.0}), []string{`column "c"`, "nested object"}},
-		{"list", oneColumn([]interface{}{1.0}), []string{`column "c"`, "list"}},
+		{"nested object", oneColumn(map[string]any{"a": 1.0}), []string{`column "c"`, "nested object"}},
+		{"list", oneColumn([]any{1.0}), []string{`column "c"`, "list"}},
 		{"mixed types", oneColumn("x", true), []string{`column "c"`, "utf8", "bool"}},
 		{"all null", oneColumn(nil, nil), []string{`column "c"`, "null in every row"}},
 		{"lossy widening", oneColumn(1.5, int64(1)<<60+1), []string{`column "c"`, "2^53"}},
@@ -61,7 +61,7 @@ func TestArrowSchemaForSaysWhyItDeclined(t *testing.T) {
 func TestSpillAnnouncesWhyADatasetMissedArrow(t *testing.T) {
 	logged := captureFallbackLog(t)
 	outputs := newNodeOutputs(newSQLArtifactTestStore(t).Blobs(), "run-fallback", 1)
-	nested := oneColumn(map[string]interface{}{"a": 1.0})
+	nested := oneColumn(map[string]any{"a": 1.0})
 	for range 3 {
 		ref, err := outputs.spill(nested, "")
 		if err != nil {
@@ -81,7 +81,7 @@ func TestSpillAnnouncesWhyADatasetMissedArrow(t *testing.T) {
 	}
 	// Asking for NDJSON is a choice, not a fallback, and an Arrow dataset
 	// has nothing to report.
-	if _, err := outputs.spill(oneColumn(map[string]interface{}{"b": 2.0}), artifact.FormatNDJSON); err != nil {
+	if _, err := outputs.spill(oneColumn(map[string]any{"b": 2.0}), artifact.FormatNDJSON); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := outputs.spill(oneColumn(int64(1)), ""); err != nil {

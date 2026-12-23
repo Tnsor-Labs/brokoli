@@ -237,9 +237,9 @@ func migrateTable(src, dst *sql.DB, table, columns string, destIsPG bool) (int, 
 
 	count := 0
 	for rows.Next() {
-		// Scan all columns as interface{}
-		values := make([]interface{}, len(cols))
-		ptrs := make([]interface{}, len(cols))
+		// Scan all columns as any
+		values := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
 		for i := range values {
 			ptrs[i] = &values[i]
 		}

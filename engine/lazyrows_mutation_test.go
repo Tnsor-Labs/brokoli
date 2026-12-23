@@ -24,13 +24,13 @@ func runMutationPipeline(t *testing.T, id, script string) (string, error) {
 		Nodes: []models.Node{
 			{ID: "gen", Type: models.NodeTypeCode, Name: "Generate",
 				Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-				Config: map[string]interface{}{"script": `
+				Config: map[string]any{"script": `
 output_data = {"columns": ["name", "n"], "rows": [{"name": "alice", "n": 1}, {"name": "bob", "n": 2}, {"name": "carol", "n": 3}]}
 `}},
 			{ID: "mid", Type: models.NodeTypeCode, Name: "Mid",
-				Config: map[string]interface{}{"script": script}},
+				Config: map[string]any{"script": script}},
 			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out",
-				Config: map[string]interface{}{"path": out, "format": "csv"}},
+				Config: map[string]any{"path": out, "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "gen", To: "mid"}, {From: "mid", To: "sink"}},
 	}
@@ -201,11 +201,11 @@ func TestLazyRowsJournalsAreCleanedUp(t *testing.T) {
 			Nodes: []models.Node{
 				{ID: "gen", Type: models.NodeTypeCode, Name: "g",
 					Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-					Config:       map[string]interface{}{"script": `output_data = {"columns": ["n"], "rows": [{"n": i} for i in range(500)]}`}},
+					Config:       map[string]any{"script": `output_data = {"columns": ["n"], "rows": [{"n": i} for i in range(500)]}`}},
 				{ID: "mid", Type: models.NodeTypeCode, Name: "m",
-					Config: map[string]interface{}{"script": "for r in rows:\n    r[\"n\"] = r[\"n\"] + 1\noutput_data = {\"columns\": columns, \"rows\": rows}\n"}},
+					Config: map[string]any{"script": "for r in rows:\n    r[\"n\"] = r[\"n\"] + 1\noutput_data = {\"columns\": columns, \"rows\": rows}\n"}},
 				{ID: "sink", Type: models.NodeTypeSinkFile, Name: "s",
-					Config: map[string]interface{}{"path": out, "format": "csv"}},
+					Config: map[string]any{"path": out, "format": "csv"}},
 			},
 			Edges: []models.Edge{{From: "gen", To: "mid"}, {From: "mid", To: "sink"}},
 		}

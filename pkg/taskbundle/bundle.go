@@ -395,7 +395,7 @@ func Assemble(files map[string]string, manifest *Manifest) ([]byte, error) {
 // input files produce byte-identical archives regardless of wall clock.
 var timeZero time.Time
 
-func mustJSON(v interface{}) []byte {
+func mustJSON(v any) []byte {
 	b, err := json.Marshal(v)
 	if err != nil {
 		panic(err)

@@ -130,7 +130,7 @@ func TestPipelineUpdate_AcceptsIR21(t *testing.T) {
 		ID:        "pipeline-1",
 		IRVersion: "2.0",
 		Name:      "Existing",
-		Nodes:     []models.Node{{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/tmp/input.csv"}}},
+		Nodes:     []models.Node{{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/input.csv"}}},
 		Edges:     []models.Edge{},
 		CreatedAt: now,
 		UpdatedAt: now,

@@ -17,16 +17,16 @@ import (
 
 var validDigest = "sha256:" + strings.Repeat("a", 64)
 
-func bundleConfig(over map[string]interface{}) *models.Pipeline {
+func bundleConfig(over map[string]any) *models.Pipeline {
 	nodes := []models.Node{
-		{ID: "src", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{"path": "/tmp/in.csv"}},
-		{ID: "code", Type: models.NodeTypeCode, Name: "Code", Config: map[string]interface{}{
-			"task_bundle": map[string]interface{}{"digest": validDigest, "format": taskbundle.Format},
+		{ID: "src", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{"path": "/tmp/in.csv"}},
+		{ID: "code", Type: models.NodeTypeCode, Name: "Code", Config: map[string]any{
+			"task_bundle": map[string]any{"digest": validDigest, "format": taskbundle.Format},
 		}},
 	}
 	if over != nil {
 		nodes = []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{"path": "/tmp/in.csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{"path": "/tmp/in.csv"}},
 			{ID: "code", Type: models.NodeTypeCode, Name: "Code", Config: over},
 		}
 	}
@@ -48,48 +48,48 @@ func TestValidateTaskBundle_CapabilitiesAdvertiseTheFeature(t *testing.T) {
 }
 
 func TestValidateTaskBundle_MalformedReferencesRejected(t *testing.T) {
-	ok := func(c map[string]interface{}) bool {
+	ok := func(c map[string]any) bool {
 		return !ValidatePipeline(bundleConfig(c)).HasErrors()
 	}
 	cases := map[string]struct {
-		config map[string]interface{}
+		config map[string]any
 		want   string
 	}{
 		"not an object": {
-			config: map[string]interface{}{"task_bundle": "sha256:abc"},
+			config: map[string]any{"task_bundle": "sha256:abc"},
 			want:   "'task_bundle' must be an object",
 		},
 		"missing digest": {
-			config: map[string]interface{}{"task_bundle": map[string]interface{}{"format": taskbundle.Format}},
+			config: map[string]any{"task_bundle": map[string]any{"format": taskbundle.Format}},
 			want:   "task_bundle.digest",
 		},
 		"bad digest charset": {
-			config: map[string]interface{}{"task_bundle": map[string]interface{}{"digest": "sha256:XYZ", "format": taskbundle.Format}},
+			config: map[string]any{"task_bundle": map[string]any{"digest": "sha256:XYZ", "format": taskbundle.Format}},
 			want:   "task_bundle.digest",
 		},
 		"short digest": {
-			config: map[string]interface{}{"task_bundle": map[string]interface{}{"digest": "sha256:abc", "format": taskbundle.Format}},
+			config: map[string]any{"task_bundle": map[string]any{"digest": "sha256:abc", "format": taskbundle.Format}},
 			want:   "task_bundle.digest",
 		},
 		"wrong scheme": {
-			config: map[string]interface{}{"task_bundle": map[string]interface{}{"digest": "md5:" + strings.Repeat("a", 64), "format": taskbundle.Format}},
+			config: map[string]any{"task_bundle": map[string]any{"digest": "md5:" + strings.Repeat("a", 64), "format": taskbundle.Format}},
 			want:   "task_bundle.digest",
 		},
 		"unknown format": {
-			config: map[string]interface{}{"task_bundle": map[string]interface{}{"digest": validDigest, "format": "task-bundle/9"}},
+			config: map[string]any{"task_bundle": map[string]any{"digest": validDigest, "format": "task-bundle/9"}},
 			want:   "task_bundle.format",
 		},
 		"both script and bundle": {
-			config: map[string]interface{}{
+			config: map[string]any{
 				"script":      "output_data = {}",
-				"task_bundle": map[string]interface{}{"digest": validDigest, "format": taskbundle.Format},
+				"task_bundle": map[string]any{"digest": validDigest, "format": taskbundle.Format},
 			},
 			want: "mutually exclusive",
 		},
 		"typescript bundle": {
-			config: map[string]interface{}{
+			config: map[string]any{
 				"language":    "typescript",
-				"task_bundle": map[string]interface{}{"digest": validDigest, "format": taskbundle.Format},
+				"task_bundle": map[string]any{"digest": validDigest, "format": taskbundle.Format},
 			},
 			want: "python bundles",
 		},

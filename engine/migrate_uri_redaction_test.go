@@ -75,7 +75,7 @@ func TestRunMigrate_LogDoesNotLeakSourcePassword(t *testing.T) {
 		Name: "mig redact",
 		Nodes: []models.Node{{
 			ID: "mig", Type: models.NodeTypeMigrate, Name: "Mig",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"source_uri":   sourceURI,
 				"source_query": "SELECT 1",
 				"dest_uri":     filepath.Join(dir, "dst.db"),

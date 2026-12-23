@@ -40,7 +40,7 @@ func validateWorkerCapabilitiesFixture(t *testing.T, sch *jsonschema.Schema, pat
 		t.Fatalf("read %s: %v", path, err)
 	}
 	if stripViolationField {
-		var m map[string]interface{}
+		var m map[string]any
 		if err := json.Unmarshal(data, &m); err != nil {
 			t.Fatalf("%s: unmarshal for _violation strip: %v", path, err)
 		}
@@ -110,18 +110,18 @@ func TestWorkerCapabilitiesNegativeFixturesAreRejected(t *testing.T) {
 // fixture files above don't each get their own file for.
 func TestWorkerCapabilitiesSchemaStructuralCases(t *testing.T) {
 	sch := compileWorkerCapabilitiesSchema(t)
-	base := func() map[string]interface{} {
-		return map[string]interface{}{
+	base := func() map[string]any {
+		return map[string]any{
 			"worker_id": "w",
-			"protocols": []interface{}{"brokoli.instance/v2"},
-			"platform":  map[string]interface{}{"os": "linux", "arch": "amd64"},
-			"runtimes":  []interface{}{},
-			"io":        []interface{}{"batch-reference"},
-			"isolation": []interface{}{"process"},
-			"resources": map[string]interface{}{"cpu_millis": 1000, "memory_bytes": 1073741824},
+			"protocols": []any{"brokoli.instance/v2"},
+			"platform":  map[string]any{"os": "linux", "arch": "amd64"},
+			"runtimes":  []any{},
+			"io":        []any{"batch-reference"},
+			"isolation": []any{"process"},
+			"resources": map[string]any{"cpu_millis": 1000, "memory_bytes": 1073741824},
 		}
 	}
-	validate := func(t *testing.T, m map[string]interface{}) error {
+	validate := func(t *testing.T, m map[string]any) error {
 		t.Helper()
 		data, err := json.Marshal(m)
 		if err != nil {
@@ -150,7 +150,7 @@ func TestWorkerCapabilitiesSchemaStructuralCases(t *testing.T) {
 
 	t.Run("runtime adapter version is optional", func(t *testing.T) {
 		m := base()
-		m["runtimes"] = []interface{}{map[string]interface{}{"class": "native", "versions": []interface{}{"1.0.0"}}}
+		m["runtimes"] = []any{map[string]any{"class": "native", "versions": []any{"1.0.0"}}}
 		if err := validate(t, m); err != nil {
 			t.Fatalf("a runtime with no adapter version should be accepted: %v", err)
 		}
@@ -158,7 +158,7 @@ func TestWorkerCapabilitiesSchemaStructuralCases(t *testing.T) {
 
 	t.Run("isolation accepts a mechanism name outside any fixed list", func(t *testing.T) {
 		m := base()
-		m["isolation"] = []interface{}{"gvisor"}
+		m["isolation"] = []any{"gvisor"}
 		if err := validate(t, m); err != nil {
 			t.Fatalf("isolation is deliberately not a closed enum: %v", err)
 		}
@@ -166,7 +166,7 @@ func TestWorkerCapabilitiesSchemaStructuralCases(t *testing.T) {
 
 	t.Run("empty protocols array is rejected", func(t *testing.T) {
 		m := base()
-		m["protocols"] = []interface{}{}
+		m["protocols"] = []any{}
 		if err := validate(t, m); err == nil {
 			t.Fatal("expected rejection of an empty protocols array (minItems: 1)")
 		}
@@ -174,7 +174,7 @@ func TestWorkerCapabilitiesSchemaStructuralCases(t *testing.T) {
 
 	t.Run("runtime with empty versions array is rejected", func(t *testing.T) {
 		m := base()
-		m["runtimes"] = []interface{}{map[string]interface{}{"class": "python", "versions": []interface{}{}}}
+		m["runtimes"] = []any{map[string]any{"class": "python", "versions": []any{}}}
 		if err := validate(t, m); err == nil {
 			t.Fatal("expected rejection of a runtime capability with an empty versions array")
 		}

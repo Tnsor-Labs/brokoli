@@ -24,8 +24,8 @@ func ordersPipeline() *models.Pipeline {
 		ID: "p-orders", PipelineID: "orders", Name: "orders", Enabled: true, WorkspaceID: models.DefaultWorkspaceID,
 		Schedule: "0 * * * *",
 		Nodes: []models.Node{
-			{ID: "fetch", Type: "source_api", Name: "Fetch", Position: models.Position{X: 40, Y: 60}, Config: map[string]interface{}{"url": "https://shop.example.com/v1/orders", "timeout": 15}},
-			{ID: "clean", Type: "transform", Name: "Clean", Config: map[string]interface{}{"rules": []interface{}{}}},
+			{ID: "fetch", Type: "source_api", Name: "Fetch", Position: models.Position{X: 40, Y: 60}, Config: map[string]any{"url": "https://shop.example.com/v1/orders", "timeout": 15}},
+			{ID: "clean", Type: "transform", Name: "Clean", Config: map[string]any{"rules": []any{}}},
 		},
 		Edges: []models.Edge{{From: "fetch", To: "clean"}},
 	}
@@ -85,7 +85,7 @@ func TestAnAgentProposesAndAPersonApplies(t *testing.T) {
 	def := b.edited(id, func(p *models.Pipeline) {
 		p.Nodes[0].Config["url"] = "https://shop.example.com/v2/orders"
 		p.Nodes[0].Position = models.Position{} // sent without its layout
-		p.Nodes = append(p.Nodes, models.Node{ID: "save", Type: "sink_file", Name: "Save", Config: map[string]interface{}{"path": "/tmp/o.csv", "format": "csv"}})
+		p.Nodes = append(p.Nodes, models.Node{ID: "save", Type: "sink_file", Name: "Save", Config: map[string]any{"path": "/tmp/o.csv", "format": "csv"}})
 		p.Edges = append(p.Edges, models.Edge{From: "clean", To: "save"})
 		p.Schedule = "*/30 * * * *"
 		p.ID, p.Source = "something-else", "git" // identity is the pipeline's, whatever is sent
@@ -421,16 +421,16 @@ func TestTestingAChangeRequest(t *testing.T) {
 	b.seedPipeline(&models.Pipeline{
 		ID: "p-calc", Name: "calc", Enabled: true, WorkspaceID: models.DefaultWorkspaceID,
 		Nodes: []models.Node{
-			{ID: "src", Type: "source_file", Name: "Orders", Config: map[string]interface{}{"path": in, "format": "csv"}},
-			{ID: "tf", Type: "transform", Name: "Totals", Config: map[string]interface{}{"rules": []interface{}{}}},
-			{ID: "dst", Type: "sink_file", Name: "Save", Config: map[string]interface{}{"path": out, "format": "csv"}},
+			{ID: "src", Type: "source_file", Name: "Orders", Config: map[string]any{"path": in, "format": "csv"}},
+			{ID: "tf", Type: "transform", Name: "Totals", Config: map[string]any{"rules": []any{}}},
+			{ID: "dst", Type: "sink_file", Name: "Save", Config: map[string]any{"path": out, "format": "csv"}},
 		},
 		Edges: []models.Edge{{From: "src", To: "tf"}, {From: "tf", To: "dst"}},
 	})
 	id := b.pipelineID("calc")
 	_, agent := b.agent("triage-bot", "", "ada", "ada", true)
 	def := b.edited(id, func(p *models.Pipeline) {
-		p.Nodes[1].Config["rules"] = []interface{}{map[string]interface{}{"type": "add_column", "name": "total", "expression": "price * qty"}}
+		p.Nodes[1].Config["rules"] = []any{map[string]any{"type": "add_column", "name": "total", "expression": "price * qty"}}
 	})
 	code, cr, raw := b.propose(agent, id, def, "Add the order total")
 	if code != http.StatusCreated {
@@ -480,7 +480,7 @@ func TestTestingAChangeRequest(t *testing.T) {
 	if runs, _ := b.s.ListRunsByPipeline(id, 10); len(runs) != 0 {
 		t.Fatalf("testing a change left %d runs", len(runs))
 	}
-	if p, _ := b.s.GetPipeline(id); len(p.Nodes[1].Config["rules"].([]interface{})) != 0 {
+	if p, _ := b.s.GetPipeline(id); len(p.Nodes[1].Config["rules"].([]any)) != 0 {
 		t.Fatal("testing a change changed the pipeline")
 	}
 }

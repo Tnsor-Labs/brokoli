@@ -76,8 +76,8 @@ func runFileToSink(t *testing.T, csvPath, destURI, table, mode string) *models.R
 	p := &models.Pipeline{
 		ID: "rerun-" + table + "-" + time.Now().Format("150405.000000000"), Name: table, Enabled: true,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: map[string]interface{}{
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: map[string]any{
 				"uri": destURI, "table": table, "create_table": true, "mode": mode,
 			}},
 		},

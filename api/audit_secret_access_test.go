@@ -18,7 +18,7 @@ func TestConnectionTestAuditsCredentialAccess(t *testing.T) {
 	// A stored connection with an inline password that will be encrypted at
 	// rest, then decrypted by the test. The host is unreachable so the test
 	// fails fast; the credential access is audited regardless.
-	create := map[string]interface{}{
+	create := map[string]any{
 		"conn_id": "acct-pg", "type": "postgres",
 		"host": "127.0.0.1", "port": 1, "schema": "postgres",
 		"login": "svc", "password": "s3cr3t-stored-pw",
@@ -33,7 +33,7 @@ func TestConnectionTestAuditsCredentialAccess(t *testing.T) {
 
 	w := doJSON(t, r, "POST", "/api/connections/acct-pg/test", nil)
 	// The test is expected to fail to connect; what matters is the audit.
-	var out map[string]interface{}
+	var out map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 
 	var accessed *struct{ action, resourceID string }

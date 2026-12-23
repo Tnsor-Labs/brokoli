@@ -48,8 +48,8 @@ func TestNotifyGivesUpWhenItsAttemptTimesOut(t *testing.T) {
 	now := time.Now().UTC()
 	pipe := &models.Pipeline{ID: "notify-timeout", Name: "notify timeout", CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "src", Config: map[string]interface{}{"path": csv, "format": "csv"}},
-			{ID: "notify", Type: models.NodeTypeNotify, Name: "notify", Config: map[string]interface{}{
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "src", Config: map[string]any{"path": csv, "format": "csv"}},
+			{ID: "notify", Type: models.NodeTypeNotify, Name: "notify", Config: map[string]any{
 				"notify_type": "webhook", "webhook_url": srv.URL, "message": "done", "timeout": float64(2),
 			}},
 		},

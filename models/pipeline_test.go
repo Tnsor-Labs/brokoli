@@ -215,7 +215,7 @@ func TestPipelineValidate_ConditionalEdgesRequireIR21(t *testing.T) {
 		Name:      "conditional",
 		IRVersion: "2.0",
 		Nodes: []Node{
-			{ID: "check", Type: NodeTypeCondition, Config: map[string]interface{}{"expression": "always_true"}},
+			{ID: "check", Type: NodeTypeCondition, Config: map[string]any{"expression": "always_true"}},
 			{ID: "yes", Type: NodeTypeNotify},
 		},
 		Edges: []Edge{{From: "check", To: "yes", Condition: &condition}},
@@ -242,7 +242,7 @@ func TestPipelineValidate_IR21ConditionGraphFailsClosed(t *testing.T) {
 		IRVersion: ConditionalEdgesIRVersion,
 		Nodes: []Node{
 			{ID: "source", Type: NodeTypeSourceFile},
-			{ID: "check", Type: NodeTypeCondition, Config: map[string]interface{}{"expression": "always_false"}},
+			{ID: "check", Type: NodeTypeCondition, Config: map[string]any{"expression": "always_false"}},
 			{ID: "no", Type: NodeTypeNotify},
 		},
 		Edges: []Edge{
@@ -270,7 +270,7 @@ func TestPipelineValidate_IR21ConditionGraphFailsClosed(t *testing.T) {
 
 	unsupportedExpression := base
 	unsupportedExpression.Nodes = append([]Node(nil), base.Nodes...)
-	unsupportedExpression.Nodes[1].Config = map[string]interface{}{"expression": "python()"}
+	unsupportedExpression.Nodes[1].Config = map[string]any{"expression": "python()"}
 	if err := unsupportedExpression.Validate(); err == nil || !strings.Contains(err.Error(), "unsupported expression") {
 		t.Fatalf("unsupported condition expression error = %v", err)
 	}

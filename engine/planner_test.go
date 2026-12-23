@@ -11,7 +11,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 )
 
-func node(id, typ string, cfg map[string]interface{}) models.Node {
+func node(id, typ string, cfg map[string]any) models.Node {
 	return models.Node{ID: id, Type: models.NodeType(typ), Name: id, Config: cfg}
 }
 
@@ -41,10 +41,10 @@ func TestPlanStagesFollowDependencyWaves(t *testing.T) {
 	p := &models.Pipeline{
 		PipelineID: "waves",
 		Nodes: []models.Node{
-			node("a", "source_file", map[string]interface{}{"path": "/a"}),
-			node("b", "source_file", map[string]interface{}{"path": "/b"}),
-			node("j", "join", map[string]interface{}{"left_key": "id"}),
-			node("s", "sink_file", map[string]interface{}{"path": "/o"}),
+			node("a", "source_file", map[string]any{"path": "/a"}),
+			node("b", "source_file", map[string]any{"path": "/b"}),
+			node("j", "join", map[string]any{"left_key": "id"}),
+			node("s", "sink_file", map[string]any{"path": "/o"}),
 		},
 		Edges: []models.Edge{
 			{From: "a", To: "j"}, {From: "b", To: "j"}, {From: "j", To: "s"},
@@ -70,7 +70,7 @@ func TestPlanStagesFollowDependencyWaves(t *testing.T) {
 
 func TestPlanSingleNodeShape(t *testing.T) {
 	p := &models.Pipeline{PipelineID: "s", Nodes: []models.Node{
-		node("x", "transform", map[string]interface{}{}),
+		node("x", "transform", map[string]any{}),
 	}}
 	plan, _ := PlanPipeline(p)
 	u := unitByNode(plan, "x")
@@ -82,11 +82,11 @@ func TestPlanSingleNodeShape(t *testing.T) {
 
 func TestPlanExpansionIsRuntimeResolvedWorkUnitRetry(t *testing.T) {
 	p := &models.Pipeline{PipelineID: "exp", Nodes: []models.Node{
-		node("src", "source_file", map[string]interface{}{"path": "/a"}),
-		node("fan", "code", map[string]interface{}{
+		node("src", "source_file", map[string]any{"path": "/a"}),
+		node("fan", "code", map[string]any{
 			"script": "x",
-			"expansion": map[string]interface{}{
-				"over":          map[string]interface{}{"item": "src"},
+			"expansion": map[string]any{
+				"over":          map[string]any{"item": "src"},
 				"max_instances": float64(8),
 			},
 		}),
@@ -117,10 +117,10 @@ func TestPlanExpansionIsRuntimeResolvedWorkUnitRetry(t *testing.T) {
 
 func TestPlanPaginationConcurrencyFromExecutionPolicy(t *testing.T) {
 	p := &models.Pipeline{PipelineID: "pag", Nodes: []models.Node{
-		node("api", "source_api", map[string]interface{}{
+		node("api", "source_api", map[string]any{
 			"url":        "https://x",
-			"pagination": map[string]interface{}{"strategy": "offset"},
-			"execution":  map[string]interface{}{"max_concurrency": float64(6)},
+			"pagination": map[string]any{"strategy": "offset"},
+			"execution":  map[string]any{"max_concurrency": float64(6)},
 		}),
 	}}
 	plan, _ := PlanPipeline(p)
@@ -134,9 +134,9 @@ func TestPlanPaginationConcurrencyFromExecutionPolicy(t *testing.T) {
 func TestPlanPaginationDefaultConcurrency(t *testing.T) {
 	// No execution policy -> default max_concurrency 1 (matches the fetcher).
 	p := &models.Pipeline{PipelineID: "pag", Nodes: []models.Node{
-		node("api", "source_api", map[string]interface{}{
+		node("api", "source_api", map[string]any{
 			"url":        "https://x",
-			"pagination": map[string]interface{}{"strategy": "offset"},
+			"pagination": map[string]any{"strategy": "offset"},
 		}),
 	}}
 	u := unitByNode(mustPlan(t, p), "api")
@@ -167,10 +167,10 @@ func mustPlan(t *testing.T, p *models.Pipeline) *models.PhysicalPlan {
 // failure policy, read from the same parsed config the runtime uses.
 func TestPlanMapStatesKeyParallelismAndPolicy(t *testing.T) {
 	p := &models.Pipeline{PipelineID: "map", Nodes: []models.Node{
-		node("src", "source_file", map[string]interface{}{"path": "/a"}),
-		node("fan", "code", map[string]interface{}{
+		node("src", "source_file", map[string]any{"path": "/a"}),
+		node("fan", "code", map[string]any{
 			"script": "x",
-			"map": map[string]interface{}{
+			"map": map[string]any{
 				"over": "src", "key": "table_name", "max_items": float64(50),
 				"max_parallel": float64(6), "on_item_failure": "skip",
 			},

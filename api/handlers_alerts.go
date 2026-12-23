@@ -84,7 +84,7 @@ func (h *AlertHandler) List(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"alerts":       alerts,
 		"unread_count": unread,
 	})

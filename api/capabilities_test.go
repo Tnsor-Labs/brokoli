@@ -33,7 +33,7 @@ func TestCapabilitiesHandler(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	var body map[string]interface{}
+	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestCapabilitiesHandler(t *testing.T) {
 		t.Errorf("expected ir_version 2.0, got %v", body["ir_version"])
 	}
 
-	supported, ok := body["supported_ir_versions"].([]interface{})
+	supported, ok := body["supported_ir_versions"].([]any)
 	if !ok || len(supported) == 0 {
 		t.Fatalf("expected non-empty supported_ir_versions, got %v", body["supported_ir_versions"])
 	}
@@ -65,7 +65,7 @@ func TestCapabilitiesHandler(t *testing.T) {
 		t.Error("expected supported_plugin_protocol_versions to be present")
 	}
 
-	pkgVersions, ok := body["supported_packaging_versions"].([]interface{})
+	pkgVersions, ok := body["supported_packaging_versions"].([]any)
 	if !ok || len(pkgVersions) == 0 {
 		t.Fatalf("expected non-empty supported_packaging_versions, got %v", body["supported_packaging_versions"])
 	}
@@ -79,7 +79,7 @@ func TestCapabilitiesHandler(t *testing.T) {
 		t.Errorf("expected supported_packaging_versions to include 1, got %v", pkgVersions)
 	}
 
-	runtimeClasses, ok := body["supported_runtime_classes"].([]interface{})
+	runtimeClasses, ok := body["supported_runtime_classes"].([]any)
 	if !ok || len(runtimeClasses) == 0 {
 		t.Fatalf("expected non-empty supported_runtime_classes, got %v", body["supported_runtime_classes"])
 	}
@@ -97,7 +97,7 @@ func TestCapabilitiesHandler(t *testing.T) {
 		}
 	}
 
-	nodeCaps, ok := body["node_capabilities"].([]interface{})
+	nodeCaps, ok := body["node_capabilities"].([]any)
 	if !ok || len(nodeCaps) == 0 {
 		t.Fatalf("expected non-empty node_capabilities, got %v", body["node_capabilities"])
 	}
@@ -118,7 +118,7 @@ func TestCapabilitiesHandler(t *testing.T) {
 	if body["node_type_capabilities"] == nil {
 		t.Error("expected node_type_capabilities to be present")
 	}
-	if languages, ok := body["code_languages"].([]interface{}); !ok || len(languages) != 1 || languages[0] != "python" {
+	if languages, ok := body["code_languages"].([]any); !ok || len(languages) != 1 || languages[0] != "python" {
 		t.Errorf("unexpected Python-only code_languages: %v", body["code_languages"])
 	}
 	if body["code_js_wrapper_version"] != float64(1) {
@@ -134,7 +134,7 @@ func TestCapabilitiesHandler(t *testing.T) {
 		t.Errorf("code_wrapper_version missing or wrong: %v", body["code_wrapper_version"])
 	}
 
-	features, ok := body["supported_execution_features"].([]interface{})
+	features, ok := body["supported_execution_features"].([]any)
 	if !ok || len(features) == 0 {
 		t.Fatalf("expected supported_execution_features, got %v", body["supported_execution_features"])
 	}
@@ -224,14 +224,14 @@ func TestCapabilitiesAdvertiseTypeScriptOnlyWhenNodeResolves(t *testing.T) {
 	t.Cleanup(func() { SetCodeRuntime("") })
 	rec := httptest.NewRecorder()
 	CapabilitiesHandler(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
-	var body map[string]interface{}
+	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
 	if body["code_js_wrapper_version"] != float64(1) {
 		t.Fatalf("wrong JS wrapper version: %v", body["code_js_wrapper_version"])
 	}
-	features := body["supported_execution_features"].([]interface{})
+	features := body["supported_execution_features"].([]any)
 	seen := false
 	for _, feature := range features {
 		seen = seen || feature == "code-typescript"
@@ -344,25 +344,25 @@ func assertCapabilitiesBypass(t *testing.T, handler http.Handler, protectedStatu
 }
 
 func TestCapabilitiesAdvertiseDisabledNodeTypes(t *testing.T) {
-	decode := func() map[string]interface{} {
+	decode := func() map[string]any {
 		rec := httptest.NewRecorder()
 		CapabilitiesHandler(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
-		var body map[string]interface{}
+		var body map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
 		return body
 	}
 	t.Setenv("BROKOLI_DISABLED_NODE_TYPES", "")
-	if got, ok := decode()["disabled_node_types"].([]interface{}); !ok || len(got) != 0 {
+	if got, ok := decode()["disabled_node_types"].([]any); !ok || len(got) != 0 {
 		t.Fatalf("nothing disabled: disabled_node_types = %#v, want []", decode()["disabled_node_types"])
 	}
 	t.Setenv("BROKOLI_DISABLED_NODE_TYPES", "code,bash")
-	got, _ := decode()["disabled_node_types"].([]interface{})
+	got, _ := decode()["disabled_node_types"].([]any)
 	if len(got) != 2 || got[0] != "bash" || got[1] != "code" {
 		t.Fatalf("disabled_node_types = %#v, want [bash code]", got)
 	}
-	caps, _ := decode()["node_type_capabilities"].(map[string]interface{})
+	caps, _ := decode()["node_type_capabilities"].(map[string]any)
 	if _, ok := caps["bash"]; !ok {
 		t.Error("node_type_capabilities has no entry for bash")
 	}
@@ -384,12 +384,12 @@ func TestCapabilitiesListTheNodeTypesThatCanMap(t *testing.T) {
 		t.Fatalf("map_node_types = %q, want code,sink_api,sink_db,sink_file,source_api,source_db,task", got)
 	}
 	for _, typ := range body.MapNodeTypes {
-		n := models.Node{ID: "n", Name: "N", Type: models.NodeType(typ), Config: map[string]interface{}{"map": map[string]interface{}{"over": "up"}}}
+		n := models.Node{ID: "n", Name: "N", Type: models.NodeType(typ), Config: map[string]any{"map": map[string]any{"over": "up"}}}
 		if err := engine.CheckMapSupported(n); err != nil {
 			t.Errorf("%s is advertised but refused: %v", typ, err)
 		}
 	}
-	n := models.Node{ID: "n", Name: "N", Type: models.NodeTypeJoin, Config: map[string]interface{}{"map": map[string]interface{}{"over": "up"}}}
+	n := models.Node{ID: "n", Name: "N", Type: models.NodeTypeJoin, Config: map[string]any{"map": map[string]any{"over": "up"}}}
 	if engine.CheckMapSupported(n) == nil {
 		t.Error("join is not advertised and must be refused")
 	}

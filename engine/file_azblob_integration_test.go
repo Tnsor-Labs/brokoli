@@ -78,15 +78,15 @@ func newAzuriteFixture(t *testing.T) *azuriteFixture {
 	return &azuriteFixture{endpoint: endpoint, container: name, admin: admin}
 }
 
-func (f *azuriteFixture) config(extra map[string]interface{}) map[string]interface{} {
-	cfg := map[string]interface{}{
+func (f *azuriteFixture) config(extra map[string]any) map[string]any {
+	cfg := map[string]any{
 		"account": azuriteAccount, "container": f.container, "key": azuriteKey, "endpoint": f.endpoint,
 	}
 	maps.Copy(cfg, extra)
 	return cfg
 }
 
-func (f *azuriteFixture) client(t *testing.T, extra map[string]interface{}) *azureBlobFileClient {
+func (f *azuriteFixture) client(t *testing.T, extra map[string]any) *azureBlobFileClient {
 	t.Helper()
 	cfg := f.config(extra)
 	for k, v := range extra {
@@ -221,7 +221,7 @@ func TestAzureBlobDownloadOverTheLimitIsRefused(t *testing.T) {
 	if _, err := f.client(t, nil).upload(ctx, "big.csv", writeString(strings.Repeat("x", 4096))); err != nil {
 		t.Fatal(err)
 	}
-	limited := f.client(t, map[string]interface{}{"max_download_bytes": 1024})
+	limited := f.client(t, map[string]any{"max_download_bytes": 1024})
 	_, err := limited.download(ctx, "big.csv", filepath.Join(t.TempDir(), "x"))
 	if err == nil || !strings.Contains(err.Error(), "download limit") {
 		t.Fatalf("error = %v, want the download limit named", err)
@@ -239,14 +239,14 @@ func TestAzureBlobConnectionTestIsReal(t *testing.T) {
 		t.Fatalf("correct credentials refused: %v", err)
 	}
 
-	wrongKey := f.config(map[string]interface{}{"key": "d3Jvbmcta2V5LXRoYXQtaXMtbm90LXRoZS1hY2NvdW50cy1rZXk="})
+	wrongKey := f.config(map[string]any{"key": "d3Jvbmcta2V5LXRoYXQtaXMtbm90LXRoZS1hY2NvdW50cy1rZXk="})
 	if err := TestAzureBlobConnection(ctx, wrongKey); err == nil {
 		t.Fatal("a wrong key passed the connection test")
 	} else {
 		t.Logf("wrong key: %v", err)
 	}
 
-	missing := f.config(map[string]interface{}{"container": "no-such-container"})
+	missing := f.config(map[string]any{"container": "no-such-container"})
 	if err := TestAzureBlobConnection(ctx, missing); err == nil || !strings.Contains(err.Error(), "ContainerNotFound") {
 		t.Fatalf("error = %v, want the missing container named", err)
 	}
@@ -278,7 +278,7 @@ func TestAzureBlobSASToken(t *testing.T) {
 		return q.Encode()
 	}
 
-	rw := f.client(t, map[string]interface{}{"key": nil, "sas_token": sign(sas.ContainerPermissions{Read: true, Write: true, Create: true, List: true})})
+	rw := f.client(t, map[string]any{"key": nil, "sas_token": sign(sas.ContainerPermissions{Read: true, Write: true, Create: true, List: true})})
 	if _, err := rw.upload(ctx, "via-sas.csv", writeString("b\n2\n")); err != nil {
 		t.Fatalf("upload with a read-write SAS: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestAzureBlobSASToken(t *testing.T) {
 		t.Fatalf("SAS upload wrote %q", got)
 	}
 
-	ro := f.client(t, map[string]interface{}{"key": nil, "sas_token": sign(sas.ContainerPermissions{Read: true, List: true})})
+	ro := f.client(t, map[string]any{"key": nil, "sas_token": sign(sas.ContainerPermissions{Read: true, List: true})})
 	if _, err := ro.download(ctx, "seed.csv", filepath.Join(t.TempDir(), "s")); err != nil {
 		t.Fatalf("download with a read-only SAS: %v", err)
 	}
@@ -358,10 +358,10 @@ func TestAzureBlobFileNodesRoundTripThroughRunner(t *testing.T) {
 				t.Fatal(err)
 			}
 			pipeline := chain("az-"+name,
-				fileNode("source", models.NodeTypeSourceFile, map[string]interface{}{
+				fileNode("source", models.NodeTypeSourceFile, map[string]any{
 					"path": "incoming/orders.csv", "format": "csv", "conn_id": "runner-az",
 				}),
-				fileNode("sink", models.NodeTypeSinkFile, map[string]interface{}{
+				fileNode("sink", models.NodeTypeSinkFile, map[string]any{
 					"path": "processed/orders.csv", "format": "csv", "conn_id": "runner-az",
 				}),
 			)
@@ -415,7 +415,7 @@ func TestAzureBlobRefusedSinkFailsTheRunAndWritesNowhereElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := f.config(map[string]interface{}{"sas_token": q.Encode()})
+	cfg := f.config(map[string]any{"sas_token": q.Encode()})
 	delete(cfg, "key")
 	extra, err := json.Marshal(cfg)
 	if err != nil {
@@ -444,8 +444,8 @@ func TestAzureBlobRefusedSinkFailsTheRunAndWritesNowhereElse(t *testing.T) {
 		t.Fatal(err)
 	}
 	pipeline := chain("az-refused",
-		fileNode("source", models.NodeTypeSourceFile, map[string]interface{}{"path": src, "format": "csv"}),
-		fileNode("sink", models.NodeTypeSinkFile, map[string]interface{}{
+		fileNode("source", models.NodeTypeSourceFile, map[string]any{"path": src, "format": "csv"}),
+		fileNode("sink", models.NodeTypeSinkFile, map[string]any{
 			"path": "out/refused.csv", "format": "csv", "conn_id": "az-readonly",
 		}),
 	)

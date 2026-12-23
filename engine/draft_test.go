@@ -39,7 +39,7 @@ func TestDraftPipelineCannotRunByAnyRoute(t *testing.T) {
 		Schedule: "0 9 * * *",
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-				Config: map[string]interface{}{"path": src, "format": "csv"}},
+				Config: map[string]any{"path": src, "format": "csv"}},
 		},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
@@ -120,7 +120,7 @@ func TestPublishedPipelineRuns(t *testing.T) {
 		ID: "pub-1", Name: "pub-1", Enabled: true, Draft: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-				Config: map[string]interface{}{"path": src, "format": "csv"}},
+				Config: map[string]any{"path": src, "format": "csv"}},
 		},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}

@@ -15,7 +15,7 @@ import (
 )
 
 func bashTestNode(command, workDir string) models.Node {
-	config := map[string]interface{}{"command": command}
+	config := map[string]any{"command": command}
 	if workDir != "" {
 		config["working_dir"] = workDir
 	}
@@ -52,7 +52,7 @@ func TestRunBashPassesInputAndUsesConfiguredEnvironment(t *testing.T) {
 	r := newUnitTestRunner(t)
 	input := &common.DataSet{Columns: []string{"id"}, Rows: []common.DataRow{{"id": 1}}}
 	node := bashTestNode(`test "$TEST_VALUE" = "ok"; test -n "$BROKOLI_RUN_ID"; printf 'stdout\n'; printf 'stderr\n' >&2; printf 'no newline'`, workDir)
-	node.Config["env"] = map[string]interface{}{"TEST_VALUE": "ok"}
+	node.Config["env"] = map[string]any{"TEST_VALUE": "ok"}
 
 	output, err := r.runBash(context.Background(), node, input)
 	if err != nil {
@@ -173,7 +173,7 @@ func TestRunBashDefaultWorkingDirectoryIsPrivate(t *testing.T) {
 	t.Setenv("BROKOLI_DATA_DIRS", allowed)
 	record := filepath.Join(allowed, "pwd")
 	node := bashTestNode(`pwd > "$RECORD"`, "")
-	node.Config["env"] = map[string]interface{}{"RECORD": record}
+	node.Config["env"] = map[string]any{"RECORD": record}
 	if _, err := (&Runner{}).runBash(context.Background(), node, nil); err != nil {
 		t.Fatalf("runBash: %v", err)
 	}
@@ -212,24 +212,24 @@ func TestRunBashNamesTheCPULimit(t *testing.T) {
 }
 
 func TestBashConfigErrors(t *testing.T) {
-	if got := bashConfigErrors(map[string]interface{}{}); len(got) != 1 || got[0] != "'command' is required" {
+	if got := bashConfigErrors(map[string]any{}); len(got) != 1 || got[0] != "'command' is required" {
 		t.Fatalf("bashConfigErrors(empty) = %v", got)
 	}
-	if got := bashConfigErrors(map[string]interface{}{"command": "true", "env": "bad"}); len(got) != 1 || got[0] != "'env' must be an object of string values" {
+	if got := bashConfigErrors(map[string]any{"command": "true", "env": "bad"}); len(got) != 1 || got[0] != "'env' must be an object of string values" {
 		t.Fatalf("bashConfigErrors(env) = %v", got)
 	}
 	for _, name := range []string{"MY-VAR", "1ST", "A=B", ""} {
-		got := bashConfigErrors(map[string]interface{}{"command": "true", "env": map[string]interface{}{name: "x"}})
+		got := bashConfigErrors(map[string]any{"command": "true", "env": map[string]any{name: "x"}})
 		if len(got) != 1 || !strings.Contains(got[0], "not a valid shell variable name") {
 			t.Errorf("env name %q: %v", name, got)
 		}
 	}
-	if got := bashConfigErrors(map[string]interface{}{"command": "true", "env": map[string]interface{}{"_OK_1": "x"}}); len(got) != 0 {
+	if got := bashConfigErrors(map[string]any{"command": "true", "env": map[string]any{"_OK_1": "x"}}); len(got) != 0 {
 		t.Errorf("a valid name was refused: %v", got)
 	}
 }
 
-func runBashPipeline(t *testing.T, dir string, config map[string]interface{}, params map[string]string) (*models.Run, error) {
+func runBashPipeline(t *testing.T, dir string, config map[string]any, params map[string]string) (*models.Run, error) {
 	t.Helper()
 	st, err := storetest.NewSQLiteStore(filepath.Join(dir, "bash.db"))
 	if err != nil {
@@ -245,7 +245,7 @@ func runBashPipeline(t *testing.T, dir string, config map[string]interface{}, pa
 		ID: "bashp", Name: "bashp", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source",
-				Config: map[string]interface{}{"path": csv, "format": "csv"}},
+				Config: map[string]any{"path": csv, "format": "csv"}},
 			{ID: "sh", Type: models.NodeTypeBash, Name: "Shell", Config: config},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sh"}},
@@ -264,10 +264,10 @@ func TestBashParametersReachTheCommandAsData(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("BROKOLI_DATA_DIRS", dir)
 	hostile := `x"; touch pwned; echo "`
-	run, err := runBashPipeline(t, dir, map[string]interface{}{
+	run, err := runBashPipeline(t, dir, map[string]any{
 		"command":     `printf '%s' "$NAME" > received`,
 		"working_dir": dir,
-		"env":         map[string]interface{}{"NAME": "${param.name}"},
+		"env":         map[string]any{"NAME": "${param.name}"},
 	}, map[string]string{"name": hostile})
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -291,15 +291,15 @@ func TestBashParametersReachTheCommandAsData(t *testing.T) {
 // there, where it would become shell source.
 func TestBashCommandIsNotSubstituted(t *testing.T) {
 	vc := NewVariableContext(map[string]string{"name": "x; touch pwned"}, "run-1", time.Now())
-	node := models.Node{Type: models.NodeTypeBash, Config: map[string]interface{}{
+	node := models.Node{Type: models.NodeTypeBash, Config: map[string]any{
 		"command": `echo ${param.name}`,
-		"env":     map[string]interface{}{"NAME": "${param.name}"},
+		"env":     map[string]any{"NAME": "${param.name}"},
 	}}
 	resolved := resolveNodeConfig(vc, node)
 	if resolved["command"] != `echo ${param.name}` {
 		t.Fatalf("command = %q, want it untouched", resolved["command"])
 	}
-	if env := resolved["env"].(map[string]interface{}); env["NAME"] != "x; touch pwned" {
+	if env := resolved["env"].(map[string]any); env["NAME"] != "x; touch pwned" {
 		t.Fatalf("env NAME = %q, want the parameter", env["NAME"])
 	}
 	// The control: other node types still resolve every field.
@@ -308,11 +308,11 @@ func TestBashCommandIsNotSubstituted(t *testing.T) {
 		t.Fatal("non-bash nodes must keep resolving their config")
 	}
 
-	errs := bashConfigErrors(map[string]interface{}{"command": `echo ${param.name}`})
+	errs := bashConfigErrors(map[string]any{"command": `echo ${param.name}`})
 	if len(errs) != 1 || !strings.Contains(errs[0], "${param.name}, which is not substituted in a bash command") {
 		t.Fatalf("validation = %v, want the reference refused with the env alternative", errs)
 	}
-	if errs := bashConfigErrors(map[string]interface{}{"command": `echo "${HOME}" ${x:-a.b}`}); len(errs) != 0 {
+	if errs := bashConfigErrors(map[string]any{"command": `echo "${HOME}" ${x:-a.b}`}); len(errs) != 0 {
 		t.Fatalf("shell parameter expansion was refused: %v", errs)
 	}
 }
@@ -323,7 +323,7 @@ func TestBashRunRefusesAReferenceInTheCommand(t *testing.T) {
 	requireBash(t)
 	dir := t.TempDir()
 	t.Setenv("BROKOLI_DATA_DIRS", dir)
-	run, err := runBashPipeline(t, dir, map[string]interface{}{
+	run, err := runBashPipeline(t, dir, map[string]any{
 		"command":     `true ${param.name}`,
 		"working_dir": dir,
 	}, map[string]string{"name": "; touch pwned"})
@@ -355,9 +355,9 @@ func TestBashRunnerDoesNotSubstituteTheCommand(t *testing.T) {
 		Params: map[string]string{"name": "; touch pwned"},
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source",
-				Config: map[string]interface{}{"path": csv, "format": "csv"}},
+				Config: map[string]any{"path": csv, "format": "csv"}},
 			{ID: "sh", Type: models.NodeTypeBash, Name: "Shell",
-				Config: map[string]interface{}{"command": `true ${param.name}`, "working_dir": dir}},
+				Config: map[string]any{"command": `true ${param.name}`, "working_dir": dir}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sh"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

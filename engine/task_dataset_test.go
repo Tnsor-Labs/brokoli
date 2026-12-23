@@ -156,7 +156,7 @@ func TestReadTaskDatasetOutput_NonObjectLineNamesTheLine(t *testing.T) {
 
 func datasetPortWithRow(t *testing.T, rowJSON string) taskinterface.PortValue {
 	t.Helper()
-	var raw interface{}
+	var raw any
 	if err := json.Unmarshal([]byte(`{"kind":"dataset","row":`+rowJSON+`}`), &raw); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestValidateTaskInputDataset_RejectsAndBlamesTheInput(t *testing.T) {
 // section 6's "absence is honest" -- inventing a constraint the contract
 // never stated would reject data the author meant to allow.
 func TestValidateTaskInputDataset_NoDeclaredRowAcceptsAnything(t *testing.T) {
-	var raw interface{}
+	var raw any
 	if err := json.Unmarshal([]byte(`{"kind":"dataset"}`), &raw); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestValidateTaskInputDataset_NoDeclaredRowAcceptsAnything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds := &common.DataSet{Rows: []common.DataRow{{"anything": []interface{}{1, "two"}}}}
+	ds := &common.DataSet{Rows: []common.DataRow{{"anything": []any{1, "two"}}}}
 	if err := validateTaskInputDataset(port, ds); err != nil {
 		t.Fatalf("an undeclared row shape rejected rows: %v", err)
 	}

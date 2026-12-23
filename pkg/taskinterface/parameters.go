@@ -10,15 +10,15 @@ import (
 type ParameterDeclaration struct {
 	Type        Type
 	Required    bool
-	Default     interface{} // nil means "no default declared" -- distinct from an explicit JSON null default
+	Default     any // nil means "no default declared" -- distinct from an explicit JSON null default
 	HasDefault  bool
 	Description string
 	Sensitive   bool
 }
 
 // ParseParameterDeclaration decodes a parameter_declaration JSON object.
-func ParseParameterDeclaration(raw interface{}) (ParameterDeclaration, error) {
-	m, ok := raw.(map[string]interface{})
+func ParseParameterDeclaration(raw any) (ParameterDeclaration, error) {
+	m, ok := raw.(map[string]any)
 	if !ok {
 		return ParameterDeclaration{}, fmt.Errorf("taskinterface: parameter declaration is not an object: %T", raw)
 	}
@@ -56,10 +56,10 @@ var parameterNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 // declared parameter names, each with a value that has passed
 // ValidateValue against its declared type (submitted or defaulted).
 //
-// declarations is a raw map[string]interface{} of parameter_declaration
+// declarations is a raw map[string]any of parameter_declaration
 // objects (the shape Pipeline.Parameters/Node.Interface already store);
 // submitted is the run request's own JSON object of parameter values.
-func ResolveParameters(declarations map[string]interface{}, submitted map[string]interface{}) (map[string]interface{}, error) {
+func ResolveParameters(declarations map[string]any, submitted map[string]any) (map[string]any, error) {
 	parsed := map[string]ParameterDeclaration{}
 	for name, raw := range declarations {
 		if !parameterNamePattern.MatchString(name) {
@@ -81,7 +81,7 @@ func ResolveParameters(declarations map[string]interface{}, submitted map[string
 		}
 	}
 
-	resolved := map[string]interface{}{}
+	resolved := map[string]any{}
 	for name, pd := range parsed {
 		value, ok := submitted[name]
 		if !ok {

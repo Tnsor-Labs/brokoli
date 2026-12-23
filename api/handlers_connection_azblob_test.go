@@ -19,7 +19,7 @@ import (
 // testAzureBlobThroughHandler creates an azure_blob connection through the
 // API -- so its extra is encrypted on save and decrypted for the test, as
 // in production -- and runs the connection test on it.
-func testAzureBlobThroughHandler(t *testing.T, id string, extra map[string]interface{}) map[string]interface{} {
+func testAzureBlobThroughHandler(t *testing.T, id string, extra map[string]any) map[string]any {
 	t.Helper()
 	h, _ := connRoundTripEnv(t)
 	r := routeConn(h)
@@ -28,12 +28,12 @@ func testAzureBlobThroughHandler(t *testing.T, id string, extra map[string]inter
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := map[string]interface{}{"conn_id": id, "type": "azure_blob", "extra": string(encoded)}
+	body := map[string]any{"conn_id": id, "type": "azure_blob", "extra": string(encoded)}
 	if w := doJSON(t, r, "POST", "/api/connections", body); w.Code != http.StatusOK && w.Code != http.StatusCreated {
 		t.Fatalf("create %s: %d %s", id, w.Code, w.Body.String())
 	}
 	w := doJSON(t, r, "POST", "/api/connections/"+id+"/test", nil)
-	var out map[string]interface{}
+	var out map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatalf("test %s: %v (%s)", id, err, w.Body.String())
 	}
@@ -45,7 +45,7 @@ func testAzureBlobThroughHandler(t *testing.T, id string, extra map[string]inter
 // report success without ever authenticating. Only the Azure validator
 // produces this message, so seeing it proves the routing.
 func TestAzureBlobConnectionTestIsRoutedToTheRealCheck(t *testing.T) {
-	out := testAzureBlobThroughHandler(t, "az-bad-container", map[string]interface{}{
+	out := testAzureBlobThroughHandler(t, "az-bad-container", map[string]any{
 		"account": "acme", "container": "Not_A_Valid_Name", "key": "a2V5",
 	})
 	if ok, _ := out["success"].(bool); ok {
@@ -59,7 +59,7 @@ func TestAzureBlobConnectionTestIsRoutedToTheRealCheck(t *testing.T) {
 // Both directions of the outbound policy: the default refuses a private
 // endpoint, and an explicitly allowed CIDR is not refused by the policy.
 func TestAzureBlobConnectionTestHonoursOutboundPolicy(t *testing.T) {
-	cfg := map[string]interface{}{
+	cfg := map[string]any{
 		"account": "acme", "container": "exports", "key": "a2V5",
 		"endpoint": "http://10.20.0.1:9/acme",
 	}
@@ -116,14 +116,14 @@ func TestAzureBlobConnectionTestAgainstAzurite(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = admin.DeleteContainer(context.Background(), name, nil) })
 
-	good := testAzureBlobThroughHandler(t, "az-good", map[string]interface{}{
+	good := testAzureBlobThroughHandler(t, "az-good", map[string]any{
 		"account": account, "container": name, "key": key, "endpoint": endpoint,
 	})
 	if ok, _ := good["success"].(bool); !ok {
 		t.Fatalf("correct credentials failed the connection test: %v", good)
 	}
 
-	bad := testAzureBlobThroughHandler(t, "az-wrong-key", map[string]interface{}{
+	bad := testAzureBlobThroughHandler(t, "az-wrong-key", map[string]any{
 		"account": account, "container": name, "key": "d3Jvbmcta2V5LXRoYXQtaXMtbm90LXRoZS1hY2NvdW50cy1rZXk=", "endpoint": endpoint,
 	})
 	if ok, _ := bad["success"].(bool); ok {
@@ -170,12 +170,12 @@ func TestAzureBlobConnectionTestResolvesAnExtraReference(t *testing.T) {
 	h, _ := connRoundTripEnv(t)
 	r := routeConn(h)
 	r.Post("/api/connections/{connId}/test", h.Test)
-	body := map[string]interface{}{"conn_id": "az-by-ref", "type": "azure_blob", "extra_ref": "env://BROKOLI_TEST_752_AZURE_EXTRA"}
+	body := map[string]any{"conn_id": "az-by-ref", "type": "azure_blob", "extra_ref": "env://BROKOLI_TEST_752_AZURE_EXTRA"}
 	if w := doJSON(t, r, "POST", "/api/connections", body); w.Code >= 300 {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}
 	w := doJSON(t, r, "POST", "/api/connections/az-by-ref/test", nil)
-	var out map[string]interface{}
+	var out map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatalf("test: %v (%s)", err, w.Body.String())
 	}

@@ -471,7 +471,7 @@ func TestPutStreamWidensAMixedNumericColumn(t *testing.T) {
 		t.Fatalf("format = %q, want %q", ref.Format, artifact.FormatArrowIPC)
 	}
 	// Values and Go types both, since downstream code type-switches.
-	want := []interface{}{int64(1), float64(1.5), int64(4), float64(2.25)}
+	want := []any{int64(1), float64(1.5), int64(4), float64(2.25)}
 	rows := readBack(t, o, ref)
 	if len(rows) != len(want) {
 		t.Fatalf("read back %d rows, want %d", len(rows), len(want))

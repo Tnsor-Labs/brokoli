@@ -153,9 +153,9 @@ func newCDCBed(t *testing.T, nodes map[string]string) *cdcBed {
 		mustExec(t, b.db, `CREATE TABLE `+table+` (id int PRIMARY KEY, name text)`)
 		b.pipe.Nodes = append(b.pipe.Nodes, models.Node{
 			ID: id, Type: models.NodeTypeMigrate, Name: id,
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"cdc": true, "source_uri": uri, "source_table": table, "source_query": "SELECT * FROM " + table,
-				"dest_uri": uri, "dest_table": table + "_dst", "key_columns": []interface{}{"id"}, "create_table": true,
+				"dest_uri": uri, "dest_table": table + "_dst", "key_columns": []any{"id"}, "create_table": true,
 			},
 		})
 	}

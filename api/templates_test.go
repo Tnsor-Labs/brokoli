@@ -50,7 +50,7 @@ func pipelineFromTemplate(id string, tmpl models.PipelineTemplate, sinkDir strin
 	for i, n := range tmpl.Nodes {
 		nodes[i] = n
 		if n.Type == models.NodeTypeSinkFile {
-			cfg := make(map[string]interface{}, len(n.Config))
+			cfg := make(map[string]any, len(n.Config))
 			maps.Copy(cfg, n.Config)
 			cfg["path"] = filepath.Join(sinkDir, n.ID+".out")
 			nodes[i].Config = cfg

@@ -21,16 +21,16 @@ func TestRESTFetcherSendsAJSONBody(t *testing.T) {
 	defer srv.Close()
 
 	for _, c := range []struct {
-		body             interface{}
-		headers          map[string]interface{}
+		body             any
+		headers          map[string]any
 		wantBody, wantCT string
 	}{
-		{map[string]interface{}{"id": int64(9007199254740993), "tags": []interface{}{"a"}}, nil, `{"id":9007199254740993,"tags":["a"]}`, "application/json"},
-		{[]interface{}{float64(1), "x"}, nil, `[1,"x"]`, "application/json"},
-		{map[string]interface{}{"a": "b"}, map[string]interface{}{"Content-Type": "application/vnd.api+json"}, `{"a":"b"}`, "application/vnd.api+json"},
+		{map[string]any{"id": int64(9007199254740993), "tags": []any{"a"}}, nil, `{"id":9007199254740993,"tags":["a"]}`, "application/json"},
+		{[]any{float64(1), "x"}, nil, `[1,"x"]`, "application/json"},
+		{map[string]any{"a": "b"}, map[string]any{"Content-Type": "application/vnd.api+json"}, `{"a":"b"}`, "application/vnd.api+json"},
 		{"raw text", nil, "raw text", ""},
 	} {
-		opts := map[string]interface{}{"method": "POST", "body": c.body}
+		opts := map[string]any{"method": "POST", "body": c.body}
 		if c.headers != nil {
 			opts["headers"] = c.headers
 		}

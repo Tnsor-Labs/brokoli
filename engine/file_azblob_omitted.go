@@ -15,6 +15,6 @@ func newAzureBlobTransport(*models.Connection, string) (fileTransport, error) {
 }
 
 // TestAzureBlobConnection reports that this build has no Azure client.
-func TestAzureBlobConnection(context.Context, map[string]interface{}) error {
+func TestAzureBlobConnection(context.Context, map[string]any) error {
 	return errNoAzureBlob
 }

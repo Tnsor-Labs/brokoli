@@ -223,7 +223,7 @@ type codeStreamResult struct {
 // lattice is battle-tested and this path never needs it — a streamed
 // invocation is by definition the large-NDJSON case. The subprocess
 // mechanics (env, timeout, progress-line filtering) mirror it exactly.
-func executeCodeNodeStreamed(parent context.Context, script string, bundle *codeBundleSpec, inputNDJSONPath string, inputColumns []string, nodeConfig map[string]interface{}, runParams map[string]string, taskParams map[string]interface{}, timeoutSec int, progress func(int, string)) (*codeStreamResult, error) {
+func executeCodeNodeStreamed(parent context.Context, script string, bundle *codeBundleSpec, inputNDJSONPath string, inputColumns []string, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int, progress func(int, string)) (*codeStreamResult, error) {
 	if _, err := validateCodeRuntimeConstraint(nodeConfig); err != nil {
 		return nil, err
 	}
@@ -408,7 +408,7 @@ func writeRefAsNDJSON(outputs *nodeOutputs, ref *artifact.DatasetRef, rc io.Read
 			return fmt.Errorf("stage input: read %s dataset: %w", ref.Format, err)
 		}
 		for _, row := range batch.Rows {
-			if err := enc.Encode(map[string]interface{}(row)); err != nil {
+			if err := enc.Encode(map[string]any(row)); err != nil {
 				return fmt.Errorf("stage input: encode row: %w", err)
 			}
 		}
@@ -683,7 +683,7 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
 		timeoutSec = int(t)
 	}
-	configForScript := make(map[string]interface{})
+	configForScript := make(map[string]any)
 	for k, v := range node.Config {
 		if k != "script" && k != "task_bundle" {
 			configForScript[k] = v

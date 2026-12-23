@@ -76,7 +76,7 @@ func benchNDJSON(t testing.TB, rows []benchRow) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	for _, r := range rows {
-		if err := enc.Encode(map[string]interface{}{
+		if err := enc.Encode(map[string]any{
 			"id": r.ID, "name": r.Name, "amount": r.Amount,
 			"active": r.Active, "category": r.Category, "note": r.Note,
 		}); err != nil {

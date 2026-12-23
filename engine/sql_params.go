@@ -118,12 +118,12 @@ func (e *sqlParamPositionError) Error() string {
 // resolve returns a reference's value given its key ("param.x" or
 // "param.x|filter"). A query without references comes back unchanged with
 // no arguments.
-func bindSQLParams(query string, d sqlParamDialect, resolve func(key string) string) (string, []interface{}, error) {
+func bindSQLParams(query string, d sqlParamDialect, resolve func(key string) string) (string, []any, error) {
 	if !hasSQLParamReference(query) {
 		return query, nil, nil
 	}
 	var out strings.Builder
-	var args []interface{}
+	var args []any
 	bind := func(ref string, quoted bool) error {
 		key := ref[2 : len(ref)-1]
 		value := resolve(key)
@@ -322,7 +322,7 @@ func sqlParamPositionErrors(query string) []string {
 
 // bindNodeSQL binds a node's query against this run's parameters for the
 // database at uri.
-func (r *Runner) bindNodeSQL(ctx context.Context, uri, query string) (string, []interface{}, error) {
+func (r *Runner) bindNodeSQL(ctx context.Context, uri, query string) (string, []any, error) {
 	resolve := func(key string) string { return "" }
 	if r.varCtx != nil {
 		resolve = r.varCtx.resolveKey
@@ -375,7 +375,7 @@ func itemReferenceErrors(query string, item common.DataRow) error {
 // itemValueText renders an item value the way bindSQLParams expects: the
 // exact text of a number, so a whole number binds as an integer and a
 // decimal as its exact text.
-func itemValueText(v interface{}) string {
+func itemValueText(v any) string {
 	switch x := v.(type) {
 	case string:
 		return x

@@ -17,7 +17,7 @@ var announcedFallbacks sync.Map
 // fallback whose result is still correct but weaker must say so, or a
 // mistake keeps working and nobody looks (#529). The key should name what
 // is missing, such as the store type, so each distinct cause is announced.
-func announceFallbackOnce(key, format string, args ...interface{}) {
+func announceFallbackOnce(key, format string, args ...any) {
 	if _, seen := announcedFallbacks.LoadOrStore(key, struct{}{}); seen {
 		return
 	}

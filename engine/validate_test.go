@@ -16,8 +16,8 @@ func validPipeline() *models.Pipeline {
 	return &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "n1", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]interface{}{"path": "/data/test.csv"}},
-			{ID: "n2", Type: models.NodeTypeSinkFile, Name: "Output", Config: map[string]interface{}{"path": "/out.sql"}},
+			{ID: "n1", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]any{"path": "/data/test.csv"}},
+			{ID: "n2", Type: models.NodeTypeSinkFile, Name: "Output", Config: map[string]any{"path": "/out.sql"}},
 		},
 		Edges: []models.Edge{{From: "n1", To: "n2"}},
 	}
@@ -34,12 +34,12 @@ func TestValidate_JoinCollisionPolicyRequiresAlias(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "join-policy",
 		Nodes: []models.Node{
-			{ID: "left", Type: models.NodeTypeSourceFile, Name: "Left", Config: map[string]interface{}{"path": "/left"}},
-			{ID: "right", Type: models.NodeTypeSourceFile, Name: "Right", Config: map[string]interface{}{"path": "/right"}},
-			{ID: "join", Type: models.NodeTypeJoin, Name: "Join", Config: map[string]interface{}{
+			{ID: "left", Type: models.NodeTypeSourceFile, Name: "Left", Config: map[string]any{"path": "/left"}},
+			{ID: "right", Type: models.NodeTypeSourceFile, Name: "Right", Config: map[string]any{"path": "/right"}},
+			{ID: "join", Type: models.NodeTypeJoin, Name: "Join", Config: map[string]any{
 				"left_key": "id", "right_key": "id", "collision_policy": "alias",
 			}},
-			{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out"}},
+			{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out"}},
 		},
 		Edges: []models.Edge{
 			{From: "left", To: "join"}, {From: "right", To: "join"}, {From: "join", To: "out"},
@@ -55,12 +55,12 @@ func TestValidate_JoinCollisionPolicyRequiresAlias(t *testing.T) {
 func TestValidate_JoinCollisionPolicyRejectsUnknownValue(t *testing.T) {
 	p := validPipeline()
 	p.Nodes = []models.Node{
-		{ID: "left", Type: models.NodeTypeSourceFile, Name: "Left", Config: map[string]interface{}{"path": "/left"}},
-		{ID: "right", Type: models.NodeTypeSourceFile, Name: "Right", Config: map[string]interface{}{"path": "/right"}},
-		{ID: "join", Type: models.NodeTypeJoin, Name: "Join", Config: map[string]interface{}{
+		{ID: "left", Type: models.NodeTypeSourceFile, Name: "Left", Config: map[string]any{"path": "/left"}},
+		{ID: "right", Type: models.NodeTypeSourceFile, Name: "Right", Config: map[string]any{"path": "/right"}},
+		{ID: "join", Type: models.NodeTypeJoin, Name: "Join", Config: map[string]any{
 			"left_key": "id", "right_key": "id", "collision_policy": "rename",
 		}},
-		{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out"}},
+		{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out"}},
 	}
 	p.Edges = []models.Edge{{From: "left", To: "join"}, {From: "right", To: "join"}, {From: "join", To: "out"}}
 
@@ -73,12 +73,12 @@ func TestValidate_JoinCollisionPolicyRejectsUnknownValue(t *testing.T) {
 func TestValidate_JoinCollisionPolicyRejectsNonStringValue(t *testing.T) {
 	p := validPipeline()
 	p.Nodes = []models.Node{
-		{ID: "left", Type: models.NodeTypeSourceFile, Name: "Left", Config: map[string]interface{}{"path": "/left"}},
-		{ID: "right", Type: models.NodeTypeSourceFile, Name: "Right", Config: map[string]interface{}{"path": "/right"}},
-		{ID: "join", Type: models.NodeTypeJoin, Name: "Join", Config: map[string]interface{}{
+		{ID: "left", Type: models.NodeTypeSourceFile, Name: "Left", Config: map[string]any{"path": "/left"}},
+		{ID: "right", Type: models.NodeTypeSourceFile, Name: "Right", Config: map[string]any{"path": "/right"}},
+		{ID: "join", Type: models.NodeTypeJoin, Name: "Join", Config: map[string]any{
 			"left_key": "id", "right_key": "id", "collision_policy": 42,
 		}},
-		{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out"}},
+		{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out"}},
 	}
 	p.Edges = []models.Edge{{From: "left", To: "join"}, {From: "right", To: "join"}, {From: "join", To: "out"}}
 
@@ -91,19 +91,19 @@ func TestValidate_JoinCollisionPolicyRejectsNonStringValue(t *testing.T) {
 func TestValidate_JoinSchemaRejectsInvalidDecimalDescriptor(t *testing.T) {
 	p := validPipeline()
 	p.Nodes = []models.Node{
-		{ID: "left", Type: models.NodeTypeSourceFile, Name: "Left", Config: map[string]interface{}{"path": "/left"}},
-		{ID: "right", Type: models.NodeTypeSourceFile, Name: "Right", Config: map[string]interface{}{"path": "/right"}},
-		{ID: "join", Type: models.NodeTypeJoin, Name: "Join", Config: map[string]interface{}{
-			"left_key": "id", "right_key": "id", "schema": map[string]interface{}{
+		{ID: "left", Type: models.NodeTypeSourceFile, Name: "Left", Config: map[string]any{"path": "/left"}},
+		{ID: "right", Type: models.NodeTypeSourceFile, Name: "Right", Config: map[string]any{"path": "/right"}},
+		{ID: "join", Type: models.NodeTypeJoin, Name: "Join", Config: map[string]any{
+			"left_key": "id", "right_key": "id", "schema": map[string]any{
 				"contract": "brokoli.dataset-schema/v1",
-				"columns": []interface{}{map[string]interface{}{
+				"columns": []any{map[string]any{
 					"name": "amount",
-					"type": map[string]interface{}{"kind": "decimal", "precision": 2, "scale": 3},
+					"type": map[string]any{"kind": "decimal", "precision": 2, "scale": 3},
 				}},
 				"additional_columns": "closed",
 			},
 		}},
-		{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out"}},
+		{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out"}},
 	}
 	p.Edges = []models.Edge{{From: "left", To: "join"}, {From: "right", To: "join"}, {From: "join", To: "out"}}
 	ve := ValidatePipeline(p)
@@ -115,14 +115,14 @@ func TestValidate_JoinSchemaRejectsInvalidDecimalDescriptor(t *testing.T) {
 func TestValidate_JoinSchemasRejectMissingDeclaredKey(t *testing.T) {
 	p := validPipeline()
 	p.Nodes = []models.Node{
-		{ID: "left", Type: models.NodeTypeSourceFile, Name: "Left", Config: map[string]interface{}{
+		{ID: "left", Type: models.NodeTypeSourceFile, Name: "Left", Config: map[string]any{
 			"path": "/left", "schema": testDatasetSchema("id"),
 		}},
-		{ID: "right", Type: models.NodeTypeSourceFile, Name: "Right", Config: map[string]interface{}{
+		{ID: "right", Type: models.NodeTypeSourceFile, Name: "Right", Config: map[string]any{
 			"path": "/right", "schema": testDatasetSchema("other_id"),
 		}},
-		{ID: "join", Type: models.NodeTypeJoin, Name: "Join", Config: map[string]interface{}{"left_key": "id", "right_key": "id"}},
-		{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out"}},
+		{ID: "join", Type: models.NodeTypeJoin, Name: "Join", Config: map[string]any{"left_key": "id", "right_key": "id"}},
+		{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out"}},
 	}
 	p.Edges = []models.Edge{{From: "left", To: "join"}, {From: "right", To: "join"}, {From: "join", To: "out"}}
 	ve := ValidatePipeline(p)
@@ -131,11 +131,11 @@ func TestValidate_JoinSchemasRejectMissingDeclaredKey(t *testing.T) {
 	}
 }
 
-func testDatasetSchema(column string) map[string]interface{} {
-	return map[string]interface{}{
+func testDatasetSchema(column string) map[string]any {
+	return map[string]any{
 		"contract": "brokoli.dataset-schema/v1",
-		"columns": []interface{}{map[string]interface{}{
-			"name": column, "type": map[string]interface{}{"kind": "int64"},
+		"columns": []any{map[string]any{
+			"name": column, "type": map[string]any{"kind": "int64"},
 		}},
 		"additional_columns": "closed",
 	}
@@ -143,10 +143,10 @@ func testDatasetSchema(column string) map[string]interface{} {
 
 func TestValidate_DatasetSchemaAcceptsPortableDeclaration(t *testing.T) {
 	p := validPipeline()
-	p.Nodes[0].Config["schema"] = map[string]interface{}{
+	p.Nodes[0].Config["schema"] = map[string]any{
 		"contract": "brokoli.dataset-schema/v1",
-		"columns": []interface{}{
-			map[string]interface{}{"name": "id", "type": map[string]interface{}{"kind": "int64"}},
+		"columns": []any{
+			map[string]any{"name": "id", "type": map[string]any{"kind": "int64"}},
 		},
 		"additional_columns": "closed",
 	}
@@ -158,10 +158,10 @@ func TestValidate_DatasetSchemaAcceptsPortableDeclaration(t *testing.T) {
 
 func TestValidate_DatasetSchemaAcceptsDecimalPrecisionAndScale(t *testing.T) {
 	p := validPipeline()
-	p.Nodes[0].Config["schema"] = map[string]interface{}{
+	p.Nodes[0].Config["schema"] = map[string]any{
 		"contract": "brokoli.dataset-schema/v1",
-		"columns": []interface{}{
-			map[string]interface{}{"name": "amount", "type": map[string]interface{}{
+		"columns": []any{
+			map[string]any{"name": "amount", "type": map[string]any{
 				"kind": "decimal", "precision": float64(20), "scale": float64(4),
 			}},
 		},
@@ -173,7 +173,7 @@ func TestValidate_DatasetSchemaAcceptsDecimalPrecisionAndScale(t *testing.T) {
 }
 
 func TestValidate_DatasetSchemaRejectsInvalidDecimalPrecisionAndScale(t *testing.T) {
-	for name, typ := range map[string]map[string]interface{}{
+	for name, typ := range map[string]map[string]any{
 		"non-integer precision":   {"kind": "decimal", "precision": 12.5, "scale": 2},
 		"non-positive precision":  {"kind": "decimal", "precision": 0, "scale": 0},
 		"negative scale":          {"kind": "decimal", "precision": 12, "scale": -1},
@@ -181,9 +181,9 @@ func TestValidate_DatasetSchemaRejectsInvalidDecimalPrecisionAndScale(t *testing
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := validPipeline()
-			p.Nodes[0].Config["schema"] = map[string]interface{}{
+			p.Nodes[0].Config["schema"] = map[string]any{
 				"contract":           "brokoli.dataset-schema/v1",
-				"columns":            []interface{}{map[string]interface{}{"name": "amount", "type": typ}},
+				"columns":            []any{map[string]any{"name": "amount", "type": typ}},
 				"additional_columns": "closed",
 			}
 			if ve := ValidatePipeline(p); !ve.HasErrors() {
@@ -195,10 +195,10 @@ func TestValidate_DatasetSchemaRejectsInvalidDecimalPrecisionAndScale(t *testing
 
 func TestValidate_DatasetSchemaRejectsMalformedDeclaration(t *testing.T) {
 	p := validPipeline()
-	p.Nodes[0].Config["schema"] = map[string]interface{}{
+	p.Nodes[0].Config["schema"] = map[string]any{
 		"contract": "brokoli.dataset-schema/v1",
-		"columns": []interface{}{
-			map[string]interface{}{"name": "id", "type": map[string]interface{}{"kind": "not-a-type"}},
+		"columns": []any{
+			map[string]any{"name": "id", "type": map[string]any{"kind": "not-a-type"}},
 		},
 		"additional_columns": "closed",
 	}
@@ -247,8 +247,8 @@ func TestValidate_Cycle(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "a", Type: models.NodeTypeSourceFile, Name: "A", Config: map[string]interface{}{"path": "/a"}},
-			{ID: "b", Type: models.NodeTypeTransform, Name: "B", Config: map[string]interface{}{}},
+			{ID: "a", Type: models.NodeTypeSourceFile, Name: "A", Config: map[string]any{"path": "/a"}},
+			{ID: "b", Type: models.NodeTypeTransform, Name: "B", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{{From: "a", To: "b"}, {From: "b", To: "a"}},
 	}
@@ -262,7 +262,7 @@ func TestValidate_NoSource(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "n1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out"}},
+			{ID: "n1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out"}},
 		},
 	}
 	ve := ValidatePipeline(p)
@@ -274,7 +274,7 @@ func TestValidate_NoSource(t *testing.T) {
 func TestValidate_DisconnectedNode(t *testing.T) {
 	p := validPipeline()
 	p.Nodes = append(p.Nodes, models.Node{
-		ID: "n3", Type: models.NodeTypeTransform, Name: "Orphan", Config: map[string]interface{}{},
+		ID: "n3", Type: models.NodeTypeTransform, Name: "Orphan", Config: map[string]any{},
 	})
 	ve := ValidatePipeline(p)
 	if !ve.HasErrors() {
@@ -286,7 +286,7 @@ func TestValidate_MissingRequiredConfig(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "n1", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]interface{}{}}, // missing path
+			{ID: "n1", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]any{}},
 		},
 	}
 	ve := ValidatePipeline(p)
@@ -299,15 +299,15 @@ func TestValidate_ContractGateRejectsInvalidRuleKind(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "contract-gate",
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]interface{}{"path": "/data/input.csv"}},
-			{ID: "gate", Type: models.NodeTypeContractGate, Name: "Gate", Config: map[string]interface{}{"contract": map[string]interface{}{
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]any{"path": "/data/input.csv"}},
+			{ID: "gate", Type: models.NodeTypeContractGate, Name: "Gate", Config: map[string]any{"contract": map[string]any{
 				"ir_version": "1.0",
-				"contract":   map[string]interface{}{"id": "orders", "version": "1"},
-				"input":      map[string]interface{}{"kind": "record-stream"},
-				"rules": []interface{}{map[string]interface{}{
+				"contract":   map[string]any{"id": "orders", "version": "1"},
+				"input":      map[string]any{"kind": "record-stream"},
+				"rules": []any{map[string]any{
 					"id": "unique-id", "kind": "record", "path": "$.id",
-					"predicate": map[string]interface{}{"op": "unique"},
-					"on_breach": map[string]interface{}{"action": "reject"},
+					"predicate": map[string]any{"op": "unique"},
+					"on_breach": map[string]any{"action": "reject"},
 				}},
 			}}},
 		},
@@ -323,15 +323,15 @@ func TestValidate_ContractGateAcceptsStreamRule(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "contract-gate",
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]interface{}{"path": "/data/input.csv"}},
-			{ID: "gate", Type: models.NodeTypeContractGate, Name: "Gate", Config: map[string]interface{}{"contract": map[string]interface{}{
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]any{"path": "/data/input.csv"}},
+			{ID: "gate", Type: models.NodeTypeContractGate, Name: "Gate", Config: map[string]any{"contract": map[string]any{
 				"ir_version": "1.0",
-				"contract":   map[string]interface{}{"id": "orders", "version": "1"},
-				"input":      map[string]interface{}{"kind": "record-stream"},
-				"rules": []interface{}{map[string]interface{}{
+				"contract":   map[string]any{"id": "orders", "version": "1"},
+				"input":      map[string]any{"kind": "record-stream"},
+				"rules": []any{map[string]any{
 					"id": "unique-id", "kind": "stream", "path": "$.id",
-					"predicate": map[string]interface{}{"op": "unique"},
-					"on_breach": map[string]interface{}{"action": "reject"},
+					"predicate": map[string]any{"op": "unique"},
+					"on_breach": map[string]any{"action": "reject"},
 				}},
 			}}},
 		},
@@ -357,12 +357,12 @@ func TestValidate_CodeNodeExecutionKeys(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	makeCode := func(config map[string]interface{}) *models.Pipeline {
+	makeCode := func(config map[string]any) *models.Pipeline {
 		config["script"] = "output_data = {}"
 		return &models.Pipeline{
 			Name: "test",
 			Nodes: []models.Node{
-				{ID: "src", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]interface{}{"path": "/tmp/in.csv"}},
+				{ID: "src", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]any{"path": "/tmp/in.csv"}},
 				{ID: "code", Type: models.NodeTypeCode, Name: "Code", Config: config},
 			},
 			Edges: []models.Edge{{From: "src", To: "code"}},
@@ -370,14 +370,14 @@ func TestValidate_CodeNodeExecutionKeys(t *testing.T) {
 	}
 
 	// Valid shapes: JSON floats, YAML ints, runtime paths, and both languages.
-	ve := ValidatePipeline(makeCode(map[string]interface{}{
+	ve := ValidatePipeline(makeCode(map[string]any{
 		"timeout": float64(60), "max_memory_mb": 512, "max_cpu_seconds": float64(30), "language": "typescript", "node_path": nodePath,
 	}))
 	if ve.HasErrors() {
 		t.Fatalf("valid execution keys rejected: %v", ve.Errors)
 	}
 
-	for name, config := range map[string]map[string]interface{}{
+	for name, config := range map[string]map[string]any{
 		"zero timeout":        {"timeout": float64(0)},
 		"negative memory":     {"max_memory_mb": float64(-1)},
 		"string cpu":          {"max_cpu_seconds": "fast"},
@@ -394,7 +394,7 @@ func TestValidate_CodeNodeExecutionKeys(t *testing.T) {
 		}
 	}
 
-	results := ValidateNodes(makeCode(map[string]interface{}{"language": "ruby"}).Nodes)
+	results := ValidateNodes(makeCode(map[string]any{"language": "ruby"}).Nodes)
 	if len(results) == 0 || !strings.Contains(strings.Join(results[0].Errors, " "), "language") {
 		t.Fatalf("per-node validation did not reject language: %+v", results)
 	}
@@ -402,7 +402,7 @@ func TestValidate_CodeNodeExecutionKeys(t *testing.T) {
 
 func TestValidate_TypeScriptRefusesLegacyCodePath(t *testing.T) {
 	t.Setenv("BROKOLI_CODE_POOL", "0")
-	errs := codeExecutionKeyErrors(map[string]interface{}{"language": "typescript"})
+	errs := codeExecutionKeyErrors(map[string]any{"language": "typescript"})
 	if !strings.Contains(strings.Join(errs, " "), "BROKOLI_CODE_POOL=0") {
 		t.Fatalf("legacy-path refusal does not name the constraint: %v", errs)
 	}
@@ -412,8 +412,8 @@ func TestValidate_TypeScriptRefusesLegacyCodePath(t *testing.T) {
 
 func TestValidateNodes_AllValid(t *testing.T) {
 	nodes := []models.Node{
-		{ID: "n1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{"path": "/data.csv"}},
-		{ID: "n2", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+		{ID: "n1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{"path": "/data.csv"}},
+		{ID: "n2", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 	}
 	results := ValidateNodes(nodes)
 	if len(results) != 0 {
@@ -423,7 +423,7 @@ func TestValidateNodes_AllValid(t *testing.T) {
 
 func TestValidateNodes_MissingSourcePath(t *testing.T) {
 	nodes := []models.Node{
-		{ID: "n1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]interface{}{}},
+		{ID: "n1", Type: models.NodeTypeSourceFile, Name: "In", Config: map[string]any{}},
 	}
 	results := ValidateNodes(nodes)
 	if len(results) != 1 {
@@ -439,7 +439,7 @@ func TestValidateNodes_MissingSourcePath(t *testing.T) {
 
 func TestValidateNodes_MissingCodeScript(t *testing.T) {
 	nodes := []models.Node{
-		{ID: "c1", Type: models.NodeTypeCode, Name: "Code", Config: map[string]interface{}{}},
+		{ID: "c1", Type: models.NodeTypeCode, Name: "Code", Config: map[string]any{}},
 	}
 	results := ValidateNodes(nodes)
 	if len(results) != 1 {
@@ -452,7 +452,7 @@ func TestValidateNodes_MissingCodeScript(t *testing.T) {
 
 func TestValidateNodes_SourceDBMissingBoth(t *testing.T) {
 	nodes := []models.Node{
-		{ID: "db1", Type: models.NodeTypeSourceDB, Name: "DB", Config: map[string]interface{}{}},
+		{ID: "db1", Type: models.NodeTypeSourceDB, Name: "DB", Config: map[string]any{}},
 	}
 	results := ValidateNodes(nodes)
 	if len(results) != 1 {
@@ -465,7 +465,7 @@ func TestValidateNodes_SourceDBMissingBoth(t *testing.T) {
 
 func TestValidateNodes_TransformWarning(t *testing.T) {
 	nodes := []models.Node{
-		{ID: "t1", Type: models.NodeTypeTransform, Name: "Transform", Config: map[string]interface{}{}},
+		{ID: "t1", Type: models.NodeTypeTransform, Name: "Transform", Config: map[string]any{}},
 	}
 	results := ValidateNodes(nodes)
 	if len(results) != 1 {
@@ -481,7 +481,7 @@ func TestValidateNodes_TransformWarning(t *testing.T) {
 
 func TestValidateNodes_SQLGenerateMissingTable(t *testing.T) {
 	nodes := []models.Node{
-		{ID: "g1", Type: models.NodeTypeSQLGenerate, Name: "SQL", Config: map[string]interface{}{}},
+		{ID: "g1", Type: models.NodeTypeSQLGenerate, Name: "SQL", Config: map[string]any{}},
 	}
 	results := ValidateNodes(nodes)
 	if len(results) != 1 {
@@ -494,9 +494,9 @@ func TestValidateNodes_SQLGenerateMissingTable(t *testing.T) {
 
 func TestValidateNodes_MultipleIssues(t *testing.T) {
 	nodes := []models.Node{
-		{ID: "s1", Type: models.NodeTypeSourceFile, Name: "Good", Config: map[string]interface{}{"path": "/ok.csv"}},
-		{ID: "s2", Type: models.NodeTypeSourceAPI, Name: "Bad API", Config: map[string]interface{}{}},
-		{ID: "c1", Type: models.NodeTypeCode, Name: "Bad Code", Config: map[string]interface{}{}},
+		{ID: "s1", Type: models.NodeTypeSourceFile, Name: "Good", Config: map[string]any{"path": "/ok.csv"}},
+		{ID: "s2", Type: models.NodeTypeSourceAPI, Name: "Bad API", Config: map[string]any{}},
+		{ID: "c1", Type: models.NodeTypeCode, Name: "Bad Code", Config: map[string]any{}},
 	}
 	results := ValidateNodes(nodes)
 	if len(results) != 2 {
@@ -519,10 +519,10 @@ func TestValidate_CapabilitySourceNode_CodeType(t *testing.T) {
 				ID:           "c1",
 				Type:         models.NodeTypeCode,
 				Name:         "My Source",
-				Config:       map[string]interface{}{"script": "return [{'a': 1}]"},
+				Config:       map[string]any{"script": "return [{'a': 1}]"},
 				Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
 			},
-			{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{{From: "c1", To: "s1"}},
 	}
@@ -544,10 +544,10 @@ func TestValidate_NoCapabilitySource_Rejected(t *testing.T) {
 				ID:           "c1",
 				Type:         models.NodeTypeCode,
 				Name:         "Compute",
-				Config:       map[string]interface{}{"script": "x"},
+				Config:       map[string]any{"script": "x"},
 				Capabilities: []string{models.CapabilityCompute},
 			},
-			{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{{From: "c1", To: "s1"}},
 	}
@@ -569,12 +569,12 @@ func TestValidate_OldStyleSourceTypes_NoCapabilities_Regression(t *testing.T) {
 	}
 	for _, nt := range legacySourceTypes {
 		t.Run(string(nt), func(t *testing.T) {
-			cfg := map[string]interface{}{"path": "/x", "url": "http://x", "uri": "postgres://x", "query": "select 1"}
+			cfg := map[string]any{"path": "/x", "url": "http://x", "uri": "postgres://x", "query": "select 1"}
 			p := &models.Pipeline{
 				Name: "test",
 				Nodes: []models.Node{
 					{ID: "src", Type: nt, Name: "Source", Config: cfg},
-					{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+					{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 				},
 				Edges: []models.Edge{{From: "src", To: "s1"}},
 			}
@@ -595,8 +595,8 @@ func TestValidate_OldStyleSourceTypes_NoCapabilities_Regression(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "t1", Type: models.NodeTypeTransform, Name: "T", Config: map[string]interface{}{}},
-			{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "t1", Type: models.NodeTypeTransform, Name: "T", Config: map[string]any{}},
+			{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{{From: "t1", To: "s1"}},
 	}
@@ -613,9 +613,9 @@ func TestValidate_EdgeIntoCapabilitySourceNode_Rejected(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "c1", Type: models.NodeTypeCode, Name: "Src", Config: map[string]interface{}{"script": "x"}, Capabilities: []string{models.CapabilitySource}},
-			{ID: "c2", Type: models.NodeTypeCode, Name: "Other", Config: map[string]interface{}{"script": "y"}, Capabilities: []string{models.CapabilityCompute}},
-			{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "c1", Type: models.NodeTypeCode, Name: "Src", Config: map[string]any{"script": "x"}, Capabilities: []string{models.CapabilitySource}},
+			{ID: "c2", Type: models.NodeTypeCode, Name: "Other", Config: map[string]any{"script": "y"}, Capabilities: []string{models.CapabilityCompute}},
+			{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{{From: "c2", To: "c1"}, {From: "c1", To: "s1"}},
 	}
@@ -651,9 +651,9 @@ func TestValidate_SupportedConditionalIRVersion(t *testing.T) {
 		Name:      "conditional",
 		IRVersion: models.ConditionalEdgesIRVersion,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/input.csv"}},
-			{ID: "check", Type: models.NodeTypeCondition, Name: "Check", Config: map[string]interface{}{"expression": "always_true"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": "/output.csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/input.csv"}},
+			{ID: "check", Type: models.NodeTypeCondition, Name: "Check", Config: map[string]any{"expression": "always_true"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": "/output.csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "src", To: "check"},
@@ -697,15 +697,15 @@ func unionPipeline(edgesToUnion int) *models.Pipeline {
 	p := &models.Pipeline{
 		Name: "union test",
 		Nodes: []models.Node{
-			{ID: "u1", Type: models.NodeTypeUnion, Name: "Combine", Config: map[string]interface{}{"mode": "union"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "u1", Type: models.NodeTypeUnion, Name: "Combine", Config: map[string]any{"mode": "union"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{{From: "u1", To: "sink"}},
 	}
 	for i := range edgesToUnion {
 		id := fmt.Sprintf("src%d", i)
 		p.Nodes = append(p.Nodes, models.Node{
-			ID: id, Type: models.NodeTypeSourceFile, Name: id, Config: map[string]interface{}{"path": "/" + id + ".csv"},
+			ID: id, Type: models.NodeTypeSourceFile, Name: id, Config: map[string]any{"path": "/" + id + ".csv"},
 		})
 		p.Edges = append(p.Edges, models.Edge{From: id, To: "u1"})
 	}
@@ -761,7 +761,7 @@ func TestValidate_Union_UnsupportedModeRejected(t *testing.T) {
 
 func TestValidate_DatasetMap_MissingFunctionFails(t *testing.T) {
 	nodes := []models.Node{
-		{ID: "m1", Type: models.NodeTypeDatasetMap, Name: "Map", Config: map[string]interface{}{}},
+		{ID: "m1", Type: models.NodeTypeDatasetMap, Name: "Map", Config: map[string]any{}},
 	}
 	results := ValidateNodes(nodes)
 	if len(results) != 1 {
@@ -776,7 +776,7 @@ func TestValidate_DatasetFilter_MissingFunctionNameFails(t *testing.T) {
 	nodes := []models.Node{
 		{
 			ID: "f1", Type: models.NodeTypeDatasetFilter, Name: "Filter",
-			Config: map[string]interface{}{"function": map[string]interface{}{"doc": "no name here"}},
+			Config: map[string]any{"function": map[string]any{"doc": "no name here"}},
 		},
 	}
 	results := ValidateNodes(nodes)
@@ -798,7 +798,7 @@ func TestValidate_DatasetMap_ValidFunctionReferencePasses(t *testing.T) {
 	nodes := []models.Node{
 		{
 			ID: "m1", Type: models.NodeTypeDatasetMap, Name: "Map",
-			Config: map[string]interface{}{"function": map[string]interface{}{"name": "normalize", "doc": "Normalizes a row."}},
+			Config: map[string]any{"function": map[string]any{"name": "normalize", "doc": "Normalizes a row."}},
 		},
 	}
 	results := ValidateNodes(nodes)
@@ -811,8 +811,8 @@ func TestValidatePipeline_MalformedDatasetMapFailsAtDeployTime(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "n1", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]interface{}{"path": "/data/test.csv"}},
-			{ID: "n2", Type: models.NodeTypeDatasetMap, Name: "Map", Config: map[string]interface{}{}},
+			{ID: "n1", Type: models.NodeTypeSourceFile, Name: "Load", Config: map[string]any{"path": "/data/test.csv"}},
+			{ID: "n2", Type: models.NodeTypeDatasetMap, Name: "Map", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{{From: "n1", To: "n2"}},
 	}
@@ -859,8 +859,8 @@ func TestValidate_PluginSourceType_NoManualCapabilities(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "src", Type: "source_hello", Name: "Plugin Source", Config: map[string]interface{}{"stream": "greetings"}},
-			{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "src", Type: "source_hello", Name: "Plugin Source", Config: map[string]any{"stream": "greetings"}},
+			{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{{From: "src", To: "s1"}},
 	}
@@ -881,7 +881,7 @@ func TestValidate_PluginSourceType_NoManualCapabilities(t *testing.T) {
 
 	transformPipeline := validPipeline()
 	transformPipeline.Nodes = append(transformPipeline.Nodes, models.Node{
-		ID: "plugin-transform", Type: "transform_hello", Name: "Plugin Transform", Config: map[string]interface{}{},
+		ID: "plugin-transform", Type: "transform_hello", Name: "Plugin Transform", Config: map[string]any{},
 	})
 	transformPipeline.Edges = []models.Edge{
 		{From: "n1", To: "plugin-transform"},
@@ -913,8 +913,8 @@ func TestValidate_PortAwareEdgeIsRefusedWhileUnsupported(t *testing.T) {
 			p := &models.Pipeline{
 				Name: "ports", IRVersion: models.CurrentIRVersion,
 				Nodes: []models.Node{
-					{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "x.csv"}},
-					{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": "out.csv"}},
+					{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "x.csv"}},
+					{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": "out.csv"}},
 				},
 				Edges: []models.Edge{{From: "src", To: "sink", FromPort: tc.from, ToPort: tc.to}},
 			}
@@ -935,8 +935,8 @@ func TestValidate_PortlessEdgeStillValid(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "portless", IRVersion: models.CurrentIRVersion,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "x.csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]interface{}{"path": "out.csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "x.csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink", Config: map[string]any{"path": "out.csv"}},
 		},
 		Edges: []models.Edge{{From: "src", To: "sink"}},
 	}
@@ -946,7 +946,7 @@ func TestValidate_PortlessEdgeStillValid(t *testing.T) {
 }
 
 func sourceAPIPipeline(sourceType string) *models.Pipeline {
-	cfg := map[string]interface{}{"url": "https://api.example.com/x"}
+	cfg := map[string]any{"url": "https://api.example.com/x"}
 	if sourceType != "" {
 		cfg["source_type"] = sourceType
 	}
@@ -954,7 +954,7 @@ func sourceAPIPipeline(sourceType string) *models.Pipeline {
 		Name: "test",
 		Nodes: []models.Node{
 			{ID: "api", Type: models.NodeTypeSourceAPI, Name: "API", Config: cfg},
-			{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out"}},
+			{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out"}},
 		},
 		Edges: []models.Edge{{From: "api", To: "out"}},
 	}
@@ -982,19 +982,19 @@ func TestValidate_SourceAPIAllowsRestAndEmptySourceType(t *testing.T) {
 	}
 }
 
-func sinkNode(url string, bodyTemplate interface{}) models.Node {
-	cfg := map[string]interface{}{"url": url}
+func sinkNode(url string, bodyTemplate any) models.Node {
+	cfg := map[string]any{"url": url}
 	if bodyTemplate != nil {
 		cfg["body_template"] = bodyTemplate
 	}
 	return models.Node{ID: "sink", Type: models.NodeTypeSinkAPI, Name: "Sink", Config: cfg}
 }
 
-func sinkAPIPipeline(bodyTemplate interface{}) *models.Pipeline {
+func sinkAPIPipeline(bodyTemplate any) *models.Pipeline {
 	return &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "/in.csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": "/in.csv"}},
 			sinkNode("https://api.example.com/x", bodyTemplate),
 		},
 		Edges: []models.Edge{{From: "src", To: "sink"}},

@@ -8,11 +8,11 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
-func oneValue(v interface{}) *common.DataSet {
+func oneValue(v any) *common.DataSet {
 	return &common.DataSet{Columns: []string{"v"}, Rows: []common.DataRow{{"v": v}}}
 }
 
-func genFor(t *testing.T, v interface{}) string {
+func genFor(t *testing.T, v any) string {
 	t.Helper()
 	sql, err := GenerateSQL(SQLGenConfig{Dialect: "postgres", Table: "t"}, oneValue(v))
 	if err != nil {
@@ -68,7 +68,7 @@ func TestEmptyStringAsNullOptIn(t *testing.T) {
 
 // Real typed values keep their bare form.
 func TestTypedValuesAreNotQuoted(t *testing.T) {
-	for _, v := range []interface{}{42, int64(-7), 3.5, float32(1.25), uint(9)} {
+	for _, v := range []any{42, int64(-7), 3.5, float32(1.25), uint(9)} {
 		sql := genFor(t, v)
 		if strings.Contains(sql, "'") {
 			t.Errorf("%v (%T) was quoted:\n%s", v, v, sql)

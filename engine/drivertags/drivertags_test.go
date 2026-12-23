@@ -52,7 +52,7 @@ func TestGoogleAndAzureClients(t *testing.T) {
 	// Settings each client refuses before it dials.
 	check(t, "bigquery", engine.CheckBigQueryConnection(ctx, "bigquery://", nil, "", nil, identity.TokenRequest{}), driversOmitted)
 	check(t, "gcs", engine.TestGCSConnection(ctx, "{}", nil, identity.TokenRequest{}), driversOmitted)
-	check(t, "azure_blob", engine.TestAzureBlobConnection(ctx, map[string]interface{}{}), driversOmitted)
+	check(t, "azure_blob", engine.TestAzureBlobConnection(ctx, map[string]any{}), driversOmitted)
 }
 
 // A node pinned to an omitted source fails its run with the same words.
@@ -78,7 +78,7 @@ func TestARunNamesTheOmittedDriver(t *testing.T) {
 				ID: "p-" + scheme, Name: scheme, Enabled: true, CreatedAt: now, UpdatedAt: now,
 				Nodes: []models.Node{{
 					ID: "read", Name: "read", Type: models.NodeTypeSourceDB,
-					Config: map[string]interface{}{"uri": uri, "query": "SELECT 1"},
+					Config: map[string]any{"uri": uri, "query": "SELECT 1"},
 				}},
 			}
 			if err := st.CreatePipeline(p); err != nil {

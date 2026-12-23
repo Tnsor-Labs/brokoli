@@ -88,19 +88,19 @@ func nextPlaceholder(dialect string) func() string {
 // would be a clause to put it in, which on Postgres left a gap: an empty
 // scope produced "LIMIT $3" with two arguments bound. SQLite ignores the
 // numbering, so the tests here would never have caught it.
-func (sc RunScope) scopeSQL(ph func() string) (string, []interface{}) {
+func (sc RunScope) scopeSQL(ph func() string) (string, []any) {
 	switch {
 	case sc.OrgID != "" && sc.WorkspaceID != "":
 		// One workspace of an organization (ADR-049): the organization
 		// alone counted every workspace's runs into each one's dashboard.
 		org := ph()
 		return " AND org_id = " + org + " AND pipeline_id IN (SELECT id FROM pipelines WHERE org_id = " + ph() + " AND workspace_id = " + ph() + ")",
-			[]interface{}{sc.OrgID, sc.OrgID, sc.WorkspaceID}
+			[]any{sc.OrgID, sc.OrgID, sc.WorkspaceID}
 	case sc.OrgID != "":
-		return " AND org_id = " + ph(), []interface{}{sc.OrgID}
+		return " AND org_id = " + ph(), []any{sc.OrgID}
 	case sc.WorkspaceID != "":
 		return " AND pipeline_id IN (SELECT id FROM pipelines WHERE workspace_id = " + ph() + ")",
-			[]interface{}{sc.WorkspaceID}
+			[]any{sc.WorkspaceID}
 	default:
 		return "", nil
 	}
@@ -109,7 +109,7 @@ func (sc RunScope) scopeSQL(ph func() string) (string, []interface{}) {
 // sinceArg renders a window start for a dialect. SQLite compares
 // started_at as text, which is correct because formatTime writes every
 // timestamp at the same width (migration 2 rewrote the older ones).
-func sinceArg(dialect string, since time.Time) interface{} {
+func sinceArg(dialect string, since time.Time) any {
 	if dialect == "postgres" {
 		return since.UTC()
 	}
@@ -128,7 +128,7 @@ func queryRunAggregates(db *sql.DB, dialect string, since time.Time, scope RunSc
 	ph := nextPlaceholder(dialect)
 	query := "SELECT " + dayCol + " AS day, " + pipelineCol + " AS pipeline_id, status, COUNT(*) AS n" +
 		" FROM runs WHERE started_at IS NOT NULL AND started_at >= " + ph()
-	args := []interface{}{sinceArg(dialect, since)}
+	args := []any{sinceArg(dialect, since)}
 
 	clause, scopeArgs := scope.scopeSQL(ph)
 	query += clause + " GROUP BY day, pipeline_id, status"
@@ -157,7 +157,7 @@ func queryRunAggregates(db *sql.DB, dialect string, since time.Time, scope RunSc
 func queryRunIDsByStatus(db *sql.DB, dialect, status string, scope RunScope, limit int) ([]string, error) {
 	ph := nextPlaceholder(dialect)
 	query := "SELECT id FROM runs WHERE status = " + ph()
-	args := []interface{}{status}
+	args := []any{status}
 
 	clause, scopeArgs := scope.scopeSQL(ph)
 	query += clause

@@ -151,7 +151,7 @@ func TestOfflineEndToEnd_TaskBundleThroughHarnessToResult(t *testing.T) {
 		SysPath:         []string{root},
 		Module:          module,
 		Symbol:          "run",
-		Kwargs:          map[string]interface{}{"x": float64(21)},
+		Kwargs:          map[string]any{"x": float64(21)},
 		InterfaceDigest: digest,
 	}); err != nil {
 		t.Fatalf("WriteInvocation: %v", err)

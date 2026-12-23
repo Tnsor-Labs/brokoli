@@ -22,15 +22,15 @@ func parametersPipeline(id string) *models.Pipeline {
 		Name: "typed-params",
 		Nodes: []models.Node{{
 			ID: "src", Type: models.NodeTypeSourceFile, Name: "Source",
-			Config: map[string]interface{}{"path": "/tmp/in.csv"},
+			Config: map[string]any{"path": "/tmp/in.csv"},
 		}},
 		Edges: []models.Edge{},
-		Parameters: map[string]interface{}{
-			"threshold": map[string]interface{}{
-				"type": map[string]interface{}{"kind": "float64"}, "required": false, "default": 0.5,
+		Parameters: map[string]any{
+			"threshold": map[string]any{
+				"type": map[string]any{"kind": "float64"}, "required": false, "default": 0.5,
 			},
-			"region": map[string]interface{}{
-				"type":     map[string]interface{}{"kind": "enum", "values": []interface{}{"us-east", "eu-west"}},
+			"region": map[string]any{
+				"type":     map[string]any{"kind": "enum", "values": []any{"us-east", "eu-west"}},
 				"required": true,
 			},
 		},
@@ -55,7 +55,7 @@ func TestPipelineParametersSurviveCreateAndGet(t *testing.T) {
 	if len(got.Parameters) != 2 {
 		t.Fatalf("parameters lost on read: %#v", got.Parameters)
 	}
-	threshold, ok := got.Parameters["threshold"].(map[string]interface{})
+	threshold, ok := got.Parameters["threshold"].(map[string]any)
 	if !ok {
 		t.Fatalf("threshold parameter mangled: %#v", got.Parameters["threshold"])
 	}
@@ -86,8 +86,8 @@ func TestPipelineParametersUpdateAndClear(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p.Parameters = map[string]interface{}{
-		"limit": map[string]interface{}{"type": map[string]interface{}{"kind": "int64"}, "required": true},
+	p.Parameters = map[string]any{
+		"limit": map[string]any{"type": map[string]any{"kind": "int64"}, "required": true},
 	}
 	p.UpdatedAt = time.Now().UTC()
 	if err := s.UpdatePipeline(p); err != nil {

@@ -21,9 +21,9 @@ func TestSinkAPI_BlocksLoopbackTarget(t *testing.T) {
 		ID: "p-sink-api-ssrf", Name: "SinkAPISSRF", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source",
-				Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
+				Config: map[string]any{"path": csvPath, "format": "csv"}},
 			{ID: "sink", Type: models.NodeTypeSinkAPI, Name: "Sink",
-				Config: map[string]interface{}{"url": "http://127.0.0.1:1/should-be-blocked"}},
+				Config: map[string]any{"url": "http://127.0.0.1:1/should-be-blocked"}},
 		},
 		Edges: []models.Edge{{From: "source", To: "sink"}},
 	}
@@ -83,7 +83,7 @@ func TestFireHook_BlocksLoopbackURL(t *testing.T) {
 		},
 		Nodes: []models.Node{
 			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source",
-				Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
+				Config: map[string]any{"path": csvPath, "format": "csv"}},
 		},
 	}
 	if err := s.CreatePipeline(pipeline); err != nil {
@@ -147,7 +147,7 @@ func TestNotifyNode_BlocksLoopbackTargets(t *testing.T) {
 						ID:   "source",
 						Type: models.NodeTypeSourceFile,
 						Name: "Source",
-						Config: map[string]interface{}{
+						Config: map[string]any{
 							"path":   csvPath,
 							"format": "csv",
 						},
@@ -156,7 +156,7 @@ func TestNotifyNode_BlocksLoopbackTargets(t *testing.T) {
 						ID:   "notify",
 						Type: models.NodeTypeNotify,
 						Name: "Notify",
-						Config: map[string]interface{}{
+						Config: map[string]any{
 							"notify_type": tt.notifyType,
 							"webhook_url": "http://127.0.0.1:1/should-be-blocked",
 						},

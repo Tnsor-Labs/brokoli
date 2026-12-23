@@ -179,7 +179,7 @@ func computeMinMax(fn, col string, ds *common.DataSet) float64 {
 	return result
 }
 
-func toFloat(v interface{}) (float64, bool) {
+func toFloat(v any) (float64, bool) {
 	if v == nil {
 		return 0, false
 	}

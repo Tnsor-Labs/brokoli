@@ -25,7 +25,7 @@ func TestBigQueryEmulatorPhase1(t *testing.T) {
 	defer cancel()
 	uri := "bigquery://test/brokoli_test"
 	table := fmt.Sprintf("phase1_rows_%d", time.Now().UnixNano())
-	config := map[string]interface{}{}
+	config := map[string]any{}
 	if err := CheckBigQueryConnection(ctx, uri, config, "", nil, identity.TokenRequest{}); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestBigQueryEmulatorPhase1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var name interface{}
+	var name any
 	if len(got.Rows) > 0 {
 		name = got.Rows[0]["name"]
 	}
@@ -76,7 +76,7 @@ func TestBigQueryBindsRunParameters(t *testing.T) {
 	defer cancel()
 	uri := "bigquery://test/brokoli_test"
 	table := fmt.Sprintf("params_rows_%d", time.Now().UnixNano())
-	config := map[string]interface{}{}
+	config := map[string]any{}
 	auth := googleAuth{}
 	if _, err := QueryBigQuery(ctx, uri, fmt.Sprintf("CREATE TABLE %s (id INT64, name STRING)", table), config, auth); err != nil {
 		t.Fatal(err)
@@ -121,18 +121,18 @@ func TestBigQueryRunBindsRunParameters(t *testing.T) {
 	uri := "bigquery://test/brokoli_test"
 	table := fmt.Sprintf("params_run_%d", time.Now().UnixNano())
 	auth := googleAuth{}
-	if _, err := QueryBigQuery(ctx, uri, fmt.Sprintf("CREATE TABLE %s (id INT64, name STRING)", table), map[string]interface{}{}, auth); err != nil {
+	if _, err := QueryBigQuery(ctx, uri, fmt.Sprintf("CREATE TABLE %s (id INT64, name STRING)", table), map[string]any{}, auth); err != nil {
 		t.Fatal(err)
 	}
 	data := &common.DataSet{Columns: []string{"id", "name"}, Rows: []common.DataRow{
 		{"id": int64(1), "name": "one"}, {"id": int64(2), "name": "two"}}}
-	if err := LoadBigQuery(ctx, uri, table, ModeAppend, data, map[string]interface{}{}, auth); err != nil {
+	if err := LoadBigQuery(ctx, uri, table, ModeAppend, data, map[string]any{}, auth); err != nil {
 		t.Fatal(err)
 	}
 	r := newUnitTestRunner(t)
 	r.varCtx = NewVariableContext(map[string]string{"name": "x' OR '1'='1"}, r.run.ID, time.Now())
 	r.ctx = ctx
-	node := models.Node{ID: "bq", Type: models.NodeTypeSourceDB, Config: map[string]interface{}{
+	node := models.Node{ID: "bq", Type: models.NodeTypeSourceDB, Config: map[string]any{
 		"uri": uri, "query": fmt.Sprintf("SELECT id FROM %s WHERE name = '${param.name}'", table)}}
 	result, err := r.runSourceDB(ctx, node, 1)
 	if err != nil {

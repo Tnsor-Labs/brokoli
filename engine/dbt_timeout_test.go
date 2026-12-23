@@ -37,10 +37,10 @@ func TestDBTIsStoppedWhenItsAttemptTimesOut(t *testing.T) {
 	now := time.Now().UTC()
 	pipe := &models.Pipeline{ID: "dbt-timeout", Name: "dbt timeout", CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "dbt", Type: models.NodeTypeDBT, Name: "dbt", Config: map[string]interface{}{
+			{ID: "dbt", Type: models.NodeTypeDBT, Name: "dbt", Config: map[string]any{
 				"command": "run", "project_dir": dir, "timeout": float64(2),
 			}},
-			{ID: "busy", Type: sleeperNode, Name: "busy", Config: map[string]interface{}{}},
+			{ID: "busy", Type: sleeperNode, Name: "busy", Config: map[string]any{}},
 		},
 	}
 	if err := s.CreatePipeline(pipe); err != nil {

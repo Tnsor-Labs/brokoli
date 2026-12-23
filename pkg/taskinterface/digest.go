@@ -26,24 +26,24 @@ import (
 // rows. A task whose inferred interface is null (it takes and returns rows
 // whose schema it does not declare) hashes this document, so the node and
 // the bundle that implements it agree on one digest.
-func UnknownRowsInterface() map[string]interface{} {
-	port := func() map[string]interface{} {
-		return map[string]interface{}{"value": map[string]interface{}{
+func UnknownRowsInterface() map[string]any {
+	port := func() map[string]any {
+		return map[string]any{"value": map[string]any{
 			"kind": "dataset",
-			"row":  map[string]interface{}{"kind": "unknown"},
+			"row":  map[string]any{"kind": "unknown"},
 		}}
 	}
-	return map[string]interface{}{
+	return map[string]any{
 		"contract": "brokoli.task-interface/v1",
-		"inputs":   map[string]interface{}{"input": port()},
-		"outputs":  map[string]interface{}{"result": port()},
+		"inputs":   map[string]any{"input": port()},
+		"outputs":  map[string]any{"result": port()},
 	}
 }
 
 // InterfaceDigest is the semantic digest of a task interface, the value a
 // task bundle's interface_digest holds. A nil interface digests as
 // UnknownRowsInterface.
-func InterfaceDigest(iface interface{}) (string, error) {
+func InterfaceDigest(iface any) (string, error) {
 	if iface == nil {
 		iface = UnknownRowsInterface()
 	}
@@ -52,7 +52,7 @@ func InterfaceDigest(iface interface{}) (string, error) {
 
 // Digest is the semantic digest of a document: a task interface, a
 // pipeline's parameter declarations, or a portable value.
-func Digest(doc interface{}) (string, error) {
+func Digest(doc any) (string, error) {
 	rendered, err := CanonicalRendering(doc)
 	if err != nil {
 		return "", err
@@ -66,7 +66,7 @@ func Digest(doc interface{}) (string, error) {
 // by ir-canonicalization.md section 2. doc is decoded JSON: maps, slices,
 // strings, booleans, nil, and numbers as float64, int64, int or
 // json.Number.
-func CanonicalRendering(doc interface{}) ([]byte, error) {
+func CanonicalRendering(doc any) ([]byte, error) {
 	var b bytes.Buffer
 	if err := renderCanonical(&b, sortRecordFields(doc), 0); err != nil {
 		return nil, err
@@ -79,23 +79,23 @@ func CanonicalRendering(doc interface{}) ([]byte, error) {
 // "record" has its fields list sorted by name. Declaration order is never
 // semantic for a record (section 4 rule 2); every other list keeps its
 // order, an enum's values included.
-func sortRecordFields(v interface{}) interface{} {
+func sortRecordFields(v any) any {
 	switch x := v.(type) {
-	case map[string]interface{}:
-		out := make(map[string]interface{}, len(x))
+	case map[string]any:
+		out := make(map[string]any, len(x))
 		for k, child := range x {
 			out[k] = sortRecordFields(child)
 		}
 		if out["kind"] == "record" {
-			if fields, ok := out["fields"].([]interface{}); ok {
-				sorted := append([]interface{}(nil), fields...)
+			if fields, ok := out["fields"].([]any); ok {
+				sorted := append([]any(nil), fields...)
 				sort.SliceStable(sorted, func(i, j int) bool { return fieldName(sorted[i]) < fieldName(sorted[j]) })
 				out["fields"] = sorted
 			}
 		}
 		return out
-	case []interface{}:
-		out := make([]interface{}, len(x))
+	case []any:
+		out := make([]any, len(x))
 		for i, child := range x {
 			out[i] = sortRecordFields(child)
 		}
@@ -104,8 +104,8 @@ func sortRecordFields(v interface{}) interface{} {
 	return v
 }
 
-func fieldName(v interface{}) string {
-	if m, ok := v.(map[string]interface{}); ok {
+func fieldName(v any) string {
+	if m, ok := v.(map[string]any); ok {
 		name, _ := m["name"].(string)
 		return name
 	}
@@ -114,7 +114,7 @@ func fieldName(v interface{}) string {
 
 const canonicalIndent = "  "
 
-func renderCanonical(b *bytes.Buffer, v interface{}, level int) error {
+func renderCanonical(b *bytes.Buffer, v any, level int) error {
 	switch x := v.(type) {
 	case nil:
 		b.WriteString("null")
@@ -146,7 +146,7 @@ func renderCanonical(b *bytes.Buffer, v interface{}, level int) error {
 			return err
 		}
 		b.WriteString(text)
-	case []interface{}:
+	case []any:
 		if len(x) == 0 {
 			b.WriteString("[]")
 			return nil
@@ -162,7 +162,7 @@ func renderCanonical(b *bytes.Buffer, v interface{}, level int) error {
 			}
 		}
 		b.WriteString("\n" + strings.Repeat(canonicalIndent, level) + "]")
-	case map[string]interface{}:
+	case map[string]any:
 		if len(x) == 0 {
 			b.WriteString("{}")
 			return nil

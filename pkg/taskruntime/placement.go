@@ -57,7 +57,7 @@ type MatchResult struct {
 
 func matched() MatchResult { return MatchResult{Matched: true} }
 
-func unmatched(format string, args ...interface{}) MatchResult {
+func unmatched(format string, args ...any) MatchResult {
 	return MatchResult{Matched: false, Reason: fmt.Sprintf(format, args...)}
 }
 

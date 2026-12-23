@@ -204,7 +204,7 @@ func (h *VariableHandler) Set(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	AuditLog(r, "set", "variable", v.Key, nil, map[string]interface{}{"type": string(v.Type)})
+	AuditLog(r, "set", "variable", v.Key, nil, map[string]any{"type": string(v.Type)})
 
 	// Return with masked secret
 	if v.Type == models.VarTypeSecret {

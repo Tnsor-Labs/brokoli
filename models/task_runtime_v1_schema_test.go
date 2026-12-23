@@ -41,7 +41,7 @@ func validateTaskRuntimeV1Fixture(t *testing.T, sch *jsonschema.Schema, path str
 		t.Fatalf("read %s: %v", path, err)
 	}
 	if stripViolationField {
-		var m map[string]interface{}
+		var m map[string]any
 		if err := json.Unmarshal(data, &m); err != nil {
 			t.Fatalf("%s: unmarshal for _violation strip: %v", path, err)
 		}
@@ -125,7 +125,7 @@ func TestTaskRuntimeV1AllTenFrameTypesHaveAPositiveFixture(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", e.Name(), err)
 		}
-		var m map[string]interface{}
+		var m map[string]any
 		if err := json.Unmarshal(data, &m); err != nil {
 			t.Fatalf("%s: unmarshal: %v", e.Name(), err)
 		}

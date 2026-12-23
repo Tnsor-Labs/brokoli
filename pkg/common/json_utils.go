@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-type DataRow map[string]interface{}
+type DataRow map[string]any
 
 type DataSet struct {
 	Columns []string
@@ -84,15 +84,15 @@ func MergeKeyOrder(order map[string]int, raw []byte) {
 }
 
 // DecodeJSONValue decodes one JSON document into Go values, keeping
-// integers exact. json.Unmarshal into interface{} makes every number a
+// integers exact. json.Unmarshal into any makes every number a
 // float64, which changes any integer above 2^53 (an id, a cursor) and
 // gives a row a float for what the document wrote as an integer. Here an
 // integer that fits becomes an int64; any other number becomes a float64,
 // as before. Like json.Unmarshal, it refuses anything after the value.
-func DecodeJSONValue(data []byte) (interface{}, error) {
+func DecodeJSONValue(data []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	var v interface{}
+	var v any
 	if err := dec.Decode(&v); err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func DecodeJSONValue(data []byte) (interface{}, error) {
 // NormalizeJSONNumbers replaces json.Number values with int64 or float64,
 // recursing into the maps and slices a JSON or array column decodes into so a
 // nested number is not left as a json.Number for a type switch to miss.
-func NormalizeJSONNumbers(v interface{}) interface{} {
+func NormalizeJSONNumbers(v any) any {
 	switch val := v.(type) {
 	case json.Number:
 		// Int64 first: an integer that fits stays exact, which is the whole
@@ -119,12 +119,12 @@ func NormalizeJSONNumbers(v interface{}) interface{} {
 		}
 		// Neither: keep the text rather than invent a number.
 		return val.String()
-	case map[string]interface{}:
+	case map[string]any:
 		for k, inner := range val {
 			val[k] = NormalizeJSONNumbers(inner)
 		}
 		return val
-	case []interface{}:
+	case []any:
 		for i, inner := range val {
 			val[i] = NormalizeJSONNumbers(inner)
 		}
@@ -134,14 +134,14 @@ func NormalizeJSONNumbers(v interface{}) interface{} {
 	}
 }
 
-func ParseJSONData(jsonBytes []byte) ([]map[string]interface{}, error) {
+func ParseJSONData(jsonBytes []byte) ([]map[string]any, error) {
 	root, err := DecodeJSONValue(jsonBytes)
 	if err != nil {
 		return nil, fmt.Errorf("no data found in JSON content")
 	}
 
 	// Try 1: array of objects — most common: [{...}, {...}]
-	if arr, ok := root.([]interface{}); ok && len(arr) > 0 {
+	if arr, ok := root.([]any); ok && len(arr) > 0 {
 		if data, ok := objectsOnly(arr); ok {
 			return data, nil
 		}
@@ -150,23 +150,23 @@ func ParseJSONData(jsonBytes []byte) ([]map[string]interface{}, error) {
 	// Try 2: single object — {...}. A null document has always come back
 	// as one empty row; that is kept as it was.
 	switch obj := root.(type) {
-	case map[string]interface{}:
-		return []map[string]interface{}{obj}, nil
+	case map[string]any:
+		return []map[string]any{obj}, nil
 	case nil:
-		return []map[string]interface{}{nil}, nil
+		return []map[string]any{nil}, nil
 	}
 
 	// Try 3: mixed array — [dict, [array], value, ...]
 	// Handles APIs like World Bank: [metadata_dict, [data_dict, data_dict, ...]]
-	if mixedArray, ok := root.([]interface{}); ok && len(mixedArray) > 0 {
-		var result []map[string]interface{}
+	if mixedArray, ok := root.([]any); ok && len(mixedArray) > 0 {
+		var result []map[string]any
 		for _, item := range mixedArray {
 			switch v := item.(type) {
-			case map[string]interface{}:
+			case map[string]any:
 				result = append(result, v)
-			case []interface{}:
+			case []any:
 				for _, sub := range v {
-					if m, ok := sub.(map[string]interface{}); ok {
+					if m, ok := sub.(map[string]any); ok {
 						result = append(result, m)
 					}
 				}
@@ -181,12 +181,12 @@ func ParseJSONData(jsonBytes []byte) ([]map[string]interface{}, error) {
 }
 
 // objectsOnly returns arr as rows when every element is an object (or
-// null, which json.Unmarshal into []map[string]interface{} made a nil map).
-func objectsOnly(arr []interface{}) ([]map[string]interface{}, bool) {
-	data := make([]map[string]interface{}, len(arr))
+// null, which json.Unmarshal into []map[string]any made a nil map).
+func objectsOnly(arr []any) ([]map[string]any, bool) {
+	data := make([]map[string]any, len(arr))
 	for i, item := range arr {
 		switch m := item.(type) {
-		case map[string]interface{}:
+		case map[string]any:
 			data[i] = m
 		case nil:
 		default:
@@ -201,13 +201,13 @@ func objectsOnly(arr []interface{}) ([]map[string]interface{}, bool) {
 // returns the value found there. An empty path returns root unchanged.
 // Used by source_api's `records`/`value_path` config and by pagination
 // strategies that read a cursor/next-link/end-flag out of the response body.
-func ExtractPath(root interface{}, path string) (interface{}, bool) {
+func ExtractPath(root any, path string) (any, bool) {
 	if path == "" {
 		return root, true
 	}
 	current := root
 	for key := range strings.SplitSeq(path, ".") {
-		m, ok := current.(map[string]interface{})
+		m, ok := current.(map[string]any)
 		if !ok {
 			return nil, false
 		}
@@ -222,13 +222,13 @@ func ExtractPath(root interface{}, path string) (interface{}, bool) {
 
 // ExtractRecordsAtPath unmarshals jsonBytes and extracts the array of record
 // objects found at the given dot-path (e.g. "results" or "data.items"),
-// converting each element to a map[string]interface{}. This is the explicit
+// converting each element to a map[string]any. This is the explicit
 // counterpart to ParseJSONData's auto-detection, used when a source_api
 // node's `records` config names exactly where the record array lives in an
 // envelope-shaped response (e.g. {"results": [...], "endOfRecords": true}) —
 // a shape ParseJSONData's auto-detection mishandles by wrapping the whole
 // envelope as a single row.
-func ExtractRecordsAtPath(jsonBytes []byte, path string) ([]map[string]interface{}, error) {
+func ExtractRecordsAtPath(jsonBytes []byte, path string) ([]map[string]any, error) {
 	root, err := DecodeJSONValue(jsonBytes)
 	if err != nil {
 		return nil, fmt.Errorf("invalid JSON: %w", err)
@@ -237,13 +237,13 @@ func ExtractRecordsAtPath(jsonBytes []byte, path string) ([]map[string]interface
 	if !ok {
 		return nil, fmt.Errorf("records path %q not found in response", path)
 	}
-	arr, ok := value.([]interface{})
+	arr, ok := value.([]any)
 	if !ok {
 		return nil, fmt.Errorf("records path %q did not resolve to an array (got %T)", path, value)
 	}
-	records := make([]map[string]interface{}, 0, len(arr))
+	records := make([]map[string]any, 0, len(arr))
 	for _, item := range arr {
-		m, ok := item.(map[string]interface{})
+		m, ok := item.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("records path %q contains a non-object element (got %T)", path, item)
 		}
@@ -256,7 +256,7 @@ func ExtractRecordsAtPath(jsonBytes []byte, path string) ([]map[string]interface
 // columns in alphabetical order. Decoding into Go maps loses the order the
 // keys had in the document; callers that still have the raw bytes use
 // ConvertToDataSetOrdered to keep it.
-func ConvertToDataSet(data []map[string]interface{}) *DataSet {
+func ConvertToDataSet(data []map[string]any) *DataSet {
 	return ConvertToDataSetOrdered(data, nil)
 }
 
@@ -266,7 +266,7 @@ func ConvertToDataSet(data []map[string]interface{}) *DataSet {
 // are the same on every run: they used to come from ranging over a map,
 // so a JSON source feeding a CSV sink wrote its columns in a different
 // order from one run to the next.
-func ConvertToDataSetOrdered(data []map[string]interface{}, order map[string]int) *DataSet {
+func ConvertToDataSetOrdered(data []map[string]any, order map[string]int) *DataSet {
 	columnSet := make(map[string]bool)
 	for _, obj := range data {
 		for key := range obj {

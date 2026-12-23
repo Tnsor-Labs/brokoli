@@ -183,16 +183,16 @@ func TestGenerateSQL_EmptyDataset(t *testing.T) {
 func TestTypeInference(t *testing.T) {
 	tests := []struct {
 		name     string
-		values   []interface{}
+		values   []any
 		expected string
 	}{
-		{"integers", []interface{}{"1", "2", "3", "4", "5"}, "INTEGER"},
-		{"floats", []interface{}{"1.5", "2.3", "3.7"}, "FLOAT"},
-		{"mixed_int_float", []interface{}{"1", "2.5", "3", "4.1"}, "FLOAT"},
-		{"booleans", []interface{}{"true", "false", "true"}, "BOOLEAN"},
-		{"dates", []interface{}{"2024-01-01", "2024-02-15", "2024-03-20"}, "TIMESTAMP"},
-		{"text", []interface{}{"hello", "world", "foo"}, "TEXT"},
-		{"empty", []interface{}{nil, nil, nil}, "TEXT"},
+		{"integers", []any{"1", "2", "3", "4", "5"}, "INTEGER"},
+		{"floats", []any{"1.5", "2.3", "3.7"}, "FLOAT"},
+		{"mixed_int_float", []any{"1", "2.5", "3", "4.1"}, "FLOAT"},
+		{"booleans", []any{"true", "false", "true"}, "BOOLEAN"},
+		{"dates", []any{"2024-01-01", "2024-02-15", "2024-03-20"}, "TIMESTAMP"},
+		{"text", []any{"hello", "world", "foo"}, "TEXT"},
+		{"empty", []any{nil, nil, nil}, "TEXT"},
 	}
 
 	for _, tt := range tests {

@@ -123,23 +123,23 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 				eng.ArtifactStore = NewLocalDiskArtifactStore(filepath.Join(t.TempDir(), "artifacts"))
 
 				nodes := []models.Node{
-					{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]interface{}{
+					{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]any{
 						"uri": uri, "query": "SELECT id, city, amount, note FROM brokoli_pd_src"}},
 				}
 				edges := []models.Edge{}
 				last := "src"
 				if len(tc.rules) > 0 {
-					raw := make([]interface{}, 0, len(tc.rules))
+					raw := make([]any, 0, len(tc.rules))
 					for _, r := range tc.rules {
 						raw = append(raw, transformRuleToMap(r))
 					}
 					nodes = append(nodes, models.Node{ID: "xf", Type: models.NodeTypeTransform, Name: "Xf",
-						Config: map[string]interface{}{"rules": raw}})
+						Config: map[string]any{"rules": raw}})
 					edges = append(edges, models.Edge{From: "src", To: "xf"})
 					last = "xf"
 				}
 				nodes = append(nodes, models.Node{ID: "dst", Type: models.NodeTypeSinkDB, Name: "Dst",
-					Config: map[string]interface{}{"uri": uri, "table": dest, "mode": "append"}})
+					Config: map[string]any{"uri": uri, "table": dest, "mode": "append"}})
 				edges = append(edges, models.Edge{From: last, To: "dst"})
 
 				p := &models.Pipeline{ID: "p-pd-" + dest, Name: dest, Enabled: true, Nodes: nodes, Edges: edges}
@@ -171,8 +171,8 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 				defer out.Close()
 				cols, _ := out.Columns()
 				for out.Next() {
-					vals := make([]interface{}, len(cols))
-					ptrs := make([]interface{}, len(cols))
+					vals := make([]any, len(cols))
+					ptrs := make([]any, len(cols))
 					for i := range vals {
 						ptrs[i] = &vals[i]
 					}
@@ -222,8 +222,8 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 	}
 }
 
-func transformRuleToMap(r TransformRule) map[string]interface{} {
-	m := map[string]interface{}{"type": r.Type}
+func transformRuleToMap(r TransformRule) map[string]any {
+	m := map[string]any{"type": r.Type}
 	if r.Column != "" {
 		m["column"] = r.Column
 	}
@@ -237,7 +237,7 @@ func transformRuleToMap(r TransformRule) map[string]interface{} {
 		m["columns"] = toIfaceSlice(r.Columns)
 	}
 	if len(r.Mapping) > 0 {
-		mm := map[string]interface{}{}
+		mm := map[string]any{}
 		for k, v := range r.Mapping {
 			mm[k] = v
 		}
@@ -247,9 +247,9 @@ func transformRuleToMap(r TransformRule) map[string]interface{} {
 		m["group_by"] = toIfaceSlice(r.GroupBy)
 	}
 	if len(r.AggFields) > 0 {
-		af := make([]interface{}, 0, len(r.AggFields))
+		af := make([]any, 0, len(r.AggFields))
 		for _, a := range r.AggFields {
-			af = append(af, map[string]interface{}{
+			af = append(af, map[string]any{
 				"column": a.Column, "function": a.Function, "alias": a.Alias})
 		}
 		m["agg_fields"] = af
@@ -257,8 +257,8 @@ func transformRuleToMap(r TransformRule) map[string]interface{} {
 	return m
 }
 
-func toIfaceSlice(in []string) []interface{} {
-	out := make([]interface{}, 0, len(in))
+func toIfaceSlice(in []string) []any {
+	out := make([]any, 0, len(in))
 	for _, s := range in {
 		out = append(out, s)
 	}

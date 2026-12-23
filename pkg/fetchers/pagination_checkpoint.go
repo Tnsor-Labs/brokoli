@@ -45,7 +45,7 @@ type PaginationCheckpoint struct {
 // failure should be logged by the caller — it must never be treated as a
 // fetch failure, mirroring this codebase's existing artifact-write-failure
 // policy (see ArtifactStore.WriteArtifact's callers).
-type CheckpointSaver func(checkpoint PaginationCheckpoint, newRecords []map[string]interface{}) error
+type CheckpointSaver func(checkpoint PaginationCheckpoint, newRecords []map[string]any) error
 
 // CheckpointingFetcher is implemented by fetchers that support resuming a
 // paginated fetch from a prior checkpoint. Fetchers that don't implement it
@@ -62,20 +62,20 @@ type CheckpointingFetcher interface {
 	// periodically per the execution() policy's checkpoint_every. Calling
 	// this on a non-paginated config (no "pagination" in options) is
 	// equivalent to Fetch — resume/resumeRecords/onCheckpoint are unused.
-	FetchPaginatedResumable(source string, options map[string]interface{}, resume *PaginationCheckpoint, resumeRecords []map[string]interface{}, onCheckpoint CheckpointSaver) (*common.DataSet, error)
+	FetchPaginatedResumable(source string, options map[string]any, resume *PaginationCheckpoint, resumeRecords []map[string]any, onCheckpoint CheckpointSaver) (*common.DataSet, error)
 }
 
 // CheckpointingContextFetcher is a CheckpointingFetcher that can be
 // bounded by a context, as ContextFetcher is for Fetch.
 type CheckpointingContextFetcher interface {
-	FetchPaginatedResumableContext(ctx context.Context, source string, options map[string]interface{}, resume *PaginationCheckpoint, resumeRecords []map[string]interface{}, onCheckpoint CheckpointSaver) (*common.DataSet, error)
+	FetchPaginatedResumableContext(ctx context.Context, source string, options map[string]any, resume *PaginationCheckpoint, resumeRecords []map[string]any, onCheckpoint CheckpointSaver) (*common.DataSet, error)
 }
 
 // PageFetcher executes exactly one already-planned pagination request. The
 // engine uses this narrow contract for a source_api page WorkOrder so a remote
 // worker does not need to recreate the coordinator's pagination loop.
 type PageFetcher interface {
-	FetchPage(source string, options map[string]interface{}, pageURL string, pageParams map[string]string) (*common.DataSet, error)
+	FetchPage(source string, options map[string]any, pageURL string, pageParams map[string]string) (*common.DataSet, error)
 }
 
 // ContextPageFetcher is the cancellable form of PageFetcher. Workers use it
@@ -84,5 +84,5 @@ type PageFetcher interface {
 // are still checked for cancellation before and after the fetch.
 type ContextPageFetcher interface {
 	PageFetcher
-	FetchPageContext(ctx context.Context, source string, options map[string]interface{}, pageURL string, pageParams map[string]string) (*common.DataSet, error)
+	FetchPageContext(ctx context.Context, source string, options map[string]any, pageURL string, pageParams map[string]string) (*common.DataSet, error)
 }

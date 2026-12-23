@@ -33,8 +33,8 @@ func TestAPluginsCursorMovesOnlyWhenTheRunSucceeds(t *testing.T) {
 	// A file where the sink needs a directory fails it until it is removed.
 	blocked := f.localFile(t, "out", "in the way")
 	pipeline := func(id, name string) *models.Pipeline {
-		return chain(id, fileNode("src", "source_hello", map[string]interface{}{"stream": "greetings"}),
-			fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": filepath.Join(f.dir, name)}))
+		return chain(id, fileNode("src", "source_hello", map[string]any{"stream": "greetings"}),
+			fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": filepath.Join(f.dir, name)}))
 	}
 	cursor := func(id string) string {
 		t.Helper()

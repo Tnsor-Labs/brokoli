@@ -53,7 +53,7 @@ func TestRESTFetcher_Artifact_StoresByReference(t *testing.T) {
 	f := &RESTFetcher{}
 	f.SetArtifactSink(sink)
 
-	ds, err := f.Fetch(srv.URL, map[string]interface{}{"response": "artifact"})
+	ds, err := f.Fetch(srv.URL, map[string]any{"response": "artifact"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestRESTFetcher_Artifact_ReferenceResolvesToTheBody(t *testing.T) {
 
 	f := &RESTFetcher{}
 	f.SetArtifactSink(sink)
-	ds, err := f.Fetch(srv.URL, map[string]interface{}{"response": "artifact"})
+	ds, err := f.Fetch(srv.URL, map[string]any{"response": "artifact"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestRESTFetcher_Artifact_StoreFailureIsAnError(t *testing.T) {
 	f := &RESTFetcher{}
 	f.SetArtifactSink(sink)
 
-	ds, err := f.Fetch(srv.URL, map[string]interface{}{"response": "artifact"})
+	ds, err := f.Fetch(srv.URL, map[string]any{"response": "artifact"})
 	if err == nil {
 		t.Fatalf("store failure was swallowed, returned %+v", ds)
 	}
@@ -136,7 +136,7 @@ func TestRESTFetcher_Artifact_NoSinkInlinesAsBefore(t *testing.T) {
 	body := "not-json-at-all"
 	srv := artifactServer(t, body)
 
-	ds, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]interface{}{"response": "artifact"})
+	ds, err := (&RESTFetcher{}).Fetch(srv.URL, map[string]any{"response": "artifact"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestRESTFetcher_OtherResponseTypesDoNotTouchTheSink(t *testing.T) {
 	f := &RESTFetcher{}
 	f.SetArtifactSink(sink)
 
-	for _, opts := range []map[string]interface{}{
+	for _, opts := range []map[string]any{
 		{},
 		{"response": "dataset"},
 	} {
@@ -171,7 +171,7 @@ func TestRESTFetcher_OtherResponseTypesDoNotTouchTheSink(t *testing.T) {
 // or the wiring silently does nothing.
 func TestRESTFetcher_IsArtifactAware(t *testing.T) {
 	var _ ArtifactAwareFetcher = (*RESTFetcher)(nil)
-	if _, ok := interface{}(&RESTFetcher{}).(ArtifactAwareFetcher); !ok {
+	if _, ok := any(&RESTFetcher{}).(ArtifactAwareFetcher); !ok {
 		t.Fatal("RESTFetcher no longer implements ArtifactAwareFetcher")
 	}
 }
@@ -189,7 +189,7 @@ func TestRESTFetcher_Artifact_RecordsUpstreamContentType(t *testing.T) {
 	f := &RESTFetcher{}
 	f.SetArtifactSink(sink)
 
-	ds, err := f.Fetch(srv.URL, map[string]interface{}{"response": "artifact"})
+	ds, err := f.Fetch(srv.URL, map[string]any{"response": "artifact"})
 	if err != nil {
 		t.Fatal(err)
 	}

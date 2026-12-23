@@ -87,7 +87,7 @@ type Runner struct {
 	// taskinterface.ResolveParameters against Pipeline.Parameters before
 	// this run was created. Nil when the pipeline declares no typed
 	// parameters.
-	parameters map[string]interface{}
+	parameters map[string]any
 	// dataCapIssuer mints the data-plane capabilities a remotely
 	// dispatched task presents to fetch its input (ADR-033 section 6).
 	// Nil on a server that issues none, which is a named refusal at
@@ -1487,9 +1487,9 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 				}
 
 				if r.dryRun {
-					previewRows := make([]map[string]interface{}, len(output.Rows))
+					previewRows := make([]map[string]any, len(output.Rows))
 					for i, row := range output.Rows {
-						previewRows[i] = map[string]interface{}(row)
+						previewRows[i] = map[string]any(row)
 					}
 					r.recordDryRun(&DryRunNodeResult{
 						NodeID: node.ID, Name: node.Name, Status: "success",
@@ -2385,7 +2385,7 @@ func (r *Runner) appendEvent(ev models.RunEvent) {
 	r.metrics.incrEventsAppended()
 }
 
-func (r *Runner) log(nodeID string, level models.LogLevel, format string, args ...interface{}) {
+func (r *Runner) log(nodeID string, level models.LogLevel, format string, args ...any) {
 	r.logWithTrace(nodeID, level, "", 0, nil, format, args...)
 }
 
@@ -2393,7 +2393,7 @@ func (r *Runner) log(nodeID string, level models.LogLevel, format string, args .
 // reader who sees the run's final status also sees all of its lines.
 func (r *Runner) flushLogs() { r.logs.flush() }
 
-func (r *Runner) logWithTrace(nodeID string, level models.LogLevel, spanID string, attempt int, metadata map[string]string, format string, args ...interface{}) {
+func (r *Runner) logWithTrace(nodeID string, level models.LogLevel, spanID string, attempt int, metadata map[string]string, format string, args ...any) {
 	if r.store == nil || r.run == nil {
 		return
 	}
@@ -2534,7 +2534,7 @@ func (r *Runner) fireHook(hookName string, extra map[string]string) {
 		return
 	}
 
-	payload := map[string]interface{}{
+	payload := map[string]any{
 		"event":       hookName,
 		"pipeline_id": r.pipe.ID,
 		"pipeline":    r.pipe.Name,

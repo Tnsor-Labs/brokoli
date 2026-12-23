@@ -63,7 +63,7 @@ func (r *Runner) runMappedTask(ctx context.Context, node models.Node, edgeInputs
 	// The item's task sees the node's config without the fan-out block,
 	// which is the engine's to act on.
 	itemNode := node
-	itemNode.Config = make(map[string]interface{}, len(node.Config))
+	itemNode.Config = make(map[string]any, len(node.Config))
 	for k, v := range node.Config {
 		if k != "map" {
 			itemNode.Config[k] = v

@@ -23,7 +23,7 @@ func TestSoftDeleteFullRefresh(t *testing.T) {
 	p := migratePipeline("sd-1", "SELECT * FROM s", "dst", "overwrite", nil)
 	p.Nodes[0].Config["source_uri"] = srcPath
 	p.Nodes[0].Config["dest_uri"] = dstPath
-	p.Nodes[0].Config["key_columns"] = []interface{}{"id"}
+	p.Nodes[0].Config["key_columns"] = []any{"id"}
 	p.Nodes[0].Config["delete_policy"] = "soft_delete"
 	if err := st.CreatePipeline(p); err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestSoftDeleteRefusesIncremental(t *testing.T) {
 	p := migratePipeline("sd-inc", "SELECT * FROM s", "dst", "upsert", nil)
 	p.Nodes[0].Config["source_uri"] = srcPath
 	p.Nodes[0].Config["dest_uri"] = dstPath
-	p.Nodes[0].Config["key_columns"] = []interface{}{"id"}
+	p.Nodes[0].Config["key_columns"] = []any{"id"}
 	p.Nodes[0].Config["incremental"] = true
 	p.Nodes[0].Config["cursor_column"] = "ts"
 	p.Nodes[0].Config["delete_policy"] = "soft_delete"
@@ -125,7 +125,7 @@ func TestSoftDeleteFullRefreshPostgres(t *testing.T) {
 	p := migratePipeline("sd-pg", "SELECT * FROM sd_src", "sd_dst", "overwrite", nil)
 	p.Nodes[0].Config["source_uri"] = pg
 	p.Nodes[0].Config["dest_uri"] = pg
-	p.Nodes[0].Config["key_columns"] = []interface{}{"id"}
+	p.Nodes[0].Config["key_columns"] = []any{"id"}
 	p.Nodes[0].Config["delete_policy"] = "soft_delete"
 	if err := st.CreatePipeline(p); err != nil {
 		t.Fatal(err)

@@ -37,7 +37,7 @@ func requestIsHTTPS(r *http.Request) bool {
 }
 
 // WriteJSONPublic is an exported wrapper for writeJSON, used by enterprise extensions.
-func WriteJSONPublic(w http.ResponseWriter, status int, data interface{}) {
+func WriteJSONPublic(w http.ResponseWriter, status int, data any) {
 	writeJSON(w, status, data)
 }
 
@@ -101,7 +101,7 @@ func RequireFeature(feature string) func(http.Handler) http.Handler {
 // an undifferentiated 404 — the audit entry records the reach, not the
 // existence of the target.
 func DenyOrgAccess(w http.ResponseWriter, r *http.Request) {
-	AuditAuthzDenial(r, "authz.cross_tenant_denied", "org_resource", "", map[string]interface{}{
+	AuditAuthzDenial(r, "authz.cross_tenant_denied", "org_resource", "", map[string]any{
 		"reason": "resource_outside_actor_tenant",
 		"path":   r.URL.Path,
 		"method": r.Method,

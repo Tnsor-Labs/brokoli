@@ -15,9 +15,9 @@ import (
 // jwt builds an unsigned token with the given claims. FileTokenSource does
 // not verify signatures (the relying party does), so a placeholder signature
 // is enough.
-func jwt(t *testing.T, claims map[string]interface{}) string {
+func jwt(t *testing.T, claims map[string]any) string {
 	t.Helper()
-	enc := func(v interface{}) string {
+	enc := func(v any) string {
 		b, err := json.Marshal(v)
 		if err != nil {
 			t.Fatal(err)
@@ -39,8 +39,8 @@ func writeToken(t *testing.T, dir, name, token string) string {
 func TestFileTokenSourceServesTheFileWithTheRequestedAudience(t *testing.T) {
 	dir := t.TempDir()
 	exp := time.Now().Add(time.Hour).Unix()
-	gcp := jwt(t, map[string]interface{}{"aud": "https://iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/brokoli", "exp": exp})
-	vault := jwt(t, map[string]interface{}{"aud": []string{"vault", "other"}, "exp": exp})
+	gcp := jwt(t, map[string]any{"aud": "https://iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/brokoli", "exp": exp})
+	vault := jwt(t, map[string]any{"aud": []string{"vault", "other"}, "exp": exp})
 	src := NewFileTokenSource(writeToken(t, dir, "gcp", gcp), writeToken(t, dir, "vault", vault))
 
 	got, err := src.Token(context.Background(), TokenRequest{Audience: "vault"})
@@ -60,7 +60,7 @@ func TestFileTokenSourceServesTheFileWithTheRequestedAudience(t *testing.T) {
 // a request without one is refused rather than served the first file.
 func TestATokenRequestNeedsAnAudience(t *testing.T) {
 	dir := t.TempDir()
-	src := NewFileTokenSource(writeToken(t, dir, "t", jwt(t, map[string]interface{}{"aud": "x"})))
+	src := NewFileTokenSource(writeToken(t, dir, "t", jwt(t, map[string]any{"aud": "x"})))
 	if _, err := src.Token(context.Background(), TokenRequest{}); err == nil {
 		t.Fatal("a request with no audience was served")
 	}
@@ -70,13 +70,13 @@ func TestATokenRequestNeedsAnAudience(t *testing.T) {
 func TestFileTokenSourceRereadsTheFile(t *testing.T) {
 	dir := t.TempDir()
 	exp := time.Now().Add(time.Hour).Unix()
-	first := jwt(t, map[string]interface{}{"aud": "a", "exp": exp, "n": 1})
+	first := jwt(t, map[string]any{"aud": "a", "exp": exp, "n": 1})
 	path := writeToken(t, dir, "t", first)
 	src := NewFileTokenSource(path)
 	if got, _ := src.Token(context.Background(), TokenRequest{Audience: "a"}); got != first {
 		t.Fatal("first read")
 	}
-	second := jwt(t, map[string]interface{}{"aud": "a", "exp": exp, "n": 2})
+	second := jwt(t, map[string]any{"aud": "a", "exp": exp, "n": 2})
 	writeToken(t, dir, "t", second)
 	if got, _ := src.Token(context.Background(), TokenRequest{Audience: "a"}); got != second {
 		t.Fatal("the rotated token was not served; the source cached the old one")
@@ -85,7 +85,7 @@ func TestFileTokenSourceRereadsTheFile(t *testing.T) {
 
 func TestFileTokenSourceRefusesAnExpiredToken(t *testing.T) {
 	dir := t.TempDir()
-	src := NewFileTokenSource(writeToken(t, dir, "t", jwt(t, map[string]interface{}{"aud": "a", "exp": time.Now().Add(-time.Minute).Unix()})))
+	src := NewFileTokenSource(writeToken(t, dir, "t", jwt(t, map[string]any{"aud": "a", "exp": time.Now().Add(-time.Minute).Unix()})))
 	_, err := src.Token(context.Background(), TokenRequest{Audience: "a"})
 	if err == nil || !strings.Contains(err.Error(), "stopped refreshing") {
 		t.Fatalf("an expired token: err = %v", err)
@@ -117,7 +117,7 @@ func TestFileTokenSourceFromEnv(t *testing.T) {
 // is served. Both directions.
 func TestAMachineTokenFollowsTheAmbientSwitch(t *testing.T) {
 	dir := t.TempDir()
-	token := jwt(t, map[string]interface{}{"aud": "a", "exp": time.Now().Add(time.Hour).Unix()})
+	token := jwt(t, map[string]any{"aud": "a", "exp": time.Now().Add(time.Hour).Unix()})
 	src := NewFileTokenSource(writeToken(t, dir, "t", token))
 
 	t.Setenv(AmbientEnv, "deny")

@@ -39,7 +39,7 @@ func TestRESTFetcher_BlocksLoopback_WhenPolicyIsDefault(t *testing.T) {
 	defer srv.Close()
 
 	f := &RESTFetcher{client: netguard.Default.Client(0)}
-	_, err := f.Fetch(srv.URL, map[string]interface{}{})
+	_, err := f.Fetch(srv.URL, map[string]any{})
 	if err == nil {
 		t.Fatal("expected a loopback target to be blocked under the real default policy, got nil error")
 	}

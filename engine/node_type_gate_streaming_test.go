@@ -54,11 +54,11 @@ func TestNodeTypeGateHoldsOnBothExecutionPaths(t *testing.T) {
 				Nodes: []models.Node{
 					{ID: "gen", Type: models.NodeTypeCode, Name: "Generate",
 						Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
-						Config: map[string]interface{}{"script": `
+						Config: map[string]any{"script": `
 output_data = {"columns": ["id"], "rows": [{"id": i} for i in range(2000)]}
 `}},
 					{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Sink",
-						Config: map[string]interface{}{"path": out, "format": "csv"}},
+						Config: map[string]any{"path": out, "format": "csv"}},
 				},
 				Edges: []models.Edge{{From: "gen", To: "sink"}},
 			}

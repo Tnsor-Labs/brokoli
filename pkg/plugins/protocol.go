@@ -140,16 +140,16 @@ const (
 // Unknown types are ignored by the host so old plugins don't break new
 // hosts and vice versa.
 type Message struct {
-	Type       MessageType            `json:"type"`
-	Data       map[string]interface{} `json:"data,omitempty"`       // MsgRecord: the row
-	EmittedAt  string                 `json:"emitted_at,omitempty"` // MsgRecord: ISO-8601 timestamp (optional)
-	Value      map[string]interface{} `json:"value,omitempty"`      // MsgState: cursor value
-	Stream     *Stream                `json:"stream,omitempty"`     // MsgStream: the declared stream
-	Level      LogLevel               `json:"level,omitempty"`      // MsgLog: severity
-	Message    string                 `json:"message,omitempty"`    // MsgLog, MsgError, MsgStatus
-	StatusCode string                 `json:"status,omitempty"`     // MsgStatus: "ok" or "error"
-	Progress   *Progress              `json:"progress,omitempty"`   // MsgProgress: the progress report
-	WorkUnit   *WorkUnit              `json:"work_unit,omitempty"`  // MsgWorkUnit: the declared unit
+	Type       MessageType    `json:"type"`
+	Data       map[string]any `json:"data,omitempty"`       // MsgRecord: the row
+	EmittedAt  string         `json:"emitted_at,omitempty"` // MsgRecord: ISO-8601 timestamp (optional)
+	Value      map[string]any `json:"value,omitempty"`      // MsgState: cursor value
+	Stream     *Stream        `json:"stream,omitempty"`     // MsgStream: the declared stream
+	Level      LogLevel       `json:"level,omitempty"`      // MsgLog: severity
+	Message    string         `json:"message,omitempty"`    // MsgLog, MsgError, MsgStatus
+	StatusCode string         `json:"status,omitempty"`     // MsgStatus: "ok" or "error"
+	Progress   *Progress      `json:"progress,omitempty"`   // MsgProgress: the progress report
+	WorkUnit   *WorkUnit      `json:"work_unit,omitempty"`  // MsgWorkUnit: the declared unit
 }
 
 // LogLevel mirrors Brokoli's run log levels so plugin logs can be
@@ -204,8 +204,8 @@ type StreamColumn struct {
 // a partition predicate) and nothing more. The host passes it back
 // unchanged via ReadParams.Unit.
 type WorkUnit struct {
-	UnitID string                 `json:"unit_id"`
-	Params map[string]interface{} `json:"params,omitempty"`
+	UnitID string         `json:"unit_id"`
+	Params map[string]any `json:"params,omitempty"`
 	// Label is optional human-readable detail for logs/UI ("page 6 of
 	// ~unknown"), the same role Progress.Message plays.
 	Label string `json:"label,omitempty"`
@@ -251,22 +251,22 @@ type Progress struct {
 // Config is the opaque configuration a plugin receives on stdin. Its
 // shape is defined by the plugin's own config schema (advertised in
 // the manifest as a JSON Schema).
-type Config map[string]interface{}
+type Config map[string]any
 
 // ReadParams carries stream + incremental state to a `read` invocation.
 // Serialized as a single JSON object on the plugin's stdin, wrapping
 // the user's Config under a "config" key so the plugin can tell them
 // apart without needing a separate channel.
 type ReadParams struct {
-	Config Config                 `json:"config"`
-	Stream string                 `json:"stream"`
-	State  map[string]interface{} `json:"state,omitempty"`
+	Config Config         `json:"config"`
+	Stream string         `json:"stream"`
+	State  map[string]any `json:"state,omitempty"`
 	// Unit carries a WorkUnit.Params from a prior `plan` call, when the
 	// host is reading one planned piece of the stream rather than the
 	// whole thing at once. Empty for every plugin that doesn't
 	// implement `plan` — reading a stream without planning it first
 	// behaves exactly as it always has.
-	Unit map[string]interface{} `json:"unit,omitempty"`
+	Unit map[string]any `json:"unit,omitempty"`
 }
 
 // WriteParams is the stdin header for a `write` invocation. The host
@@ -298,7 +298,7 @@ type PlanParams struct {
 	// MsgState, which the host stores once they have all been read and the
 	// run has succeeded. State from a unit's own `read` covers that unit
 	// alone and is not stored.
-	State map[string]interface{} `json:"state,omitempty"`
+	State map[string]any `json:"state,omitempty"`
 }
 
 // EncodeLine writes a Message as a single JSON line with a trailing
@@ -364,7 +364,7 @@ func allWhitespace(b []byte) bool {
 
 // NewRecord constructs a MsgRecord Message with the current time as
 // the emitted_at field. Used by SDK helpers.
-func NewRecord(data map[string]interface{}) Message {
+func NewRecord(data map[string]any) Message {
 	return Message{
 		Type:      MsgRecord,
 		Data:      data,
@@ -373,7 +373,7 @@ func NewRecord(data map[string]interface{}) Message {
 }
 
 // NewState constructs a MsgState Message.
-func NewState(value map[string]interface{}) Message {
+func NewState(value map[string]any) Message {
 	return Message{Type: MsgState, Value: value}
 }
 

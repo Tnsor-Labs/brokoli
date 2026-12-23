@@ -43,12 +43,12 @@ func TestSourceAPI_PaginationCheckpoint_ResumesAcrossNodeRetry(t *testing.T) {
 			return
 		}
 
-		items := []map[string]interface{}{}
+		items := []map[string]any{}
 		for i := offset; i < offset+pageSize && i < totalRecords; i++ {
-			items = append(items, map[string]interface{}{"id": i})
+			items = append(items, map[string]any{"id": i})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"items":    items,
 			"end_flag": offset+pageSize >= totalRecords,
 		})
@@ -62,17 +62,17 @@ func TestSourceAPI_PaginationCheckpoint_ResumesAcrossNodeRetry(t *testing.T) {
 		Nodes: []models.Node{
 			{
 				ID: "source", Type: models.NodeTypeSourceAPI, Name: "Checkpointed Source",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"url":         server.URL,
 					"records":     "items",
 					"max_retries": float64(2),
 					"retry_delay": float64(10), // node-level retry delay, milliseconds
-					"pagination": map[string]interface{}{
+					"pagination": map[string]any{
 						"strategy":  "offset",
 						"page_size": float64(pageSize),
 						"end_flag":  "end_flag",
 					},
-					"execution": map[string]interface{}{
+					"execution": map[string]any{
 						"checkpoint_every": float64(1),
 					},
 				},

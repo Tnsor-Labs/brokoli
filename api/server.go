@@ -173,12 +173,12 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 			// operators to the bootstrap screen.
 			count, err := userStore.UserCountErr()
 			if err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, map[string]interface{}{
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 					"error": "cannot determine setup state",
 				})
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]interface{}{
+			writeJSON(w, http.StatusOK, map[string]any{
 				"needs_setup": count == 0,
 			})
 		})
@@ -222,11 +222,11 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 			}
 			userID, _ := (*claims)["sub"].(string)
 			if err := userStore.ChangePassword(userID, req.CurrentPassword, req.NewPassword); err != nil {
-				AuditLog(r, "auth.password_change", "auth", userID, nil, map[string]interface{}{"success": false})
+				AuditLog(r, "auth.password_change", "auth", userID, nil, map[string]any{"success": false})
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			AuditLog(r, "auth.password_change", "auth", userID, nil, map[string]interface{}{"success": true})
+			AuditLog(r, "auth.password_change", "auth", userID, nil, map[string]any{"success": true})
 			// That ended the caller's session too. They are still here, so
 			// they get a new one.
 			answer := map[string]string{"status": "password changed"}
@@ -509,7 +509,7 @@ func startEventBusBridge(bus extensions.EventBus, bridgeCh chan<- sodp.BridgeEve
 }
 
 // writeJSON writes a JSON response.
-func writeJSON(w http.ResponseWriter, status int, data interface{}) {
+func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(data)
@@ -529,7 +529,7 @@ func withSessionCookie(handler http.Handler, router *chi.Mux) http.HandlerFunc {
 
 		// If login succeeded (200), try to set cookie from the response body
 		if rec.statusCode == 200 && len(rec.body) > 0 {
-			var resp map[string]interface{}
+			var resp map[string]any
 			if json.Unmarshal(rec.body, &resp) == nil {
 				if token, ok := resp["token"].(string); ok && token != "" {
 					SetSessionCookie(w, r, token)
@@ -609,7 +609,7 @@ func authMethodsHandler(w http.ResponseWriter, r *http.Request) {
 	if AuthMethodsFunc != nil {
 		oauth = AuthMethodsFunc()
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"password": passwordLoginEnabled(),
 		"oauth":    oauth,
 		"version":  buildVersion,

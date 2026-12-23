@@ -39,8 +39,8 @@ func TestSinkDBStatementPathTimeoutCancelsTheWrite(t *testing.T) {
 	now := time.Now().UTC()
 	pipe := &models.Pipeline{ID: "sink-timeout-sqlite", Name: "sink timeout sqlite", CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "src", Config: map[string]interface{}{"path": csv, "format": "csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "sink", Config: map[string]interface{}{
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "src", Config: map[string]any{"path": csv, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "sink", Config: map[string]any{
 				"uri": "sqlite://" + target, "table": "out", "mode": "append",
 				"timeout": float64(2), "max_retries": float64(1), "retry_delay": float64(10),
 			}},

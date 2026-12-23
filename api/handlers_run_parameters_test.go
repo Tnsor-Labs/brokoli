@@ -44,10 +44,10 @@ func runParametersTestEnv(t *testing.T) (*RunHandler, *chi.Mux, string) {
 			ID:     "source",
 			Type:   models.NodeTypeSourceFile,
 			Name:   "Source",
-			Config: map[string]interface{}{"path": csvPath, "format": "csv"},
+			Config: map[string]any{"path": csvPath, "format": "csv"},
 		}},
-		Parameters: map[string]interface{}{
-			"region": map[string]interface{}{"type": map[string]interface{}{"kind": "string"}, "required": true},
+		Parameters: map[string]any{
+			"region": map[string]any{"type": map[string]any{"kind": "string"}, "required": true},
 		},
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),
@@ -73,8 +73,8 @@ func runParametersTestEnv(t *testing.T) (*RunHandler, *chi.Mux, string) {
 func TestTriggerRun_ValidTypedParameters_ResolvesAndAccepts(t *testing.T) {
 	_, r, pipelineID := runParametersTestEnv(t)
 
-	body, _ := json.Marshal(map[string]interface{}{
-		"parameters": map[string]interface{}{"region": "us-east"},
+	body, _ := json.Marshal(map[string]any{
+		"parameters": map[string]any{"region": "us-east"},
 	})
 	req := httptest.NewRequest("POST", "/api/pipelines/"+pipelineID+"/run", bytes.NewReader(body))
 	req = req.WithContext(withOpenMode(req.Context()))
@@ -89,8 +89,8 @@ func TestTriggerRun_ValidTypedParameters_ResolvesAndAccepts(t *testing.T) {
 func TestTriggerRun_MissingRequiredTypedParameter_Returns400(t *testing.T) {
 	_, r, pipelineID := runParametersTestEnv(t)
 
-	body, _ := json.Marshal(map[string]interface{}{
-		"parameters": map[string]interface{}{},
+	body, _ := json.Marshal(map[string]any{
+		"parameters": map[string]any{},
 	})
 	req := httptest.NewRequest("POST", "/api/pipelines/"+pipelineID+"/run", bytes.NewReader(body))
 	req = req.WithContext(withOpenMode(req.Context()))
@@ -114,8 +114,8 @@ func TestTriggerRun_PipelineInvalidUnderCurrentLimits_Returns400(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID: "trigger-invalid", Name: "Mapped",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "x.csv", "format": "csv"}},
-			{ID: "fan", Type: models.NodeTypeCode, Name: "Fan", Config: map[string]interface{}{"script": "x", "map": map[string]interface{}{"over": "src", "max_items": float64(6)}}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": "x.csv", "format": "csv"}},
+			{ID: "fan", Type: models.NodeTypeCode, Name: "Fan", Config: map[string]any{"script": "x", "map": map[string]any{"over": "src", "max_items": float64(6)}}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "fan"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

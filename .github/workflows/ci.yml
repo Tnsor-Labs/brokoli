@@ -66,6 +66,13 @@ jobs:
             gofmt -l .
             exit 1
           fi
+          # One spelling: any, not interface{}.
+          old=$(gofmt -r 'interface{} -> any' -l .)
+          if [ -n "$old" ]; then
+            echo "Write any instead of interface{} in:"
+            echo "$old"
+            exit 1
+          fi
 
       - name: Enforce outbound HTTP policy
         run: go run ./internal/cmd/netguardcheck ./...

@@ -66,7 +66,7 @@ func TestRunResolvesAnAWSSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := testKey(6)
-	extra, _ := json.Marshal(map[string]interface{}{"headers": map[string]string{"X-Api-Token": "secret://aws/" + name + "#api_token"}})
+	extra, _ := json.Marshal(map[string]any{"headers": map[string]string{"X-Api-Token": "secret://aws/" + name + "#api_token"}})
 	sealed, _ := key.Encrypt(string(extra))
 	if err := st.CreateConnection(&models.Connection{ID: "c-aws", ConnID: "partner", Type: models.ConnTypeHTTP, Host: "unused",
 		WorkspaceID: "ws-a", Extra: sealed, ExtraRef: "encrypted://" + sealed, CreatedAt: now, UpdatedAt: now}); err != nil {
@@ -74,7 +74,7 @@ func TestRunResolvesAnAWSSecret(t *testing.T) {
 	}
 	pipe := &models.Pipeline{ID: "aws-run", Name: "aws-run", Enabled: true, WorkspaceID: "ws-a",
 		Nodes: []models.Node{{ID: "api", Type: models.NodeTypeSourceAPI, Name: "API",
-			Config: map[string]interface{}{"conn_id": "partner", "url": srv.URL, "method": "GET"}}},
+			Config: map[string]any{"conn_id": "partner", "url": srv.URL, "method": "GET"}}},
 		CreatedAt: now, UpdatedAt: now}
 	if err := st.CreatePipeline(pipe); err != nil {
 		t.Fatal(err)

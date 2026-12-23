@@ -36,7 +36,7 @@ func newWebhookPipeline(t *testing.T, pipelineID, token string) (store.Store, *e
 		WebhookToken: token,
 		Nodes: []models.Node{{
 			ID: "s1", Type: models.NodeTypeSourceFile, Name: "src",
-			Config: map[string]interface{}{"path": srcPath, "format": "csv"},
+			Config: map[string]any{"path": srcPath, "format": "csv"},
 		}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}); err != nil {

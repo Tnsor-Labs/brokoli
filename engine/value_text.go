@@ -16,7 +16,7 @@ import (
 // reader can parse back. A REST source hands nested objects and arrays
 // through as they are, so that is what reached a Postgres or MySQL text
 // column, a statement literal or a CSV field.
-func valueText(v interface{}) string {
+func valueText(v any) string {
 	if s, ok := nestedJSON(v); ok {
 		return s
 	}
@@ -27,7 +27,7 @@ func valueText(v interface{}) string {
 // as they are, unlike json.Marshal, since the text is data rather than
 // HTML. A value JSON cannot hold (a NaN inside it, say) is not nested
 // JSON; the caller falls back to %v.
-func nestedJSON(v interface{}) (string, bool) {
+func nestedJSON(v any) (string, bool) {
 	if v == nil {
 		return "", false
 	}

@@ -3,19 +3,19 @@ package common
 import "testing"
 
 func TestExtractPath(t *testing.T) {
-	root := map[string]interface{}{
-		"meta": map[string]interface{}{
+	root := map[string]any{
+		"meta": map[string]any{
 			"next_cursor": "abc123",
 			"count":       float64(5),
 		},
-		"results": []interface{}{1, 2, 3},
+		"results": []any{1, 2, 3},
 	}
 
 	tests := []struct {
 		name    string
 		path    string
 		wantOk  bool
-		wantVal interface{}
+		wantVal any
 	}{
 		{"empty path returns root", "", true, root},
 		{"single key", "results", true, root["results"]},
@@ -33,8 +33,8 @@ func TestExtractPath(t *testing.T) {
 				t.Fatalf("ExtractPath(%q) ok = %v, want %v", tt.path, ok, tt.wantOk)
 			}
 			if ok {
-				gotSlice, gotIsSlice := got.([]interface{})
-				wantSlice, wantIsSlice := tt.wantVal.([]interface{})
+				gotSlice, gotIsSlice := got.([]any)
+				wantSlice, wantIsSlice := tt.wantVal.([]any)
 				if gotIsSlice && wantIsSlice {
 					if len(gotSlice) != len(wantSlice) {
 						t.Fatalf("ExtractPath(%q) = %v, want %v", tt.path, got, tt.wantVal)

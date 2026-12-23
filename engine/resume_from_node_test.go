@@ -28,7 +28,7 @@ func chainPipeline(t *testing.T, id, csvPath string) (*models.Pipeline, *control
 	p := &models.Pipeline{
 		ID: id, Name: "Resume From Node", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
 			{ID: "a", Type: models.NodeType("node-a"), Name: "A"},
 			{ID: "b", Type: models.NodeType("node-b"), Name: "B"},
 			{ID: "c", Type: models.NodeType("node-c"), Name: "C"},
@@ -421,10 +421,10 @@ func TestResumeRunFromNode_ConditionNodeDecidesAgain(t *testing.T) {
 		ID: "p-condition-rerun", Name: "Condition Rerun", Enabled: true,
 		IRVersion: models.ConditionalEdgesIRVersion,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": csvPath, "format": "csv"}},
-			{ID: "check", Type: models.NodeTypeCondition, Name: "Check", Config: map[string]interface{}{"expression": "always_true"}},
-			{ID: "yes", Type: routingTestNode, Name: "Yes", Config: map[string]interface{}{}},
-			{ID: "no", Type: routingTestNode, Name: "No", Config: map[string]interface{}{}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": csvPath, "format": "csv"}},
+			{ID: "check", Type: models.NodeTypeCondition, Name: "Check", Config: map[string]any{"expression": "always_true"}},
+			{ID: "yes", Type: routingTestNode, Name: "Yes", Config: map[string]any{}},
+			{ID: "no", Type: routingTestNode, Name: "No", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{
 			{From: "source", To: "check"},

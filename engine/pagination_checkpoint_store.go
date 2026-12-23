@@ -35,7 +35,7 @@ type PaginationCheckpointStore interface {
 	// RecordCount states the true running total independent of how many
 	// calls it took to get there (issue #52 — this used to take the full
 	// snapshot and rewrite the records file every time).
-	SaveCheckpoint(runID, nodeID string, checkpoint fetchers.PaginationCheckpoint, newRecords []map[string]interface{}) error
+	SaveCheckpoint(runID, nodeID string, checkpoint fetchers.PaginationCheckpoint, newRecords []map[string]any) error
 
 	// LoadCheckpoint retrieves the most recently saved checkpoint for
 	// (runID, nodeID). Returns a wrapped ErrCheckpointNotFound if none
@@ -101,7 +101,7 @@ func (l *LocalDiskPaginationCheckpointStore) runDir(runID string) string {
 // written and renamed into place only *after* the append, so it never
 // claims more records than are actually on disk; see LoadCheckpoint for
 // the matching defensive read-side check.
-func (l *LocalDiskPaginationCheckpointStore) SaveCheckpoint(runID, nodeID string, checkpoint fetchers.PaginationCheckpoint, newRecords []map[string]interface{}) error {
+func (l *LocalDiskPaginationCheckpointStore) SaveCheckpoint(runID, nodeID string, checkpoint fetchers.PaginationCheckpoint, newRecords []map[string]any) error {
 	if runID == "" || nodeID == "" {
 		return fmt.Errorf("save checkpoint: runID and nodeID are required")
 	}
@@ -137,7 +137,7 @@ func (l *LocalDiskPaginationCheckpointStore) SaveCheckpoint(runID, nodeID string
 // trailing line; ReadNDJSON's decode loop already stops gracefully at
 // the first line it can't parse rather than erroring the whole read, so
 // that failure mode is handled on the read side, not here.
-func appendCheckpointRecords(path string, records []map[string]interface{}) error {
+func appendCheckpointRecords(path string, records []map[string]any) error {
 	// path is always derived from checkpointPaths, which hashes both key
 	// components (see its doc comment) — never an attacker-controlled path.
 	if len(records) == 0 {

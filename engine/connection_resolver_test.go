@@ -13,7 +13,7 @@ import (
 
 func TestConnectionResolver_NoConnID(t *testing.T) {
 	cr := &ConnectionResolver{}
-	config := map[string]interface{}{
+	config := map[string]any{
 		"uri": "postgres://localhost/mydb",
 	}
 	result, err := cr.Resolve(config, models.NodeTypeSourceDB)
@@ -27,7 +27,7 @@ func TestConnectionResolver_NoConnID(t *testing.T) {
 
 func TestConnectionResolver_EmptyConnID(t *testing.T) {
 	cr := &ConnectionResolver{}
-	config := map[string]interface{}{
+	config := map[string]any{
 		"conn_id": "",
 		"uri":     "postgres://localhost/mydb",
 	}
@@ -57,7 +57,7 @@ func TestConnectionResolver_DatabaseNodeRefusesTransportConnection(t *testing.T)
 	}
 
 	cr := NewConnectionResolver(s, nil)
-	config := map[string]interface{}{"conn_id": "partner-files", "uri": "postgres://inline/db"}
+	config := map[string]any{"conn_id": "partner-files", "uri": "postgres://inline/db"}
 	resolved, warnings, err := cr.ResolveWithWarnings(config, models.NodeTypeSourceDB)
 	if err != nil {
 		t.Fatal(err)
@@ -104,10 +104,10 @@ func newAPIConnResolver(t *testing.T) *ConnectionResolver {
 // no base URL, no headers, no Basic Auth ever got injected.
 func TestConnectionResolver_SinkAPI(t *testing.T) {
 	cr := newAPIConnResolver(t)
-	config := map[string]interface{}{
+	config := map[string]any{
 		"conn_id": "external-api",
 		"url":     "/v1/import",
-		"headers": map[string]interface{}{"Content-Type": "application/json"},
+		"headers": map[string]any{"Content-Type": "application/json"},
 	}
 
 	result, err := cr.Resolve(config, models.NodeTypeSinkAPI)
@@ -118,7 +118,7 @@ func TestConnectionResolver_SinkAPI(t *testing.T) {
 	if got := result["url"]; got != "https://api.example.com/v1/import" {
 		t.Errorf("url = %v, want base URL + path", got)
 	}
-	headers, ok := result["headers"].(map[string]interface{})
+	headers, ok := result["headers"].(map[string]any)
 	if !ok {
 		t.Fatal("expected headers to be resolved")
 	}
@@ -139,7 +139,7 @@ func TestConnectionResolver_SinkAPI(t *testing.T) {
 // sink_api must resolve a conn_id byte-for-byte the same way.
 func TestConnectionResolver_SourceAndSinkAPI_Identical(t *testing.T) {
 	cr := newAPIConnResolver(t)
-	config := map[string]interface{}{
+	config := map[string]any{
 		"conn_id": "external-api",
 		"url":     "/v1/events",
 	}

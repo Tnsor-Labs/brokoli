@@ -182,8 +182,8 @@ func (r *Runner) runSourceAPI(ctx context.Context, node models.Node) (*common.Da
 	}
 	r.attachArtifactSink(fetcher)
 
-	paginationCfg, hasPagination := node.Config["pagination"].(map[string]interface{})
-	execCfg, _ := node.Config["execution"].(map[string]interface{})
+	paginationCfg, hasPagination := node.Config["pagination"].(map[string]any)
+	execCfg, _ := node.Config["execution"].(map[string]any)
 
 	// max_concurrency is implemented for the "offset" and "numbered"
 	// pagination strategies (fetchPaginated dispatches a bounded concurrent
@@ -248,7 +248,7 @@ func (r *Runner) runSourceAPI(ctx context.Context, node models.Node) (*common.Da
 // pagination config, no checkpoint store configured, or a fetcher type that
 // doesn't support it. That fallback keeps checkpointing strictly opt-in and
 // zero-overhead for every pipeline that doesn't set checkpoint_every.
-func (r *Runner) fetchSourceAPI(ctx context.Context, node models.Node, fetcher fetchers.Fetcher, source string, hasPagination bool, execCfg map[string]interface{}) (*common.DataSet, error) {
+func (r *Runner) fetchSourceAPI(ctx context.Context, node models.Node, fetcher fetchers.Fetcher, source string, hasPagination bool, execCfg map[string]any) (*common.DataSet, error) {
 	checkpointEvery, hasCheckpointEvery := execConfigInt(execCfg, "checkpoint_every")
 	cf, supportsCheckpointing := fetcher.(fetchers.CheckpointingFetcher)
 
@@ -277,7 +277,7 @@ func (r *Runner) fetchSourceAPI(ctx context.Context, node models.Node, fetcher f
 	// resume — mirroring restoreSkippedNodeOutput's resumedFromRunID
 	// lineage lookup for durable artifacts.
 	var resume *fetchers.PaginationCheckpoint
-	var resumeRecords []map[string]interface{}
+	var resumeRecords []map[string]any
 	sourceRunID := r.run.ID
 
 	if cp, ds, loadErr := r.checkpointStore.LoadCheckpoint(r.run.ID, node.ID); loadErr == nil {
@@ -303,7 +303,7 @@ func (r *Runner) fetchSourceAPI(ctx context.Context, node models.Node, fetcher f
 	// run's existing records file instead of starting a fresh one under
 	// the new run's key — no need to copy resumeRecords forward first
 	// (issue #52).
-	onCheckpoint := func(cp fetchers.PaginationCheckpoint, newRecords []map[string]interface{}) error {
+	onCheckpoint := func(cp fetchers.PaginationCheckpoint, newRecords []map[string]any) error {
 		if err := r.checkpointStore.SaveCheckpoint(sourceRunID, node.ID, cp, newRecords); err != nil {
 			r.log(node.ID, models.LogLevelWarning, "Failed to persist pagination checkpoint for node %s (a retry will restart this fetch from the beginning instead of resuming): %v", node.Name, err)
 			return err
@@ -334,7 +334,7 @@ func (r *Runner) fetchSourceAPI(ctx context.Context, node models.Node, fetcher f
 // execConfigInt reads an integer-valued execution() policy field out of a
 // node's execution config, which arrives from JSON as float64 (or
 // json.Number, depending on decode path) rather than int.
-func execConfigInt(execCfg map[string]interface{}, key string) (int, bool) {
+func execConfigInt(execCfg map[string]any, key string) (int, bool) {
 	switch v := execCfg[key].(type) {
 	case float64:
 		return int(v), true
@@ -348,16 +348,16 @@ func execConfigInt(execCfg map[string]interface{}, key string) (int, bool) {
 }
 
 // dataSetToRecords converts a DataSet's rows back into the plain
-// []map[string]interface{} shape PaginationCheckpoint's accumulated
+// []map[string]any shape PaginationCheckpoint's accumulated
 // records are carried as. nil-safe: a nil ds (no records checkpointed yet)
 // yields a nil slice, not a panic.
-func dataSetToRecords(ds *common.DataSet) []map[string]interface{} {
+func dataSetToRecords(ds *common.DataSet) []map[string]any {
 	if ds == nil {
 		return nil
 	}
-	records := make([]map[string]interface{}, len(ds.Rows))
+	records := make([]map[string]any, len(ds.Rows))
 	for i, row := range ds.Rows {
-		records[i] = map[string]interface{}(row)
+		records[i] = map[string]any(row)
 	}
 	return records
 }
@@ -420,7 +420,7 @@ func (r *Runner) runSourceDB(ctx context.Context, node models.Node, attempt int)
 // Every failure is nil, never an error: a source that cannot report types is
 // the absent-capability-degrades path (a file source never could), and the
 // consumer falls back to inference exactly as before.
-func (r *Runner) sourceSchema(node models.Node, uri, query string, args ...interface{}) columnSchema {
+func (r *Runner) sourceSchema(node models.Node, uri, query string, args ...any) columnSchema {
 	if !r.schemaCarryWanted() {
 		return nil
 	}
@@ -481,7 +481,7 @@ func (r *Runner) runCode(ctx context.Context, node models.Node, input *common.Da
 
 	// Remove the script source from config before passing to the script
 	// (avoid circular ref).
-	configForScript := make(map[string]interface{})
+	configForScript := make(map[string]any)
 	for k, v := range node.Config {
 		if k != "script" && k != "task_bundle" {
 			configForScript[k] = v
@@ -1413,12 +1413,12 @@ func (r *Runner) execSinkSQL(ctx context.Context, node models.Node, uri, sql str
 }
 
 // configStringSlice reads a config value that may be []string or the
-// []interface{} JSON decoding produces, into []string.
-func configStringSlice(v interface{}) []string {
+// []any JSON decoding produces, into []string.
+func configStringSlice(v any) []string {
 	switch xs := v.(type) {
 	case []string:
 		return xs
-	case []interface{}:
+	case []any:
 		out := make([]string, 0, len(xs))
 		for _, x := range xs {
 			if s, ok := x.(string); ok && s != "" {
@@ -1438,7 +1438,7 @@ func sinkMode(node models.Node) string {
 	return m
 }
 
-func configBool(v interface{}) bool {
+func configBool(v any) bool {
 	b, _ := v.(bool)
 	return b
 }
@@ -1455,7 +1455,7 @@ type apiSinkConfig struct {
 	batchSize    int
 	authUser     string
 	authPass     string
-	bodyTemplate interface{} // nil = send the rows array directly
+	bodyTemplate any // nil = send the rows array directly
 }
 
 // sinkRowsPlaceholder is the string value a sink_api body_template uses to mark
@@ -1465,21 +1465,21 @@ const sinkRowsPlaceholder = "{{rows}}"
 
 // substituteSinkRows deep-copies a body template, replacing any string value
 // exactly equal to sinkRowsPlaceholder with rows. Other values are unchanged.
-func substituteSinkRows(tmpl interface{}, rows interface{}) interface{} {
+func substituteSinkRows(tmpl any, rows any) any {
 	switch v := tmpl.(type) {
 	case string:
 		if v == sinkRowsPlaceholder {
 			return rows
 		}
 		return v
-	case map[string]interface{}:
-		out := make(map[string]interface{}, len(v))
+	case map[string]any:
+		out := make(map[string]any, len(v))
 		for k, val := range v {
 			out[k] = substituteSinkRows(val, rows)
 		}
 		return out
-	case []interface{}:
-		out := make([]interface{}, len(v))
+	case []any:
+		out := make([]any, len(v))
 		for i, val := range v {
 			out[i] = substituteSinkRows(val, rows)
 		}
@@ -1492,17 +1492,17 @@ func substituteSinkRows(tmpl interface{}, rows interface{}) interface{} {
 // templateReferencesRows reports whether a body template uses the rows
 // placeholder anywhere. A template that does not would drop every row, which
 // validation refuses rather than letting it happen silently.
-func templateReferencesRows(tmpl interface{}) bool {
+func templateReferencesRows(tmpl any) bool {
 	switch v := tmpl.(type) {
 	case string:
 		return v == sinkRowsPlaceholder
-	case map[string]interface{}:
+	case map[string]any:
 		for _, val := range v {
 			if templateReferencesRows(val) {
 				return true
 			}
 		}
-	case []interface{}:
+	case []any:
 		if slices.ContainsFunc(v, templateReferencesRows) {
 			return true
 		}
@@ -1523,7 +1523,7 @@ func apiSinkConfigFrom(node models.Node) (apiSinkConfig, error) {
 		cfg.batchSize = int(bs)
 	}
 	cfg.headers = map[string]string{"Content-Type": "application/json"}
-	if h, ok := node.Config["headers"].(map[string]interface{}); ok {
+	if h, ok := node.Config["headers"].(map[string]any); ok {
 		for k, v := range h {
 			if sv, ok := v.(string); ok {
 				cfg.headers[k] = sv
@@ -1574,7 +1574,7 @@ func (r *Runner) sendAPIBatches(ctx context.Context, node models.Node, cfg apiSi
 		// With a body_template, the batch's rows are substituted into it (at
 		// the {{rows}} placeholder) and that is the request body; without one,
 		// the rows array is the body, as before.
-		var body interface{} = batch.Rows
+		var body any = batch.Rows
 		if cfg.bodyTemplate != nil {
 			body = substituteSinkRows(cfg.bodyTemplate, batch.Rows)
 		}
@@ -1654,7 +1654,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	// Resolve source connection
 	sourceURI, _ := node.Config["source_uri"].(string)
 	if sourceConnID, _ := node.Config["source_conn_id"].(string); sourceConnID != "" && r.connResolver != nil {
-		resolved, err := r.connResolver.ResolveScoped(map[string]interface{}{"conn_id": sourceConnID}, models.NodeTypeSourceDB, r.credScope(node.ID))
+		resolved, err := r.connResolver.ResolveScoped(map[string]any{"conn_id": sourceConnID}, models.NodeTypeSourceDB, r.credScope(node.ID))
 		if err != nil {
 			return nil, fmt.Errorf("source: %w", err)
 		}
@@ -1666,7 +1666,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	// Resolve dest connection
 	destURI, _ := node.Config["dest_uri"].(string)
 	if destConnID, _ := node.Config["dest_conn_id"].(string); destConnID != "" && r.connResolver != nil {
-		resolved, err := r.connResolver.ResolveScoped(map[string]interface{}{"conn_id": destConnID}, models.NodeTypeSinkDB, r.credScope(node.ID))
+		resolved, err := r.connResolver.ResolveScoped(map[string]any{"conn_id": destConnID}, models.NodeTypeSinkDB, r.credScope(node.ID))
 		if err != nil {
 			return nil, fmt.Errorf("destination: %w", err)
 		}
@@ -1759,7 +1759,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	if err != nil {
 		return nil, fmt.Errorf("source query: %w", err)
 	}
-	if partitionArgs, ok := node.Config["_partition_args"].([]interface{}); ok {
+	if partitionArgs, ok := node.Config["_partition_args"].([]any); ok {
 		sourceArgs = partitionArgs
 	}
 	r.recordExecutedSQL(node.ID, attempt, sourceQuery)
@@ -2163,8 +2163,8 @@ func (r *Runner) attachArtifactSink(fetcher fetchers.Fetcher) {
 
 // bigQueryRequest is what every BigQuery call of a node takes: its config,
 // with the IDs its jobs are labelled by, and how it authenticates.
-func (r *Runner) bigQueryRequest(node models.Node) (map[string]interface{}, googleAuth, error) {
-	config := make(map[string]interface{}, len(node.Config)+2)
+func (r *Runner) bigQueryRequest(node models.Node) (map[string]any, googleAuth, error) {
+	config := make(map[string]any, len(node.Config)+2)
 	maps.Copy(config, node.Config)
 	config["node_id"] = node.ID
 	if r.run != nil {
@@ -2183,7 +2183,7 @@ func (r *Runner) bigQueryRequest(node models.Node) (map[string]interface{}, goog
 //
 // A node with no conn_id has no stored settings, and the backend uses the
 // machine's own identity where that is allowed.
-func (r *Runner) bigQuerySettings(config map[string]interface{}, nodeID string) (googleAuth, error) {
+func (r *Runner) bigQuerySettings(config map[string]any, nodeID string) (googleAuth, error) {
 	connID, _ := config["conn_id"].(string)
 	if connID == "" {
 		return googleAuth{}, nil

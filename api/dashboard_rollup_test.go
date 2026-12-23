@@ -48,14 +48,14 @@ func seedRuns(t *testing.T, s store.Store, pipelineID, name string, n int, statu
 	}
 }
 
-func getDashboard(t *testing.T, s store.Store) map[string]interface{} {
+func getDashboard(t *testing.T, s store.Store) map[string]any {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	dashboardHandler(s)(rec, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body: %s", rec.Code, rec.Body.String())
 	}
-	var out map[string]interface{}
+	var out map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -100,16 +100,16 @@ func TestDashboardHandler_PipelineRollupsExceedTheRecentRunsSample(t *testing.T)
 
 	d := getDashboard(t, s)
 
-	sample, _ := d["recent_runs"].([]interface{})
+	sample, _ := d["recent_runs"].([]any)
 	if len(sample) > 50 {
 		t.Fatalf("recent_runs = %d, expected it to stay a bounded sample", len(sample))
 	}
 
-	rollups, _ := d["pipeline_rollups"].([]interface{})
+	rollups, _ := d["pipeline_rollups"].([]any)
 	if len(rollups) != 1 {
 		t.Fatalf("pipeline_rollups = %d entries, want 1", len(rollups))
 	}
-	ru, _ := rollups[0].(map[string]interface{})
+	ru, _ := rollups[0].(map[string]any)
 	if ru["name"] != "chatty" {
 		t.Errorf("name = %v, want chatty", ru["name"])
 	}
@@ -131,10 +131,10 @@ func TestDashboardHandler_PipelineRollupsSplitSuccessAndFailure(t *testing.T) {
 	seedRuns(t, s, "pipe-bad", "flaky", 2, models.RunStatusFailed, time.Minute)
 
 	d := getDashboard(t, s)
-	rollups, _ := d["pipeline_rollups"].([]interface{})
-	byName := map[string]map[string]interface{}{}
+	rollups, _ := d["pipeline_rollups"].([]any)
+	byName := map[string]map[string]any{}
 	for _, r := range rollups {
-		m, _ := r.(map[string]interface{})
+		m, _ := r.(map[string]any)
 		byName[m["name"].(string)] = m
 	}
 
@@ -157,7 +157,7 @@ func TestDashboardHandler_PipelineRollupsExcludeOlderThan24h(t *testing.T) {
 	seedRuns(t, s, "pipe-1", "ancient", 5, models.RunStatusSuccess, 48*time.Hour)
 
 	d := getDashboard(t, s)
-	rollups, _ := d["pipeline_rollups"].([]interface{})
+	rollups, _ := d["pipeline_rollups"].([]any)
 	if len(rollups) != 0 {
 		t.Errorf("pipeline_rollups = %+v, want none — every run is two days old", rollups)
 	}

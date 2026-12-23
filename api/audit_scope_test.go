@@ -34,7 +34,7 @@ func auditRequest(orgID string) *http.Request {
 func entryFor(orgID string) extensions.AuditEntry {
 	e := extensions.AuditEntry{ID: "e1", Action: "delete", Resource: "pipeline"}
 	if orgID != "" {
-		e.Metadata = map[string]interface{}{"org_id": orgID}
+		e.Metadata = map[string]any{"org_id": orgID}
 	}
 	return e
 }
@@ -56,7 +56,7 @@ func TestAnUnstampedEntryIsNotVisibleToATenant(t *testing.T) {
 		t.Error("an entry with no tenant was visible to a tenant")
 	}
 	// A non-string in the metadata is not a match either.
-	e := extensions.AuditEntry{ID: "e1", Metadata: map[string]interface{}{"org_id": 42}}
+	e := extensions.AuditEntry{ID: "e1", Metadata: map[string]any{"org_id": 42}}
 	if auditEntryVisibleTo(auditRequest("org-1"), e) {
 		t.Error("an entry whose org_id is not a string was visible")
 	}
@@ -84,8 +84,8 @@ func (f fixedAudit) Query(extensions.AuditFilter) ([]extensions.AuditEntry, erro
 // audit.view.
 func TestAuditListShowsOnlyTheCallersOrganization(t *testing.T) {
 	audit := fixedAudit{entries: []extensions.AuditEntry{
-		{ID: "mine", Action: "delete", Metadata: map[string]interface{}{"org_id": "org-1"}},
-		{ID: "theirs", Action: "delete", Metadata: map[string]interface{}{"org_id": "org-2"}},
+		{ID: "mine", Action: "delete", Metadata: map[string]any{"org_id": "org-1"}},
+		{ID: "theirs", Action: "delete", Metadata: map[string]any{"org_id": "org-2"}},
 	}}
 	s := newOrgCheckStore(t)
 	e := engine.NewEngine(s)

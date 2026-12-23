@@ -45,17 +45,17 @@ func TestANodeRecordsTheDigestOfWhatItStored(t *testing.T) {
 		ID: "p-digest", Name: "p-digest", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile,
-				Config: map[string]interface{}{"path": in, "format": "csv"}},
+				Config: map[string]any{"path": in, "format": "csv"}},
 			{ID: "qc", Type: models.NodeTypeQualityCheck,
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"column": "id", "rule": "not_null", "on_failure": "block"},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"column": "id", "rule": "not_null", "on_failure": "block"},
 				}}},
 			{ID: "sorted", Type: models.NodeTypeTransform,
-				Config: map[string]interface{}{"rules": []interface{}{
-					map[string]interface{}{"type": "sort", "columns": []interface{}{"id"}, "ascending": true},
+				Config: map[string]any{"rules": []any{
+					map[string]any{"type": "sort", "columns": []any{"id"}, "ascending": true},
 				}}},
 			{ID: "dst", Type: models.NodeTypeSinkFile,
-				Config: map[string]interface{}{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
+				Config: map[string]any{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "src", To: "qc"}, {From: "qc", To: "sorted"}, {From: "sorted", To: "dst"},

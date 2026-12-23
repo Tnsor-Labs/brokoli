@@ -30,7 +30,7 @@ func TestSourceAPI_ArtifactResponse_StoredByReference(t *testing.T) {
 		ID: "p-artifact-response", Name: "Artifact Response", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "source", Type: models.NodeTypeSourceAPI, Name: "Fetch Artifact",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"url":      server.URL,
 				"response": "artifact",
 			},
@@ -99,7 +99,7 @@ func TestSourceAPI_ArtifactResponse_PurgedWithTheRun(t *testing.T) {
 		ID: "p-artifact-purge", Name: "Artifact Purge", Enabled: true,
 		Nodes: []models.Node{{
 			ID: "source", Type: models.NodeTypeSourceAPI, Name: "Fetch Artifact",
-			Config: map[string]interface{}{"url": server.URL, "response": "artifact"},
+			Config: map[string]any{"url": server.URL, "response": "artifact"},
 		}},
 	}
 	if err := s.CreatePipeline(pipeline); err != nil {

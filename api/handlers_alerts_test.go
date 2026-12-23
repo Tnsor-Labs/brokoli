@@ -81,7 +81,7 @@ func TestAlertHandler_List_EmptyIsArrayNotNull(t *testing.T) {
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, withOrg(httptest.NewRequest(http.MethodGet, "/alerts", nil), "org-1"))
 
-	var resp map[string]interface{}
+	var resp map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}

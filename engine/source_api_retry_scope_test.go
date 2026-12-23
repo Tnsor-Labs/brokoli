@@ -12,7 +12,7 @@ import (
 // runSourceAPIPipeline runs a minimal single-node source_api pipeline
 // against server and returns the run's logs, for asserting on warnings
 // runSourceAPI emits about execution() policy fields.
-func runSourceAPIPipeline(t *testing.T, id string, config map[string]interface{}, serverURL string) []models.LogEntry {
+func runSourceAPIPipeline(t *testing.T, id string, config map[string]any, serverURL string) []models.LogEntry {
 	t.Helper()
 	eng, s := newResumeTestEngine(t)
 
@@ -63,8 +63,8 @@ func TestRunSourceAPI_RetryScopePage_NoWarning(t *testing.T) {
 	server := simpleJSONServer(t)
 	defer server.Close()
 
-	logs := runSourceAPIPipeline(t, "p-retry-scope-page", map[string]interface{}{
-		"execution": map[string]interface{}{"retry_scope": "page"},
+	logs := runSourceAPIPipeline(t, "p-retry-scope-page", map[string]any{
+		"execution": map[string]any{"retry_scope": "page"},
 	}, server.URL)
 
 	if hasLogContaining(logs, "retry_scope") {
@@ -76,8 +76,8 @@ func TestRunSourceAPI_RetryScopeUnrecognized_Warns(t *testing.T) {
 	server := simpleJSONServer(t)
 	defer server.Close()
 
-	logs := runSourceAPIPipeline(t, "p-retry-scope-bogus", map[string]interface{}{
-		"execution": map[string]interface{}{"retry_scope": "partition"},
+	logs := runSourceAPIPipeline(t, "p-retry-scope-bogus", map[string]any{
+		"execution": map[string]any{"retry_scope": "partition"},
 	}, server.URL)
 
 	if !hasLogContaining(logs, `retry_scope="partition" is not a recognized value`) {
@@ -89,7 +89,7 @@ func TestRunSourceAPI_RetryScopeUnset_NoWarning(t *testing.T) {
 	server := simpleJSONServer(t)
 	defer server.Close()
 
-	logs := runSourceAPIPipeline(t, "p-retry-scope-unset", map[string]interface{}{}, server.URL)
+	logs := runSourceAPIPipeline(t, "p-retry-scope-unset", map[string]any{}, server.URL)
 
 	if hasLogContaining(logs, "retry_scope") {
 		t.Errorf("no retry_scope set should not produce a warning, logs: %+v", logs)

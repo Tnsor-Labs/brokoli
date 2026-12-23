@@ -82,7 +82,7 @@ func TestBlobAuthStampsOnlyTheTenant(t *testing.T) {
 	}
 
 	var org string
-	var claims interface{}
+	var claims any
 	h := blobAuth(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		org = GetOrgIDFromRequest(r)
 		claims = r.Context().Value("claims")

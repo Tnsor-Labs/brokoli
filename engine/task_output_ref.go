@@ -47,7 +47,7 @@ func taskNeedsOutputBlobStore(node models.Node) bool {
 	if iface == nil {
 		return false
 	}
-	outputs, _ := iface["outputs"].(map[string]interface{})
+	outputs, _ := iface["outputs"].(map[string]any)
 	for name := range outputs {
 		pv, ok := portValueFromInterface(iface, "outputs", name)
 		if !ok {

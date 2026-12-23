@@ -89,7 +89,7 @@ var paramReference = regexp.MustCompile(`\$\{param\.[^}]*\}`)
 // Validation refuses both forms with a message saying what to use, so
 // the unsubstituted text is never run silently; this is the runner's own
 // guarantee for a node that reached it some other way.
-func resolveNodeConfig(vc *VariableContext, node models.Node) map[string]interface{} {
+func resolveNodeConfig(vc *VariableContext, node models.Node) map[string]any {
 	resolved := vc.ResolveConfig(node.Config)
 	switch node.Type {
 	case models.NodeTypeBash:
@@ -115,7 +115,7 @@ func resolveNodeConfig(vc *VariableContext, node models.Node) map[string]interfa
 
 // codeScriptParamError refuses a ${param...} reference in a code node's
 // script, or returns "".
-func codeScriptParamError(config map[string]interface{}) string {
+func codeScriptParamError(config map[string]any) string {
 	script, _ := config["script"].(string)
 	ref := paramReference.FindString(script)
 	if ref == "" {

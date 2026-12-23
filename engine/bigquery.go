@@ -119,7 +119,7 @@ func bigQueryClient(ctx context.Context, uri string, auth googleAuth) (*bigquery
 // cannot set it.
 var bigQueryAPIEndpoint string
 
-func bigQueryQueryConfig(client *bigquery.Client, uri, query string, config map[string]interface{}, settings string, args ...interface{}) (*bigquery.Query, error) {
+func bigQueryQueryConfig(client *bigquery.Client, uri, query string, config map[string]any, settings string, args ...any) (*bigquery.Query, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
 		return nil, fmt.Errorf("invalid BigQuery URI: %w", err)
@@ -146,7 +146,7 @@ func bigQueryQueryConfig(client *bigquery.Client, uri, query string, config map[
 		q.Labels["brokoli_node"] = bigQueryLabel(value)
 	}
 	if settings != "" {
-		var parsed map[string]interface{}
+		var parsed map[string]any
 		if json.Unmarshal([]byte(settings), &parsed) == nil {
 			if value, ok := parsed["maximum_bytes_billed"].(float64); ok && value >= 1 {
 				q.MaxBytesBilled = int64(value)
@@ -171,7 +171,7 @@ func bigQueryLabel(text string) string {
 // DryRunBigQuery validates a query and returns its result schema without
 // scanning or charging for data. The byte estimate is retained for the caller
 // to apply a cost policy before the real query runs.
-func DryRunBigQuery(ctx context.Context, uri, query string, config map[string]interface{}, auth googleAuth, args ...interface{}) (bigquery.Schema, int64, error) {
+func DryRunBigQuery(ctx context.Context, uri, query string, config map[string]any, auth googleAuth, args ...any) (bigquery.Schema, int64, error) {
 	client, err := bigQueryClient(ctx, uri, auth)
 	if err != nil {
 		return nil, 0, err
@@ -205,7 +205,7 @@ func DryRunBigQuery(ctx context.Context, uri, query string, config map[string]in
 
 // bigQuerySourceSchema returns a query's column types and how many bytes it
 // would read, without running it.
-func bigQuerySourceSchema(ctx context.Context, uri, query string, config map[string]interface{}, auth googleAuth, args ...interface{}) (columnSchema, int64, error) {
+func bigQuerySourceSchema(ctx context.Context, uri, query string, config map[string]any, auth googleAuth, args ...any) (columnSchema, int64, error) {
 	schema, bytesProcessed, err := DryRunBigQuery(ctx, uri, query, config, auth, args...)
 	if err != nil {
 		return nil, bytesProcessed, err
@@ -275,7 +275,7 @@ func bigQueryLoadSchema(data *common.DataSet) bigquery.Schema {
 }
 
 // QueryBigQuery runs query and returns its whole result.
-func QueryBigQuery(ctx context.Context, uri, query string, config map[string]interface{}, auth googleAuth, args ...interface{}) (*common.DataSet, error) {
+func QueryBigQuery(ctx context.Context, uri, query string, config map[string]any, auth googleAuth, args ...any) (*common.DataSet, error) {
 	rows := []common.DataRow{}
 	columns, err := streamBigQuery(ctx, uri, query, config, auth, args, func(batch *common.DataSet) error {
 		rows = append(rows, batch.Rows...)
@@ -290,7 +290,7 @@ func QueryBigQuery(ctx context.Context, uri, query string, config map[string]int
 // streamBigQuery runs query and hands its rows to emit in batches, then
 // returns the column order. emit must not keep a batch: the next one reuses
 // its slice.
-func streamBigQuery(ctx context.Context, uri, query string, config map[string]interface{}, auth googleAuth, args []interface{}, emit func(*common.DataSet) error) ([]string, error) {
+func streamBigQuery(ctx context.Context, uri, query string, config map[string]any, auth googleAuth, args []any, emit func(*common.DataSet) error) ([]string, error) {
 	client, err := bigQueryClient(ctx, uri, auth)
 	if err != nil {
 		return nil, err
@@ -367,7 +367,7 @@ func bigQueryRow(values []bigquery.Value, schema bigquery.Schema) common.DataRow
 // bigQueryValue turns a value of the BigQuery client into what the other
 // databases' drivers give for the same type. The client's own types would
 // not do: a NUMERIC is a *big.Rat, whose text is the fraction 5/4.
-func bigQueryValue(v bigquery.Value, field *bigquery.FieldSchema) interface{} {
+func bigQueryValue(v bigquery.Value, field *bigquery.FieldSchema) any {
 	switch v := v.(type) {
 	case *big.Rat:
 		text := bigquery.BigNumericString(v) // exact: NUMERIC has fewer digits
@@ -381,14 +381,14 @@ func bigQueryValue(v bigquery.Value, field *bigquery.FieldSchema) interface{} {
 	case *bigquery.IntervalValue:
 		return v.String()
 	case *bigquery.RangeValue:
-		return map[string]interface{}{"start": bigQueryValue(v.Start, field), "end": bigQueryValue(v.End, field)}
+		return map[string]any{"start": bigQueryValue(v.Start, field), "end": bigQueryValue(v.End, field)}
 	case []bigquery.Value:
 		if !field.Repeated {
-			return map[string]interface{}(bigQueryRow(v, field.Schema))
+			return map[string]any(bigQueryRow(v, field.Schema))
 		}
 		one := *field
 		one.Repeated = false
-		items := make([]interface{}, len(v))
+		items := make([]any, len(v))
 		for i, item := range v {
 			items[i] = bigQueryValue(item, &one)
 		}
@@ -400,7 +400,7 @@ func bigQueryValue(v bigquery.Value, field *bigquery.FieldSchema) interface{} {
 // CheckBigQueryConnection runs SELECT 1 with the connection's settings. For
 // auth_method "oidc" it takes a token from tokens with req, so a connection
 // test exercises the same federation a run does.
-func CheckBigQueryConnection(ctx context.Context, uri string, config map[string]interface{}, settings string, tokens identity.TokenSource, req identity.TokenRequest) error {
+func CheckBigQueryConnection(ctx context.Context, uri string, config map[string]any, settings string, tokens identity.TokenSource, req identity.TokenRequest) error {
 	auth := googleAuth{settings: settings, tokens: tokens, request: req}
 	client, err := bigQueryClient(ctx, uri, auth)
 	if err != nil {
@@ -422,7 +422,7 @@ func CheckBigQueryConnection(ctx context.Context, uri string, config map[string]
 	return status.Err()
 }
 
-func LoadBigQuery(ctx context.Context, uri, table, mode string, data *common.DataSet, config map[string]interface{}, auth googleAuth) error {
+func LoadBigQuery(ctx context.Context, uri, table, mode string, data *common.DataSet, config map[string]any, auth googleAuth) error {
 	if err := RefuseUnearnedWrite(uri, mode); err != nil {
 		return err
 	}

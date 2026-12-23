@@ -173,11 +173,11 @@ func TestClickHouseUpsertRefusedAtValidation(t *testing.T) {
 		ID: "chval", Name: "chval",
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceDB, Name: "S",
-				Config: map[string]interface{}{"uri": "postgres://u:p@h/db", "query": "SELECT 1"}},
+				Config: map[string]any{"uri": "postgres://u:p@h/db", "query": "SELECT 1"}},
 			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "K",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"uri": "clickhouse://u:p@h:9000/db", "table": "t",
-					"mode": "upsert", "key_columns": []interface{}{"id"}}},
+					"mode": "upsert", "key_columns": []any{"id"}}},
 		},
 		Edges: []models.Edge{{From: "src", To: "sink"}},
 	}
@@ -229,12 +229,12 @@ func TestClickHouseSameServerPipelineDoesNotPushDown(t *testing.T) {
 		ID: "chpd", Name: "chpd", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceDB, Name: "S",
-				Config: map[string]interface{}{"uri": dsn, "query": "SELECT id, city FROM chpd_src ORDER BY id"}},
+				Config: map[string]any{"uri": dsn, "query": "SELECT id, city FROM chpd_src ORDER BY id"}},
 			{ID: "xf", Type: models.NodeTypeTransform, Name: "X",
-				Config: map[string]interface{}{"rules": []map[string]interface{}{
+				Config: map[string]any{"rules": []map[string]any{
 					{"type": "filter_rows", "condition": "id > 1"}}}},
 			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "K",
-				Config: map[string]interface{}{"uri": dsn, "table": "chpd_dst", "mode": "append"}},
+				Config: map[string]any{"uri": dsn, "table": "chpd_dst", "mode": "append"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "xf"}, {From: "xf", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -301,9 +301,9 @@ func TestClickHouseResumedRunWarnsAboutDuplicates(t *testing.T) {
 		ID: "chres", Name: "chres", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "src", Type: models.NodeTypeSourceFile, Name: "S",
-				Config: map[string]interface{}{"path": csv, "format": "csv"}},
+				Config: map[string]any{"path": csv, "format": "csv"}},
 			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "K",
-				Config: map[string]interface{}{"uri": dsn, "table": "chres_dst", "mode": "append"}},
+				Config: map[string]any{"uri": dsn, "table": "chres_dst", "mode": "append"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sink"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

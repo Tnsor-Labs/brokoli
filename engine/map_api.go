@@ -59,7 +59,7 @@ func mappedAPIErrors(n models.Node) []string {
 	for _, msg := range apiItemPositionErrors(n.Config) {
 		errs = append(errs, fmt.Sprintf("%s: %s", where, msg))
 	}
-	execCfg, _ := n.Config["execution"].(map[string]interface{})
+	execCfg, _ := n.Config["execution"].(map[string]any)
 	if _, ok := execCfg["checkpoint_every"]; ok {
 		errs = append(errs, fmt.Sprintf("%s: 'execution.checkpoint_every' cannot be used with 'map': a checkpoint belongs to the node, and every item would overwrite it", where))
 	}
@@ -77,7 +77,7 @@ func mappedAPIErrors(n models.Node) []string {
 // apiItemPositionErrors names every ${item...} reference in cfg that sits
 // where an item value could change where the request goes or how it is
 // read.
-func apiItemPositionErrors(cfg map[string]interface{}) []string {
+func apiItemPositionErrors(cfg map[string]any) []string {
 	var errs []string
 	keys := make([]string, 0, len(cfg))
 	for k := range cfg {
@@ -95,7 +95,7 @@ func apiItemPositionErrors(cfg map[string]interface{}) []string {
 				errs = append(errs, err.Error())
 			}
 		case "params", "headers":
-			m, _ := v.(map[string]interface{})
+			m, _ := v.(map[string]any)
 			for name, value := range m {
 				if containsItemReference(name) {
 					errs = append(errs, fmt.Sprintf("'%s' name %q: an item value cannot name a %s; it can only be a value", k, name, strings.TrimSuffix(k, "s")))
@@ -145,17 +145,17 @@ func urlItemPositionError(raw string) error {
 
 // jsonBodyKeyErrors refuses item references in the names of a JSON
 // body's fields.
-func jsonBodyKeyErrors(v interface{}, path string) []string {
+func jsonBodyKeyErrors(v any, path string) []string {
 	var errs []string
 	switch x := v.(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		for k, child := range x {
 			if containsItemReference(k) {
 				errs = append(errs, fmt.Sprintf("'%s' field name %q: an item value cannot name a field; it can only be a value", path, k))
 			}
 			errs = append(errs, jsonBodyKeyErrors(child, path+"."+k)...)
 		}
-	case []interface{}:
+	case []any:
 		for i, child := range x {
 			errs = append(errs, jsonBodyKeyErrors(child, fmt.Sprintf("%s[%d]", path, i))...)
 		}
@@ -167,11 +167,11 @@ func jsonBodyKeyErrors(v interface{}, path string) []string {
 // replaced by item's value, encoded for where it is. It refuses a
 // reference in a place apiItemPositionErrors refuses, a reference to a
 // column the item lacks or holds null, and a path value of "." or "..".
-func bindAPIItem(cfg map[string]interface{}, item common.DataRow) (map[string]interface{}, error) {
+func bindAPIItem(cfg map[string]any, item common.DataRow) (map[string]any, error) {
 	if errs := apiItemPositionErrors(cfg); len(errs) > 0 {
 		return nil, fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
-	out := make(map[string]interface{}, len(cfg))
+	out := make(map[string]any, len(cfg))
 	maps.Copy(out, cfg)
 	if raw, ok := cfg["url"].(string); ok && containsItemReference(raw) {
 		bound, err := bindURLItem(raw, item)
@@ -181,11 +181,11 @@ func bindAPIItem(cfg map[string]interface{}, item common.DataRow) (map[string]in
 		out["url"] = bound
 	}
 	for _, k := range []string{"params", "headers"} {
-		m, ok := cfg[k].(map[string]interface{})
+		m, ok := cfg[k].(map[string]any)
 		if !ok {
 			continue
 		}
-		bound := make(map[string]interface{}, len(m))
+		bound := make(map[string]any, len(m))
 		for name, value := range m {
 			text, isText := value.(string)
 			if !isText || !containsItemReference(text) {
@@ -246,7 +246,7 @@ func bindURLItem(raw string, item common.DataRow) (string, error) {
 // bindJSONItem substitutes item values into a JSON body: a string that is
 // exactly one reference becomes the item's value with its type, and a
 // reference inside a longer string becomes text.
-func bindJSONItem(v interface{}, item common.DataRow, path string) (interface{}, error) {
+func bindJSONItem(v any, item common.DataRow, path string) (any, error) {
 	switch x := v.(type) {
 	case string:
 		if !containsItemReference(x) {
@@ -264,8 +264,8 @@ func bindJSONItem(v interface{}, item common.DataRow, path string) (interface{},
 			return nil, fmt.Errorf("'%s': %w", path, err)
 		}
 		return s, nil
-	case map[string]interface{}:
-		out := make(map[string]interface{}, len(x))
+	case map[string]any:
+		out := make(map[string]any, len(x))
 		for k, child := range x {
 			bound, err := bindJSONItem(child, item, path+"."+k)
 			if err != nil {
@@ -274,8 +274,8 @@ func bindJSONItem(v interface{}, item common.DataRow, path string) (interface{},
 			out[k] = bound
 		}
 		return out, nil
-	case []interface{}:
-		out := make([]interface{}, len(x))
+	case []any:
+		out := make([]any, len(x))
 		for i, child := range x {
 			bound, err := bindJSONItem(child, item, fmt.Sprintf("%s[%d]", path, i))
 			if err != nil {
@@ -311,7 +311,7 @@ func substituteItemText(s string, item common.DataRow, encode func(string) strin
 
 // itemValue is the item's value for one ${item.column} reference, refusing
 // filters, a missing column and null.
-func itemValue(ref string, item common.DataRow) (interface{}, error) {
+func itemValue(ref string, item common.DataRow) (any, error) {
 	if err := itemReferenceErrors(ref, item); err != nil {
 		return nil, err
 	}
@@ -324,13 +324,13 @@ func itemReferences(s string) []string { return itemReferenceRegexp.FindAllStrin
 
 // firstItemReferencePath returns the config path of the first ${item...}
 // reference in v, or "".
-func firstItemReferencePath(v interface{}, path string) string {
+func firstItemReferencePath(v any, path string) string {
 	switch x := v.(type) {
 	case string:
 		if containsItemReference(x) {
 			return path
 		}
-	case map[string]interface{}:
+	case map[string]any:
 		keys := make([]string, 0, len(x))
 		for k := range x {
 			keys = append(keys, k)
@@ -348,7 +348,7 @@ func firstItemReferencePath(v interface{}, path string) string {
 				return p
 			}
 		}
-	case []interface{}:
+	case []any:
 		for i, c := range x {
 			if p := firstItemReferencePath(c, fmt.Sprintf("%s[%d]", path, i)); p != "" {
 				return p
@@ -386,7 +386,7 @@ func (r *Runner) runMappedSourceAPI(ctx context.Context, node models.Node, edgeI
 	// between requests also separates the last request of one item from
 	// the first of the next, so the rate holds across items.
 	var pause time.Duration
-	if execCfg, ok := node.Config["execution"].(map[string]interface{}); ok {
+	if execCfg, ok := node.Config["execution"].(map[string]any); ok {
 		if rps, ok := numberOption(execCfg["requests_per_second"]); ok && rps > 0 {
 			pause = time.Duration(float64(time.Second) / rps)
 		}
@@ -411,7 +411,7 @@ func (r *Runner) runMappedSourceAPI(ctx context.Context, node models.Node, edgeI
 }
 
 // numberOption reads a numeric config value decoded from JSON.
-func numberOption(v interface{}) (float64, bool) {
+func numberOption(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
 		return x, true

@@ -169,7 +169,7 @@ func (r *Runner) runMigratePartition(ctx context.Context, node models.Node, atte
 				SourceConnID: stringValue(node.Config["source_conn_id"]), DestConnID: stringValue(node.Config["dest_conn_id"]),
 				SourceQuery: sourceQuery, DestTable: stringValue(node.Config["dest_table"]),
 				Dialect: dialect, Mode: stringValue(node.Config["mode"]), KeyColumns: configStringSlice(node.Config["key_columns"]),
-				ChunkSize: intConfig(node.Config["chunk_size"]), Partition: node.Config["partition"].(map[string]interface{}), PartitionIndex: bounds.Index,
+				ChunkSize: intConfig(node.Config["chunk_size"]), Partition: node.Config["partition"].(map[string]any), PartitionIndex: bounds.Index,
 			}, TimeoutSeconds: migrateTimeout(node),
 		}
 		if stringValue(node.Config["source_uri"]) != "" || stringValue(node.Config["dest_uri"]) != "" {
@@ -228,7 +228,7 @@ func migrateTimeout(node models.Node) int {
 	return 30 * 60
 }
 
-func intConfig(raw interface{}) int {
+func intConfig(raw any) int {
 	value, ok := migratePartitionInt(raw)
 	if !ok {
 		return 0
@@ -236,12 +236,12 @@ func intConfig(raw interface{}) int {
 	return value
 }
 
-func stringValue(raw interface{}) string {
+func stringValue(raw any) string {
 	value, _ := raw.(string)
 	return value
 }
 
-func boolConfig(raw interface{}) bool {
+func boolConfig(raw any) bool {
 	value, _ := raw.(bool)
 	return value
 }
@@ -255,8 +255,8 @@ func containsStringFold(values []string, wanted string) bool {
 	return false
 }
 
-func cloneConfig(input map[string]interface{}) map[string]interface{} {
-	output := make(map[string]interface{}, len(input)+1)
+func cloneConfig(input map[string]any) map[string]any {
+	output := make(map[string]any, len(input)+1)
 	maps.Copy(output, input)
 	return output
 }

@@ -51,7 +51,7 @@ func mappedSinkErrors(n models.Node) []string {
 		return []string{err.Error()}
 	}
 	var errs []string
-	add := func(format string, args ...interface{}) {
+	add := func(format string, args ...any) {
 		errs = append(errs, where+": "+fmt.Sprintf(format, args...))
 	}
 	if len(cfg.Over) != 1 {
@@ -87,8 +87,8 @@ func mappedSinkErrors(n models.Node) []string {
 
 // itemReferenceOutside is the config path of the first ${item...} reference
 // in a setting other than allowed, or "".
-func itemReferenceOutside(config map[string]interface{}, allowed ...string) string {
-	rest := make(map[string]interface{}, len(config))
+func itemReferenceOutside(config map[string]any, allowed ...string) string {
+	rest := make(map[string]any, len(config))
 	for k, v := range config {
 		if k != "map" && !slices.Contains(allowed, k) {
 			rest[k] = v

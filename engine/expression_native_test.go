@@ -8,24 +8,24 @@ import (
 
 func TestEvalPredicateAndCaseWhen(t *testing.T) {
 	row := common.DataRow{"age": 21, "name": "Ada", "missing": nil}
-	predicate := map[string]interface{}{
+	predicate := map[string]any{
 		"op": "and",
-		"args": []interface{}{
-			map[string]interface{}{"op": "gte", "left": map[string]interface{}{"op": "column", "path": []interface{}{"age"}}, "right": map[string]interface{}{"op": "literal", "value": 18}},
-			map[string]interface{}{"op": "is_null", "arg": map[string]interface{}{"op": "column", "path": []interface{}{"missing"}}},
+		"args": []any{
+			map[string]any{"op": "gte", "left": map[string]any{"op": "column", "path": []any{"age"}}, "right": map[string]any{"op": "literal", "value": 18}},
+			map[string]any{"op": "is_null", "arg": map[string]any{"op": "column", "path": []any{"missing"}}},
 		},
 	}
 	if matched, err := evalPredicate(predicate, row); err != nil || !matched {
 		t.Fatalf("evalPredicate() = %v, %v; want true, nil", matched, err)
 	}
 
-	expr := map[string]interface{}{
+	expr := map[string]any{
 		"op": "case_when",
-		"branches": []interface{}{map[string]interface{}{
-			"when": map[string]interface{}{"op": "gte", "left": map[string]interface{}{"op": "column", "path": []interface{}{"age"}}, "right": map[string]interface{}{"op": "literal", "value": 18}},
-			"then": map[string]interface{}{"op": "literal", "value": "adult"},
+		"branches": []any{map[string]any{
+			"when": map[string]any{"op": "gte", "left": map[string]any{"op": "column", "path": []any{"age"}}, "right": map[string]any{"op": "literal", "value": 18}},
+			"then": map[string]any{"op": "literal", "value": "adult"},
 		}},
-		"else": map[string]interface{}{"op": "literal", "value": "minor"},
+		"else": map[string]any{"op": "literal", "value": "minor"},
 	}
 	value, err := evalExpression(expr, row)
 	if err != nil || value != "adult" {
@@ -41,7 +41,7 @@ func TestFilterNative(t *testing.T) {
 	err := applyRule(TransformRule{
 		Type:              "filter_native",
 		ExpressionVersion: 1,
-		Predicate:         map[string]interface{}{"op": "gte", "left": map[string]interface{}{"op": "column", "path": []interface{}{"age"}}, "right": map[string]interface{}{"op": "literal", "value": 18}},
+		Predicate:         map[string]any{"op": "gte", "left": map[string]any{"op": "column", "path": []any{"age"}}, "right": map[string]any{"op": "literal", "value": 18}},
 	}, ds)
 	if err != nil || len(ds.Rows) != 2 {
 		t.Fatalf("filterNative() error=%v rows=%d; want nil and 2", err, len(ds.Rows))

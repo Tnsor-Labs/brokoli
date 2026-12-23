@@ -54,7 +54,7 @@ func needOpenBao(t *testing.T) *openbao {
 
 // call makes an admin request with the root token and returns the decoded
 // body. It fails the test on any status but want.
-func (o *openbao) call(method, path string, body interface{}, want int) map[string]interface{} {
+func (o *openbao) call(method, path string, body any, want int) map[string]any {
 	o.t.Helper()
 	var rd io.Reader
 	if body != nil {
@@ -75,7 +75,7 @@ func (o *openbao) call(method, path string, body interface{}, want int) map[stri
 	if resp.StatusCode != want {
 		o.t.Fatalf("%s %s: status %d, want %d: %s", method, path, resp.StatusCode, want, b)
 	}
-	out := map[string]interface{}{}
+	out := map[string]any{}
 	_ = json.Unmarshal(b, &out)
 	return out
 }
@@ -90,18 +90,18 @@ func (o *openbao) readToken() string {
 	o.call(http.MethodPut, "sys/policies/acl/"+name, map[string]string{
 		"policy": `path "+/data/*" { capabilities = ["read"] }`,
 	}, http.StatusNoContent)
-	out := o.call(http.MethodPost, "auth/token/create", map[string]interface{}{
+	out := o.call(http.MethodPost, "auth/token/create", map[string]any{
 		"policies": []string{name}, "no_default_policy": true, "ttl": "10m",
 	}, http.StatusOK)
-	return out["auth"].(map[string]interface{})["client_token"].(string)
+	return out["auth"].(map[string]any)["client_token"].(string)
 }
 
 // childRoot returns a separate root token, for a store that must reach
 // into a namespace; revoking it leaves the configured root token alone.
 func (o *openbao) childRoot() string {
 	o.t.Helper()
-	out := o.call(http.MethodPost, "auth/token/create", map[string]interface{}{"policies": []string{"root"}, "ttl": "10m"}, http.StatusOK)
-	return out["auth"].(map[string]interface{})["client_token"].(string)
+	out := o.call(http.MethodPost, "auth/token/create", map[string]any{"policies": []string{"root"}, "ttl": "10m"}, http.StatusOK)
+	return out["auth"].(map[string]any)["client_token"].(string)
 }
 
 func randomName(t *testing.T, prefix string) string {
@@ -113,9 +113,9 @@ func randomName(t *testing.T, prefix string) string {
 }
 
 // writeKV writes one version of secret/<path>.
-func (o *openbao) writeKV(path string, data map[string]interface{}) {
+func (o *openbao) writeKV(path string, data map[string]any) {
 	o.t.Helper()
-	o.call(http.MethodPost, "secret/data/"+path, map[string]interface{}{"data": data}, http.StatusOK)
+	o.call(http.MethodPost, "secret/data/"+path, map[string]any{"data": data}, http.StatusOK)
 }
 
 // policyToken creates a policy granting read on exactly secret/data/<path>
@@ -126,18 +126,18 @@ func (o *openbao) policyToken(path string) (string, string) {
 	o.call(http.MethodPut, "sys/policies/acl/"+name, map[string]string{
 		"policy": `path "secret/data/` + path + `" { capabilities = ["read"] }`,
 	}, http.StatusNoContent)
-	out := o.call(http.MethodPost, "auth/token/create", map[string]interface{}{
+	out := o.call(http.MethodPost, "auth/token/create", map[string]any{
 		"policies": []string{name}, "no_default_policy": true, "ttl": "10m",
 	}, http.StatusOK)
-	return name, out["auth"].(map[string]interface{})["client_token"].(string)
+	return name, out["auth"].(map[string]any)["client_token"].(string)
 }
 
 func TestVaultOpenBaoReadsKVv2(t *testing.T) {
 	o := needOpenBao(t)
 	ctx := context.Background()
 	prefix := randomName(t, "brokoli-test-")
-	o.writeKV(prefix+"/warehouse", map[string]interface{}{"password": "first-password-0123"})
-	o.writeKV(prefix+"/warehouse", map[string]interface{}{"password": "second-password-0123", "user": "loader", "port": 5432})
+	o.writeKV(prefix+"/warehouse", map[string]any{"password": "first-password-0123"})
+	o.writeKV(prefix+"/warehouse", map[string]any{"password": "second-password-0123", "user": "loader", "port": 5432})
 
 	st, err := Vault().Open(ctx, Settings{"address": o.addr}, Identity{Method: AuthToken, Token: o.readToken()})
 	if err != nil {
@@ -189,8 +189,8 @@ func TestVaultOpenBaoPermissionDenied(t *testing.T) {
 	o := needOpenBao(t)
 	ctx := context.Background()
 	prefix := randomName(t, "brokoli-test-")
-	o.writeKV(prefix+"/allowed", map[string]interface{}{"password": "allowed-password-0123"})
-	o.writeKV(prefix+"/other", map[string]interface{}{"password": "other-password-0123"})
+	o.writeKV(prefix+"/allowed", map[string]any{"password": "allowed-password-0123"})
+	o.writeKV(prefix+"/other", map[string]any{"password": "other-password-0123"})
 	_, token := o.policyToken(prefix + "/allowed")
 
 	st, err := Vault().Open(ctx, Settings{"address": o.addr}, Identity{Method: AuthToken, Token: token})
@@ -251,7 +251,7 @@ func TestVaultOpenBaoJWTLogin(t *testing.T) {
 	o := needOpenBao(t)
 	ctx := context.Background()
 	prefix := randomName(t, "brokoli-test-")
-	o.writeKV(prefix+"/loader", map[string]interface{}{"password": "jwt-read-password-0123"})
+	o.writeKV(prefix+"/loader", map[string]any{"password": "jwt-read-password-0123"})
 	policy, _ := o.policyToken(prefix + "/loader")
 
 	// A JWT auth mount of its own, trusting a key made here, with a role
@@ -260,10 +260,10 @@ func TestVaultOpenBaoJWTLogin(t *testing.T) {
 	o.call(http.MethodPost, "sys/auth/"+mount, map[string]string{"type": "jwt"}, http.StatusNoContent)
 	t.Cleanup(func() { o.call(http.MethodDelete, "sys/auth/"+mount, nil, http.StatusNoContent) })
 	key, pub := jwtKey(t)
-	o.call(http.MethodPost, "auth/"+mount+"/config", map[string]interface{}{
+	o.call(http.MethodPost, "auth/"+mount+"/config", map[string]any{
 		"jwt_validation_pubkeys": []string{pub},
 	}, http.StatusNoContent)
-	o.call(http.MethodPost, "auth/"+mount+"/role/brokoli-loader", map[string]interface{}{
+	o.call(http.MethodPost, "auth/"+mount+"/role/brokoli-loader", map[string]any{
 		"role_type":       "jwt",
 		"bound_audiences": []string{"vault"},
 		"user_claim":      "sub",
@@ -321,11 +321,11 @@ func TestVaultOpenBaoNamespace(t *testing.T) {
 	o := needOpenBao(t)
 	ctx := context.Background()
 	ns := randomName(t, "team-")
-	o.call(http.MethodPost, "sys/namespaces/"+ns, map[string]interface{}{}, http.StatusOK)
+	o.call(http.MethodPost, "sys/namespaces/"+ns, map[string]any{}, http.StatusOK)
 	t.Cleanup(func() {
 		o.call(http.MethodDelete, "sys/namespaces/"+ns, nil, http.StatusOK)
 	})
-	nsCall := func(method, path string, body interface{}, want int) {
+	nsCall := func(method, path string, body any, want int) {
 		b, _ := json.Marshal(body)
 		req, _ := http.NewRequest(method, o.addr+"/v1/"+path, bytes.NewReader(b))
 		req.Header.Set("X-Vault-Token", o.root)
@@ -340,8 +340,8 @@ func TestVaultOpenBaoNamespace(t *testing.T) {
 			t.Fatalf("%s %s in %s: %d %s", method, path, ns, resp.StatusCode, rb)
 		}
 	}
-	nsCall(http.MethodPost, "sys/mounts/kv", map[string]interface{}{"type": "kv", "options": map[string]string{"version": "2"}}, http.StatusNoContent)
-	nsCall(http.MethodPost, "kv/data/app", map[string]interface{}{"data": map[string]string{"password": "namespaced-0123"}}, http.StatusOK)
+	nsCall(http.MethodPost, "sys/mounts/kv", map[string]any{"type": "kv", "options": map[string]string{"version": "2"}}, http.StatusNoContent)
+	nsCall(http.MethodPost, "kv/data/app", map[string]any{"data": map[string]string{"password": "namespaced-0123"}}, http.StatusOK)
 
 	st, err := Vault().Open(ctx, Settings{"address": o.addr, "namespace": ns, "mount": "kv"}, Identity{Method: AuthToken, Token: o.childRoot()})
 	if err != nil {

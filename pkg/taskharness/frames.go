@@ -61,9 +61,9 @@ type Ready struct {
 
 // Log is one structured log event.
 type Log struct {
-	Level   string                 `json:"level"`
-	Message string                 `json:"message"`
-	Fields  map[string]interface{} `json:"fields,omitempty"`
+	Level   string         `json:"level"`
+	Message string         `json:"message"`
+	Fields  map[string]any `json:"fields,omitempty"`
 }
 
 // Progress is one progress event. Total and Unit are optional per the
@@ -109,12 +109,12 @@ const (
 // equivalent for a protocol violation the harness itself couldn't have
 // reported (e.g. it never replied at all).
 type Failure struct {
-	Category  string                 `json:"category"`
-	Code      string                 `json:"code"`
-	Message   string                 `json:"message"`
-	Retryable bool                   `json:"retryable"`
-	Details   map[string]interface{} `json:"details,omitempty"`
-	Stack     string                 `json:"stack,omitempty"`
+	Category  string         `json:"category"`
+	Code      string         `json:"code"`
+	Message   string         `json:"message"`
+	Retryable bool           `json:"retryable"`
+	Details   map[string]any `json:"details,omitempty"`
+	Stack     string         `json:"stack,omitempty"`
 }
 
 // failedFrame is the wire shape of a "failed" frame, used only to reach

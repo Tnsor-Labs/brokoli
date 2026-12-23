@@ -80,10 +80,10 @@ func TestSameServerMigrateHandlesAColumnNameWithAQuote(t *testing.T) {
 		ID: "quote-migrate-" + tag, Name: "quote migrate",
 		Nodes: []models.Node{{
 			ID: "migrate", Type: models.NodeTypeMigrate, Name: "Migrate",
-			Config: map[string]interface{}{
+			Config: map[string]any{
 				"source_uri": uri, "source_query": "SELECT * FROM " + src,
 				"dest_uri": uri, "dest_table": dst, "mode": "upsert",
-				"key_columns": []interface{}{"id"}, "create_table": false,
+				"key_columns": []any{"id"}, "create_table": false,
 			},
 		}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

@@ -278,15 +278,15 @@ func runMySQLSinkExpectingFailure(t *testing.T, csv, targetDB, table string, key
 	}
 	defer s.Close()
 
-	ks := make([]interface{}, len(keyCols))
+	ks := make([]any, len(keyCols))
 	for i, k := range keyCols {
 		ks[i] = k
 	}
 	pipeline := &models.Pipeline{
 		ID: "sink-refusal", Name: "sink refusal",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": csv, "format": "csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: map[string]interface{}{
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": csv, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: map[string]any{
 				"uri": targetDB, "table": table, "mode": "upsert", "key_columns": ks,
 			}},
 		},
@@ -327,7 +327,7 @@ func TestUnsupportedConnectionTypeWarnsInTheRunLog(t *testing.T) {
 
 	resolver := NewConnectionResolver(st, nil)
 	resolved, warnings, err := resolver.ResolveWithWarnings(
-		map[string]interface{}{"conn_id": "legacy-generic"}, models.NodeTypeSourceDB)
+		map[string]any{"conn_id": "legacy-generic"}, models.NodeTypeSourceDB)
 	if err != nil {
 		t.Fatal(err)
 	}

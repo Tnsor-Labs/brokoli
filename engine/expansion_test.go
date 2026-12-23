@@ -17,17 +17,17 @@ import (
 // ── parseExpansionConfig / nodeHasExpansion ──────────────────────────────
 
 func TestNodeHasExpansion(t *testing.T) {
-	code := models.Node{Type: models.NodeTypeCode, Config: map[string]interface{}{"expansion": map[string]interface{}{}}}
+	code := models.Node{Type: models.NodeTypeCode, Config: map[string]any{"expansion": map[string]any{}}}
 	if !nodeHasExpansion(code) {
 		t.Error("expected code node with expansion config to be recognized")
 	}
 
-	plainCode := models.Node{Type: models.NodeTypeCode, Config: map[string]interface{}{"script": "pass"}}
+	plainCode := models.Node{Type: models.NodeTypeCode, Config: map[string]any{"script": "pass"}}
 	if nodeHasExpansion(plainCode) {
 		t.Error("ordinary code node without expansion config should not be recognized as expansion")
 	}
 
-	other := models.Node{Type: models.NodeTypeTransform, Config: map[string]interface{}{"expansion": map[string]interface{}{}}}
+	other := models.Node{Type: models.NodeTypeTransform, Config: map[string]any{"expansion": map[string]any{}}}
 	if nodeHasExpansion(other) {
 		t.Error("non-code node type should never be recognized as expansion, even with an expansion key present")
 	}
@@ -36,9 +36,9 @@ func TestNodeHasExpansion(t *testing.T) {
 func TestParseExpansionConfig_Valid(t *testing.T) {
 	node := models.Node{
 		ID: "n1", Name: "Parse",
-		Config: map[string]interface{}{
-			"expansion": map[string]interface{}{
-				"over": map[string]interface{}{"file": "files_node"},
+		Config: map[string]any{
+			"expansion": map[string]any{
+				"over": map[string]any{"file": "files_node"},
 			},
 		},
 	}
@@ -60,10 +60,10 @@ func TestParseExpansionConfig_Valid(t *testing.T) {
 func TestParseExpansionConfig_WithKeyAndMaxInstances(t *testing.T) {
 	node := models.Node{
 		ID: "n1", Name: "Parse",
-		Config: map[string]interface{}{
-			"expansion": map[string]interface{}{
-				"over":          map[string]interface{}{"file": "files_node"},
-				"key":           map[string]interface{}{"name": "file_key", "doc": "keys by filename"},
+		Config: map[string]any{
+			"expansion": map[string]any{
+				"over":          map[string]any{"file": "files_node"},
+				"key":           map[string]any{"name": "file_key", "doc": "keys by filename"},
 				"max_instances": float64(50),
 			},
 		},
@@ -83,18 +83,18 @@ func TestParseExpansionConfig_WithKeyAndMaxInstances(t *testing.T) {
 func TestParseExpansionConfig_Malformed(t *testing.T) {
 	cases := []struct {
 		name string
-		cfg  map[string]interface{}
+		cfg  map[string]any
 	}{
-		{"missing over", map[string]interface{}{"expansion": map[string]interface{}{}}},
-		{"over not object", map[string]interface{}{"expansion": map[string]interface{}{"over": "nope"}}},
-		{"over empty", map[string]interface{}{"expansion": map[string]interface{}{"over": map[string]interface{}{}}}},
-		{"over value not string", map[string]interface{}{"expansion": map[string]interface{}{"over": map[string]interface{}{"file": 5}}}},
-		{"expansion not object", map[string]interface{}{"expansion": "nope"}},
-		{"max_instances not positive", map[string]interface{}{"expansion": map[string]interface{}{
-			"over": map[string]interface{}{"file": "n1"}, "max_instances": float64(0),
+		{"missing over", map[string]any{"expansion": map[string]any{}}},
+		{"over not object", map[string]any{"expansion": map[string]any{"over": "nope"}}},
+		{"over empty", map[string]any{"expansion": map[string]any{"over": map[string]any{}}}},
+		{"over value not string", map[string]any{"expansion": map[string]any{"over": map[string]any{"file": 5}}}},
+		{"expansion not object", map[string]any{"expansion": "nope"}},
+		{"max_instances not positive", map[string]any{"expansion": map[string]any{
+			"over": map[string]any{"file": "n1"}, "max_instances": float64(0),
 		}}},
-		{"key not object", map[string]interface{}{"expansion": map[string]interface{}{
-			"over": map[string]interface{}{"file": "n1"}, "key": "nope",
+		{"key not object", map[string]any{"expansion": map[string]any{
+			"over": map[string]any{"file": "n1"}, "key": "nope",
 		}}},
 	}
 	for _, c := range cases {
@@ -206,14 +206,14 @@ func TestValidate_ExpansionNode_Valid(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "expand-valid",
 		Nodes: []models.Node{
-			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": "/data/x.csv"}},
-			{ID: "expand1", Type: models.NodeTypeCode, Name: "Parse", Config: map[string]interface{}{
+			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": "/data/x.csv"}},
+			{ID: "expand1", Type: models.NodeTypeCode, Name: "Parse", Config: map[string]any{
 				"script": "pass",
-				"expansion": map[string]interface{}{
-					"over": map[string]interface{}{"file": "files"},
+				"expansion": map[string]any{
+					"over": map[string]any{"file": "files"},
 				},
 			}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{{From: "files", To: "expand1"}, {From: "expand1", To: "sink"}},
 	}
@@ -227,12 +227,12 @@ func TestValidate_ExpansionNode_MalformedConfigRejected(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "expand-bad",
 		Nodes: []models.Node{
-			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": "/data/x.csv"}},
-			{ID: "expand1", Type: models.NodeTypeCode, Name: "Parse", Config: map[string]interface{}{
+			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": "/data/x.csv"}},
+			{ID: "expand1", Type: models.NodeTypeCode, Name: "Parse", Config: map[string]any{
 				"script":    "pass",
-				"expansion": map[string]interface{}{}, // missing 'over'
+				"expansion": map[string]any{},
 			}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{{From: "files", To: "expand1"}, {From: "expand1", To: "sink"}},
 	}
@@ -246,15 +246,15 @@ func TestValidate_UnionSingleEdge_AllowedWhenFedByExpansion(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "expand-collect",
 		Nodes: []models.Node{
-			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": "/data/x.csv"}},
-			{ID: "expand1", Type: models.NodeTypeCode, Name: "Parse", Config: map[string]interface{}{
+			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": "/data/x.csv"}},
+			{ID: "expand1", Type: models.NodeTypeCode, Name: "Parse", Config: map[string]any{
 				"script": "pass",
-				"expansion": map[string]interface{}{
-					"over": map[string]interface{}{"file": "files"},
+				"expansion": map[string]any{
+					"over": map[string]any{"file": "files"},
 				},
 			}},
-			{ID: "collect1", Type: models.NodeTypeUnion, Name: "Collected", Config: map[string]interface{}{"mode": "union"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "collect1", Type: models.NodeTypeUnion, Name: "Collected", Config: map[string]any{"mode": "union"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "files", To: "expand1"},
@@ -272,9 +272,9 @@ func TestValidate_UnionSingleEdge_RejectedWhenNotFedByExpansion(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "plain-single-union",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "/data/x.csv"}},
-			{ID: "union1", Type: models.NodeTypeUnion, Name: "U", Config: map[string]interface{}{"mode": "union"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": "/data/x.csv"}},
+			{ID: "union1", Type: models.NodeTypeUnion, Name: "U", Config: map[string]any{"mode": "union"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "src", To: "union1"},
@@ -319,19 +319,19 @@ func TestPipeline_ExpandEndToEnd_FansOutPerItem(t *testing.T) {
 		ID:   "expand-e2e-pipeline",
 		Name: "Expand e2e",
 		Nodes: []models.Node{
-			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": filesCSV, "format": "csv"}},
+			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": filesCSV, "format": "csv"}},
 			{
 				ID: "parse", Type: models.NodeTypeCode, Name: "Parse",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"script": `
 output_data = {"columns": columns + ["seen"], "rows": [dict(r, seen=1) for r in rows]}
 `,
-					"expansion": map[string]interface{}{
-						"over": map[string]interface{}{"file": "files"},
+					"expansion": map[string]any{
+						"over": map[string]any{"file": "files"},
 					},
 				},
 			},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": outPath, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": outPath, "format": "csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "files", To: "parse"},
@@ -409,18 +409,18 @@ func TestPipeline_ExpandThenUnion_CollectShape(t *testing.T) {
 		ID:   "expand-union-e2e-pipeline",
 		Name: "Expand + collect(union) e2e",
 		Nodes: []models.Node{
-			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": filesCSV, "format": "csv"}},
+			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": filesCSV, "format": "csv"}},
 			{
 				ID: "parse", Type: models.NodeTypeCode, Name: "Parse",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"script": `output_data = {"columns": columns, "rows": rows}`,
-					"expansion": map[string]interface{}{
-						"over": map[string]interface{}{"file": "files"},
+					"expansion": map[string]any{
+						"over": map[string]any{"file": "files"},
 					},
 				},
 			},
-			{ID: "collected", Type: models.NodeTypeUnion, Name: "Collected", Config: map[string]interface{}{"mode": "union"}},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": outPath, "format": "csv"}},
+			{ID: "collected", Type: models.NodeTypeUnion, Name: "Collected", Config: map[string]any{"mode": "union"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": outPath, "format": "csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "files", To: "parse"},
@@ -469,13 +469,13 @@ func TestPipeline_ExpandMaxInstances_Exceeded(t *testing.T) {
 		ID:   "expand-maxinstances-pipeline",
 		Name: "Expand over limit",
 		Nodes: []models.Node{
-			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": filesCSV, "format": "csv"}},
+			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": filesCSV, "format": "csv"}},
 			{
 				ID: "parse", Type: models.NodeTypeCode, Name: "Parse",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"script": `output_data = {"columns": columns, "rows": rows}`,
-					"expansion": map[string]interface{}{
-						"over":          map[string]interface{}{"file": "files"},
+					"expansion": map[string]any{
+						"over":          map[string]any{"file": "files"},
 						"max_instances": float64(2), // 3 items > limit of 2
 					},
 				},
@@ -521,10 +521,10 @@ func TestPipeline_ExpandInstanceFailure_IndependentlyTracked(t *testing.T) {
 		ID:   "expand-failure-pipeline",
 		Name: "Expand with a failing item",
 		Nodes: []models.Node{
-			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": filesCSV, "format": "csv"}},
+			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": filesCSV, "format": "csv"}},
 			{
 				ID: "parse", Type: models.NodeTypeCode, Name: "Parse",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"script": `
 import sys
 if rows and rows[0].get("path") == "bad.csv":
@@ -532,8 +532,8 @@ if rows and rows[0].get("path") == "bad.csv":
     sys.exit(1)
 output_data = {"columns": columns, "rows": rows}
 `,
-					"expansion": map[string]interface{}{
-						"over": map[string]interface{}{"file": "files"},
+					"expansion": map[string]any{
+						"over": map[string]any{"file": "files"},
 					},
 				},
 			},
@@ -601,10 +601,10 @@ func TestPipeline_ExpandRetry_SkipsAlreadySucceededSiblings(t *testing.T) {
 		ID:   "expand-retry-skip-pipeline",
 		Name: "Expand retry skips successful siblings",
 		Nodes: []models.Node{
-			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": filesCSV, "format": "csv"}},
+			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": filesCSV, "format": "csv"}},
 			{
 				ID: "parse", Type: models.NodeTypeCode, Name: "Parse",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"max_retries": float64(1),
 					"retry_delay": float64(1),
 					"script": `
@@ -621,8 +621,8 @@ elif path == "bad.csv":
         sys.exit(1)
     output_data = {"columns": columns, "rows": rows}
 `,
-					"expansion": map[string]interface{}{
-						"over": map[string]interface{}{"file": "files"},
+					"expansion": map[string]any{
+						"over": map[string]any{"file": "files"},
 					},
 				},
 			},
@@ -659,23 +659,23 @@ elif path == "bad.csv":
 	if len(instances) != 4 {
 		t.Fatalf("expected 4 expansion instance rows (2 attempts x 2 items), got %d: %+v", len(instances), instances)
 	}
-	byAttemptAndKey := map[[2]interface{}]models.ExpansionInstance{}
+	byAttemptAndKey := map[[2]any]models.ExpansionInstance{}
 	for _, inst := range instances {
-		byAttemptAndKey[[2]interface{}{inst.NodeAttempt, inst.InstanceKey}] = inst
+		byAttemptAndKey[[2]any{inst.NodeAttempt, inst.InstanceKey}] = inst
 	}
-	aAttempt0, ok := byAttemptAndKey[[2]interface{}{0, "idx:0"}]
+	aAttempt0, ok := byAttemptAndKey[[2]any{0, "idx:0"}]
 	if !ok || aAttempt0.Status != models.RunStatusSuccess {
 		t.Errorf("attempt 0 a.csv (idx:0) = %+v, want a successful row", aAttempt0)
 	}
-	badAttempt0, ok := byAttemptAndKey[[2]interface{}{0, "idx:1"}]
+	badAttempt0, ok := byAttemptAndKey[[2]any{0, "idx:1"}]
 	if !ok || badAttempt0.Status != models.RunStatusFailed {
 		t.Errorf("attempt 0 bad.csv (idx:1) = %+v, want a failed row", badAttempt0)
 	}
-	aAttempt1, ok := byAttemptAndKey[[2]interface{}{1, "idx:0"}]
+	aAttempt1, ok := byAttemptAndKey[[2]any{1, "idx:0"}]
 	if !ok || aAttempt1.Status != models.RunStatusSuccess {
 		t.Errorf("attempt 1 a.csv (idx:0) = %+v, want a successful (reused) row", aAttempt1)
 	}
-	badAttempt1, ok := byAttemptAndKey[[2]interface{}{1, "idx:1"}]
+	badAttempt1, ok := byAttemptAndKey[[2]any{1, "idx:1"}]
 	if !ok || badAttempt1.Status != models.RunStatusSuccess {
 		t.Errorf("attempt 1 bad.csv (idx:1) = %+v, want a successful row (second try)", badAttempt1)
 	}
@@ -747,10 +747,10 @@ func TestPipeline_OrdinaryCodeNode_RegressionNoExpansion(t *testing.T) {
 		ID:   "expand-regression-pipeline",
 		Name: "Ordinary code node (no expansion)",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": inCSV, "format": "csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": inCSV, "format": "csv"}},
 			{
 				ID: "code1", Type: models.NodeTypeCode, Name: "Upper",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"script": `
 for r in rows:
     r["name"] = r["name"].upper()
@@ -758,7 +758,7 @@ output_data = {"columns": columns, "rows": rows}
 `,
 				},
 			},
-			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": outPath, "format": "csv"}},
+			{ID: "sink", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": outPath, "format": "csv"}},
 		},
 		Edges: []models.Edge{
 			{From: "src", To: "code1"},

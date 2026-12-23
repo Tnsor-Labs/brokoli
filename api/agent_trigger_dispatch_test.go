@@ -476,7 +476,7 @@ func TestARealRunFailureReachesTheAgent(t *testing.T) {
 	now := time.Now().UTC()
 	p := &models.Pipeline{ID: "broken", Name: "broken", Enabled: true, CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{{ID: "src", Name: "Missing file", Type: models.NodeTypeSourceFile,
-			Config: map[string]interface{}{"path": t.TempDir() + "/does-not-exist.csv", "format": "csv"}}}}
+			Config: map[string]any{"path": t.TempDir() + "/does-not-exist.csv", "format": "csv"}}}}
 	if err := b.s.CreatePipeline(p); err != nil {
 		t.Fatal(err)
 	}

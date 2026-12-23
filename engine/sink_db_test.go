@@ -28,12 +28,12 @@ func runSinkPipeline(t *testing.T, csv, targetDB, table, mode string, keyCols []
 	}
 	defer s.Close()
 
-	sinkCfg := map[string]interface{}{"uri": targetDB, "table": table}
+	sinkCfg := map[string]any{"uri": targetDB, "table": table}
 	if mode != "" {
 		sinkCfg["mode"] = mode
 	}
 	if len(keyCols) > 0 {
-		ks := make([]interface{}, len(keyCols))
+		ks := make([]any, len(keyCols))
 		for i, k := range keyCols {
 			ks[i] = k
 		}
@@ -42,7 +42,7 @@ func runSinkPipeline(t *testing.T, csv, targetDB, table, mode string, keyCols []
 	pipeline := &models.Pipeline{
 		ID: "sink-" + tag, Name: "sink " + tag,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": csv, "format": "csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": csv, "format": "csv"}},
 			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: sinkCfg},
 		},
 		Edges:     []models.Edge{{From: "src", To: "sink"}},
@@ -152,7 +152,7 @@ func runMigratePipeline(t *testing.T, srcURI, query, dstURI, table, mode string,
 	}
 	defer s.Close()
 
-	cfg := map[string]interface{}{
+	cfg := map[string]any{
 		"source_uri": srcURI, "source_query": query,
 		"dest_uri": dstURI, "dest_table": table,
 	}
@@ -160,7 +160,7 @@ func runMigratePipeline(t *testing.T, srcURI, query, dstURI, table, mode string,
 		cfg["mode"] = mode
 	}
 	if len(keyCols) > 0 {
-		ks := make([]interface{}, len(keyCols))
+		ks := make([]any, len(keyCols))
 		for i, k := range keyCols {
 			ks[i] = k
 		}

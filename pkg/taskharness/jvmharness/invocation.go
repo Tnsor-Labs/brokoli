@@ -372,7 +372,7 @@ type Invocation struct {
 	// Kwargs reach the method as ONE Map argument, since Java has no
 	// keyword arguments -- the same forced shape the Node adapter
 	// documents, for the same reason.
-	Kwargs map[string]interface{} `json:"kwargs,omitempty"`
+	Kwargs map[string]any `json:"kwargs,omitempty"`
 	// InterfaceDigest is stamped into the candidate task-result-v1
 	// manifest.
 	InterfaceDigest string `json:"interface_digest"`

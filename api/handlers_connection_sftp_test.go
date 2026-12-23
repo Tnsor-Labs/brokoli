@@ -16,7 +16,7 @@ import (
 // It used to read the SSH banner and stop, so every case below except the
 // unreachable one reported success.
 
-func sftpConnFor(srv *sftptest.Server, extra map[string]interface{}) *models.Connection {
+func sftpConnFor(srv *sftptest.Server, extra map[string]any) *models.Connection {
 	b, _ := json.Marshal(extra)
 	return &models.Connection{
 		Type: models.ConnTypeSFTP, Host: srv.Host, Port: srv.Port, Schema: srv.Root,
@@ -24,7 +24,7 @@ func sftpConnFor(srv *sftptest.Server, extra map[string]interface{}) *models.Con
 	}
 }
 
-func testSSHFor(c *models.Connection) map[string]interface{} {
+func testSSHFor(c *models.Connection) map[string]any {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return testSSH(ctx, c)
@@ -33,7 +33,7 @@ func testSSHFor(c *models.Connection) map[string]interface{} {
 func TestSFTPConnectionTest(t *testing.T) {
 	defer netguard.SetOutboundForTesting(netguard.Policy{AllowLoopback: true})()
 	srv := sftptest.Start(t, sftptest.Options{})
-	good := map[string]interface{}{"host_key": srv.Fingerprint()}
+	good := map[string]any{"host_key": srv.Fingerprint()}
 
 	t.Run("working", func(t *testing.T) {
 		res := testSSHFor(sftpConnFor(srv, good))
@@ -52,7 +52,7 @@ func TestSFTPConnectionTest(t *testing.T) {
 		}
 	})
 	t.Run("unknown host key", func(t *testing.T) {
-		res := testSSHFor(sftpConnFor(srv, map[string]interface{}{}))
+		res := testSSHFor(sftpConnFor(srv, map[string]any{}))
 		errMsg, _ := res["error"].(string)
 		if res["success"] != false || res["host_key"] != srv.Fingerprint() || !strings.Contains(errMsg, srv.Fingerprint()) {
 			t.Fatalf("an unknown host key must fail and name the presented key: %v", res)
@@ -66,7 +66,7 @@ func TestSFTPConnectionTest(t *testing.T) {
 		}
 	})
 	t.Run("skipped host key check says so", func(t *testing.T) {
-		res := testSSHFor(sftpConnFor(srv, map[string]interface{}{"insecure_skip_host_key_check": true}))
+		res := testSSHFor(sftpConnFor(srv, map[string]any{"insecure_skip_host_key_check": true}))
 		msg, _ := res["message"].(string)
 		if res["success"] != true || !strings.Contains(msg, "NOT checked") {
 			t.Fatalf("%v", res)
@@ -78,7 +78,7 @@ func TestSFTPConnectionTest(t *testing.T) {
 func TestSFTPConnectionTestHonoursOutboundPolicy(t *testing.T) {
 	defer netguard.SetOutboundForTesting(netguard.Policy{})()
 	srv := sftptest.Start(t, sftptest.Options{})
-	res := testSSHFor(sftpConnFor(srv, map[string]interface{}{"host_key": srv.Fingerprint()}))
+	res := testSSHFor(sftpConnFor(srv, map[string]any{"host_key": srv.Fingerprint()}))
 	errMsg, _ := res["error"].(string)
 	if res["success"] != false || !strings.Contains(errMsg, "blocked") || srv.Accepted() != 0 {
 		t.Fatalf("loopback was reached without the operator's opt-in: %v (accepted %d)", res, srv.Accepted())

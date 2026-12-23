@@ -136,7 +136,7 @@ func TestTheDependencyGraphShowsNothingWithoutAnOrg(t *testing.T) {
 		t.Fatalf("status = %d", rec.Code)
 	}
 	var out struct {
-		Nodes []map[string]interface{} `json:"nodes"`
+		Nodes []map[string]any `json:"nodes"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	if len(out.Nodes) != 0 {
@@ -165,7 +165,7 @@ func TestTheDependencyGraphIsUnchangedWithoutTenancy(t *testing.T) {
 	rec := httptest.NewRecorder()
 	pipelineDependencyGraphHandler(s)(rec, scopeReq(http.MethodGet, "/pipelines/dependency-graph", "", ""))
 	var out struct {
-		Nodes []map[string]interface{} `json:"nodes"`
+		Nodes []map[string]any `json:"nodes"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	if len(out.Nodes) != 1 {

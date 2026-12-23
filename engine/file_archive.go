@@ -29,7 +29,7 @@ func archiveDir(node models.Node) (string, error) {
 	if !ok || raw == nil {
 		return "", nil
 	}
-	after, ok := raw.(map[string]interface{})
+	after, ok := raw.(map[string]any)
 	if !ok {
 		return "", errors.New(`after_read must be an object, such as {"move_to": "archive/"}`)
 	}
@@ -224,7 +224,7 @@ func (r *Runner) filesOfRun() map[string]*models.FileRead {
 func (r *Runner) archiveFile(ctx context.Context, nodeID string, file *models.FileRead) error {
 	var files fileStore = localFiles{}
 	if file.ConnID != "" {
-		transport, err := r.openFileTransport(ctx, models.Node{ID: nodeID, Type: models.NodeTypeSourceFile, Config: map[string]interface{}{"conn_id": file.ConnID}})
+		transport, err := r.openFileTransport(ctx, models.Node{ID: nodeID, Type: models.NodeTypeSourceFile, Config: map[string]any{"conn_id": file.ConnID}})
 		if err != nil {
 			return err
 		}

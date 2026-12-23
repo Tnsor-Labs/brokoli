@@ -77,7 +77,7 @@ func TestS3ConnectionTestHonoursOutboundPolicy(t *testing.T) {
 	})
 	defer restore()
 
-	result := testS3(context.Background(), map[string]interface{}{
+	result := testS3(context.Background(), map[string]any{
 		"bucket":     "customer-bucket",
 		"region":     "us-east-1",
 		"access_key": "test-key",

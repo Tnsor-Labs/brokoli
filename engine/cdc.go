@@ -306,7 +306,7 @@ func (a changeApplier) collapse(events []ChangeEvent) (left finalState, err erro
 // cannot be applied: the source sends only its own key columns for a delete,
 // so key_columns must be part of the source table's replica identity.
 func (a changeApplier) keyID(row common.DataRow) (string, error) {
-	vals := make([]interface{}, len(a.keyColumns))
+	vals := make([]any, len(a.keyColumns))
 	for i, k := range a.keyColumns {
 		v, ok := row[k]
 		if !ok {
@@ -328,7 +328,7 @@ func (a changeApplier) deleteRows(ctx context.Context, tx *sql.Tx, keys []common
 		return fmt.Errorf("cdc apply: delete from %q: %w", a.table, err)
 	}
 	defer stmt.Close()
-	args := make([]interface{}, len(a.keyColumns))
+	args := make([]any, len(a.keyColumns))
 	for _, key := range keys {
 		for i, k := range a.keyColumns {
 			args[i] = key[k]

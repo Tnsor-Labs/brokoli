@@ -48,7 +48,7 @@ func SchedulePreview(w http.ResponseWriter, r *http.Request) {
 
 	if req.Timezone != "" {
 		if _, err := time.LoadLocation(req.Timezone); err != nil {
-			writeJSON(w, http.StatusOK, map[string]interface{}{
+			writeJSON(w, http.StatusOK, map[string]any{
 				"valid": false,
 				"error": "unknown timezone " + req.Timezone,
 			})
@@ -58,7 +58,7 @@ func SchedulePreview(w http.ResponseWriter, r *http.Request) {
 
 	expr, err := engine.CompilePhrase(req.Input)
 	if err != nil {
-		body := map[string]interface{}{"valid": false, "error": err.Error()}
+		body := map[string]any{"valid": false, "error": err.Error()}
 		// A refusal carries what to try instead; a bare parse failure does
 		// not, and inventing one would be guessing.
 		var pe *engine.PhraseError
@@ -71,7 +71,7 @@ func SchedulePreview(w http.ResponseWriter, r *http.Request) {
 
 	next, err := engine.NextOccurrences(expr, req.Timezone, count, time.Now())
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"valid": false,
 			"error": err.Error(),
 		})
@@ -86,7 +86,7 @@ func SchedulePreview(w http.ResponseWriter, r *http.Request) {
 	// A description outside the closed grammar comes back empty rather
 	// than guessed. The editor then shows the expression itself, which is
 	// honest; a wrong description would defeat the point of an echo.
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"valid":       true,
 		"cron":        expr,
 		"description": engine.DescribeCron(expr),

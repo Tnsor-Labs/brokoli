@@ -114,7 +114,7 @@ func bashOutOfMemory(stderr string) bool {
 	return false
 }
 
-func configPositive(config map[string]interface{}, key string) bool {
+func configPositive(config map[string]any, key string) bool {
 	switch v := config[key].(type) {
 	case float64:
 		return v > 0

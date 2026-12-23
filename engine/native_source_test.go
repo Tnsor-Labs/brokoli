@@ -124,7 +124,7 @@ func TestNodeConfigCannotSelectANativeLibrary(t *testing.T) {
 	eng.SpillThresholdBytes, eng.StreamThresholdBytes = 1, 1
 	pipeline := &models.Pipeline{ID: "p-native-inject", Name: "inject", Enabled: true, Nodes: []models.Node{{
 		ID: "src", Type: models.NodeTypeSourceDB, Name: "Source",
-		Config: map[string]interface{}{
+		Config: map[string]any{
 			"uri": "grpc://169.254.169.254:80", "query": "SELECT 1",
 			"native_adbc_library": "/tmp/attacker.so", "native_adbc_entrypoint": "AttackerInit",
 			"native_flightsql_library": "/tmp/attacker.so",
@@ -153,7 +153,7 @@ func createNativeConnection(t *testing.T, s interface {
 func nativeSourcePipeline(id, connID, query string) *models.Pipeline {
 	return &models.Pipeline{ID: id, Name: id, Enabled: true, Nodes: []models.Node{{
 		ID: "src", Type: models.NodeTypeSourceDB, Name: "Source",
-		Config: map[string]interface{}{"conn_id": connID, "query": query},
+		Config: map[string]any{"conn_id": connID, "query": query},
 	}}}
 }
 
@@ -261,7 +261,7 @@ func TestNativeSourceValidatesTheDriverBeforeReadingCredentials(t *testing.T) {
 			conn := &models.Connection{ConnID: "flight", Type: models.ConnTypeFlightSQL, Host: "93.184.216.34", DriverIdentity: pin, PasswordRef: "count://password"}
 			resolver := NewConnectionResolver(&oneConnStore{conn: conn}, secrets.NewChain(nil, credentials))
 			resolver.SetDriverManager(manager)
-			if _, err := resolver.NativeSource(context.Background(), map[string]interface{}{"conn_id": "flight"}, secrets.Scope{}); err == nil {
+			if _, err := resolver.NativeSource(context.Background(), map[string]any{"conn_id": "flight"}, secrets.Scope{}); err == nil {
 				t.Fatal("NativeSource accepted a connection whose pinned driver is unavailable")
 			}
 			if credentials.calls != 0 {
@@ -278,7 +278,7 @@ func TestNativeSourceRefusesABlockedFlightEndpoint(t *testing.T) {
 	conn := &models.Connection{ConnID: "flight", Type: models.ConnTypeFlightSQL, Host: "169.254.169.254", DriverIdentity: &identity, PasswordRef: "count://password"}
 	resolver := NewConnectionResolver(&oneConnStore{conn: conn}, secrets.NewChain(nil, credentials))
 	resolver.SetDriverManager(manager)
-	if _, err := resolver.NativeSource(context.Background(), map[string]interface{}{"conn_id": "flight"}, secrets.Scope{}); err == nil {
+	if _, err := resolver.NativeSource(context.Background(), map[string]any{"conn_id": "flight"}, secrets.Scope{}); err == nil {
 		t.Fatal("NativeSource handed the metadata endpoint to a native driver")
 	}
 	if credentials.calls != 0 {
@@ -292,7 +292,7 @@ func TestNativeSourceCollectsCredentialsToScrub(t *testing.T) {
 	conn := &models.Connection{ConnID: "flight", Type: models.ConnTypeFlightSQL, Host: "93.184.216.34", Login: "loader", DriverIdentity: &identity, PasswordRef: "count://password"}
 	resolver := NewConnectionResolver(&oneConnStore{conn: conn}, secrets.NewChain(nil, &countingCredentialResolver{}))
 	resolver.SetDriverManager(manager)
-	request, err := resolver.NativeSource(context.Background(), map[string]interface{}{"conn_id": "flight"}, secrets.Scope{})
+	request, err := resolver.NativeSource(context.Background(), map[string]any{"conn_id": "flight"}, secrets.Scope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +334,7 @@ func TestPipelineRequiredCapabilitiesNeedNoLocalDriver(t *testing.T) {
 func TestFlightSQLConnectionIsRefusedOutsideSourceDB(t *testing.T) {
 	identity := testDriverIdentity
 	resolver := NewConnectionResolver(&oneConnStore{conn: &models.Connection{ConnID: "flight", Type: models.ConnTypeFlightSQL, Host: "x", DriverIdentity: &identity}}, nil)
-	if _, err := resolver.Resolve(map[string]interface{}{"conn_id": "flight"}, models.NodeTypeSinkDB); err == nil || !strings.Contains(err.Error(), "only a source_db node") {
+	if _, err := resolver.Resolve(map[string]any{"conn_id": "flight"}, models.NodeTypeSinkDB); err == nil || !strings.Contains(err.Error(), "only a source_db node") {
 		t.Fatalf("Resolve(sink_db) error = %v", err)
 	}
 }
@@ -346,7 +346,7 @@ func TestUnpinnedDatabaseConnectionIsNotNative(t *testing.T) {
 		{ConnID: "sqlite", Type: models.ConnTypeSQLite, Host: "/data/app.db"},
 	} {
 		resolver := NewConnectionResolver(&oneConnStore{conn: conn}, nil)
-		request, err := resolver.NativeSource(context.Background(), map[string]interface{}{"conn_id": conn.ConnID}, secrets.Scope{})
+		request, err := resolver.NativeSource(context.Background(), map[string]any{"conn_id": conn.ConnID}, secrets.Scope{})
 		if err != nil || request != nil {
 			t.Fatalf("%s: NativeSource = %+v, %v; want not native", conn.ConnID, request, err)
 		}
@@ -359,7 +359,7 @@ func TestUnpinnedDatabaseConnectionIsNotNative(t *testing.T) {
 func TestNativeConnectionResolvesWithoutTheNoDriverWarning(t *testing.T) {
 	identity := testDriverIdentity
 	resolver := NewConnectionResolver(&oneConnStore{conn: &models.Connection{ConnID: "flight", Type: models.ConnTypeFlightSQL, Host: "x", DriverIdentity: &identity}}, nil)
-	_, warnings, err := resolver.ResolveWithWarnings(map[string]interface{}{"conn_id": "flight"}, models.NodeTypeSourceDB)
+	_, warnings, err := resolver.ResolveWithWarnings(map[string]any{"conn_id": "flight"}, models.NodeTypeSourceDB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestNativeConnectionResolvesWithoutTheNoDriverWarning(t *testing.T) {
 	}
 	// A type with genuinely no driver still warns.
 	resolver = NewConnectionResolver(&oneConnStore{conn: &models.Connection{ConnID: "gen", Type: models.ConnTypeGeneric, Host: "x"}}, nil)
-	_, warnings, _ = resolver.ResolveWithWarnings(map[string]interface{}{"conn_id": "gen"}, models.NodeTypeSourceDB)
+	_, warnings, _ = resolver.ResolveWithWarnings(map[string]any{"conn_id": "gen"}, models.NodeTypeSourceDB)
 	if len(warnings) == 0 {
 		t.Fatal("a connection with no driver no longer warns")
 	}
@@ -398,7 +398,7 @@ func TestNativeRequestForMySQLAndClickHouse(t *testing.T) {
 			tc.conn.PasswordRef = "count://password"
 			resolver := NewConnectionResolver(&oneConnStore{conn: tc.conn}, secrets.NewChain(nil, &countingCredentialResolver{}))
 			resolver.SetDriverManager(manager)
-			request, err := resolver.NativeSource(context.Background(), map[string]interface{}{"conn_id": tc.conn.ConnID}, secrets.Scope{})
+			request, err := resolver.NativeSource(context.Background(), map[string]any{"conn_id": tc.conn.ConnID}, secrets.Scope{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -428,7 +428,7 @@ func TestNativeSourceRefusesADriverForAnotherType(t *testing.T) {
 	conn := &models.Connection{ConnID: "m", Type: models.ConnTypeMySQL, Host: "93.184.216.34", DriverIdentity: &identity, PasswordRef: "count://password"}
 	resolver := NewConnectionResolver(&oneConnStore{conn: conn}, secrets.NewChain(nil, credentials))
 	resolver.SetDriverManager(manager)
-	_, err := resolver.NativeSource(context.Background(), map[string]interface{}{"conn_id": "m"}, secrets.Scope{})
+	_, err := resolver.NativeSource(context.Background(), map[string]any{"conn_id": "m"}, secrets.Scope{})
 	if err == nil || !strings.Contains(err.Error(), "does not serve mysql") {
 		t.Fatalf("error = %v, want a refusal naming the mismatch", err)
 	}

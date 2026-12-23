@@ -27,7 +27,7 @@ func TestCodeNode_TypeScript(t *testing.T) {
     console.log("typescript ran");
     await sleep(1);
     output_data = { columns: ["id"], rows: rows.map(row => ({ id: row.id * config.multiplier })) };
-  `, ds, map[string]interface{}{"language": "typescript", "node_path": node, "multiplier": float64(3)}, nil, nil, 10)
+  `, ds, map[string]any{"language": "typescript", "node_path": node, "multiplier": float64(3)}, nil, nil, 10)
 	if err != nil {
 		t.Fatalf("TypeScript execution failed: %v\nstderr: %s", err, stderr)
 	}
@@ -48,7 +48,7 @@ func TestCodeNode_TypeScriptCancellationKillsBusyWorker(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		_, _, err := ExecuteCodeNodeContext(ctx, `await sleep(60000);`, nil,
-			map[string]interface{}{"language": "typescript", "node_path": node}, nil, nil, 120)
+			map[string]any{"language": "typescript", "node_path": node}, nil, nil, 120)
 		done <- err
 	}()
 	time.Sleep(100 * time.Millisecond)
@@ -78,7 +78,7 @@ func TestCodeNode_TypeScriptStreamed(t *testing.T) {
 	result, err := executeCodeNodeStreamed(context.Background(), `
     begin_emit(["id"]);
     for await (const row of rowsStream()) emit({ id: row.id * 2 });
-  `, nil, input, []string{"id"}, map[string]interface{}{"language": "typescript", "node_path": node}, nil, nil, 10, nil)
+  `, nil, input, []string{"id"}, map[string]any{"language": "typescript", "node_path": node}, nil, nil, 10, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

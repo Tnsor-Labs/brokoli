@@ -34,7 +34,7 @@ func dlqListHandler(s store.Store) http.HandlerFunc {
 		}
 		entries, err := scopedStore(s, r).PipelineDLQ(chi.URLParam(r, "id"), includeResolved, limit)
 		if errors.Is(err, store.ErrNotVisible) {
-			AuditAuthzDenial(r, "authz.cross_tenant_denied", "pipeline", chi.URLParam(r, "id"), map[string]interface{}{"reason": "resource_outside_actor_tenant", "path": r.URL.Path, "method": r.Method})
+			AuditAuthzDenial(r, "authz.cross_tenant_denied", "pipeline", chi.URLParam(r, "id"), map[string]any{"reason": "resource_outside_actor_tenant", "path": r.URL.Path, "method": r.Method})
 			writeError(w, http.StatusNotFound, "pipeline not found")
 			return
 		}
@@ -59,7 +59,7 @@ func dlqResolveHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		err := scopedStore(s, r).ResolveDLQ(chi.URLParam(r, "id"), chi.URLParam(r, "dlqId"), maxListLimit)
 		if errors.Is(err, store.ErrNotVisible) {
-			AuditAuthzDenial(r, "authz.cross_tenant_denied", "dlq_entry", chi.URLParam(r, "dlqId"), map[string]interface{}{"reason": "resource_outside_actor_tenant", "path": r.URL.Path, "method": r.Method})
+			AuditAuthzDenial(r, "authz.cross_tenant_denied", "dlq_entry", chi.URLParam(r, "dlqId"), map[string]any{"reason": "resource_outside_actor_tenant", "path": r.URL.Path, "method": r.Method})
 			writeError(w, http.StatusNotFound, "dead-letter entry not found")
 			return
 		}
@@ -159,11 +159,11 @@ func webhookTriggerHandler(s store.Store, e *engine.Engine) http.HandlerFunc {
 		// validated against the pipeline's declarations. Only decode when
 		// Content-Type is application/json so form/plain callers keep the
 		// pre-#59 behaviour of an ignored body.
-		var typedParams map[string]interface{}
+		var typedParams map[string]any
 		ct := r.Header.Get("Content-Type")
 		if strings.HasPrefix(ct, "application/json") {
 			var body struct {
-				Parameters map[string]interface{} `json:"parameters"`
+				Parameters map[string]any `json:"parameters"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 				if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
@@ -195,7 +195,7 @@ func webhookTriggerHandler(s store.Store, e *engine.Engine) http.HandlerFunc {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"run_id": run.ID,
 			"status": run.Status,
 		})
@@ -240,10 +240,10 @@ func pipelineDepsHandler(s store.Store) http.HandlerFunc {
 			}
 			reason = "dependencies not satisfied: " + strings.Join(blockers, "; ")
 		}
-		enriched := make([]map[string]interface{}, 0, len(statuses))
+		enriched := make([]map[string]any, 0, len(statuses))
 		for _, st := range statuses {
 			if hidden[st.Rule.PipelineID] {
-				enriched = append(enriched, map[string]interface{}{
+				enriched = append(enriched, map[string]any{
 					"pipeline_id": st.Rule.PipelineID,
 					"state":       st.Rule.State,
 					"mode":        st.Rule.Mode,
@@ -253,7 +253,7 @@ func pipelineDepsHandler(s store.Store) http.HandlerFunc {
 				})
 				continue
 			}
-			entry := map[string]interface{}{
+			entry := map[string]any{
 				"pipeline_id": st.Rule.PipelineID,
 				"state":       st.Rule.State,
 				"mode":        st.Rule.Mode,
@@ -272,7 +272,7 @@ func pipelineDepsHandler(s store.Store) http.HandlerFunc {
 			}
 			enriched = append(enriched, entry)
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"satisfied": satisfied,
 			"reason":    reason,
 			"deps":      enriched,
@@ -296,9 +296,9 @@ func pipelineDependentsHandler(s store.Store) http.HandlerFunc {
 		}
 		// A dependent in a workspace the caller does not belong to is not
 		// named to them (ADR-049).
-		out := make([]map[string]interface{}, 0, len(deps.visible))
+		out := make([]map[string]any, 0, len(deps.visible))
 		for _, d := range deps.visible {
-			out = append(out, map[string]interface{}{"id": d.ID, "name": d.Name})
+			out = append(out, map[string]any{"id": d.ID, "name": d.Name})
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
@@ -320,9 +320,9 @@ func pipelineDependencyGraphHandler(s store.Store) http.HandlerFunc {
 		// this right a few hundred lines away: in multi-tenant mode, a
 		// user without an org sees nothing rather than everything.
 		if orgID == "" && OrgResolverFunc != nil {
-			writeJSON(w, http.StatusOK, map[string]interface{}{
-				"nodes": []map[string]interface{}{},
-				"edges": []map[string]interface{}{},
+			writeJSON(w, http.StatusOK, map[string]any{
+				"nodes": []map[string]any{},
+				"edges": []map[string]any{},
 			})
 			return
 		}
@@ -358,12 +358,12 @@ func pipelineDependencyGraphHandler(s store.Store) http.HandlerFunc {
 			summaries = summaries[:maxGraphNodes]
 			truncated = true
 		}
-		nodes := make([]map[string]interface{}, 0, len(summaries))
-		edges := make([]map[string]interface{}, 0)
+		nodes := make([]map[string]any, 0, len(summaries))
+		edges := make([]map[string]any, 0)
 		inGraph := make(map[string]bool, len(summaries))
 		for _, sum := range summaries {
 			inGraph[sum.ID] = true
-			nodes = append(nodes, map[string]interface{}{
+			nodes = append(nodes, map[string]any{
 				"id":   sum.ID,
 				"name": sum.Name,
 			})
@@ -375,7 +375,7 @@ func pipelineDependencyGraphHandler(s store.Store) http.HandlerFunc {
 				if !inGraph[rule.PipelineID] {
 					continue
 				}
-				edges = append(edges, map[string]interface{}{
+				edges = append(edges, map[string]any{
 					"from":  rule.PipelineID,
 					"to":    sum.ID,
 					"state": rule.State,
@@ -383,7 +383,7 @@ func pipelineDependencyGraphHandler(s store.Store) http.HandlerFunc {
 				})
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"nodes":     nodes,
 			"edges":     edges,
 			"truncated": truncated,
@@ -819,7 +819,7 @@ func dashboardHandler(s store.Store) http.HandlerFunc {
 			pipelineRollups = append(pipelineRollups, *rollupByPipeline[pid])
 		}
 
-		writeJSON(w, http.StatusOK, map[string]interface{}{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"pipelines":        summaries,
 			"recent_runs":      recentRuns,
 			"trends":           trends,
@@ -1061,7 +1061,7 @@ func (h *NotificationSettingsHandler) Get(w http.ResponseWriter, r *http.Request
 			maskedTeams = "****"
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"webhook_configured":   webhook != "",
 		"webhook_masked":       maskedWebhook,
 		"channel":              channel,
@@ -1115,9 +1115,9 @@ func (h *NotificationSettingsHandler) Test(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Send test message
-	payload := map[string]interface{}{
+	payload := map[string]any{
 		"username": username,
-		"attachments": []map[string]interface{}{{
+		"attachments": []map[string]any{{
 			"color":  "#0d9488",
 			"title":  "Brokoli Test Notification",
 			"text":   "If you see this, Slack alerts are working correctly.",

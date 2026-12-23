@@ -54,7 +54,7 @@ func (r *Runner) notifySlack(ctx context.Context, node models.Node, webhookURL, 
 		return nil, fmt.Errorf("slack webhook_url is required")
 	}
 
-	payload := map[string]interface{}{
+	payload := map[string]any{
 		"text": message,
 	}
 	if channel != "" {
@@ -82,7 +82,7 @@ func (r *Runner) notifyWebhook(ctx context.Context, node models.Node, webhookURL
 		return nil, fmt.Errorf("webhook_url is required")
 	}
 
-	payload := map[string]interface{}{
+	payload := map[string]any{
 		"pipeline":  r.pipe.Name,
 		"run_id":    r.run.ID,
 		"message":   message,

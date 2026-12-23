@@ -70,15 +70,15 @@ func (h *ConnectionHandler) secretRefErrors(c *models.Connection, workspaceID st
 	add("password_ref", c.PasswordRef)
 	add("extra_ref", c.ExtraRef)
 	if strings.Contains(c.Extra, secretstore.Scheme+"://") {
-		var doc map[string]interface{}
+		var doc map[string]any
 		if json.Unmarshal([]byte(c.Extra), &doc) == nil {
-			var walk func(m map[string]interface{}, prefix string)
-			walk = func(m map[string]interface{}, prefix string) {
+			var walk func(m map[string]any, prefix string)
+			walk = func(m map[string]any, prefix string) {
 				for k, v := range m {
 					switch t := v.(type) {
 					case string:
 						add("extra."+prefix+k, t)
-					case map[string]interface{}:
+					case map[string]any:
 						walk(t, prefix+k+".")
 					}
 				}
@@ -449,7 +449,7 @@ func (h *ConnectionHandler) Test(w http.ResponseWriter, r *http.Request) {
 	// uses its secret (ResolveCredentials below, or the native driver path),
 	// so a signed-in actor reaching a stored credential leaves a record. Only
 	// the fact of access is recorded; the secret value never is.
-	AuditLog(r, "secret.connection_accessed", "connection", connID, nil, map[string]interface{}{"reason": "connection_test"})
+	AuditLog(r, "secret.connection_accessed", "connection", connID, nil, map[string]any{"reason": "connection_test"})
 	// A connection read through a native driver is tested through one: the
 	// isolated worker loads the pinned build and runs a trivial query, as
 	// a run would. Testing it through database/sql would test a different
@@ -472,10 +472,10 @@ func (h *ConnectionHandler) Test(w http.ResponseWriter, r *http.Request) {
 	// nothing, which once silently dropped sslmode, so a connection set to
 	// "sslmode": "require" tested green against a server with TLS off.
 	if err := h.creds.ResolveCredentials(c); err != nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+		writeJSON(w, http.StatusOK, map[string]any{"success": false, "error": err.Error()})
 		return
 	}
-	var extra map[string]interface{}
+	var extra map[string]any
 	if c.Extra != "" {
 		json.Unmarshal([]byte(c.Extra), &extra)
 	}
@@ -493,7 +493,7 @@ func (h *ConnectionHandler) Test(w http.ResponseWriter, r *http.Request) {
 const resolvedHereNote = "Credential references were resolved on this server. " +
 	"A run resolves them on the machine that runs the node, which needs the same variables, allowlists and access."
 
-func withResolvedHereNote(result map[string]interface{}, c *models.Connection) map[string]interface{} {
+func withResolvedHereNote(result map[string]any, c *models.Connection) map[string]any {
 	for _, ref := range []string{c.PasswordRef, c.ExtraRef} {
 		if ref != "" && !strings.HasPrefix(ref, "encrypted://") {
 			result["note"] = resolvedHereNote
@@ -504,7 +504,7 @@ func withResolvedHereNote(result map[string]interface{}, c *models.Connection) m
 }
 
 // testResolved tests a connection whose credentials are already resolved.
-func (h *ConnectionHandler) testResolved(ctx context.Context, c *models.Connection, extra map[string]interface{}) map[string]interface{} {
+func (h *ConnectionHandler) testResolved(ctx context.Context, c *models.Connection, extra map[string]any) map[string]any {
 	switch c.Type {
 	case models.ConnTypePostgres:
 		return testDBConnection(ctx, c.BuildURI())
@@ -542,22 +542,22 @@ func (h *ConnectionHandler) testResolved(ctx context.Context, c *models.Connecti
 	}
 }
 
-func (h *ConnectionHandler) testBigQuery(ctx context.Context, c *models.Connection) map[string]interface{} {
+func (h *ConnectionHandler) testBigQuery(ctx context.Context, c *models.Connection) map[string]any {
 	// c.Extra was resolved by the test handler through the same path a run
 	// uses; it is passed to the backend directly, never through a config.
 	// An oidc connection is tested with the deployment's token source, for
 	// the connection's own workspace and ID, as a run would be.
 	req := identity.TokenRequest{WorkspaceID: c.WorkspaceID, SubjectKind: "connection", SubjectID: c.ID}
 	if err := engine.CheckBigQueryConnection(ctx, c.BuildURI(), nil, c.Extra, h.tokens, req); err != nil {
-		return map[string]interface{}{"success": false, "error": err.Error()}
+		return map[string]any{"success": false, "error": err.Error()}
 	}
-	return map[string]interface{}{"success": true}
+	return map[string]any{"success": true}
 }
 
-func testDBConnection(ctx context.Context, uri string) map[string]interface{} {
+func testDBConnection(ctx context.Context, uri string) map[string]any {
 	driver, dsn, err := engine.DetectDriver(uri)
 	if err != nil {
-		return map[string]interface{}{
+		return map[string]any{
 			"success": false,
 			"error":   err.Error(),
 		}
@@ -566,13 +566,13 @@ func testDBConnection(ctx context.Context, uri string) map[string]interface{} {
 }
 
 // testDBReal actually opens a DB connection and pings it.
-func testDBReal(ctx context.Context, driver, dsn string) map[string]interface{} {
+func testDBReal(ctx context.Context, driver, dsn string) map[string]any {
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		// #nosec G706 -- driver is one of the server's registered names, and the
 		// error has its DSN redacted.
 		log.Printf("Connection test failed (open %q): %v", driver, engine.RedactDSNError(err, dsn))
-		return map[string]interface{}{
+		return map[string]any{
 			"success": false,
 			"error":   "connection test failed — check server logs for details",
 			"driver":  driver,
@@ -583,13 +583,13 @@ func testDBReal(ctx context.Context, driver, dsn string) map[string]interface{} 
 	if err := db.PingContext(ctx); err != nil {
 		// #nosec G706 -- as above.
 		log.Printf("Connection test failed (ping %q): %v", driver, engine.RedactDSNError(err, dsn))
-		return map[string]interface{}{
+		return map[string]any{
 			"success": false,
 			"error":   "connection test failed — check server logs for details",
 			"driver":  driver,
 		}
 	}
-	return map[string]interface{}{
+	return map[string]any{
 		"success": true,
 		"message": fmt.Sprintf("Connected successfully (%s)", driver),
 		"driver":  driver,
@@ -597,7 +597,7 @@ func testDBReal(ctx context.Context, driver, dsn string) map[string]interface{} 
 }
 
 // testHTTPAuth sends a GET request with full auth headers to verify credentials.
-func testHTTPAuth(ctx context.Context, c *models.Connection, extra map[string]interface{}) map[string]interface{} {
+func testHTTPAuth(ctx context.Context, c *models.Connection, extra map[string]any) map[string]any {
 	url := c.BuildURI()
 
 	// #nosec G704 -- testing a stored connection means requesting its URL;
@@ -605,7 +605,7 @@ func testHTTPAuth(ctx context.Context, c *models.Connection, extra map[string]in
 	// metadata targets.
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		return map[string]interface{}{
+		return map[string]any{
 			"success": false,
 			"error":   fmt.Sprintf("Invalid URL: %v", err),
 		}
@@ -618,7 +618,7 @@ func testHTTPAuth(ctx context.Context, c *models.Connection, extra map[string]in
 
 	// Custom headers from extra
 	if extra != nil {
-		if headers, ok := extra["headers"].(map[string]interface{}); ok {
+		if headers, ok := extra["headers"].(map[string]any); ok {
 			for k, v := range headers {
 				if sv, ok := v.(string); ok {
 					req.Header.Set(k, sv)
@@ -631,12 +631,12 @@ func testHTTPAuth(ctx context.Context, c *models.Connection, extra map[string]in
 	resp, err := client.Do(req) // #nosec G704 -- netguard.Outbound, see above
 	if err != nil {
 		if errors.Is(err, netguard.ErrBlockedTarget) {
-			return map[string]interface{}{
+			return map[string]any{
 				"success": false,
 				"error":   "blocked: " + err.Error(),
 			}
 		}
-		return map[string]interface{}{
+		return map[string]any{
 			"success": false,
 			"error":   fmt.Sprintf("Request failed: %v", err),
 		}
@@ -644,26 +644,26 @@ func testHTTPAuth(ctx context.Context, c *models.Connection, extra map[string]in
 	defer resp.Body.Close()
 
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
-		return map[string]interface{}{
+		return map[string]any{
 			"success": false,
 			"error":   fmt.Sprintf("Authentication failed (HTTP %d) — check credentials/API keys", resp.StatusCode),
 		}
 	}
 	if resp.StatusCode >= 500 {
-		return map[string]interface{}{
+		return map[string]any{
 			"success": false,
 			"error":   fmt.Sprintf("Server error (HTTP %d)", resp.StatusCode),
 		}
 	}
-	return map[string]interface{}{
+	return map[string]any{
 		"success": true,
 		"message": fmt.Sprintf("Authenticated successfully (HTTP %d)", resp.StatusCode),
 	}
 }
 
 // connectionAudit is what the audit log keeps of a saved connection.
-func connectionAudit(c *models.Connection) map[string]interface{} {
-	entry := map[string]interface{}{"type": string(c.Type), "host": c.Host}
+func connectionAudit(c *models.Connection) map[string]any {
+	entry := map[string]any{"type": string(c.Type), "host": c.Host}
 	if c.HostKey != "" {
 		entry["host_key"] = c.HostKey
 	}
@@ -694,17 +694,17 @@ func hostKeyError(c *models.Connection) string {
 // the SSH banner and stop, so a wrong password tested green. An unknown
 // host key fails with the key the server presented, returned as host_key,
 // so configuring it is one copy and paste once verified out of band.
-func testSSH(ctx context.Context, c *models.Connection) map[string]interface{} {
+func testSSH(ctx context.Context, c *models.Connection) map[string]any {
 	cfg, err := engine.SFTPConfig(c)
 	if err != nil {
-		return map[string]interface{}{"success": false, "error": err.Error()}
+		return map[string]any{"success": false, "error": err.Error()}
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		cfg.Timeout = time.Until(deadline)
 	}
 	client, err := sftpclient.Dial(ctx, cfg)
 	if err != nil {
-		result := map[string]interface{}{"success": false, "error": err.Error()}
+		result := map[string]any{"success": false, "error": err.Error()}
 		if hk, ok := errors.AsType[*sftpclient.HostKeyError](err); ok {
 			result["host_key"] = hk.Presented
 		}
@@ -714,13 +714,13 @@ func testSSH(ctx context.Context, c *models.Connection) map[string]interface{} {
 
 	dir, err := client.CheckBaseDir()
 	if err != nil {
-		return map[string]interface{}{"success": false, "error": err.Error(), "host_key": client.HostKey}
+		return map[string]any{"success": false, "error": err.Error(), "host_key": client.HostKey}
 	}
 	checked := "host key verified"
 	if cfg.InsecureSkipHostKeyCheck {
 		checked = "host key NOT checked, because insecure_skip_host_key_check is set"
 	}
-	return map[string]interface{}{
+	return map[string]any{
 		"success":  true,
 		"message":  fmt.Sprintf("Signed in as %s over SFTP (%s); base directory %s exists", cfg.User, checked, dir),
 		"host_key": client.HostKey,
@@ -728,49 +728,49 @@ func testSSH(ctx context.Context, c *models.Connection) map[string]interface{} {
 }
 
 // testS3 validates S3 credentials against the configured bucket.
-func testS3(ctx context.Context, extra map[string]interface{}) map[string]interface{} {
+func testS3(ctx context.Context, extra map[string]any) map[string]any {
 	if extra == nil {
-		return map[string]interface{}{"success": false, "error": "No extra config — set bucket and region"}
+		return map[string]any{"success": false, "error": "No extra config — set bucket and region"}
 	}
 	err := engine.TestS3Connection(ctx, extra)
 	if err != nil {
-		return map[string]interface{}{"success": false, "error": err.Error()}
+		return map[string]any{"success": false, "error": err.Error()}
 	}
-	return map[string]interface{}{"success": true, "message": "Authenticated successfully against the S3 bucket"}
+	return map[string]any{"success": true, "message": "Authenticated successfully against the S3 bucket"}
 }
 
 // testAzureBlob authenticates against the configured container and lists
 // it, through the same client file nodes use at runtime, so a wrong key
 // or a missing container fails here rather than in a pipeline (#680).
-func testAzureBlob(ctx context.Context, extra map[string]interface{}) map[string]interface{} {
+func testAzureBlob(ctx context.Context, extra map[string]any) map[string]any {
 	if extra == nil {
-		return map[string]interface{}{"success": false, "error": "No extra config — set account, container, and key or sas_token"}
+		return map[string]any{"success": false, "error": "No extra config — set account, container, and key or sas_token"}
 	}
 	if err := engine.TestAzureBlobConnection(ctx, extra); err != nil {
-		return map[string]interface{}{"success": false, "error": err.Error()}
+		return map[string]any{"success": false, "error": err.Error()}
 	}
-	return map[string]interface{}{"success": true, "message": "Authenticated and listed the Azure Blob container"}
+	return map[string]any{"success": true, "message": "Authenticated and listed the Azure Blob container"}
 }
 
 // testGCS authenticates and lists one object in the configured bucket,
 // through the same client file nodes use. An oidc connection gets the
 // deployment's token source, for the connection's own workspace and ID.
-func (h *ConnectionHandler) testGCS(ctx context.Context, c *models.Connection) map[string]interface{} {
+func (h *ConnectionHandler) testGCS(ctx context.Context, c *models.Connection) map[string]any {
 	req := identity.TokenRequest{WorkspaceID: c.WorkspaceID, SubjectKind: "connection", SubjectID: c.ID}
 	if err := engine.TestGCSConnection(ctx, c.Extra, h.tokens, req); err != nil {
-		return map[string]interface{}{"success": false, "error": err.Error()}
+		return map[string]any{"success": false, "error": err.Error()}
 	}
-	return map[string]interface{}{"success": true, "message": "Authenticated and listed the GCS bucket"}
+	return map[string]any{"success": true, "message": "Authenticated and listed the GCS bucket"}
 }
 
 // testGeneric tries the best test for a generic connection.
-func testGeneric(ctx context.Context, c *models.Connection, extra map[string]interface{}) map[string]interface{} {
+func testGeneric(ctx context.Context, c *models.Connection, extra map[string]any) map[string]any {
 	// If extra has a webhook_url, try an authenticated request to it
 	if extra != nil {
 		if webhookURL, ok := extra["webhook_url"].(string); ok && webhookURL != "" {
 			req, err := http.NewRequestWithContext(ctx, "POST", webhookURL, strings.NewReader("{}"))
 			if err != nil {
-				return map[string]interface{}{
+				return map[string]any{
 					"success": false,
 					"error":   fmt.Sprintf("Invalid webhook URL: %v", err),
 				}
@@ -781,12 +781,12 @@ func testGeneric(ctx context.Context, c *models.Connection, extra map[string]int
 			resp, err := client.Do(req)
 			if err != nil {
 				if errors.Is(err, netguard.ErrBlockedTarget) {
-					return map[string]interface{}{
+					return map[string]any{
 						"success": false,
 						"error":   "blocked: " + err.Error(),
 					}
 				}
-				return map[string]interface{}{
+				return map[string]any{
 					"success": false,
 					"error":   fmt.Sprintf("Webhook request failed: %v", err),
 				}
@@ -794,12 +794,12 @@ func testGeneric(ctx context.Context, c *models.Connection, extra map[string]int
 			defer resp.Body.Close()
 
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				return map[string]interface{}{
+				return map[string]any{
 					"success": true,
 					"message": fmt.Sprintf("Webhook responded (HTTP %d)", resp.StatusCode),
 				}
 			}
-			return map[string]interface{}{
+			return map[string]any{
 				"success": false,
 				"error":   fmt.Sprintf("Webhook returned HTTP %d — check URL and credentials", resp.StatusCode),
 			}
@@ -808,7 +808,7 @@ func testGeneric(ctx context.Context, c *models.Connection, extra map[string]int
 
 	// Fallback: TCP port check
 	if c.Host == "" {
-		return map[string]interface{}{
+		return map[string]any{
 			"success": false,
 			"error":   "No host or webhook_url configured — cannot test",
 		}
@@ -820,13 +820,13 @@ func testGeneric(ctx context.Context, c *models.Connection, extra map[string]int
 	addr := fmt.Sprintf("%s:%d", c.Host, port)
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return map[string]interface{}{
+		return map[string]any{
 			"success": false,
 			"error":   fmt.Sprintf("Cannot reach %s: %v", addr, err),
 		}
 	}
 	conn.Close()
-	return map[string]interface{}{
+	return map[string]any{
 		"success": true,
 		"message": fmt.Sprintf("Host %s reachable (TCP)", addr),
 	}
@@ -840,7 +840,7 @@ func testGeneric(ctx context.Context, c *models.Connection, extra map[string]int
 // know type/label/fields keep working; the UI falls back to a monogram
 // tile when an icon name is missing from its set.
 func ConnectionTypes(w http.ResponseWriter, r *http.Request) {
-	types := []map[string]interface{}{
+	types := []map[string]any{
 		// Databases
 		{"type": "postgres", "label": "PostgreSQL", "category": "database", "icon": "connPostgres",
 			"description": "Open-source relational database with strong standards compliance",
@@ -968,9 +968,9 @@ func driverIdentityError(c *models.Connection) string {
 // round trip; a driver load alone can take a second or two.
 const nativeTestTimeout = 30 * time.Second
 
-func (h *ConnectionHandler) testNative(ctx context.Context, c *models.Connection) map[string]interface{} {
-	fail := func(err error) map[string]interface{} {
-		return map[string]interface{}{"success": false, "error": err.Error()}
+func (h *ConnectionHandler) testNative(ctx context.Context, c *models.Connection) map[string]any {
+	fail := func(err error) map[string]any {
+		return map[string]any{"success": false, "error": err.Error()}
 	}
 	var worker engine.NativeADBCRunner
 	if h.nativeWorker != nil {
@@ -990,7 +990,7 @@ func (h *ConnectionHandler) testNative(ctx context.Context, c *models.Connection
 	if _, err := worker.RunNativeADBC(ctx, *request, io.Discard); err != nil {
 		return fail(err)
 	}
-	return map[string]interface{}{
+	return map[string]any{
 		"success": true,
 		"message": fmt.Sprintf("Connected successfully through native driver %s %s", request.Driver.Name, request.Driver.Version),
 	}

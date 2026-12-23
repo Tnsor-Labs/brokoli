@@ -356,7 +356,7 @@ func portOrDefault(name, fallback string) string {
 // known, else nil (genuinely unknown -- ADR-032 section 6: absence is
 // honest, never a guess, and validateEdgeAssignability skips the check
 // entirely rather than inventing a contract).
-func effectiveNodeInterface(n models.Node) map[string]interface{} {
+func effectiveNodeInterface(n models.Node) map[string]any {
 	if n.Interface != nil {
 		return n.Interface
 	}
@@ -371,13 +371,13 @@ func effectiveNodeInterface(n models.Node) map[string]interface{} {
 // Ports that use a convention this pipeline doesn't declare (no "input"/
 // "result" port, e.g. a node with genuinely no data output) return
 // ok == false, not an error -- there is nothing to check, not a violation.
-func portValueFromInterface(iface map[string]interface{}, group, portName string) (taskinterface.PortValue, bool) {
-	groupMap, _ := iface[group].(map[string]interface{})
+func portValueFromInterface(iface map[string]any, group, portName string) (taskinterface.PortValue, bool) {
+	groupMap, _ := iface[group].(map[string]any)
 	portRaw, ok := groupMap[portName]
 	if !ok {
 		return taskinterface.PortValue{}, false
 	}
-	portMap, ok := portRaw.(map[string]interface{})
+	portMap, ok := portRaw.(map[string]any)
 	if !ok {
 		return taskinterface.PortValue{}, false
 	}
@@ -425,12 +425,12 @@ func unionFedBySingleExpansion(unionNodeID string, edges []models.Edge, nodesByI
 // (ExecutePartitionTransform), not a deploy-time validation failure —
 // the config is well-formed per the SDK's own contract even though the
 // engine can't yet execute it.
-func functionRefConfigError(cfg map[string]interface{}, kind string) string {
+func functionRefConfigError(cfg map[string]any, kind string) string {
 	raw, ok := cfg["function"]
 	if !ok {
 		return fmt.Sprintf("'function' reference is required for %s (e.g. {\"function\": {\"name\": \"my_func\"}})", kind)
 	}
-	fnRef, ok := raw.(map[string]interface{})
+	fnRef, ok := raw.(map[string]any)
 	if !ok {
 		return fmt.Sprintf("'function' must be an object with a 'name' for %s", kind)
 	}
@@ -693,8 +693,8 @@ var datasetSchemaKinds = map[string]bool{
 	"array": true, "map": true, "record": true,
 }
 
-func datasetSchemaConfigErrors(raw interface{}) []string {
-	schema, ok := raw.(map[string]interface{})
+func datasetSchemaConfigErrors(raw any) []string {
+	schema, ok := raw.(map[string]any)
 	if !ok {
 		return []string{"dataset schema must be an object"}
 	}
@@ -706,13 +706,13 @@ func datasetSchemaConfigErrors(raw interface{}) []string {
 	if !ok || (additional != "closed" && additional != "open" && additional != "unknown") {
 		errors = append(errors, "dataset schema additional_columns must be 'closed', 'open', or 'unknown'")
 	}
-	columns, ok := schema["columns"].([]interface{})
+	columns, ok := schema["columns"].([]any)
 	if !ok {
 		return append(errors, "dataset schema columns must be an array")
 	}
 	seen := map[string]bool{}
 	for index, rawColumn := range columns {
-		column, ok := rawColumn.(map[string]interface{})
+		column, ok := rawColumn.(map[string]any)
 		if !ok {
 			errors = append(errors, fmt.Sprintf("dataset schema column %d must be an object", index))
 			continue
@@ -776,24 +776,24 @@ func validateDeclaredJoinSchemas(p *models.Pipeline, ve *ValidationError) {
 	}
 }
 
-func declaredSchemaColumns(raw interface{}) ([]string, map[string]string, bool) {
-	schema, ok := raw.(map[string]interface{})
+func declaredSchemaColumns(raw any) ([]string, map[string]string, bool) {
+	schema, ok := raw.(map[string]any)
 	if !ok {
 		return nil, nil, false
 	}
-	columns, ok := schema["columns"].([]interface{})
+	columns, ok := schema["columns"].([]any)
 	if !ok {
 		return nil, nil, false
 	}
 	names := make([]string, 0, len(columns))
 	kinds := make(map[string]string, len(columns))
 	for _, rawColumn := range columns {
-		column, ok := rawColumn.(map[string]interface{})
+		column, ok := rawColumn.(map[string]any)
 		if !ok {
 			return nil, nil, false
 		}
 		name, _ := column["name"].(string)
-		typ, _ := column["type"].(map[string]interface{})
+		typ, _ := column["type"].(map[string]any)
 		kind, _ := typ["kind"].(string)
 		if name == "" || kind == "" {
 			return nil, nil, false
@@ -804,8 +804,8 @@ func declaredSchemaColumns(raw interface{}) ([]string, map[string]string, bool) 
 	return names, kinds, true
 }
 
-func datasetTypeErrors(raw interface{}, path string) []string {
-	typ, ok := raw.(map[string]interface{})
+func datasetTypeErrors(raw any, path string) []string {
+	typ, ok := raw.(map[string]any)
 	if !ok {
 		return []string{path + " must be a BPTD object"}
 	}
@@ -823,13 +823,13 @@ func datasetTypeErrors(raw interface{}, path string) []string {
 		return datasetTypeErrors(typ["values"], path+".values")
 	}
 	if kind == "record" {
-		fields, ok := typ["fields"].([]interface{})
+		fields, ok := typ["fields"].([]any)
 		if !ok {
 			return []string{path + ".fields must be an array"}
 		}
 		var errors []string
 		for index, rawField := range fields {
-			field, ok := rawField.(map[string]interface{})
+			field, ok := rawField.(map[string]any)
 			if !ok {
 				errors = append(errors, fmt.Sprintf("%s.fields[%d] must be an object", path, index))
 				continue
@@ -845,7 +845,7 @@ func datasetTypeErrors(raw interface{}, path string) []string {
 	return nil
 }
 
-func decimalTypeErrors(typ map[string]interface{}, path string) []string {
+func decimalTypeErrors(typ map[string]any, path string) []string {
 	var errors []string
 	precision, precisionOK := schemaInteger(typ["precision"])
 	scale, scaleOK := schemaInteger(typ["scale"])
@@ -866,7 +866,7 @@ func decimalTypeErrors(typ map[string]interface{}, path string) []string {
 	return errors
 }
 
-func schemaInteger(value interface{}) (int, bool) {
+func schemaInteger(value any) (int, bool) {
 	switch v := value.(type) {
 	case int:
 		return v, true
@@ -897,7 +897,7 @@ func schemaInteger(value interface{}) (int, bool) {
 	}
 }
 
-func joinCollisionPolicyErrors(config map[string]interface{}) []string {
+func joinCollisionPolicyErrors(config map[string]any) []string {
 	var errors []string
 	collisionPolicy := ""
 	if raw, present := config["collision_policy"]; present && raw != nil {
@@ -931,7 +931,7 @@ func joinCollisionPolicyErrors(config map[string]interface{}) []string {
 // codeExecutionKeyErrors validates the code node's execution-contract
 // keys (ADR-029). These were silently coerced — or silently ignored on
 // a typo'd type — for years.
-func codeExecutionKeyErrors(config map[string]interface{}) []string {
+func codeExecutionKeyErrors(config map[string]any) []string {
 	var errs []string
 	language, languageErr := codeLanguage(config)
 	if languageErr != nil {
@@ -973,7 +973,7 @@ func codeExecutionKeyErrors(config map[string]interface{}) []string {
 		}
 	}
 	if raw, ok := config["task_bundle"]; ok {
-		tb, isMap := raw.(map[string]interface{})
+		tb, isMap := raw.(map[string]any)
 		if !isMap {
 			errs = append(errs, "'task_bundle' must be an object like {\"digest\": \"sha256:...\", \"format\": \"task-bundle/1\"}")
 		} else {
@@ -995,7 +995,7 @@ func codeExecutionKeyErrors(config map[string]interface{}) []string {
 	return errs
 }
 
-func getStr(m map[string]interface{}, key string) string {
+func getStr(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return v
 }
@@ -1155,7 +1155,7 @@ func validateNodeConfigDetailed(n models.Node, r *NodeValidationResult) {
 	case models.NodeTypeTransform:
 		// Check if rules exist
 		if rules, ok := n.Config["rules"]; ok {
-			if arr, ok := rules.([]interface{}); ok && len(arr) == 0 {
+			if arr, ok := rules.([]any); ok && len(arr) == 0 {
 				r.Warnings = append(r.Warnings, "no transform rules defined")
 			}
 		} else {

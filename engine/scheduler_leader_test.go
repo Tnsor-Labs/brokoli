@@ -58,7 +58,7 @@ func blockedPipeline(id string) *models.Pipeline {
 		ID:   id,
 		Name: "Blocked Test Pipeline " + id,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "csv", Config: map[string]interface{}{"path": "/tmp/nonexistent.csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "csv", Config: map[string]any{"path": "/tmp/nonexistent.csv"}},
 		},
 		Edges:           []models.Edge{},
 		DependencyRules: []models.DependencyRule{{PipelineID: "nonexistent-upstream", State: models.DepStateSucceeded, Mode: models.DepModeGate}},

@@ -59,7 +59,7 @@ func TestSystemInfoCarriesVersion(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	var got map[string]interface{}
+	var got map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v (body %s)", err, rec.Body.String())
 	}

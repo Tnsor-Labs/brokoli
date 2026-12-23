@@ -41,7 +41,7 @@ func validateTaskBundleV2Fixture(t *testing.T, sch *jsonschema.Schema, path stri
 		t.Fatalf("read %s: %v", path, err)
 	}
 	if stripViolationField {
-		var m map[string]interface{}
+		var m map[string]any
 		if err := json.Unmarshal(data, &m); err != nil {
 			t.Fatalf("%s: unmarshal for _violation strip: %v", path, err)
 		}
@@ -111,27 +111,27 @@ func TestTaskBundleV2NegativeFixturesAreRejected(t *testing.T) {
 // fixture files above don't each get their own file for.
 func TestTaskBundleV2SchemaStructuralCases(t *testing.T) {
 	sch := compileTaskBundleV2Schema(t)
-	base := func() map[string]interface{} {
-		return map[string]interface{}{
+	base := func() map[string]any {
+		return map[string]any{
 			"format":           "brokoli.task-bundle/v2",
 			"name":             "x",
 			"interface_digest": "sha256:6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
 			"source_digest":    "sha256:d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
-			"payloads": []interface{}{
-				map[string]interface{}{
+			"payloads": []any{
+				map[string]any{
 					"id":             "p",
 					"runtime":        "python",
 					"os":             "any",
 					"arch":           "any",
-					"entrypoint":     map[string]interface{}{"module": "m", "symbol": "s"},
+					"entrypoint":     map[string]any{"module": "m", "symbol": "s"},
 					"effects":        "pure",
 					"payload_digest": "sha256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
 				},
 			},
-			"files": []interface{}{},
+			"files": []any{},
 		}
 	}
-	validate := func(t *testing.T, m map[string]interface{}) error {
+	validate := func(t *testing.T, m map[string]any) error {
 		t.Helper()
 		data, err := json.Marshal(m)
 		if err != nil {
@@ -166,7 +166,7 @@ func TestTaskBundleV2SchemaStructuralCases(t *testing.T) {
 
 	t.Run("empty payloads array is rejected", func(t *testing.T) {
 		m := base()
-		m["payloads"] = []interface{}{}
+		m["payloads"] = []any{}
 		if err := validate(t, m); err == nil {
 			t.Fatal("expected rejection of an empty payloads array (minItems: 1)")
 		}
@@ -174,9 +174,9 @@ func TestTaskBundleV2SchemaStructuralCases(t *testing.T) {
 
 	t.Run("entrypoint mixing grammars is rejected", func(t *testing.T) {
 		m := base()
-		payloads := m["payloads"].([]interface{})
-		payload := payloads[0].(map[string]interface{})
-		payload["entrypoint"] = map[string]interface{}{"module": "m", "symbol": "s", "executable": "bin/x"}
+		payloads := m["payloads"].([]any)
+		payload := payloads[0].(map[string]any)
+		payload["entrypoint"] = map[string]any{"module": "m", "symbol": "s", "executable": "bin/x"}
 		if err := validate(t, m); err == nil {
 			t.Fatal("expected rejection of an entrypoint mixing module/symbol with executable")
 		}
@@ -184,10 +184,10 @@ func TestTaskBundleV2SchemaStructuralCases(t *testing.T) {
 
 	t.Run("container runtime without image is rejected", func(t *testing.T) {
 		m := base()
-		payloads := m["payloads"].([]interface{})
-		payload := payloads[0].(map[string]interface{})
+		payloads := m["payloads"].([]any)
+		payload := payloads[0].(map[string]any)
 		payload["runtime"] = "container"
-		payload["entrypoint"] = map[string]interface{}{"command": []interface{}{"run"}}
+		payload["entrypoint"] = map[string]any{"command": []any{"run"}}
 		delete(payload, "requires")
 		if err := validate(t, m); err == nil {
 			t.Fatal("expected rejection of a container payload with no image reference")
@@ -196,11 +196,11 @@ func TestTaskBundleV2SchemaStructuralCases(t *testing.T) {
 
 	t.Run("container runtime with image is accepted", func(t *testing.T) {
 		m := base()
-		payloads := m["payloads"].([]interface{})
-		payload := payloads[0].(map[string]interface{})
+		payloads := m["payloads"].([]any)
+		payload := payloads[0].(map[string]any)
 		payload["runtime"] = "container"
-		payload["entrypoint"] = map[string]interface{}{"command": []interface{}{"run"}}
-		payload["image"] = map[string]interface{}{"digest": "sha256:6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"}
+		payload["entrypoint"] = map[string]any{"command": []any{"run"}}
+		payload["image"] = map[string]any{"digest": "sha256:6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"}
 		if err := validate(t, m); err != nil {
 			t.Fatalf("container payload with an image reference should be accepted: %v", err)
 		}
@@ -208,8 +208,8 @@ func TestTaskBundleV2SchemaStructuralCases(t *testing.T) {
 
 	t.Run("unrecognized runtime class is rejected", func(t *testing.T) {
 		m := base()
-		payloads := m["payloads"].([]interface{})
-		payload := payloads[0].(map[string]interface{})
+		payloads := m["payloads"].([]any)
+		payload := payloads[0].(map[string]any)
 		payload["runtime"] = "rust"
 		if err := validate(t, m); err == nil {
 			t.Fatal("expected rejection of a runtime class outside the closed vocabulary (ADR-033 section 3)")

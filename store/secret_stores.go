@@ -76,7 +76,7 @@ func (q secretStoreSQL) createTable() error {
 	return nil
 }
 
-func (q secretStoreSQL) timeArg(t time.Time) interface{} {
+func (q secretStoreSQL) timeArg(t time.Time) any {
 	if q.pg {
 		return t.UTC()
 	}
@@ -122,7 +122,7 @@ func (q secretStoreSQL) create(s *models.SecretStore) error {
 // #nosec G101 -- a column list; "credential_ref" names a column holding an encrypted:// reference, not a credential.
 const secretStoreColumns = `id, workspace_id, org_id, name, description, provider, settings, auth_method, auth_settings, credential_ref, created_at, updated_at`
 
-func (q secretStoreSQL) scan(row interface{ Scan(...interface{}) error }) (*models.SecretStore, error) {
+func (q secretStoreSQL) scan(row interface{ Scan(...any) error }) (*models.SecretStore, error) {
 	var s models.SecretStore
 	var settings, authSettings string
 	if q.pg {
@@ -145,7 +145,7 @@ func (q secretStoreSQL) scan(row interface{ Scan(...interface{}) error }) (*mode
 	return &s, nil
 }
 
-func (q secretStoreSQL) getWhere(where string, args ...interface{}) (*models.SecretStore, error) {
+func (q secretStoreSQL) getWhere(where string, args ...any) (*models.SecretStore, error) {
 	// #nosec G202 -- where is written by the callers in this file, with placeholders; every value is bound
 	s, err := q.scan(q.db.QueryRow(`SELECT `+secretStoreColumns+` FROM secret_stores WHERE `+where, args...))
 	if errors.Is(err, sql.ErrNoRows) {

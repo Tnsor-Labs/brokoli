@@ -104,13 +104,13 @@ func TestDescribeType_CompoundKinds(t *testing.T) {
 func TestDescribeValueKind_NeverIncludesContent(t *testing.T) {
 	cases := []struct {
 		name string
-		raw  interface{}
+		raw  any
 		want string
 	}{
 		{"nil", nil, "null"},
 		{"string", "super-secret-content", "string(len=20)"},
-		{"array", []interface{}{1, 2, 3}, "array(len=3)"},
-		{"object", map[string]interface{}{"a": 1, "b": 2}, "object(2 field(s))"},
+		{"array", []any{1, 2, 3}, "array(len=3)"},
+		{"object", map[string]any{"a": 1, "b": 2}, "object(2 field(s))"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

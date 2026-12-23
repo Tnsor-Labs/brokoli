@@ -112,8 +112,8 @@ func TestAnOpaqueNodeDrawsNoEdgesEvenIfItReturnsSome(t *testing.T) {
 	graph := BuildLineageGraphWithProfiles([]models.Pipeline{{
 		ID: "p1", Name: "p1",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Config: map[string]interface{}{"path": "/in.csv"}},
-			{ID: "code", Type: victim, Config: map[string]interface{}{"code": "..."}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": "/in.csv"}},
+			{ID: "code", Type: victim, Config: map[string]any{"code": "..."}},
 		},
 		Edges: []models.Edge{{From: "src", To: "code"}},
 	}}, map[string]LineageProfile{
@@ -153,7 +153,7 @@ func TestAnUnknownNodeTypeIsOpaqueNotSilent(t *testing.T) {
 // could not say.
 func TestADerivedColumnNamesWhatItDerivesFrom(t *testing.T) {
 	got := transformColumns(ColumnLineageRequest{
-		Node: transformNode(map[string]interface{}{
+		Node: transformNode(map[string]any{
 			"type": "add_column", "name": "total", "expression": "price * qty",
 		}),
 		Inputs: []NodeInput{{Node: "up", Columns: []string{"price", "qty", "sku"}}},
@@ -207,8 +207,8 @@ func TestTransformRuleMappings(t *testing.T) {
 
 	t.Run("rename", func(t *testing.T) {
 		got := transformColumns(ColumnLineageRequest{
-			Node: transformNode(map[string]interface{}{
-				"type": "rename", "mapping": map[string]interface{}{"qty": "quantity"},
+			Node: transformNode(map[string]any{
+				"type": "rename", "mapping": map[string]any{"qty": "quantity"},
 			}),
 			Inputs: in,
 		})
@@ -226,8 +226,8 @@ func TestTransformRuleMappings(t *testing.T) {
 
 	t.Run("drop", func(t *testing.T) {
 		got := transformColumns(ColumnLineageRequest{
-			Node: transformNode(map[string]interface{}{
-				"type": "drop_columns", "columns": []interface{}{"sku"},
+			Node: transformNode(map[string]any{
+				"type": "drop_columns", "columns": []any{"sku"},
 			}),
 			Inputs: in,
 		})
@@ -241,10 +241,10 @@ func TestTransformRuleMappings(t *testing.T) {
 
 	t.Run("aggregate replaces the column set", func(t *testing.T) {
 		got := transformColumns(ColumnLineageRequest{
-			Node: transformNode(map[string]interface{}{
-				"type": "aggregate", "group_by": []interface{}{"sku"},
-				"agg_fields": []interface{}{
-					map[string]interface{}{"column": "qty", "function": "sum", "alias": "total_qty"},
+			Node: transformNode(map[string]any{
+				"type": "aggregate", "group_by": []any{"sku"},
+				"agg_fields": []any{
+					map[string]any{"column": "qty", "function": "sum", "alias": "total_qty"},
 				},
 			}),
 			Inputs: in,
@@ -270,8 +270,8 @@ func TestTransformRuleMappings(t *testing.T) {
 		// origin.
 		got := transformColumns(ColumnLineageRequest{
 			Node: transformNode(
-				map[string]interface{}{"type": "rename", "mapping": map[string]interface{}{"qty": "quantity"}},
-				map[string]interface{}{"type": "add_column", "name": "total", "expression": "price * quantity"},
+				map[string]any{"type": "rename", "mapping": map[string]any{"qty": "quantity"}},
+				map[string]any{"type": "add_column", "name": "total", "expression": "price * quantity"},
 			),
 			Inputs: in,
 		})
@@ -284,7 +284,7 @@ func TestTransformRuleMappings(t *testing.T) {
 	t.Run("row-level rules leave columns alone", func(t *testing.T) {
 		for _, rule := range []string{"filter_rows", "sort", "deduplicate"} {
 			got := transformColumns(ColumnLineageRequest{
-				Node:   transformNode(map[string]interface{}{"type": rule, "column": "qty"}),
+				Node:   transformNode(map[string]any{"type": rule, "column": "qty"}),
 				Inputs: in,
 			})
 			if got.Opaque {
@@ -300,8 +300,8 @@ func TestTransformRuleMappings(t *testing.T) {
 	t.Run("an unrecognised rule makes the whole node opaque", func(t *testing.T) {
 		got := transformColumns(ColumnLineageRequest{
 			Node: transformNode(
-				map[string]interface{}{"type": "rename", "mapping": map[string]interface{}{"qty": "quantity"}},
-				map[string]interface{}{"type": "some_future_rule"},
+				map[string]any{"type": "rename", "mapping": map[string]any{"qty": "quantity"}},
+				map[string]any{"type": "some_future_rule"},
 			),
 			Inputs: in,
 		})
@@ -399,7 +399,7 @@ func TestJoinColumnLineageMatchesTheJoin(t *testing.T) {
 			}
 
 			got := joinColumns(ColumnLineageRequest{
-				Node: models.Node{ID: "j", Type: models.NodeTypeJoin, Config: map[string]interface{}{
+				Node: models.Node{ID: "j", Type: models.NodeTypeJoin, Config: map[string]any{
 					"left_key": tc.leftKey, "right_key": tc.rightKey,
 				}},
 				Inputs: []NodeInput{
@@ -424,7 +424,7 @@ func TestJoinColumnLineageMatchesTheJoin(t *testing.T) {
 
 func TestJoinColumnLineageUsesAliasOutputSchema(t *testing.T) {
 	got := joinColumns(ColumnLineageRequest{
-		Node: models.Node{ID: "j", Type: models.NodeTypeJoin, Config: map[string]interface{}{
+		Node: models.Node{ID: "j", Type: models.NodeTypeJoin, Config: map[string]any{
 			"left_key": "id", "right_key": "id",
 			"collision_policy": "alias", "right_alias": "customer",
 		}},
@@ -447,7 +447,7 @@ func TestJoinColumnLineageUsesAliasOutputSchema(t *testing.T) {
 
 func TestJoinColumnLineageRejectsInvalidCollisionPolicy(t *testing.T) {
 	got := joinColumns(ColumnLineageRequest{
-		Node: models.Node{ID: "j", Type: models.NodeTypeJoin, Config: map[string]interface{}{
+		Node: models.Node{ID: "j", Type: models.NodeTypeJoin, Config: map[string]any{
 			"left_key": "id", "right_key": "id", "collision_policy": "rename",
 		}},
 		Inputs: []NodeInput{
@@ -464,7 +464,7 @@ func TestJoinColumnLineageRejectsInvalidCollisionPolicy(t *testing.T) {
 // derives from both inputs rather than only the left.
 func TestAJoinKeyDerivesFromBothSides(t *testing.T) {
 	got := joinColumns(ColumnLineageRequest{
-		Node: models.Node{ID: "j", Type: models.NodeTypeJoin, Config: map[string]interface{}{
+		Node: models.Node{ID: "j", Type: models.NodeTypeJoin, Config: map[string]any{
 			"left_key": "id", "right_key": "cust_id",
 		}},
 		Inputs: []NodeInput{
@@ -485,7 +485,7 @@ func TestAJoinKeyDerivesFromBothSides(t *testing.T) {
 // describing the half it has.
 func TestAJoinMissingAnInputIsOpaque(t *testing.T) {
 	got := joinColumns(ColumnLineageRequest{
-		Node:   models.Node{ID: "j", Type: models.NodeTypeJoin, Config: map[string]interface{}{"left_key": "id"}},
+		Node:   models.Node{ID: "j", Type: models.NodeTypeJoin, Config: map[string]any{"left_key": "id"}},
 		Inputs: []NodeInput{{Node: "L", Columns: []string{"id"}}},
 	})
 	if !got.Opaque {
@@ -553,7 +553,7 @@ func TestPassThroughNodesKeepTheirColumns(t *testing.T) {
 func TestNoObservedColumnsMeansNoColumnEdges(t *testing.T) {
 	for _, nt := range models.AllNodeTypes {
 		got := ColumnLineageFor(ColumnLineageRequest{
-			Node:   models.Node{ID: "n", Type: nt, Config: map[string]interface{}{"left_key": "id"}},
+			Node:   models.Node{ID: "n", Type: nt, Config: map[string]any{"left_key": "id"}},
 			Inputs: []NodeInput{{Node: "up"}, {Node: "up2"}},
 		})
 		for _, d := range got.Derivations {
@@ -572,14 +572,14 @@ func TestTheGraphCarriesEvidenceAndOpacity(t *testing.T) {
 	pipe := models.Pipeline{
 		ID: "p1", Name: "p1",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Config: map[string]interface{}{"path": "/in.csv"}},
-			{ID: "tf", Type: models.NodeTypeTransform, Config: map[string]interface{}{
-				"rules": []interface{}{map[string]interface{}{
+			{ID: "src", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": "/in.csv"}},
+			{ID: "tf", Type: models.NodeTypeTransform, Config: map[string]any{
+				"rules": []any{map[string]any{
 					"type": "add_column", "name": "total", "expression": "price * qty",
 				}},
 			}},
-			{ID: "code", Type: models.NodeTypeCode, Config: map[string]interface{}{"code": "..."}},
-			{ID: "dst", Type: models.NodeTypeSinkFile, Config: map[string]interface{}{"path": "/out.csv"}},
+			{ID: "code", Type: models.NodeTypeCode, Config: map[string]any{"code": "..."}},
+			{ID: "dst", Type: models.NodeTypeSinkFile, Config: map[string]any{"path": "/out.csv"}},
 		},
 		Edges: []models.Edge{{From: "src", To: "tf"}, {From: "tf", To: "code"}, {From: "code", To: "dst"}},
 	}
@@ -646,13 +646,13 @@ func TestTheGraphCarriesEvidenceAndOpacity(t *testing.T) {
 
 // --- helpers ---
 
-func transformNode(rules ...map[string]interface{}) models.Node {
-	raw := make([]interface{}, 0, len(rules))
+func transformNode(rules ...map[string]any) models.Node {
+	raw := make([]any, 0, len(rules))
 	for _, r := range rules {
 		raw = append(raw, r)
 	}
 	return models.Node{ID: "tf", Type: models.NodeTypeTransform,
-		Config: map[string]interface{}{"rules": raw}}
+		Config: map[string]any{"rules": raw}}
 }
 
 func datasetWith(cols []string) *common.DataSet {

@@ -128,8 +128,8 @@ func TestStageRefToNDJSONFileCopiesNDJSONUnchanged(t *testing.T) {
 	ds := &common.DataSet{
 		Columns: []string{"id", "meta"},
 		Rows: []common.DataRow{
-			{"id": int64(1), "meta": map[string]interface{}{"a": "b"}},
-			{"id": int64(2), "meta": map[string]interface{}{"a": "c"}},
+			{"id": int64(1), "meta": map[string]any{"a": "b"}},
+			{"id": int64(2), "meta": map[string]any{"a": "c"}},
 		},
 	}
 	ref, err := outputs.spill(ds, "")

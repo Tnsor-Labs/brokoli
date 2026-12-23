@@ -65,12 +65,12 @@ func remoteDispatchTestPipeline(id string) *models.Pipeline {
 	return &models.Pipeline{
 		ID: id, Name: id, Enabled: true, CreatedAt: now, UpdatedAt: now,
 		Nodes: []models.Node{
-			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]interface{}{"path": "", "format": "csv"}},
+			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": "", "format": "csv"}},
 			{
 				ID: "parse", Type: models.NodeTypeCode, Name: "Parse",
-				Config: map[string]interface{}{
+				Config: map[string]any{
 					"script":    `output_data = {"columns": columns, "rows": rows}`,
-					"expansion": map[string]interface{}{"over": map[string]interface{}{"file": "files"}},
+					"expansion": map[string]any{"over": map[string]any{"file": "files"}},
 					"timeout":   float64(5),
 				},
 			},

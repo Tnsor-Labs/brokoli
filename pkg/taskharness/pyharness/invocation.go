@@ -76,7 +76,7 @@ type Invocation struct {
 	Module string `json:"module"`
 	Symbol string `json:"symbol"`
 	// Kwargs are passed to Symbol as keyword arguments.
-	Kwargs map[string]interface{} `json:"kwargs,omitempty"`
+	Kwargs map[string]any `json:"kwargs,omitempty"`
 	// InterfaceDigest is stamped into the candidate task-result-v1
 	// manifest's own interface_digest field.
 	InterfaceDigest string `json:"interface_digest"`

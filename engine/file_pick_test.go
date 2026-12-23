@@ -79,7 +79,7 @@ func TestNewestFile(t *testing.T) {
 func TestValidationOfPick(t *testing.T) {
 	for _, tc := range []struct {
 		path string
-		pick interface{}
+		pick any
 		want string
 	}{
 		{"in/orders_*.csv", "newest", ""},
@@ -93,7 +93,7 @@ func TestValidationOfPick(t *testing.T) {
 		{"in/*/orders.csv", "newest", "only the file name can be a pattern"},
 		{"in/orders_[.csv", "newest", "not a valid pattern"},
 	} {
-		node := fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": tc.path, "pick": tc.pick})
+		node := fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": tc.path, "pick": tc.pick})
 		var brief ValidationError
 		validateNodeConfig(node, &brief)
 		var detailed NodeValidationResult
@@ -141,13 +141,13 @@ func TestSourceFileReadsTheNewestMatch(t *testing.T) {
 				if err := os.Mkdir(filepath.Join(root, "in/orders_6.csv"), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				config := map[string]interface{}{"path": filepath.Join(root, "in/orders_*.csv"), "pick": "newest"}
+				config := map[string]any{"path": filepath.Join(root, "in/orders_*.csv"), "pick": "newest"}
 				if remote {
 					config["conn_id"], config["path"] = "partner", "in/orders_*.csv"
 				}
 				out := filepath.Join(f.dir, "out.csv")
 				run, logs := f.run(t, chain("newest", fileNode("src", models.NodeTypeSourceFile, config),
-					fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": out})))
+					fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": out})))
 				if got, _ := os.ReadFile(out); run.Status != models.RunStatusSuccess || string(got) != "file\nin/orders_2.csv\n" {
 					t.Fatalf("run %s wrote %q:\n%s", run.Status, got, logs)
 				}
@@ -174,8 +174,8 @@ func TestAPathWithAStarIsAFileNameWithoutPick(t *testing.T) {
 	path := f.localFile(t, "orders_*.csv", "file\nthis one\n")
 	aged(t, path, 60)
 	out := filepath.Join(f.dir, "out.csv")
-	_, logs := f.run(t, chain("literal", fileNode("src", models.NodeTypeSourceFile, map[string]interface{}{"path": path}),
-		fileNode("out", models.NodeTypeSinkFile, map[string]interface{}{"path": out})))
+	_, logs := f.run(t, chain("literal", fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": path}),
+		fileNode("out", models.NodeTypeSinkFile, map[string]any{"path": out})))
 	if got, _ := os.ReadFile(out); string(got) != "file\nthis one\n" {
 		t.Errorf("read %q:\n%s", got, logs)
 	}
@@ -187,7 +187,7 @@ func TestAPatternStaysInsideItsDirectories(t *testing.T) {
 	allowLoopback(t)
 	f := newSFTPFixture(t, false, nil)
 	t.Setenv("BROKOLI_DATA_DIRS", f.dir)
-	for _, config := range []map[string]interface{}{
+	for _, config := range []map[string]any{
 		{"path": "/etc/host*", "pick": "newest"},
 		{"path": f.dir + "/../*", "pick": "newest"},
 		{"path": "/etc/host*", "pick": "newest", "conn_id": "partner"},
@@ -250,7 +250,7 @@ func newS3TestTransport(t *testing.T) *s3Transport {
 	}
 	allowLoopback(t)
 	bucket := fmt.Sprintf("brokoli-pick-%d", time.Now().UnixNano())
-	extra, _ := json.Marshal(map[string]interface{}{
+	extra, _ := json.Marshal(map[string]any{
 		"bucket": bucket, "region": "us-east-1", "endpoint": endpoint, "use_path_style": true,
 		"access_key": getenvDefault("BROKOLI_TEST_S3_ACCESS_KEY", "brokoli-test"),
 		"secret_key": getenvDefault("BROKOLI_TEST_S3_SECRET_KEY", "brokoli-test-secret"),
@@ -315,7 +315,7 @@ func TestAnS3ListingReadsEveryPageAndNoFolder(t *testing.T) {
 		fmt.Fprint(w, `<ListBucketResult>`+body+`</ListBucketResult>`)
 	}))
 	defer srv.Close()
-	extra, _ := json.Marshal(map[string]interface{}{
+	extra, _ := json.Marshal(map[string]any{
 		"bucket": "folders", "region": "us-east-1", "endpoint": srv.URL, "use_path_style": true,
 		"access_key": "k", "secret_key": "s",
 	})

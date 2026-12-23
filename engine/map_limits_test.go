@@ -30,7 +30,7 @@ func TestMapLimitsComeFromTheEnvironment(t *testing.T) {
 	t.Setenv(envMapMaxParallel, "8")
 	t.Setenv(envMapMaxRemoteParallel, "3")
 
-	cfg, err := parseExpansionConfig(mapNode(map[string]interface{}{"over": "src"}))
+	cfg, err := parseExpansionConfig(mapNode(map[string]any{"over": "src"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestMapLimitsComeFromTheEnvironment(t *testing.T) {
 
 	// A declared max_parallel up to the ceiling is honoured locally, and
 	// lowered to the remote bound for remote items.
-	cfg, err = parseExpansionConfig(mapNode(map[string]interface{}{"over": "src", "max_items": float64(50), "max_parallel": float64(8)}))
+	cfg, err = parseExpansionConfig(mapNode(map[string]any{"over": "src", "max_items": float64(50), "max_parallel": float64(8)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +48,8 @@ func TestMapLimitsComeFromTheEnvironment(t *testing.T) {
 		t.Fatalf("declared: items=%d local=%d remote=%d, want 50, 8, 3", cfg.MaxInstances, cfg.parallelism(false), cfg.parallelism(true))
 	}
 
-	legacy := models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]interface{}{
-		"script": "x", "expansion": map[string]interface{}{"over": map[string]interface{}{"f": "src"}},
+	legacy := models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]any{
+		"script": "x", "expansion": map[string]any{"over": map[string]any{"f": "src"}},
 	}}
 	cfg, err = parseExpansionConfig(legacy)
 	if err != nil {
@@ -71,12 +71,12 @@ func TestMapLimitsRefuseADeclarationAboveTheCeiling(t *testing.T) {
 		node models.Node
 		want string
 	}{
-		{mapNode(map[string]interface{}{"over": "src", "max_items": float64(51)}),
+		{mapNode(map[string]any{"over": "src", "max_items": float64(51)}),
 			"'map.max_items' is 51, above this server's ceiling of 50 items (BROKOLI_MAP_MAX_ITEMS)"},
-		{mapNode(map[string]interface{}{"over": "src", "max_parallel": float64(9)}),
+		{mapNode(map[string]any{"over": "src", "max_parallel": float64(9)}),
 			"'map.max_parallel' is 9, above this server's ceiling of 8 (BROKOLI_MAP_MAX_PARALLEL)"},
-		{models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]interface{}{
-			"script": "x", "expansion": map[string]interface{}{"over": map[string]interface{}{"f": "src"}, "max_instances": float64(51)}}},
+		{models.Node{ID: "fan", Name: "Fan", Type: models.NodeTypeCode, Config: map[string]any{
+			"script": "x", "expansion": map[string]any{"over": map[string]any{"f": "src"}, "max_instances": float64(51)}}},
 			"'expansion.max_instances' is 51, above this server's ceiling of 50 items (BROKOLI_MAP_MAX_ITEMS)"},
 	}
 	for _, c := range cases {
@@ -84,7 +84,7 @@ func TestMapLimitsRefuseADeclarationAboveTheCeiling(t *testing.T) {
 			t.Errorf("parse: err = %v, want it to contain %q", err, c.want)
 		}
 		p := &models.Pipeline{ID: "p", Name: "p", Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "x.csv", "format": "csv"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": "x.csv", "format": "csv"}},
 			c.node,
 		}, Edges: []models.Edge{{From: "src", To: "fan"}}}
 		if ve := ValidatePipeline(p); !strings.Contains(ve.Error(), c.want) {
@@ -124,7 +124,7 @@ func TestMapLimitsIgnoreBadValuesAndKeepDefaultsUnderCeilings(t *testing.T) {
 func TestMapRunOverTheServerDefaultFailsNamingIt(t *testing.T) {
 	t.Setenv(envMapDefaultMaxItems, "2")
 	t.Setenv(envMapMaxItems, "500")
-	run, _, rows, err := runMapPipeline(t, "map-server-default", map[string]interface{}{"over": "files"}, "path\na\nb\nc\n",
+	run, _, rows, err := runMapPipeline(t, "map-server-default", map[string]any{"over": "files"}, "path\na\nb\nc\n",
 		`output_data = {"columns": columns, "rows": rows}`)
 	if err == nil || run == nil || run.Status != models.RunStatusFailed {
 		t.Fatalf("run = %+v, err = %v; want a failed run", run, err)
@@ -142,7 +142,7 @@ func TestMapRunOverTheServerDefaultFailsNamingIt(t *testing.T) {
 // gets: with 2, six items never run more than two at once.
 func TestMapRunUsesTheServerDefaultParallelism(t *testing.T) {
 	t.Setenv(envMapDefaultMaxParallel, "2")
-	run, _, rows, err := runMapPipeline(t, "map-server-parallel", map[string]interface{}{"over": "files", "key": "path"}, "path\na\nb\nc\nd\ne\nf\n", timingScript)
+	run, _, rows, err := runMapPipeline(t, "map-server-parallel", map[string]any{"over": "files", "key": "path"}, "path\na\nb\nc\nd\ne\nf\n", timingScript)
 	if err != nil || run.Status != models.RunStatusSuccess {
 		t.Fatalf("run = %+v, err = %v", run, err)
 	}
@@ -155,7 +155,7 @@ func TestMapRunUsesTheServerDefaultParallelism(t *testing.T) {
 // mapped node, so an operator's typo does not pass unnoticed.
 func TestMapRunLogsIgnoredLimitVariables(t *testing.T) {
 	t.Setenv(envMapMaxItems, "lots")
-	run, st, _, err := runMapPipeline(t, "map-limit-warning", map[string]interface{}{"over": "files"}, "path\na\n",
+	run, st, _, err := runMapPipeline(t, "map-limit-warning", map[string]any{"over": "files"}, "path\na\n",
 		`output_data = {"columns": columns, "rows": rows}`)
 	if err != nil || run.Status != models.RunStatusSuccess {
 		t.Fatalf("run = %+v, err = %v", run, err)

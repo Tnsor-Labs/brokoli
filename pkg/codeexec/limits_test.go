@@ -28,7 +28,7 @@ func TestResolveServerDefaultsAndNodeOverrides(t *testing.T) {
 	}
 
 	// A node override wins over the default, YAML ints included.
-	l = Resolve(map[string]interface{}{"max_memory_mb": float64(2048), "max_cpu_seconds": 30})
+	l = Resolve(map[string]any{"max_memory_mb": float64(2048), "max_cpu_seconds": 30})
 	if l.MemoryMB != 2048 || l.CPUSeconds != 30 {
 		t.Fatalf("node overrides not applied: %+v", l)
 	}
@@ -38,7 +38,7 @@ func TestResolveClampsNodeOverridesToServerMaxima(t *testing.T) {
 	t.Setenv("BROKOLI_CODE_MAX_MEMORY_MB", "512")
 	t.Setenv("BROKOLI_CODE_MAX_CPU_SECONDS", "10")
 
-	l := Resolve(map[string]interface{}{"max_memory_mb": float64(4096), "max_cpu_seconds": float64(600)})
+	l := Resolve(map[string]any{"max_memory_mb": float64(4096), "max_cpu_seconds": float64(600)})
 	if l.MemoryMB != 512 || l.CPUSeconds != 10 {
 		t.Fatalf("maxima did not clamp: %+v", l)
 	}
@@ -65,7 +65,7 @@ func TestLimitsEnvOmitsUnlimited(t *testing.T) {
 
 func TestResolveIgnoresGarbage(t *testing.T) {
 	t.Setenv("BROKOLI_CODE_MEMORY_MB", "not-a-number")
-	l := Resolve(map[string]interface{}{"max_cpu_seconds": "60", "max_memory_mb": float64(-5)})
+	l := Resolve(map[string]any{"max_cpu_seconds": "60", "max_memory_mb": float64(-5)})
 	if l.MemoryMB != 0 || l.CPUSeconds != 0 {
 		t.Fatalf("garbage should resolve to unlimited: %+v", l)
 	}

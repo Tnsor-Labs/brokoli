@@ -44,11 +44,11 @@ func previewNode(n models.Node, rows int) models.Node {
 	}
 	switch n.Type {
 	case models.NodeTypeSourceAPI:
-		pag, ok := n.Config["pagination"].(map[string]interface{})
+		pag, ok := n.Config["pagination"].(map[string]any)
 		if !ok {
 			return n
 		}
-		limited := make(map[string]interface{}, len(pag)+1)
+		limited := make(map[string]any, len(pag)+1)
 		maps.Copy(limited, pag)
 		if current, ok := previewInt(pag["max_records"]); !ok || current <= 0 || current > rows {
 			limited["max_records"] = rows
@@ -62,14 +62,14 @@ func previewNode(n models.Node, rows int) models.Node {
 
 // withConfig is a copy of config with key set, leaving config as it was:
 // the node's config is the pipeline's, shared with whatever else holds it.
-func withConfig(config map[string]interface{}, key string, value interface{}) map[string]interface{} {
-	out := make(map[string]interface{}, len(config)+1)
+func withConfig(config map[string]any, key string, value any) map[string]any {
+	out := make(map[string]any, len(config)+1)
 	maps.Copy(out, config)
 	out[key] = value
 	return out
 }
 
-func previewInt(v interface{}) (int, bool) {
+func previewInt(v any) (int, bool) {
 	switch t := v.(type) {
 	case int:
 		return t, true
@@ -177,7 +177,7 @@ func (r *Runner) previewSourceDB(ctx context.Context, node models.Node, attempt 
 // first rows of its output are read. ok is false for another language,
 // which runs as before.
 func (r *Runner) previewCode(ctx context.Context, node models.Node, input *common.DataSet) (res nodeExecutionResult, ok bool, err error) {
-	configForScript := make(map[string]interface{}, len(node.Config))
+	configForScript := make(map[string]any, len(node.Config))
 	for k, v := range node.Config {
 		if k != "script" && k != "task_bundle" {
 			configForScript[k] = v

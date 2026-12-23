@@ -61,7 +61,7 @@ func DefaultLimits() Limits {
 	return l
 }
 
-func configInt(config map[string]interface{}, key string) int {
+func configInt(config map[string]any, key string) int {
 	switch v := config[key].(type) {
 	case float64:
 		if v > 0 {
@@ -81,7 +81,7 @@ func configInt(config map[string]interface{}, key string) int {
 // (BROKOLI_CODE_MAX_MEMORY_MB / BROKOLI_CODE_MAX_CPU_SECONDS). The
 // maxima clamp only explicit node overrides — an operator who wants a
 // ceiling on every node sets the default, not just the max.
-func Resolve(nodeConfig map[string]interface{}) Limits {
+func Resolve(nodeConfig map[string]any) Limits {
 	l := DefaultLimits()
 	maxMem := envInt("BROKOLI_CODE_MAX_MEMORY_MB")
 	maxCPU := envInt("BROKOLI_CODE_MAX_CPU_SECONDS")

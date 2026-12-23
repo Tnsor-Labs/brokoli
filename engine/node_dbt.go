@@ -274,7 +274,7 @@ func readDbtRunResults(projectDir string) (dbtRunResults, error) {
 func dbtResultsDataSet(res dbtRunResults) *common.DataSet {
 	ds := &common.DataSet{Columns: []string{"model", "status", "execution_time", "message", "failures"}}
 	for _, r := range res.Results {
-		failures := interface{}(nil)
+		failures := any(nil)
 		if r.FailuresRaw != nil {
 			failures = *r.FailuresRaw
 		}

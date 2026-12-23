@@ -36,8 +36,8 @@ func engineInvalidPipeline(name string) *models.Pipeline {
 	return &models.Pipeline{
 		Name: name,
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/tmp/input.csv"}},
-			{ID: "unknown", Type: "unknown", Name: "Unknown", Config: map[string]interface{}{}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/input.csv"}},
+			{ID: "unknown", Type: "unknown", Name: "Unknown", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{{From: "source", To: "unknown"}},
 	}
@@ -109,7 +109,7 @@ func TestPipelineUpdateMetadataOnlyExemptsLegacyInvalidGraph(t *testing.T) {
 	// fail closed.
 	changed := *after
 	changed.Nodes = append(append([]models.Node(nil), after.Nodes...), models.Node{
-		ID: "another", Type: "still_unknown", Name: "Another", Config: map[string]interface{}{},
+		ID: "another", Type: "still_unknown", Name: "Another", Config: map[string]any{},
 	})
 	rec = servePipelineHandler(t, http.MethodPut, "/pipelines/{id}", "/pipelines/legacy-metadata", mustMarshalPipeline(&changed), h.Update)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unsupported type") {
@@ -122,7 +122,7 @@ func TestPipelineUpdateRejectsEngineInvalidWithoutMutationOrVersion(t *testing.T
 	now := time.Now().UTC()
 	original := &models.Pipeline{
 		ID: "pipeline-1", Name: "Original",
-		Nodes: []models.Node{{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/tmp/input.csv"}}},
+		Nodes: []models.Node{{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/input.csv"}}},
 		Edges: []models.Edge{}, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.CreatePipeline(original); err != nil {
@@ -160,7 +160,7 @@ func TestPipelineRollbackRejectsEngineInvalidSnapshotWithoutMutationOrVersion(t 
 	now := time.Now().UTC()
 	current := &models.Pipeline{
 		ID: "pipeline-rollback", Name: "Current",
-		Nodes: []models.Node{{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/tmp/input.csv"}}},
+		Nodes: []models.Node{{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/input.csv"}}},
 		Edges: []models.Edge{}, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.CreatePipeline(current); err != nil {
@@ -298,8 +298,8 @@ func TestPipelineExecutorOwnedTypeCreateAndValidate(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "custom pipeline",
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/tmp/input.csv"}},
-			{ID: "custom", Type: "custom", Name: "Custom", Config: map[string]interface{}{}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/input.csv"}},
+			{ID: "custom", Type: "custom", Name: "Custom", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{{From: "source", To: "custom"}},
 	}
@@ -339,8 +339,8 @@ func TestPipelineCreateRejectsUnsupportedPluginTransformKind(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "unsupported plugin transform",
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/tmp/input.csv"}},
-			{ID: "transform", Type: "transform_plugin", Name: "Transform", Config: map[string]interface{}{}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/input.csv"}},
+			{ID: "transform", Type: "transform_plugin", Name: "Transform", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{{From: "source", To: "transform"}},
 	}
@@ -377,8 +377,8 @@ func TestRegisterRoutesWiresEngineExecutorsToPipelineHandler(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "route custom pipeline",
 		Nodes: []models.Node{
-			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": "/tmp/input.csv"}},
-			{ID: "custom", Type: "custom", Name: "Custom", Config: map[string]interface{}{}},
+			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/input.csv"}},
+			{ID: "custom", Type: "custom", Name: "Custom", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{{From: "source", To: "custom"}},
 	}
@@ -403,10 +403,10 @@ func TestPipelinePlanEndpoint(t *testing.T) {
 	p := &models.Pipeline{
 		ID: "plan-pipe", Name: "plan",
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "/a.csv"}},
-			{ID: "fan", Type: models.NodeTypeCode, Name: "Fan", Config: map[string]interface{}{
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": "/a.csv"}},
+			{ID: "fan", Type: models.NodeTypeCode, Name: "Fan", Config: map[string]any{
 				"script":    "x",
-				"expansion": map[string]interface{}{"over": map[string]interface{}{"item": "src"}},
+				"expansion": map[string]any{"over": map[string]any{"item": "src"}},
 			}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "fan"}},
@@ -439,7 +439,7 @@ func TestPipelineRollbackRefusesGitManagedPipelines(t *testing.T) {
 			s := newOrgCheckStore(t)
 			now := time.Now().UTC()
 			node := func(path string) []models.Node {
-				return []models.Node{{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]interface{}{"path": path}}}
+				return []models.Node{{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": path}}}
 			}
 			current := &models.Pipeline{ID: "p-" + tc.source, Name: "Current", Source: tc.source,
 				Nodes: node("/tmp/current.csv"), Edges: []models.Edge{}, CreatedAt: now, UpdatedAt: now}
@@ -484,8 +484,8 @@ func TestPipelineUpdateValidatesScheduleOnGraphUnchangedSave(t *testing.T) {
 	p := &models.Pipeline{
 		ID: "sched-pipe", Name: "Sched", Enabled: true,
 		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]interface{}{"path": "/in.csv"}},
-			{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]interface{}{"path": "/out.sql"}},
+			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": "/in.csv"}},
+			{ID: "out", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.sql"}},
 		},
 		Edges:     []models.Edge{{From: "src", To: "out"}},
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),

@@ -12,24 +12,24 @@ import (
 var errNoBigQuery = errDriverOmitted("bigquery")
 
 // QueryBigQuery reports that this build has no BigQuery client.
-func QueryBigQuery(context.Context, string, string, map[string]interface{}, googleAuth, ...interface{}) (*common.DataSet, error) {
+func QueryBigQuery(context.Context, string, string, map[string]any, googleAuth, ...any) (*common.DataSet, error) {
 	return nil, errNoBigQuery
 }
 
-func bigQuerySourceSchema(context.Context, string, string, map[string]interface{}, googleAuth, ...interface{}) (columnSchema, int64, error) {
+func bigQuerySourceSchema(context.Context, string, string, map[string]any, googleAuth, ...any) (columnSchema, int64, error) {
 	return nil, 0, errNoBigQuery
 }
 
-func streamBigQuery(context.Context, string, string, map[string]interface{}, googleAuth, []interface{}, func(*common.DataSet) error) ([]string, error) {
+func streamBigQuery(context.Context, string, string, map[string]any, googleAuth, []any, func(*common.DataSet) error) ([]string, error) {
 	return nil, errNoBigQuery
 }
 
 // LoadBigQuery reports that this build has no BigQuery client.
-func LoadBigQuery(context.Context, string, string, string, *common.DataSet, map[string]interface{}, googleAuth) error {
+func LoadBigQuery(context.Context, string, string, string, *common.DataSet, map[string]any, googleAuth) error {
 	return errNoBigQuery
 }
 
 // CheckBigQueryConnection reports that this build has no BigQuery client.
-func CheckBigQueryConnection(context.Context, string, map[string]interface{}, string, identity.TokenSource, identity.TokenRequest) error {
+func CheckBigQueryConnection(context.Context, string, map[string]any, string, identity.TokenSource, identity.TokenRequest) error {
 	return errNoBigQuery
 }

@@ -73,7 +73,7 @@ func SFTPConfig(conn *models.Connection) (sftpclient.Config, error) {
 	if strings.TrimSpace(conn.Extra) == "" {
 		return cfg, nil
 	}
-	var extra map[string]interface{}
+	var extra map[string]any
 	if err := json.Unmarshal([]byte(conn.Extra), &extra); err != nil {
 		// The content is not quoted back: it holds the private key.
 		return cfg, fmt.Errorf("the connection's extra settings are not a JSON object")

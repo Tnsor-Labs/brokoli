@@ -226,7 +226,7 @@ func (s *smStore) Get(ctx context.Context, path, version string) (Secret, error)
 	// A JSON object of strings is the key/value secret the console creates;
 	// its keys are fields. Anything else -- plain text, a JSON array, an
 	// object with nested values -- is one value.
-	var obj map[string]interface{}
+	var obj map[string]any
 	if strings.HasPrefix(strings.TrimSpace(str), "{") && json.Unmarshal([]byte(str), &obj) == nil {
 		if fields, ok := flatFields(obj); ok {
 			sec.Fields = fields
@@ -239,7 +239,7 @@ func (s *smStore) Get(ctx context.Context, path, version string) (Secret, error)
 
 // flatFields turns a JSON object whose values are all strings, numbers or
 // booleans into fields; ok is false when any value is nested.
-func flatFields(obj map[string]interface{}) (map[string][]byte, bool) {
+func flatFields(obj map[string]any) (map[string][]byte, bool) {
 	fields := make(map[string][]byte, len(obj))
 	for k, v := range obj {
 		switch t := v.(type) {

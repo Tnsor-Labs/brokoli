@@ -122,7 +122,7 @@ func appendBatchesToClickHouse(ctx context.Context, uri string, cfg SQLGenConfig
 			return 0, fmt.Errorf("prepare batch insert: %w", err)
 		}
 		for _, row := range batch.Rows {
-			vals := make([]interface{}, len(columns))
+			vals := make([]any, len(columns))
 			for i, col := range columns {
 				v, err := clickhouseValue(row[col], col, coerce)
 				if err != nil {
@@ -167,7 +167,7 @@ func appendBatchesToClickHouse(ctx context.Context, uri string, cfg SQLGenConfig
 //
 // Everything else passes through and the driver's own error names the
 // column and the offending Go type -- better than any translation here.
-func clickhouseValue(v interface{}, col string, coerce map[string]func(string) (interface{}, error)) (interface{}, error) {
+func clickhouseValue(v any, col string, coerce map[string]func(string) (any, error)) (any, error) {
 	switch t := v.(type) {
 	case nil:
 		return nil, nil
@@ -208,7 +208,7 @@ func clickhouseValue(v interface{}, col string, coerce map[string]func(string) (
 // A probe failure returns nil, and nil coerces nothing: the write proceeds
 // and the driver's own error names any mismatch, which is exactly where
 // this path stood before #392.
-func clickhouseCoercers(ctx context.Context, db *sql.DB, d dialect, table string, columns []string) map[string]func(string) (interface{}, error) {
+func clickhouseCoercers(ctx context.Context, db *sql.DB, d dialect, table string, columns []string) map[string]func(string) (any, error) {
 	// #nosec G202 -- the only concatenated part is the table name, which
 	// the caller validated with validateIdentifier before any query, and
 	// which the dialect quotes here; no value reaches this string.
@@ -226,12 +226,12 @@ func clickhouseCoercers(ctx context.Context, db *sql.DB, d dialect, table string
 	if !ok {
 		return nil
 	}
-	out := map[string]func(string) (interface{}, error){}
+	out := map[string]func(string) (any, error){}
 	for _, ct := range types {
 		canonical := reader.CanonicalType(ct.DatabaseTypeName(), 0, 0, false, 0, false, false)
 		switch canonical.Class {
 		case dbdialect.TypeInt:
-			out[ct.Name()] = func(s string) (interface{}, error) {
+			out[ct.Name()] = func(s string) (any, error) {
 				n, err := strconv.ParseInt(s, 10, 64)
 				if err != nil {
 					return nil, err
@@ -239,7 +239,7 @@ func clickhouseCoercers(ctx context.Context, db *sql.DB, d dialect, table string
 				return n, nil
 			}
 		case dbdialect.TypeFloat:
-			out[ct.Name()] = func(s string) (interface{}, error) {
+			out[ct.Name()] = func(s string) (any, error) {
 				f, err := strconv.ParseFloat(s, 64)
 				if err != nil {
 					return nil, err
@@ -247,7 +247,7 @@ func clickhouseCoercers(ctx context.Context, db *sql.DB, d dialect, table string
 				return f, nil
 			}
 		case dbdialect.TypeBool:
-			out[ct.Name()] = func(s string) (interface{}, error) {
+			out[ct.Name()] = func(s string) (any, error) {
 				b, err := strconv.ParseBool(s)
 				if err != nil {
 					return nil, err

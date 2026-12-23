@@ -16,13 +16,13 @@ import (
 // taskNodeDeclaring builds a task node whose single output port carries
 // the given value contract, in the same shape a real interface document
 // uses.
-func taskNodeDeclaring(value map[string]interface{}) models.Node {
+func taskNodeDeclaring(value map[string]any) models.Node {
 	return models.Node{
 		ID:   "task-1",
 		Type: models.NodeTypeTask,
-		Interface: map[string]interface{}{
-			"outputs": map[string]interface{}{
-				"result": map[string]interface{}{"value": value},
+		Interface: map[string]any{
+			"outputs": map[string]any{
+				"result": map[string]any{"value": value},
 			},
 		},
 	}
@@ -33,25 +33,25 @@ func taskNodeDeclaring(value map[string]interface{}) models.Node {
 // by definition a reference to stored bytes.
 func TestOnlyByteProducingOutputsNeedABlobStore(t *testing.T) {
 	cases := map[string]struct {
-		value map[string]interface{}
+		value map[string]any
 		want  bool
 	}{
 		"scalar": {
-			value: map[string]interface{}{"kind": "scalar", "scalar_type": map[string]interface{}{"kind": "int64"}},
+			value: map[string]any{"kind": "scalar", "scalar_type": map[string]any{"kind": "int64"}},
 			want:  false,
 		},
 		"dataset": {
-			value: map[string]interface{}{"kind": "dataset"},
+			value: map[string]any{"kind": "dataset"},
 			want:  false,
 		},
 		"artifact": {
-			value: map[string]interface{}{"kind": "artifact"},
+			value: map[string]any{"kind": "artifact"},
 			want:  true,
 		},
 		"collection of artifacts": {
-			value: map[string]interface{}{
+			value: map[string]any{
 				"kind":  "collection",
-				"items": map[string]interface{}{"kind": "artifact"},
+				"items": map[string]any{"kind": "artifact"},
 			},
 			want: true,
 		},
@@ -59,9 +59,9 @@ func TestOnlyByteProducingOutputsNeedABlobStore(t *testing.T) {
 		// needs no store -- granting one anyway would widen a compromised
 		// worker's reach for nothing.
 		"collection of datasets": {
-			value: map[string]interface{}{
+			value: map[string]any{
 				"kind":  "collection",
-				"items": map[string]interface{}{"kind": "dataset"},
+				"items": map[string]any{"kind": "dataset"},
 			},
 			want: false,
 		},
@@ -251,7 +251,7 @@ func dispatchedOrder(t *testing.T, node models.Node) *extensions.InstanceWorkOrd
 // and with the address to present it to -- a grant without one cannot be
 // used at all.
 func TestDispatchCarriesAWriteGrantForAnArtifactOutput(t *testing.T) {
-	wo := dispatchedOrder(t, taskNodeDeclaring(map[string]interface{}{"kind": "artifact"}))
+	wo := dispatchedOrder(t, taskNodeDeclaring(map[string]any{"kind": "artifact"}))
 
 	if wo.OutputCapability == "" {
 		t.Fatal("a task declaring an artifact output was dispatched with no write grant")
@@ -282,8 +282,8 @@ func TestDispatchCarriesAWriteGrantForAnArtifactOutput(t *testing.T) {
 // write grant. Handing one out anyway would widen a compromised worker's
 // reach for no gain.
 func TestDispatchWithholdsAWriteGrantWhenNothingIsStored(t *testing.T) {
-	wo := dispatchedOrder(t, taskNodeDeclaring(map[string]interface{}{
-		"kind": "scalar", "scalar_type": map[string]interface{}{"kind": "int64"},
+	wo := dispatchedOrder(t, taskNodeDeclaring(map[string]any{
+		"kind": "scalar", "scalar_type": map[string]any{"kind": "int64"},
 	}))
 	if wo.OutputCapability != "" {
 		t.Error("a scalar-only task was dispatched with a write grant it cannot need")

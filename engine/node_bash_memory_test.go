@@ -59,7 +59,7 @@ func noCgroup(t *testing.T) {
 	t.Setenv(BashCgroupEnv, "/sys/fs/cgroup/brokoli-test-does-not-exist")
 }
 
-func bashMemoryNode(t *testing.T, command string, config map[string]interface{}) ([]string, error) {
+func bashMemoryNode(t *testing.T, command string, config map[string]any) ([]string, error) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("BROKOLI_DATA_DIRS", dir)
@@ -75,7 +75,7 @@ func bashMemoryNode(t *testing.T, command string, config map[string]interface{})
 func TestBashMemoryCgroupNamesABreach(t *testing.T) {
 	requireLinuxLimits(t)
 	parent := bashTestCgroup(t)
-	_, err := bashMemoryNode(t, bashAllocate("300000000"), map[string]interface{}{"max_memory_mb": float64(64)})
+	_, err := bashMemoryNode(t, bashAllocate("300000000"), map[string]any{"max_memory_mb": float64(64)})
 	if err == nil || !strings.Contains(err.Error(), "bash command exceeded the memory limit (64 MiB)") {
 		t.Fatalf("err = %v, want the memory limit named", err)
 	}
@@ -95,7 +95,7 @@ func TestBashMemoryCgroupNamesABreach(t *testing.T) {
 func TestBashMemoryCgroupAllowsUseUnderTheLimit(t *testing.T) {
 	requireLinuxLimits(t)
 	bashTestCgroup(t)
-	logs, err := bashMemoryNode(t, bashAllocate("30000000"), map[string]interface{}{"max_memory_mb": float64(256)})
+	logs, err := bashMemoryNode(t, bashAllocate("30000000"), map[string]any{"max_memory_mb": float64(256)})
 	if err != nil {
 		t.Fatalf("a command under the limit failed: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestBashMemoryCgroupStopsEscapedProcesses(t *testing.T) {
 func TestBashMemoryFallsBackToAddressSpaceWhenAsked(t *testing.T) {
 	requireLinuxLimits(t)
 	noCgroup(t)
-	logs, err := bashMemoryNode(t, bashAllocate("300000000"), map[string]interface{}{"max_memory_mb": float64(100)})
+	logs, err := bashMemoryNode(t, bashAllocate("300000000"), map[string]any{"max_memory_mb": float64(100)})
 	if err == nil || !strings.Contains(err.Error(), "exceeded the memory limit (100 MiB, enforced as address space)") {
 		t.Fatalf("err = %v, want the address-space limit named", err)
 	}
@@ -153,7 +153,7 @@ func TestBashMemoryNodeRequestIsClampedToTheServerMaximum(t *testing.T) {
 	requireLinuxLimits(t)
 	noCgroup(t)
 	t.Setenv("BROKOLI_CODE_MAX_MEMORY_MB", "100")
-	_, err := bashMemoryNode(t, bashAllocate("300000000"), map[string]interface{}{"max_memory_mb": float64(100000)})
+	_, err := bashMemoryNode(t, bashAllocate("300000000"), map[string]any{"max_memory_mb": float64(100000)})
 	if err == nil || !strings.Contains(err.Error(), "(100 MiB, enforced as address space)") {
 		t.Fatalf("err = %v, want the request clamped to 100 MiB", err)
 	}
@@ -206,7 +206,7 @@ func TestBashOutOfMemorySignatures(t *testing.T) {
 func TestBashLimitsAreInheritedByAChildForkedAtOnce(t *testing.T) {
 	requireLinuxLimits(t)
 	noCgroup(t)
-	logs, err := bashMemoryNode(t, "cat /proc/self/limits | cat", map[string]interface{}{
+	logs, err := bashMemoryNode(t, "cat /proc/self/limits | cat", map[string]any{
 		"max_memory_mb": float64(200), "max_cpu_seconds": float64(7),
 	})
 	if err != nil {
