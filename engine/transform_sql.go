@@ -3,6 +3,8 @@ package engine
 import (
 	"fmt"
 	"strings"
+	"sync"
+	"unicode"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
@@ -27,12 +29,12 @@ import (
 // output that changes depending on where the planner decided to run it, which
 // is the same class of bug as correctness varying with a memory threshold.
 //
-// Currently compiled: drop_columns and rename_columns, which are structural --
-// they move and remove columns without inspecting a value, so there is no
-// coercion, collation, or NULL question to get wrong. filter, apply_function,
-// replace_values, and add_column are deliberately not compiled yet; see
-// TestTransformSQLPrefixDifferential for what each of them would have to
-// account for.
+// Compiled: drop_columns and rename_columns, which move and remove columns
+// without inspecting a value; filters, where the column types allow it; and
+// apply_function's trim on a text column. Its upper, lower and title change
+// letters by rules of their own on each side (#326), and replace_values and
+// add_column are not compiled yet; see TestTransformSQLPrefixDifferential for
+// what each of them would have to account for.
 type prefixSQL struct {
 	// Query is a SELECT wrapping the source query.
 	Query string
@@ -42,6 +44,9 @@ type prefixSQL struct {
 	// SourceOf maps each output column back to the source column it came
 	// from, so a later stage can still find its type after a rename.
 	SourceOf map[string]string
+	// Requires are queries that must each answer true on the connection for
+	// Query to do what the engine would.
+	Requires []string
 }
 
 // compilePrefixToSQL renders a transform's row-wise prefix as a SELECT over
@@ -69,13 +74,25 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 		return prefixSQL{}, false
 	}
 
-	var wheres []string
+	var wheres, requires []string
 
-	// projection maps output column name -> source column name.
-	type projected struct{ out, src string }
+	// projected is an output column: the source column it comes from, and the
+	// expression that computes it.
+	type projected struct{ out, src, expr string }
 	cols := make([]projected, 0, len(srcColumns))
 	for _, c := range srcColumns {
-		cols = append(cols, projected{out: c, src: c})
+		cols = append(cols, projected{out: c, src: c, expr: d.QuoteIdent(c)})
+	}
+	// refs are the columns a filter can read, as they stand at this point in
+	// the prefix: under their current names, with the rules so far applied.
+	refs := func() map[string]sqlColumnRef {
+		current := make(map[string]sqlColumnRef, len(cols))
+		for _, c := range cols {
+			if k, ok := kinds[c.src]; ok {
+				current[c.out] = sqlColumnRef{Ident: c.expr, Kind: k}
+			}
+		}
+		return current
 	}
 
 	for _, rule := range prefix {
@@ -126,16 +143,7 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 			if rule.Condition == "" {
 				return prefixSQL{}, false
 			}
-			// The filter reads the columns as they stand at this point in the
-			// prefix, so its type lookup has to follow renames and drops
-			// rather than using the source names.
-			current := make(map[string]sqlColumnRef, len(cols))
-			for _, c := range cols {
-				if k, ok := kinds[c.src]; ok {
-					current[c.out] = sqlColumnRef{Ident: d.QuoteIdent(c.src), Kind: k}
-				}
-			}
-			expr, ok := compileFilterToSQL(rule.Condition, current, d)
+			expr, ok := compileFilterToSQL(rule.Condition, refs(), d)
 			if !ok {
 				return prefixSQL{}, false
 			}
@@ -145,17 +153,29 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 			if rule.ExpressionVersion != 1 || len(rule.Predicate) == 0 {
 				return prefixSQL{}, false
 			}
-			current := make(map[string]sqlColumnRef, len(cols))
-			for _, c := range cols {
-				if k, ok := kinds[c.src]; ok {
-					current[c.out] = sqlColumnRef{Ident: d.QuoteIdent(c.src), Kind: k}
-				}
-			}
-			expr, ok := compileNativePredicateToSQL(rule.Predicate, current, d)
+			expr, ok := compileNativePredicateToSQL(rule.Predicate, refs(), d)
 			if !ok {
 				return prefixSQL{}, false
 			}
 			wheres = append(wheres, expr)
+
+		case "apply_function", "function":
+			trimmer, ok := d.(dbdialect.TextTrimmer)
+			if !ok || !strings.EqualFold(rule.Function, "trim") {
+				return prefixSQL{}, false
+			}
+			for i, c := range cols {
+				if c.out != rule.Column {
+					continue
+				}
+				// The engine turns any other type into its text, in a
+				// spelling SQL would have to match.
+				if kinds[c.src] != kindText {
+					return prefixSQL{}, false
+				}
+				cols[i].expr = trimmer.TrimText(c.expr, trimmedSpace())
+				requires = []string{trimmer.ReadsCharsSQL(trimmedSpace())}
+			}
 
 		default:
 			// Not proven equivalent yet.
@@ -170,10 +190,10 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 	parts := make([]string, 0, len(cols))
 	out := make([]string, 0, len(cols))
 	for _, c := range cols {
-		if c.out == c.src {
-			parts = append(parts, d.QuoteIdent(c.src))
+		if name := d.QuoteIdent(c.out); c.expr == name {
+			parts = append(parts, name)
 		} else {
-			parts = append(parts, d.QuoteIdent(c.src)+" AS "+d.QuoteIdent(c.out))
+			parts = append(parts, c.expr+" AS "+name)
 		}
 		out = append(out, c.out)
 	}
@@ -185,16 +205,31 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 	query := fmt.Sprintf("SELECT %s FROM (%s) AS brokoli_src", strings.Join(parts, ", "), srcQuery)
 	if len(wheres) > 0 {
 		// A filter partway through a prefix still applies to the whole
-		// projection: every rule before it is a projection change, none of
-		// which can remove a row, so ordering the WHERE last is equivalent.
+		// projection: no rule before it can remove a row, and refs gave it
+		// the columns as they stood there, so ordering the WHERE last is
+		// equivalent.
 		query += " WHERE " + strings.Join(wheres, " AND ")
 	}
 	return prefixSQL{
 		Query:    query,
 		Columns:  out,
 		SourceOf: sourceOf,
+		Requires: requires,
 	}, true
 }
+
+// trimmedSpace is every character strings.TrimSpace removes, so that a
+// database told to trim them does what the engine does. SQL's own TRIM takes
+// off spaces only.
+var trimmedSpace = sync.OnceValue(func() string {
+	var chars strings.Builder
+	for r := range unicode.MaxRune {
+		if unicode.IsSpace(r) {
+			chars.WriteRune(r)
+		}
+	}
+	return chars.String()
+})
 
 // compilePlanToSQL compiles a whole transform plan -- the row-wise prefix and
 // the aggregate that may follow it -- into one statement.
@@ -244,6 +279,7 @@ func compilePlanToSQL(plan transformStreamPlan, srcQuery string, srcColumns []st
 	return prefixSQL{
 		Query: fmt.Sprintf("SELECT %s FROM (%s) AS brokoli_agg GROUP BY %s",
 			strings.Join(selectList, ", "), base.Query, strings.Join(groupBy, ", ")),
-		Columns: outCols,
+		Columns:  outCols,
+		Requires: base.Requires,
 	}, true
 }

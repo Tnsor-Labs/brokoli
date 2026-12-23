@@ -464,3 +464,22 @@ The acceptance bar was this ADR's own: the pre-existing mapping tests
 (`TestDetectDriverSchemeMapping`, `TestDialectForURI`) pass unchanged,
 and the claims' exact coverage is pinned by name in
 `TestAllURIClaimsCoverage`.
+
+## Update (2026-12-23): trim is compiled, on Postgres (#326)
+
+`apply_function` with `trim` on a text column now compiles, through an
+optional capability, `TextTrimmer`. Postgres has it: `BTRIM` takes a set of
+characters, so it is given every one `strings.TrimSpace` removes, not only
+the space that SQL's own `TRIM` takes off. MySQL does not: its `TRIM` removes
+one string, not any of a set, so a trim there runs in the engine as before.
+
+A compiled plan can now carry `Requires`: queries that must answer true on
+the connection before the plan is used. A trim has one. In a LATIN1 database
+the server reads each wider space as three letters, an accented `a` among
+them, and `BTRIM` would remove those from real data. The query asks whether
+the server reads the characters as they are, and any other answer leaves the
+transform to the engine.
+
+`upper`, `lower` and `title` stay in the engine. Go and the database map some
+letters differently (`straße` becomes `STRAßE` in one and `STRAẞE` in the
+other), and which is right is still open in #326.

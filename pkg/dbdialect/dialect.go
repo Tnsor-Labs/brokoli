@@ -120,6 +120,19 @@ type Addresser interface {
 	SameServer(a, b string) bool
 }
 
+// TextTrimmer is an optional capability: trimming a text expression at both
+// ends. A backend without it runs a trim in the engine.
+type TextTrimmer interface {
+	// TrimText renders expr without the characters of chars at either end,
+	// each of them on its own rather than chars as one string.
+	TrimText(expr, chars string) string
+
+	// ReadsCharsSQL is a query for one boolean: whether the connection reads
+	// each of chars as the one character it is. In a database that is not
+	// UTF-8 it may read several others instead, and trim those.
+	ReadsCharsSQL(chars string) string
+}
+
 // For returns the dialect of that name, and whether one is known.
 //
 // It answers (nil, false) rather than an error for an unknown name, matching

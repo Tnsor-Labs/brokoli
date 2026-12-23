@@ -243,6 +243,9 @@ func (r *Runner) composeTransformOntoTableRef(node models.Node, in *TableRef) (*
 	if !ok {
 		return nil, false
 	}
+	if !allTrue(r.ctx, in.ConnURI, compiled.Requires) {
+		return nil, false
+	}
 	return &TableRef{
 		ConnURI:  in.ConnURI,
 		Query:    compiled.Query,
@@ -250,6 +253,29 @@ func (r *Runner) composeTransformOntoTableRef(node models.Node, in *TableRef) (*
 		Dialect:  in.Dialect,
 		Absorbed: append(append([]string{}, in.Absorbed...), node.ID),
 	}, true
+}
+
+// allTrue reports whether every query, each for one boolean, answers true.
+func allTrue(ctx context.Context, uri string, queries []string) bool {
+	if len(queries) == 0 {
+		return true
+	}
+	driver, dsn, err := DetectDriver(uri)
+	if err != nil {
+		return false
+	}
+	db, err := sql.Open(driver, dsn)
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	for _, q := range queries {
+		var yes bool
+		if err := db.QueryRowContext(ctx, q).Scan(&yes); err != nil || !yes {
+			return false
+		}
+	}
+	return true
 }
 
 // runSinkDBFromTableRef writes a reference's rows straight into the sink's
