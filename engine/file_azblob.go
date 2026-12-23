@@ -14,6 +14,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
@@ -236,6 +237,25 @@ func (c *azureBlobFileClient) checkContainer(ctx context.Context) error {
 	return nil
 }
 
+// list yields the blobs directly under dir whose names begin with prefix.
+func (c *azureBlobFileClient) list(ctx context.Context, dir, prefix string) fileListing {
+	return func(yield func(listedFile, error) bool) {
+		pager := c.container.NewListBlobsHierarchyPager("/", &container.ListBlobsHierarchyOptions{Prefix: to.Ptr(dir + prefix)})
+		for pager.More() {
+			page, err := pager.NextPage(ctx)
+			if err != nil {
+				yield(listedFile{}, fmt.Errorf("list Azure Blob container %q: %w", c.name, explainAzureError(err)))
+				return
+			}
+			for _, b := range page.Segment.BlobItems {
+				if *b.Name != dir && !yield(listedFile{path: *b.Name, modified: *b.Properties.LastModified}, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
 func (c *azureBlobFileClient) download(ctx context.Context, blobName, destination string) (int64, error) {
 	if blobName == "" {
 		return 0, fmt.Errorf("Azure Blob name is required")
@@ -346,6 +366,10 @@ type azureBlobTransport struct {
 }
 
 func (t *azureBlobTransport) scheme() string { return "azblob" }
+
+func (t *azureBlobTransport) list(ctx context.Context, dir, prefix string) fileListing {
+	return t.client.list(ctx, dir, prefix)
+}
 
 func (t *azureBlobTransport) download(ctx context.Context, remotePath, dir string) (string, string, int64, error) {
 	local := filepath.Join(dir, s3StagedFilename(remotePath))

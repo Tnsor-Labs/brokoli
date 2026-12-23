@@ -243,6 +243,9 @@ because file readers only open files inside the data directories. Allow
 for disk equal to the file's size in that directory. A worker killed
 while reading leaves the copy behind.
 
+To read the newest of several files, such as `inbound/orders_*.csv`, see
+[Reading the newest file](newest-file.md).
+
 The run log names the file it fetched:
 
 ```
@@ -391,11 +394,8 @@ graph never needs credentials.
 
 ## Not supported yet
 
-- Picking up files by pattern (`inbound/*.csv`), and moving or deleting
-  a file after it has been read.
+- Moving or deleting a file after it has been read.
 - FTPS (FTP over TLS), a different protocol from SFTP.
 - SSH agent and certificate authentication.
 - A delivery receipt beyond the run log, such as the server's checksum
   of the delivered file.
-- S3 as a file location. The seam that SFTP goes through is where it
-  would plug in.

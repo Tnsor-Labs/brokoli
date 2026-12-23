@@ -123,21 +123,18 @@ func (r *Runner) previewSourceFile(ctx context.Context, node models.Node) (ds *c
 	if path == "" || !loaders.SupportsStreaming(path) {
 		return nil, false, nil
 	}
-	local, cleanup, remote, err := r.sourceFileLocal(ctx, node, path)
+	file, cleanup, err := r.openSourceFile(ctx, node, path)
 	if err != nil {
 		return nil, true, err
 	}
 	defer cleanup()
 	keep := &keepFirst{rows: r.dryRunMaxRows}
-	columns, _, err := loaders.StreamBatches(ctx, local, r.dryRunMaxRows, keep.add)
+	columns, _, err := loaders.StreamBatches(ctx, file.local, r.dryRunMaxRows, keep.add)
 	if err != nil && !errors.Is(err, errPreviewHasRows) {
-		if remote {
-			return nil, true, fmt.Errorf("load %s: %w", remoteFileAssetID(fileConnID(node), path), err)
-		}
-		return nil, true, describeMissingFile(path, fmt.Errorf("load %s: %w", path, err))
+		return nil, true, file.loadError(err)
 	}
 	ds = keep.result(columns)
-	r.log(node.ID, models.LogLevelInfo, "Preview: read the first %d rows of %s", len(ds.Rows), path)
+	r.log(node.ID, models.LogLevelInfo, "Preview: read the first %d rows of %s", len(ds.Rows), file.name)
 	return ds, true, nil
 }
 

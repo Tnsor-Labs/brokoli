@@ -140,6 +140,7 @@ function DatabaseTarget({
 
 function SourceFile({ ctx }: TypeFormProps) {
   const connId = str(ctx.get('conn_id'))
+  const picks = str(ctx.get('pick')) === 'newest'
   const remote = !!connId
   const location = FILE_LOCATIONS[useConnectionType(connId) ?? '']
   return (
@@ -158,7 +159,15 @@ function SourceFile({ ctx }: TypeFormProps) {
         mono
         required
         templatable
-        placeholder={remote ? (location?.read ?? 'incoming/orders.csv') : '/data/input.csv'}
+        placeholder={
+          picks
+            ? remote
+              ? 'incoming/orders_*.csv'
+              : '/data/orders_*.csv'
+            : remote
+              ? (location?.read ?? 'incoming/orders.csv')
+              : '/data/input.csv'
+        }
         hint={
           remote
             ? [
@@ -168,6 +177,18 @@ function SourceFile({ ctx }: TypeFormProps) {
                 .filter(Boolean)
                 .join(' ')
             : "The format comes from the extension: .csv, .json, .xml or .xlsx. The path must be inside the server's data directories."
+        }
+      />
+      <SelectField
+        ctx={ctx}
+        name="pick"
+        label="Which file"
+        defaultLabel="the one the path names"
+        options={[{ value: 'newest', label: 'The newest that matches' }]}
+        hint={
+          picks
+            ? 'The file name in the path is a pattern: * is any characters, ? is one. The run reads the most recently modified match, and fails if there is none.'
+            : undefined
         }
       />
       <LegacyKeyNotice ctx={ctx} name="format">

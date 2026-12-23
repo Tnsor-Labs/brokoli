@@ -34,6 +34,12 @@ reconstruct from git archaeology.
   `brokoli plugins rollback <name>` and `POST /api/plugins/{name}/rollback` return to
   the version before. ADR-016 records the design. Closes #511. _hc12r_
 
+- **A file source can read the newest file a pattern matches.** `"pick": "newest"` on
+  `source_file` makes the last part of `path` a pattern, such as
+  `inbound/orders_*.csv`, for files on the server, over SFTP, and in S3, Google Cloud
+  Storage and Azure Blob Storage. A run fails when nothing matches. Without `pick` a
+  path stays one file's name. See `docs/newest-file.md`. Part of #538. _hc12r_
+
 - **The login screen names the server's version**, also on a fresh install before the
   first administrator exists. `GET /api/auth/methods` carries it; `/api/system/info`
   still needs a signed-in user. Closes #319.
@@ -89,6 +95,9 @@ reconstruct from git archaeology.
   unchanged. Closes #1084. _hc12r_
 
 ### Fixed
+
+- **An unreadable remote file is named by its own location.** The error called a file
+  from S3, Google Cloud Storage or Azure `sftp://`. _hc12r_
 
 - **Home follows the runs.** A pipeline whose run had just failed could be missing from
   "What needs you", and from the count beside Home, for up to a minute. Both now update

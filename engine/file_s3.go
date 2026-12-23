@@ -172,6 +172,29 @@ func (c *s3FileClient) checkBucket(ctx context.Context) error {
 	return nil
 }
 
+// list yields the objects directly under dir whose names begin with prefix.
+func (c *s3FileClient) list(ctx context.Context, dir, prefix string) fileListing {
+	return func(yield func(listedFile, error) bool) {
+		pages := s3.NewListObjectsV2Paginator(c.client, &s3.ListObjectsV2Input{
+			Bucket: aws.String(c.bucket), Prefix: aws.String(dir + prefix), Delimiter: aws.String("/"),
+		})
+		for pages.HasMorePages() {
+			page, err := pages.NextPage(ctx)
+			if err != nil {
+				yield(listedFile{}, fmt.Errorf("list S3 bucket %q: %w", c.bucket, err))
+				return
+			}
+			for _, o := range page.Contents {
+				// A console's "folder" is an object named as the directory.
+				key := aws.ToString(o.Key)
+				if key != dir && !yield(listedFile{path: key, modified: aws.ToTime(o.LastModified)}, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
 func (c *s3FileClient) download(ctx context.Context, key, destination string) (int64, error) {
 	if key == "" {
 		return 0, fmt.Errorf("S3 object key is required")

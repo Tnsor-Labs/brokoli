@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, utimes, writeFile } from 'node:fs/promises'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 
 /** Imports a pipeline that keeps the orders over 100, and turns it on. Returns the file it writes. */
@@ -32,7 +32,12 @@ async function importPipeline(page: Page, info: TestInfo, name: string, source =
       { from: 'keep', to: 'save' },
     ],
   }
+  await importJSON(page, pipeline)
+  return output
+}
 
+/** Imports a pipeline document, and turns the pipeline on. */
+async function importJSON(page: Page, pipeline: { name: string }) {
   await page.goto('/#/pipelines')
   const chooser = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: 'Import', exact: true }).click()
@@ -45,9 +50,8 @@ async function importPipeline(page: Page, info: TestInfo, name: string, source =
   })
   await expect(page.getByRole('status').filter({ hasText: 'Pipeline imported' })).toBeVisible()
 
-  await page.getByRole('switch', { name: `Enable ${name}` }).click()
-  await expect(page.getByRole('switch', { name: `Pause ${name}` })).toBeChecked()
-  return output
+  await page.getByRole('switch', { name: `Enable ${pipeline.name}` }).click()
+  await expect(page.getByRole('switch', { name: `Pause ${pipeline.name}` })).toBeChecked()
 }
 
 test('an imported pipeline runs, and shows its result and its lineage', async ({ page }, info) => {
@@ -104,4 +108,49 @@ test('a pipeline is built on the canvas, saved, and still there after a reload',
   await expect(page.getByText('Saved just now')).toBeVisible()
   await page.reload()
   await expect(nodes).toHaveCount(2)
+})
+
+test('a file source set to the newest match reads it', async ({ page }, info) => {
+  const now = Date.now() / 1000
+  for (const [name, minutesAgo] of [
+    ['orders_1.csv', 60],
+    ['orders_2.csv', 5],
+    ['orders_3.csv', 30],
+  ] as const) {
+    await writeFile(info.outputPath(name), `file\n${name}\n`)
+    await utimes(info.outputPath(name), now, now - minutesAgo * 60)
+  }
+  const output = info.outputPath('out.csv')
+  await importJSON(page, {
+    name: 'Newest orders',
+    nodes: [
+      {
+        id: 'read',
+        type: 'source_file',
+        name: 'Read orders',
+        config: { path: info.outputPath('orders_*.csv') },
+      },
+      {
+        id: 'save',
+        type: 'sink_file',
+        name: 'Save orders',
+        config: { path: output, format: 'csv' },
+      },
+    ],
+    edges: [{ from: 'read', to: 'save' }],
+  } as { name: string })
+
+  await page.getByRole('link', { name: 'Newest orders' }).click()
+  await page.getByRole('button', { name: 'Open editor' }).click()
+  await page.locator('.react-flow__node').filter({ hasText: 'Read orders' }).click()
+  await page.getByLabel('Which file').selectOption('The newest that matches')
+  await expect(page.getByText('The file name in the path is a pattern')).toBeVisible()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Saved just now')).toBeVisible()
+
+  await page.getByRole('link', { name: 'Pipelines', exact: true }).first().click()
+  await page.getByRole('link', { name: 'Newest orders' }).click()
+  await page.getByRole('button', { name: 'Run now' }).first().click()
+  await expect(page.getByRole('region', { name: /^Run / }).getByText('2 succeeded')).toBeVisible()
+  expect(await readFile(output, 'utf8')).toBe('file\norders_2.csv\n')
 })

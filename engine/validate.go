@@ -518,6 +518,9 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 		if getStr(n.Config, "path") == "" {
 			ve.Add(fmt.Sprintf("Node %q: 'path' is required for source_file", n.Name))
 		}
+		for _, msg := range filePickErrors(n) {
+			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, msg))
+		}
 	case models.NodeTypeSourceAPI:
 		if getStr(n.Config, "url") == "" {
 			ve.Add(fmt.Sprintf("Node %q: 'url' is required for source_api", n.Name))
@@ -1077,6 +1080,7 @@ func validateNodeConfigDetailed(n models.Node, r *NodeValidationResult) {
 		if getStr(n.Config, "path") == "" {
 			r.Errors = append(r.Errors, "'path' is required")
 		}
+		r.Errors = append(r.Errors, filePickErrors(n)...)
 	case models.NodeTypeSourceAPI:
 		if getStr(n.Config, "url") == "" {
 			r.Errors = append(r.Errors, "'url' is required")

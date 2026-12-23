@@ -176,7 +176,8 @@ resolved in the worker's workspace when the run executes.
 ```
 
 Folders are just part of the name. There is no implicit prefix, folder
-creation, wildcard lookup, delete, or archive operation. Path interpolation
+creation, delete, or archive operation. A source can also read
+[the newest object matching a pattern](newest-file.md). Path interpolation
 supported by the file-node IR still applies before execution. In run logs
 and lineage the object appears as `gs://<conn_id>/<path>`.
 

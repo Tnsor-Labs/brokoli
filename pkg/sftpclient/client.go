@@ -479,6 +479,22 @@ func (c *Client) Upload(remotePath, tag string, write func(io.Writer) error) (Up
 	return UploadResult{Path: dst, Bytes: counted.n, Atomic: false}, nil
 }
 
+// List returns the entries of a directory, "" being the base directory.
+func (c *Client) List(ctx context.Context, dir string) ([]os.FileInfo, error) {
+	if dir == "" {
+		dir = "."
+	}
+	src, err := c.Resolve(dir)
+	if err != nil {
+		return nil, err
+	}
+	infos, err := c.sftp.ReadDirContext(ctx, src)
+	if err != nil {
+		return nil, fmt.Errorf("sftp: list %s: %w", src, err)
+	}
+	return infos, nil
+}
+
 // Download copies a remote file to localPath and returns the resolved
 // remote path and the bytes copied.
 func (c *Client) Download(remotePath, localPath string) (string, int64, error) {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	googlehttp "cloud.google.com/go/auth/httptransport"
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -159,6 +160,38 @@ func TestGCSConnection(ctx context.Context, extra string, tokens identity.TokenS
 		return fmt.Errorf("list GCS bucket %q: %w", client.bucket, explainGCSError(err))
 	}
 	return nil
+}
+
+// list yields the objects directly under dir whose names begin with prefix.
+func (c *gcsFileClient) list(ctx context.Context, dir, prefix string) fileListing {
+	return func(yield func(listedFile, error) bool) {
+		call := c.svc.Objects.List(c.bucket).Prefix(dir+prefix).Delimiter("/").
+			Fields("nextPageToken", "items(name,updated)").Context(ctx)
+		for {
+			page, err := call.Do()
+			if err != nil {
+				yield(listedFile{}, fmt.Errorf("list GCS bucket %q: %w", c.bucket, explainGCSError(err)))
+				return
+			}
+			for _, o := range page.Items {
+				if o.Name == dir {
+					continue
+				}
+				updated, err := time.Parse(time.RFC3339, o.Updated)
+				if err != nil {
+					yield(listedFile{}, fmt.Errorf("list GCS bucket %q: %w", c.bucket, err))
+					return
+				}
+				if !yield(listedFile{path: o.Name, modified: updated}, nil) {
+					return
+				}
+			}
+			if page.NextPageToken == "" {
+				return
+			}
+			call.PageToken(page.NextPageToken)
+		}
+	}
 }
 
 func (c *gcsFileClient) download(ctx context.Context, key, destination string) (int64, error) {
