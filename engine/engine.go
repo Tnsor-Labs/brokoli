@@ -994,14 +994,20 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 		// downstream trigger-mode fan-out. Fire dependents asynchronously — they'll
 		// re-enter RunPipeline through their own goroutines.
 		resultCh <- runResult{run: run, err: err}
-		if run != nil {
-			e.goBG(func() { e.fireTriggerModeDependents(run) })
-		}
+		e.startDependents(run)
 	})
 
 	// Wait briefly for the run to be created so we can return its ID
 	result := <-resultCh
 	return result.run, result.err
+}
+
+// startDependents starts what depends on a finished run, in the background.
+// Every path that finishes a run calls it.
+func (e *Engine) startDependents(finished *models.Run) {
+	if finished != nil {
+		e.goBG(func() { e.fireTriggerModeDependents(finished) })
+	}
 }
 
 // fireTriggerModeDependents scans for pipelines that list the finished run's pipeline
@@ -1405,8 +1411,9 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 			delete(e.active, runID)
 			e.mu.Unlock()
 		}()
-		_, err := runner.Execute()
+		run, err := runner.Execute()
 		e.countRunOutcome(err)
+		e.startDependents(run)
 	})
 
 	return runID, nil
@@ -1572,7 +1579,7 @@ func (e *Engine) ExecuteQueuedRun(runID, pipelineID string, params map[string]st
 		}
 		return nil, fmt.Errorf("run execution returned without durable terminal state: %s", persisted.Status)
 	}
-	e.goBG(func() { e.fireTriggerModeDependents(persisted) })
+	e.startDependents(persisted)
 	return persisted, executeErr
 }
 
@@ -1988,6 +1995,7 @@ func (e *Engine) resumeRun(runID, fromNodeID string) (*models.Run, error) {
 	runner.pipelineVersion = newRunVersion
 
 	run, err := runner.Execute()
+	e.startDependents(run)
 	// Record the choice on the new run even when it went on to fail: the
 	// question "why did this run start here" is asked most often about a
 	// run that did not work out.
