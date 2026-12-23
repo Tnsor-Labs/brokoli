@@ -91,3 +91,6 @@ _core/
 # run produces about 55MB across the three formats, and the whole point
 # of the fixture is that people run it repeatedly.
 scripts/devdata/out/
+
+# Output of local runs.
+/.local/
