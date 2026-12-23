@@ -171,10 +171,7 @@ function SourceFile({ ctx }: TypeFormProps) {
         }
         hint={
           remote
-            ? [
-                location?.where,
-                'The format comes from the extension: .csv, .json, .xml or .xlsx.',
-              ]
+            ? [location?.where, 'The format comes from the extension: .csv, .json, .xml or .xlsx.']
                 .filter(Boolean)
                 .join(' ')
             : "The format comes from the extension: .csv, .json, .xml or .xlsx. The path must be inside the server's data directories."
@@ -1154,13 +1151,31 @@ function ApplyPipelines({ ctx }: TypeFormProps) {
         ]}
         hint="With review, new pipelines start paused and changes wait as change requests."
       />
-      <NumberField ctx={ctx} name="max_pipelines" label="Most pipelines" defaultValue={100} min={1} />
-      <NumberField ctx={ctx} name="max_nodes" label="Most nodes per pipeline" defaultValue={500} min={1} />
+      <NumberField
+        ctx={ctx}
+        name="max_pipelines"
+        label="Most pipelines"
+        defaultValue={100}
+        min={1}
+      />
+      <NumberField
+        ctx={ctx}
+        name="max_nodes"
+        label="Most nodes per pipeline"
+        defaultValue={500}
+        min={1}
+      />
       <CheckField
         ctx={ctx}
         name="allow_empty"
         label="Allow an empty result"
         description="An empty result retires every pipeline this one made. Without this, the run fails instead."
+      />
+      <CheckField
+        ctx={ctx}
+        name="run_on_input_change"
+        label="Run when the input changes"
+        description="Runs after another pipeline in this workspace writes a file or table that this one reads. Its schedule still applies."
       />
     </Section>
   )

@@ -505,7 +505,7 @@ func findUpstreamTableName(sinkNodeID string, pipeNodes map[string]models.Node, 
 // extractDBName pulls a database name from a connection URI.
 func extractDBName(uri string) string {
 	if uri == "" {
-		return "unknown_db"
+		return unknownDatabase
 	}
 	// Handle postgres://user:pass@host:port/dbname
 	if idx := strings.LastIndex(uri, "/"); idx >= 0 {
@@ -518,8 +518,14 @@ func extractDBName(uri string) string {
 			return name
 		}
 	}
-	return "unknown_db"
+	return unknownDatabase
 }
+
+// What stands for a dataset whose name could not be read.
+const (
+	unknownTable    = "unknown_table"
+	unknownDatabase = "unknown_db"
+)
 
 // extractTableFromQuery does basic extraction of table name from SQL.
 func extractTableFromQuery(query string) string {
@@ -545,5 +551,5 @@ func extractTableFromQuery(query string) string {
 			return query[start:end]
 		}
 	}
-	return "unknown_table"
+	return unknownTable
 }

@@ -77,6 +77,7 @@ its generator's workspace.
 | `max_pipelines` | 100 | The run fails when more are returned. At most 1000. |
 | `max_nodes` | 500 | The most nodes in each pipeline, those inside groups included. |
 | `allow_empty` | `false` | Whether no rows at all is a possible answer. |
+| `run_on_input_change` | `false` | Whether it [runs when its input changes](#running-when-the-input-changes). |
 
 An empty input usually means that a source is broken, and applying it would
 retire every pipeline. So the run fails, unless `allow_empty` is set.
@@ -126,6 +127,42 @@ value or an unordered set in the code.
 This is only checked when Brokoli can see everything the step reads: the step
 has an input of its own, and its settings do not refer to variables or to the
 run. Code that calls an API itself is not noticed.
+
+## Running when the input changes
+
+With `run_on_input_change`, a generator also runs each time another pipeline
+writes something it reads. Its schedule and its other triggers still apply.
+
+```json
+{"id": "apply", "type": "apply_pipelines", "name": "Apply",
+ "config": {"apply": "auto", "run_on_input_change": true}}
+```
+
+What a pipeline reads and writes is what its lineage shows: the file or table
+of each source and sink. So a run starts when
+
+- another pipeline in the same workspace succeeds,
+- one of its sinks has the same file or table in lineage as one of the
+  generator's sources, and
+- the generator is enabled.
+
+Some things to know:
+
+- **Only Brokoli's own writes are seen.** Keep a schedule too when something
+  else can change the source, such as a person or an application.
+- **Names must match.** `orders` and `public.orders` are two tables in
+  lineage. For a query, the table is the first one it names. The connection is
+  not part of a table's name, so a table with the same name in another
+  database also starts a run, which finds nothing to change.
+- **The writer's success is what counts**, whether or not it changed any rows.
+- **Several writes make few runs.** Writes that finish while the generator
+  runs because of an earlier one are answered by one more run after it.
+- **A generator never runs because of its own run.** If running it leads to
+  the pipeline that writes its input, through a trigger dependency, a `call`
+  or another such generator, that pipeline does not start it.
+
+A generator that reads only from an API, or whose files and tables have no
+name Brokoli can tell, has nothing to watch, and is refused when it is saved.
 
 ## Whose permissions
 
@@ -179,9 +216,3 @@ A run can only make pipelines where it can save them: in the server. A server
 that hands its runs to remote workers does not run generators yet. The node
 fails there and says so, and `supported_execution_features` in
 `GET /api/capabilities` does not list `pipeline-generators`.
-
-## Not supported yet
-
-- **An API for generators in the SDKs.** Build the pipeline in the editor or
-  deploy it as JSON for now.
-- **Triggering on a change to the input**, instead of on a schedule.

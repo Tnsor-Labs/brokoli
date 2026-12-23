@@ -105,6 +105,25 @@ func (gs *GeneratorStore) author(pipelineID string) (a generatorAuthor, err erro
 	return a, err
 }
 
+// inWorkspace lists the generators of one workspace.
+func (gs *GeneratorStore) inWorkspace(orgID, workspaceID string) ([]string, error) {
+	rows, err := gs.db.Query(gs.q(`SELECT g.pipeline_id FROM generators g JOIN pipelines p ON p.id = g.pipeline_id
+		WHERE COALESCE(p.org_id, '') = ? AND COALESCE(p.workspace_id, '') = ?`), orgID, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // claimRun makes runID the run whose pipelines count, and reports false when
 // a run that started later already is.
 func (gs *GeneratorStore) claimRun(pipelineID, runID string, startedAt time.Time) (bool, error) {

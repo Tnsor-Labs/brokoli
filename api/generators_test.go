@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func (b *generatorBed) definition(mode string) map[string]any {
 func (b *generatorBed) save(person, method, path string, def map[string]any) {
 	b.t.Helper()
 	body, _ := json.Marshal(def)
-	if code, _, raw := b.do(method, path, b.tokens[person], string(body)); code != http.StatusOK && code != http.StatusCreated {
+	if code, _, raw := b.do(method, path, b.tokens[person], string(body)); code >= 300 {
 		b.t.Fatalf("%s %s as %s: %d %s", method, path, person, code, raw)
 	}
 }
@@ -243,6 +244,35 @@ func TestARunOfAGeneratorMakesItsPipelines(t *testing.T) {
 	}
 	if _, _, raw = b.do(http.MethodGet, "/api/capabilities", b.tokens["vic"], ""); !strings.Contains(raw, models.FeatureGenerators) {
 		t.Fatalf("capabilities do not offer generators: %s", raw)
+	}
+}
+
+// Writing the file a generator reads makes the pipelines the file describes,
+// without anybody running the generator.
+func TestWritingItsInputRunsAGenerator(t *testing.T) {
+	b := newGeneratorBed(t, "auto")
+	def := b.definition("auto")
+	def["nodes"].([]any)[1].(map[string]any)["config"].(map[string]any)["run_on_input_change"] = true
+	b.save("eve", http.MethodPut, "/api/pipelines/"+b.id, def)
+
+	from := filepath.Join(t.TempDir(), "new.json")
+	data, _ := json.Marshal([]any{map[string]any{"key": "a", "pipeline": site("a", "https://a.example.com").Definition}})
+	if err := os.WriteFile(from, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.save("eve", http.MethodPost, "/api/pipelines", map[string]any{
+		"name": "Writer", "pipeline_id": "writer", "enabled": true,
+		"nodes": []any{
+			map[string]any{"id": "in", "type": "source_file", "name": "In", "config": map[string]any{"path": from, "format": "json"}},
+			map[string]any{"id": "out", "type": "sink_file", "name": "Out", "config": map[string]any{"path": b.file, "format": "json"}},
+		},
+		"edges": []any{map[string]any{"from": "in", "to": "out"}},
+	})
+	b.save("eve", http.MethodPost, "/api/pipelines/"+b.pipelineID("Writer")+"/run", map[string]any{})
+	for deadline := time.Now().Add(20 * time.Second); b.count() < 3; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the generator made nothing")
+		}
 	}
 }
 
@@ -661,6 +691,12 @@ func TestGeneratorStoreOnPostgres(t *testing.T) {
 	}
 	if list, err := gs.describe(source); err != nil || len(list) != 1 || list[0].Name != "child" || !list[0].Enabled {
 		t.Fatalf("described = %+v, %v", list, err)
+	}
+	if ids, err := gs.inWorkspace(source.OrgID, source.WorkspaceID); err != nil || !slices.Contains(ids, gen) || slices.Contains(ids, made) {
+		t.Fatalf("generators = %v, %v", ids, err)
+	}
+	if ids, err := gs.inWorkspace(source.OrgID, "another"); err != nil || len(ids) != 0 {
+		t.Fatalf("generators of another workspace = %v, %v", ids, err)
 	}
 	if err := gs.forget(gen); err != nil {
 		t.Fatal(err)
