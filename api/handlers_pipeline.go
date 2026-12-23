@@ -1045,7 +1045,7 @@ func (h *PipelineHandler) Plan(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	plan, err := engine.PlanPipeline(p)
+	plan, err := engine.PlanPipeline(p, h.executors...)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

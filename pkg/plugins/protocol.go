@@ -292,6 +292,12 @@ type DiscoverParams struct {
 type PlanParams struct {
 	Config Config `json:"config"`
 	Stream string `json:"stream"`
+	// State is the stream's cursor, so an incremental source plans only
+	// what is new. The plugin returns the cursor its units add up to as
+	// MsgState, which the host stores once they have all been read and the
+	// run has succeeded. State from a unit's own `read` covers that unit
+	// alone and is not stored.
+	State map[string]interface{} `json:"state,omitempty"`
 }
 
 // EncodeLine writes a Message as a single JSON line with a trailing

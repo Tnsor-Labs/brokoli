@@ -10,8 +10,11 @@ package engine
 // blocks).
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
@@ -20,7 +23,9 @@ import (
 // error only when the graph can't be staged (a cycle) — the executable
 // validator catches that earlier at save time, but the planner must not
 // loop on a bad graph reached another way.
-func PlanPipeline(p *models.Pipeline) (*models.PhysicalPlan, error) {
+//
+// executors say which nodes are read in units their connector plans.
+func PlanPipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) (*models.PhysicalPlan, error) {
 	waves, err := topoWaves(p.Nodes, p.Edges)
 	if err != nil {
 		return nil, err
@@ -29,7 +34,7 @@ func PlanPipeline(p *models.Pipeline) (*models.PhysicalPlan, error) {
 	for i, wave := range waves {
 		stage := models.PhysicalStage{Index: i}
 		for _, n := range wave {
-			unit := planNode(n)
+			unit := planNode(n, executors)
 			stage.WorkUnits = append(stage.WorkUnits, unit)
 			if unit.RuntimeResolved {
 				plan.DynamicNodes++
@@ -44,7 +49,7 @@ func PlanPipeline(p *models.Pipeline) (*models.PhysicalPlan, error) {
 
 // planNode classifies one logical node's physical shape from its config,
 // reading exactly the keys the runtime handlers read.
-func planNode(n models.Node) models.PhysicalWorkUnit {
+func planNode(n models.Node, executors []extensions.NodeExecutor) models.PhysicalWorkUnit {
 	u := models.PhysicalWorkUnit{
 		LogicalNodeID:       n.ID,
 		NodeType:            string(n.Type),
@@ -99,7 +104,34 @@ func planNode(n models.Node) models.PhysicalWorkUnit {
 		return u
 	}
 
+	if plansUnits(n, executors) {
+		u.Kind = models.WorkUnitConnector
+		u.RuntimeResolved = true
+		u.StaticInstanceCount = 0
+		u.RetryScope = models.RetryScopeWorkUnit
+		u.InstanceKeyTemplate = n.ID + "[<unit>]"
+		u.ConcurrencyGroup = n.ID
+		limits := currentMapLimits()
+		parallel, err := unitConcurrency(n, limits)
+		if err != nil {
+			u.Explain = "read in units its connector plans at runtime; its config is invalid: " + err.Error()
+			return u
+		}
+		u.MaxConcurrency = parallel
+		u.Explain = fmt.Sprintf("read in the units its connector plans at runtime; at most %d, %d at a time, each retried independently", limits.MaxItems, parallel)
+	}
 	return u
+}
+
+// plansUnits reports whether the executor that runs n reads it in units.
+func plansUnits(n models.Node, executors []extensions.NodeExecutor) bool {
+	for _, exec := range executors {
+		if exec != nil && exec.CanHandle(string(n.Type)) {
+			reader, ok := exec.(extensions.UnitReader)
+			return ok && reader.PlansUnits(string(n.Type))
+		}
+	}
+	return false
 }
 
 func executionPolicyExplain(config map[string]interface{}) string {
@@ -141,6 +173,7 @@ func ProjectRunInstances(s store.Store, runID string) ([]models.PhysicalInstance
 		}
 	}
 
+	kinds := plannedKinds(s, runID)
 	var out []models.PhysicalInstance
 	for _, nr := range nodeRuns {
 		if _, fanned := expansionByNode[nr.NodeID]; fanned {
@@ -167,7 +200,7 @@ func ProjectRunInstances(s store.Store, runID string) ([]models.PhysicalInstance
 			}
 			out = append(out, models.PhysicalInstance{
 				LogicalNodeID: nodeID,
-				Kind:          models.WorkUnitExpansion,
+				Kind:          cmp.Or(kinds[nodeID], models.WorkUnitExpansion),
 				InstanceKey:   key,
 				Index:         it.InstanceIndex,
 				Status:        it.Status,
@@ -180,6 +213,30 @@ func ProjectRunInstances(s store.Store, runID string) ([]models.PhysicalInstance
 		}
 	}
 	return out, nil
+}
+
+// plannedKinds is each node's kind of work in the plan the run was saved
+// with, or nothing when it has none.
+func plannedKinds(s store.Store, runID string) map[string]models.WorkUnitKind {
+	plans, ok := s.(store.PhysicalPlanStore)
+	if !ok {
+		return nil
+	}
+	raw, err := plans.GetRunPlan(runID)
+	if err != nil {
+		return nil
+	}
+	var plan models.PhysicalPlan
+	if json.Unmarshal([]byte(raw), &plan) != nil {
+		return nil
+	}
+	kinds := make(map[string]models.WorkUnitKind)
+	for _, stage := range plan.Stages {
+		for _, u := range stage.WorkUnits {
+			kinds[u.LogicalNodeID] = u.Kind
+		}
+	}
+	return kinds
 }
 
 // TopoOrderedNodes flattens topoWaves into one dependency-ordered list --

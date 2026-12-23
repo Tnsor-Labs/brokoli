@@ -113,6 +113,44 @@ type NodeKindDeclarer interface {
 	DeclaredCapabilities(nodeType string) (caps []string, ok bool)
 }
 
+// UnitReader is an optional interface of a NodeExecutor that can read a
+// source in units instead of in one call. The engine plans the units, reads
+// each as an instance of the node, and on a retry reads only those that have
+// not succeeded.
+type UnitReader interface {
+	// PlansUnits reports whether nodeType is read this way.
+	PlansUnits(nodeType string) bool
+	// PlanUnits divides the read. No units means there is nothing to read.
+	// A plan returned with an error carries only its Logs.
+	PlanUnits(ctx ExecutionContext) (*UnitPlan, error)
+	// ReadUnit reads one unit of plan. Calls may overlap.
+	ReadUnit(ctx ExecutionContext, plan *UnitPlan, unit Unit) (*ExecutionResult, error)
+	// CompleteUnits is called when every unit of plan has been read. It
+	// returns log lines.
+	CompleteUnits(ctx ExecutionContext, plan *UnitPlan) ([]string, error)
+}
+
+// UnitPlan is how a source's read is divided. It is plain data, so a unit
+// can be handed to another process.
+type UnitPlan struct {
+	Units []Unit
+	// State is the cursor the units start from, NextState the one that
+	// holds once all of them have been read.
+	State     map[string]interface{}
+	NextState map[string]interface{}
+	Logs      []string
+}
+
+// Unit is one part of a source's read.
+type Unit struct {
+	// ID names the unit within its plan.
+	ID string
+	// Label describes it to a person, and may be empty.
+	Label string
+	// Params is what the source needs to read this unit.
+	Params map[string]interface{}
+}
+
 // ExecutionContext passed to a NodeExecutor.
 //
 // Attempt/IdempotencyKey/FencingGeneration mirror the identical fields on

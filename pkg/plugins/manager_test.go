@@ -518,10 +518,11 @@ func TestManager_Runner_Plan(t *testing.T) {
 	}
 
 	runner := NewRunner(man, 10*time.Second)
-	units, err := runner.Plan(context.Background(), Config{}, "greetings")
+	planned, err := runner.Plan(context.Background(), Config{}, "greetings", nil)
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
+	units := planned.WorkUnits
 	if len(units) != 2 {
 		t.Fatalf("expected 2 work units, got %d (%+v)", len(units), units)
 	}
@@ -545,10 +546,11 @@ func TestManager_Runner_ReadUnit(t *testing.T) {
 	}
 	runner := NewRunner(mgr.Get("hello"), 10*time.Second)
 
-	units, err := runner.Plan(context.Background(), Config{}, "greetings")
+	planned, err := runner.Plan(context.Background(), Config{}, "greetings", nil)
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
+	units := planned.WorkUnits
 
 	var logs []string
 	runner.LogHandler = func(_ LogLevel, msg string) { logs = append(logs, msg) }

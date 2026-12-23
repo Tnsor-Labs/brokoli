@@ -38,6 +38,7 @@ EOF
         read -r _params
         printf '{"type":"work_unit","work_unit":{"unit_id":"batch-1","params":{"offset":0},"label":"first half"}}\n'
         printf '{"type":"work_unit","work_unit":{"unit_id":"batch-2","params":{"offset":2},"label":"second half"}}\n'
+        printf '{"type":"state","value":{"last_id":3}}\n'
         ;;
     read)
         read -r params

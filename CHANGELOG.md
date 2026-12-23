@@ -21,6 +21,16 @@ reconstruct from git archaeology.
   answers 409 instead of 500, and a draft can be cloned, as a draft. Closes #212.
   _hc12r_
 
+- **A plugin source can be read in units.** A plugin whose node type declares
+  `supports_plan` divides a stream into pages, files or days, and each is read and
+  recorded on its own. A retry reads only the units that failed. Units are read one at
+  a time, or up to the node's `execution.max_concurrency`. The plan receives the
+  stream's cursor and returns the next one. See `docs/community-plugins.md`. Part of
+  #39. _hc12r_
+
+- **A failed plugin node logs what the plugin said.** The lines a plugin wrote before
+  it failed were dropped, leaving only its error. _hc12r_
+
 - **A hook for new pipelines.** `api.PipelinePostCreateHook` runs after a pipeline
   is created, imported or cloned, with the pipeline and the request, so a build on
   top of core can record who made it. Imported and cloned pipelines also get their

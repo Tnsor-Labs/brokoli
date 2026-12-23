@@ -133,6 +133,11 @@ type Runner struct {
 	// crash-survivable per-item retry needs durable per-instance output
 	// storage, deferred to #90 M3's larger per-instance dispatch work, same
 	// as #143's paginated-source case.
+	//
+	// unitPlans keeps how a source's read was divided, for the same retries:
+	// the results above belong to the units of one plan, and the source may
+	// have changed by the next.
+	unitPlans          sync.Map // item scope + node ID -> *extensions.UnitPlan
 	expansionResultsMu sync.RWMutex
 	expansionResults   map[string]map[string]*common.DataSet
 
@@ -1979,58 +1984,9 @@ func (r *Runner) runNodeLogic(node models.Node, input *common.DataSet, inputSche
 		return nodeExecutionResult{output: output, condition: &selected}, nil
 	}
 
-	// Check if an external executor handles this node type (enterprise: K8s, Docker)
 	for _, exec := range r.executors {
 		if exec != nil && exec.CanHandle(string(node.Type)) {
-			r.log(node.ID, models.LogLevelInfo, "Dispatching to %s executor", exec.Name())
-			result, err := exec.Execute(extensions.ExecutionContext{
-				RunID:      r.run.ID,
-				NodeID:     node.ID,
-				NodeType:   string(node.Type),
-				NodeName:   node.Name,
-				Config:     node.Config,
-				InputData:  input,
-				PipelineID: r.pipe.ID,
-
-				Attempt:        attempt,
-				IdempotencyKey: idempotencyKey,
-				// FencingGeneration left at its zero value — see
-				// extensions.ExecutionContext's doc comment.
-				Context: ctx,
-			})
-			if err != nil {
-				return nodeExecutionResult{}, err
-			}
-			for _, logLine := range result.Logs {
-				if logLine != "" {
-					r.log(node.ID, models.LogLevelInfo, "[%s] %s", exec.Name(), logLine)
-				}
-			}
-			if result.OutputData != nil {
-				ds, ok := result.OutputData.(*common.DataSet)
-				if !ok {
-					// Wrong type is always a bug in the executor, and it
-					// used to fall through to the empty success below,
-					// so the node reported success and the next node
-					// read nothing.
-					return nodeExecutionResult{}, fmt.Errorf(
-						"%s executor returned output of type %T for node %q; expected *common.DataSet",
-						exec.Name(), result.OutputData, node.ID)
-				}
-				return nodeExecutionResult{output: ds}, nil
-			}
-			if externalExecutorMustReturnData(node) {
-				// The executor claimed the node, ran without error, and
-				// handed back nothing. That used to be success with an
-				// empty dataset, so a pipeline continued on data that was
-				// never produced. Found the hard way: an executor that
-				// could not execute anything at all was indistinguishable
-				// from one whose node legitimately produced no rows.
-				return nodeExecutionResult{}, fmt.Errorf(
-					"%s executor returned no data for node %q (%s), which must produce a dataset; the executor accepted the node but produced nothing",
-					exec.Name(), node.ID, node.Type)
-			}
-			return nodeExecutionResult{}, nil
+			return outputExecutionResult(r.runOnExecutor(ctx, node, input, exec, attempt, idempotencyKey))
 		}
 	}
 	if !IsBuiltInNodeType(node.Type) {
@@ -2465,7 +2421,7 @@ func (r *Runner) savePhysicalPlan() {
 	if !ok {
 		return
 	}
-	plan, err := PlanPipeline(r.pipe)
+	plan, err := PlanPipeline(r.pipe, r.executors...)
 	if err != nil {
 		return
 	}

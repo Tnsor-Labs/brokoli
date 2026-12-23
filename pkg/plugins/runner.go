@@ -425,16 +425,15 @@ func (r *Runner) Discover(ctx context.Context, cfg Config) ([]Stream, error) {
 // special case handled here. The caller is expected to check
 // SupportsPlan first, same as it already resolves Kind before deciding
 // whether to Read or Write.
-func (r *Runner) Plan(ctx context.Context, cfg Config, stream string) ([]WorkUnit, error) {
-	payload, err := json.Marshal(PlanParams{Config: cfg, Stream: stream})
+//
+// state is the stream's cursor, as for Read. The result holds the units and,
+// in State, the cursor to store once all of them have been read.
+func (r *Runner) Plan(ctx context.Context, cfg Config, stream string, state map[string]interface{}) (*RunResult, error) {
+	payload, err := json.Marshal(PlanParams{Config: cfg, Stream: stream, State: state})
 	if err != nil {
 		return nil, fmt.Errorf("marshal plan params: %w", err)
 	}
-	result, err := r.Run(ctx, CmdPlan, payload, nil)
-	if err != nil {
-		return nil, err
-	}
-	return result.WorkUnits, nil
+	return r.Run(ctx, CmdPlan, payload, nil)
 }
 
 // Read runs the `read` command for a stream and collects records.
