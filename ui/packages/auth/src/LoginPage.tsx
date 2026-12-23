@@ -70,7 +70,6 @@ export function LoginPage({ defaultPath = '/pipelines' }: { defaultPath?: string
   const policyMet = Object.values(policy).every(Boolean)
 
   useEffect(() => {
-    if (isSetup) return
     authApi
       .methods()
       .then(setMethods)
@@ -79,7 +78,7 @@ export function LoginPage({ defaultPath = '/pipelines' }: { defaultPath?: string
         console.warn(`[brokoli-ui] could not load sign-in methods: ${errorMessage(e)}`)
         setMethods({ password: true, oauth: [] })
       })
-  }, [isSetup])
+  }, [])
 
   useEffect(() => {
     if (session.status === 'authenticated') navigate(from && from !== '/login' ? from : defaultPath, { replace: true })
@@ -239,6 +238,7 @@ export function LoginPage({ defaultPath = '/pipelines' }: { defaultPath?: string
         <footer className="bk-login-foot">
           <i aria-hidden="true" />
           Connected to {window.location.host}
+          {methods?.version && <span className="bk-login-version">Brokoli {methods.version}</span>}
         </footer>
       </section>
 

@@ -146,6 +146,10 @@
   border-radius: 50%;
   background: var(--bk-color-success);
 }
+.bk-login-version {
+  margin-left: auto;
+  white-space: nowrap;
+}
 .bk-sr-only {
   position: absolute;
   width: 1px;

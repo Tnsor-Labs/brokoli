@@ -34,6 +34,11 @@ reconstruct from git archaeology.
   `brokoli plugins rollback <name>` and `POST /api/plugins/{name}/rollback` return to
   the version before. ADR-016 records the design. Closes #511. _hc12r_
 
+- **The login screen names the server's version**, also on a fresh install before the
+  first administrator exists. `GET /api/auth/methods` carries it; `/api/system/info`
+  still needs a signed-in user. Closes #319.
+  _hc12r_
+
 - **Plugin source nodes resume incremental reads across runs.** A connector can
   emit a `state` cursor (the `MsgState` protocol message); the server now
   persists it per (pipeline, node, stream) after a successful run and passes it
