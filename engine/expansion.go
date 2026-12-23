@@ -794,6 +794,10 @@ func (r *Runner) fanOut(ctx context.Context, node models.Node, cfg *expansionCon
 	if err != nil {
 		return nil, err
 	}
+	scope := itemScope(ctx)
+	for i := range keys {
+		keys[i] = scope + keys[i]
+	}
 
 	parallel := cfg.parallelism(remote)
 	if remote && cfg.MaxParallel > parallel {

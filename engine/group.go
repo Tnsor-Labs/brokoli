@@ -41,6 +41,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -178,7 +179,7 @@ func (r *Runner) runMappedGroup(ctx context.Context, node models.Node, edgeInput
 	return r.fanOut(ctx, node, cfg, items, nodeAttempt, false, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
 		itemDS := &common.DataSet{Columns: columnsOf(items[i]), Rows: []common.DataRow{items[i]}}
 		out, err := r.executeMappedInstance(ctx, node, nodeAttempt, i, key, len(items), timeoutSec, false, func(ctx context.Context, fencingGen int64, dispatched bool) (*common.DataSet, string, error) {
-			ds, err := r.runGroupSubgraph(ctx, node, itemDS, key, nodeAttempt)
+			ds, err := r.runGroupSubgraph(withItemScope(ctx, node.ID, key), node, itemDS, key, nodeAttempt)
 			return ds, "", err
 		})
 		if err != nil {
@@ -196,12 +197,38 @@ func (r *Runner) runMappedGroup(ctx context.Context, node models.Node, edgeInput
 			if out == nil {
 				out = &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}
 			}
-			row := common.DataRow{"key": key, "rows": out.Rows, "columns": out.Columns}
+			row := common.DataRow{"key": strings.TrimPrefix(key, itemScope(ctx)), "rows": out.Rows, "columns": out.Columns}
 			return &common.DataSet{Columns: []string{"key", "rows", "columns"}, Rows: []common.DataRow{row}}, nil
 		default:
 			return out, nil
 		}
 	})
+}
+
+type itemScopeKey struct{}
+
+// itemScopeEscaper keeps the "/" that ends an id or a key apart from one
+// inside it: both may hold any text.
+var itemScopeEscaper = strings.NewReplacer("~", "~0", "/", "~1")
+
+// withItemScope marks what runs under ctx as running for one item of a
+// group. A node inside a group runs once per item under one node id, which
+// is unique only within that group, so its own instance keys repeat. Reused
+// results, attempts and records are found by node id and instance key:
+// without the group and item in the key, one item is handed another's
+// results. key is the item's instance key, scope included.
+func withItemScope(ctx context.Context, groupID, key string) context.Context {
+	outer := itemScope(ctx)
+	own := strings.TrimPrefix(key, outer)
+	return context.WithValue(ctx, itemScopeKey{},
+		outer+itemScopeEscaper.Replace(groupID)+"/"+itemScopeEscaper.Replace(own)+"/")
+}
+
+// itemScope is the prefix of every instance key made under ctx: the groups
+// and items it runs for, outermost first, or "" outside a group.
+func itemScope(ctx context.Context) string {
+	scope, _ := ctx.Value(itemScopeKey{}).(string)
+	return scope
 }
 
 // runGroupSubgraph executes one group item's subgraph in topological order,
@@ -315,8 +342,9 @@ func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, seed *
 
 		// A stable, item-and-node-scoped idempotency key, so a retry of the
 		// group re-running this item dedups an inner sink's writes rather
-		// than doubling them.
-		idemKey := fmt.Sprintf("%s:%s:%s", group.ID, itemKey, inner.ID)
+		// than doubling them. The run is part of it: the next run writes its
+		// own rows.
+		idemKey := fmt.Sprintf("%s:%s:%s:%s", r.run.ID, group.ID, itemKey, inner.ID)
 		res, err := r.runNodeLogic(inner, input, nil, allInputs, make([]columnSchema, len(allInputs)), innerOutputs, nodeAttempt, idemKey, ctx, 0)
 		if err != nil {
 			return nil, fmt.Errorf("group %s (%s) item %s: inner node %q (%s): %w", group.Name, group.ID, itemKey, inner.Name, inner.ID, err)
