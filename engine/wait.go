@@ -448,7 +448,9 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 	defer func() { <-e.runSem }()
 
 	common.SLog().Info("parked run woken", common.RunAttr(runID), common.PipelineAttr(pipe.ID))
-	return runner.Execute()
+	finished, err := runner.Execute()
+	e.startDependents(finished)
+	return finished, err
 }
 
 // TimeoutParkedRun fails a parked run whose wait expired, naming the
@@ -483,6 +485,7 @@ func (e *Engine) TimeoutParkedRun(w models.ParkedWait, now time.Time) {
 		timedOut.OrgID, timedOut.PipelineName = pipe.OrgID, pipe.Name
 	}
 	e.eventCh <- timedOut
+	e.startDependents(&models.Run{ID: w.RunID, PipelineID: w.PipelineID, Status: models.RunStatusFailed})
 	common.SLog().Warn("parked run timed out", common.RunAttr(w.RunID), "node", w.NodeID, "error", msg)
 }
 

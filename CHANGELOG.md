@@ -81,6 +81,10 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A trigger dependency starts its pipeline however the upstream run was started.** On a
+  server that runs pipelines itself, only scheduled and webhook runs of the upstream did. A
+  run started from the UI or the API, a retry, and a run that had parked on a `wait` node
+  finished without starting what depends on them. _hc12r_
 - **The editor of a read-only pipeline uses its whole width.** The canvas was squeezed into
   the column of the node library, which a read-only pipeline does not show. _hc12r_
 - **A paginated API read is complete, or it fails.** A read that reached the limit of
