@@ -1,6 +1,6 @@
 # ADR-042: Native BigQuery backend
 
-**Status:** proposed
+**Status:** accepted. Phase 1 is built
 **Date:** 2026-09-27
 
 ## Context

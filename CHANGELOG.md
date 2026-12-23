@@ -75,6 +75,9 @@ reconstruct from git archaeology.
   runs, and its result is read in batches. `NUMERIC` values are numbers, not fractions such
   as `5/4`, and dates, arrays and structs have the shapes other databases give. A node ID
   with capitals or spaces no longer makes BigQuery refuse the job's labels. _hc12r_
+- **A BigQuery sink refuses a mode it does not have.** A mode such as `merge` was
+  ignored and the rows were appended. An `upsert` is now reported when the pipeline is
+  saved, if the node names a `uri`; before, only the run refused it. _hc12r_
 
 - **Change data capture applies `TRUNCATE`.** A Migrate node with `cdc: true` ignored it, so
   the destination kept every row and nothing said so. It now empties the destination, or

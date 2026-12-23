@@ -23,6 +23,9 @@ func (r *WriteRefusal) Unwrap() error { return r.Reason }
 var errOracleWrite = errors.New("Oracle connections are read-only in this build: " +
 	"source_db and migrate sources can read from Oracle, but sink_db and migrate cannot write to it yet")
 
+var errBigQueryUpsert = errors.New("BigQuery does not support upsert in this build: a merge bills a scan of the whole " +
+	"table on every write. Append or overwrite instead")
+
 var errClickHouseUpsert = errors.New(
 	"ClickHouse has no upsert: there is no synchronous merge to map mode: upsert onto -- " +
 		"ReplacingMergeTree deduplicates eventually, at merge time, which is a different promise. " +
@@ -55,11 +58,14 @@ var errClickHouseUpsert = errors.New(
 // one an Oracle user sees. Overwrite would be worse than refused: TRUNCATE
 // commits in Oracle, so a failed load would leave the table emptied.
 //
+// BigQuery loads replace or append. Upsert would be a MERGE, which bills a
+// scan of the whole target table on every write (ADR-042).
+//
 // This is the only statement of the rule. The run calls it before writing,
 // ValidatePipeline surfaces its refusals early (earlyWriteRefusal), and it is
 // exported so an SDK that mirrors the rule can check its copy against this one.
-// A refusal is a *WriteRefusal. A ClickHouse mode that does not exist is an
-// ordinary error: the mode is wrong, not the database.
+// A refusal is a *WriteRefusal. A ClickHouse or BigQuery mode that does not
+// exist is an ordinary error: the mode is wrong, not the database.
 func RefuseUnearnedWrite(uri, mode string) error {
 	if err := refuseDatabricksWrite(uri); err != nil {
 		return &WriteRefusal{Database: "databricks", Reason: err}
@@ -67,26 +73,31 @@ func RefuseUnearnedWrite(uri, mode string) error {
 	if err := refuseRedshiftWrite(uri); err != nil {
 		return &WriteRefusal{Database: "redshift", Reason: err}
 	}
+	if isBigQueryURI(uri) {
+		return refuseMode("BigQuery", mode, &WriteRefusal{Database: "bigquery", Reason: errBigQueryUpsert})
+	}
 	switch dialectForURI(uri) {
 	case "snowflake":
 		return &WriteRefusal{Database: "snowflake", Reason: errSnowflakeWrite}
 	case "oracle":
 		return &WriteRefusal{Database: "oracle", Reason: errOracleWrite}
 	case "clickhouse":
-		return refuseClickHouseMode(mode)
+		return refuseMode("ClickHouse", mode, &WriteRefusal{Database: "clickhouse", Reason: errClickHouseUpsert})
 	default:
 		return nil
 	}
 }
 
-func refuseClickHouseMode(mode string) error {
+// refuseMode is the rule of a database that can append and replace, and
+// refuses upsert.
+func refuseMode(database, mode string, upsert *WriteRefusal) error {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "", ModeAppend, ModeOverwrite, "replace":
 		return nil
 	case ModeUpsert:
-		return &WriteRefusal{Database: "clickhouse", Reason: errClickHouseUpsert}
+		return upsert
 	default:
-		return fmt.Errorf("ClickHouse write mode %q is not supported", mode)
+		return fmt.Errorf("%s write mode %q is not supported", database, mode)
 	}
 }
 

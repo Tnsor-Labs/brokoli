@@ -19,6 +19,9 @@ func TestRefuseUnearnedWriteNamesTheDatabase(t *testing.T) {
 		{"clickhouse://db/shop", " Upsert ", "clickhouse"},
 		{"clickhouse://db/shop", ModeAppend, ""},
 		{"clickhouse://db/shop", ModeOverwrite, ""},
+		{"bigquery://project/shop", " Upsert ", "bigquery"},
+		{"bigquery://project/shop", "", ""},
+		{"bigquery://project/shop", "Replace", ""},
 		{"postgres://db/shop", ModeUpsert, ""},
 	}
 	for _, c := range cases {
@@ -36,11 +39,13 @@ func TestRefuseUnearnedWriteNamesTheDatabase(t *testing.T) {
 	}
 }
 
-func TestAnUnknownClickHouseModeIsNotAWriteRefusal(t *testing.T) {
-	err := RefuseUnearnedWrite("clickhouse://db/shop", "merge")
-	var refusal *WriteRefusal
-	if err == nil || errors.As(err, &refusal) {
-		t.Fatalf("err = %#v, want an ordinary error", err)
+func TestAnUnknownModeIsNotAWriteRefusal(t *testing.T) {
+	for _, uri := range []string{"clickhouse://db/shop", "bigquery://project/shop"} {
+		err := RefuseUnearnedWrite(uri, "merge")
+		var refusal *WriteRefusal
+		if err == nil || errors.As(err, &refusal) {
+			t.Fatalf("%s: err = %#v, want an ordinary error", uri, err)
+		}
 	}
 }
 
@@ -58,6 +63,8 @@ func TestValidationSurfacesTheRunsOwnRefusal(t *testing.T) {
 		{"clickhouse://db/shop", ModeUpsert, true, false},
 		{"clickhouse://db/shop", ModeAppend, false, false},
 		{"clickhouse://db/shop", "merge", false, false},
+		{"bigquery://project/shop", ModeUpsert, true, false},
+		{"bigquery://project/shop", ModeAppend, false, false},
 		{"postgres://db/shop", ModeAppend, false, false},
 	}
 	for _, c := range cases {
