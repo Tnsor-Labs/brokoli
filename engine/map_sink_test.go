@@ -183,7 +183,7 @@ func TestAMappedSinkDBUpsertsEachPartition(t *testing.T) {
 	conn, config := newTable(t, f)
 	run, logs := runMappedSinkPipeline(t, f, regionOrders, models.NodeTypeSinkDB,
 		mapped(config, map[string]interface{}{"group_by": "region", "on_item_failure": "skip", "max_parallel": float64(1)}))
-	if run.Status != models.RunStatusSuccess || !strings.Contains(logs, "1 of 2 item(s) failed") {
+	if run.Status != models.RunStatusSuccess || !strings.Contains(logs, "1 of 2 item(s) failed") || !strings.Contains(logs, "1 of 2 item(s) written") {
 		t.Fatalf("run %s\n%s", run.Status, logs)
 	}
 	if got := ids(t, conn); got != "north:a north:c north:e" {

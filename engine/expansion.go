@@ -960,6 +960,10 @@ func (r *Runner) fanOut(ctx context.Context, node models.Node, cfg *expansionCon
 	if err != nil {
 		return nil, fmt.Errorf("node %s (%s): combining %d expansion instance result(s): %w", node.Name, node.ID, len(results), err)
 	}
+	if mappableSinks[node.Type] {
+		r.log(node.ID, models.LogLevelInfo, "expansion: %d of %d item(s) written", len(results), len(items))
+		return combined, nil
+	}
 	r.log(node.ID, models.LogLevelInfo, "expansion: combined %d instance result(s) into %d rows (%d columns)",
 		len(results), len(combined.Rows), len(combined.Columns))
 	return combined, nil
