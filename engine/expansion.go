@@ -63,6 +63,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -204,6 +205,9 @@ type expansionConfig struct {
 	// KeyColumn names the item column whose value is the instance key
 	// (map's "key"). Empty means index keys (idx:N).
 	KeyColumn string
+	// GroupBy names the columns whose values split a sink's input into
+	// items (map's "group_by"), and which are then the instance key.
+	GroupBy []string
 	// MaxParallel is the declared number of items to run at once, or 0
 	// when the config does not say (see parallelism).
 	MaxParallel int
@@ -268,7 +272,7 @@ func mapUnsupportedError(n models.Node) error {
 	if _, ok := n.Config["map"]; !ok || mappableTypes[n.Type] || n.Type == models.NodeTypeGroup {
 		return nil
 	}
-	return fmt.Errorf("node %s (%s): 'map' is not supported on %s nodes in this version; code, task, source_db and source_api nodes can map", n.Name, n.ID, n.Type)
+	return fmt.Errorf("node %s (%s): 'map' is not supported on %s nodes in this version; %s nodes can map", n.Name, n.ID, n.Type, strings.Join(MappableNodeTypes(), ", "))
 }
 
 // mappableTypes are the node types a `map` block can fan out.
@@ -277,6 +281,9 @@ var mappableTypes = map[models.NodeType]bool{
 	models.NodeTypeSourceDB:  true,
 	models.NodeTypeSourceAPI: true,
 	models.NodeTypeTask:      true,
+	models.NodeTypeSinkFile:  true,
+	models.NodeTypeSinkDB:    true,
+	models.NodeTypeSinkAPI:   true,
 }
 
 // CheckMapSupported is mapUnsupportedError for callers outside the
@@ -390,9 +397,9 @@ func parseMapConfig(node models.Node) (*expansionConfig, error) {
 	}
 	for k := range block {
 		switch k {
-		case "over", "key", "max_items", "max_parallel", "on_item_failure":
+		case "over", "key", "group_by", "max_items", "max_parallel", "on_item_failure":
 		default:
-			return nil, fmt.Errorf("%s: 'map.%s' is not a map setting; the settings are over, key, max_items, max_parallel and on_item_failure", where, k)
+			return nil, fmt.Errorf("%s: 'map.%s' is not a map setting; the settings are over, key, group_by, max_items, max_parallel and on_item_failure", where, k)
 		}
 	}
 	limits := currentMapLimits()
@@ -424,6 +431,28 @@ func parseMapConfig(node models.Node) (*expansionConfig, error) {
 			return nil, fmt.Errorf("%s: 'map.key' must be the name of an item column", where)
 		}
 		cfg.KeyColumn = key
+	}
+	if raw, ok := block["group_by"]; ok {
+		if !mappableSinks[node.Type] {
+			return nil, fmt.Errorf("%s: 'map.group_by' is for sinks; a %s node maps over rows", where, node.Type)
+		}
+		if cfg.KeyColumn != "" {
+			return nil, fmt.Errorf("%s: 'map.key' and 'map.group_by' cannot both be set: the group_by values are the key", where)
+		}
+		if column, ok := raw.(string); ok {
+			raw = []interface{}{column}
+		}
+		columns, ok := raw.([]interface{})
+		if !ok || len(columns) == 0 {
+			return nil, fmt.Errorf("%s: 'map.group_by' must be a column name or a list of them", where)
+		}
+		for _, c := range columns {
+			column, _ := c.(string)
+			if strings.TrimSpace(column) == "" || slices.Contains(cfg.GroupBy, column) {
+				return nil, fmt.Errorf("%s: 'map.group_by' must be a column name or a list of them, each once", where)
+			}
+			cfg.GroupBy = append(cfg.GroupBy, column)
+		}
 	}
 	positive := func(name string) (int, error) {
 		raw, ok := block[name]
@@ -470,6 +499,19 @@ func parseMapConfig(node models.Node) (*expansionConfig, error) {
 // items can never share an identity that resume and retries rely on.
 func instanceKeys(node models.Node, cfg *expansionConfig, items []common.DataRow) ([]string, error) {
 	keys := make([]string, len(items))
+	if len(cfg.GroupBy) > 0 {
+		for i, item := range items {
+			key, err := partitionKey(cfg.GroupBy, item)
+			if err != nil {
+				return nil, fmt.Errorf("node %s (%s): item %d %w", node.Name, node.ID, i+1, err)
+			}
+			if len(key) > maxKeyLength {
+				return nil, fmt.Errorf("node %s (%s): item %d's key is %d characters, over the %d a key may have (map.group_by)", node.Name, node.ID, i+1, len(key), maxKeyLength)
+			}
+			keys[i] = "key:" + key
+		}
+		return keys, nil
+	}
 	if cfg.KeyColumn == "" {
 		for i := range items {
 			keys[i] = deriveInstanceKey(i)

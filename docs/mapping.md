@@ -1,6 +1,6 @@
 # Mapping a node over a collection
 
-A `code`, `task`, `source_db` or `source_api` node with a `map` block runs
+A `code`, `task`, `source_db`, `source_api` or sink node with a `map` block runs
 once per item of an upstream node's output, instead of once. Each item runs as its own
 instance, with its own status, and the node's output is every item's
 output combined. This is the first part of
@@ -8,7 +8,7 @@ output combined. This is the first part of
 
 For a `code` or `task` node each item is its input; for a `source_db` node
 each item's values are bound into the query, and for a `source_api` node
-into the request.
+into the request. A sink writes one partition of its input per item.
 
 - [When to map](#when-to-map)
 - [The `map` block](#the-map-block)
@@ -16,6 +16,7 @@ into the request.
 - [Mapping a `task` node](#mapping-a-task-node)
 - [Mapping a `source_db` node](#mapping-a-source_db-node)
 - [Mapping a `source_api` node](#mapping-a-source_api-node)
+- [Mapping a sink](#mapping-a-sink)
 - [Keys](#keys)
 - [How many items run at once](#how-many-items-run-at-once)
 - [When an item fails](#when-an-item-fails)
@@ -60,6 +61,7 @@ than one run per row.
 | --- | --- | --- |
 | `over` | yes | The upstream node whose output rows are the items, by node ID. There must be an edge from it to this node. To zip several collections item by item, give an object of name to node ID instead: `{"file": "files", "schema": "schemas"}`. Every named collection must then have the same number of rows, and each item is that index's row from each of them, merged. |
 | `key` | no | The item column whose value identifies the item. See [Keys](#keys). Without it, items are identified by position. |
+| `group_by` | no | For sinks only: the column, or list of columns, whose values split the input into items. See [Mapping a sink](#mapping-a-sink). Not together with `key`. |
 | `max_items` | no | The most items the node may fan out into. More items fail the node. Default 1000, or what the server sets; at most 100000, or the server's ceiling. See [Limits](#limits). |
 | `max_parallel` | no | How many items run at once. Default 4, or what the server sets; at most 64, or the server's ceiling. See [How many items run at once](#how-many-items-run-at-once). |
 | `on_item_failure` | no | `fail` (default), `continue` or `skip`. See [When an item fails](#when-an-item-fails). |
@@ -260,6 +262,53 @@ A mapped `source_api` runs its items on the server or worker running the
 node, never as remote pagination instances. A dry run maps only the first 3
 items.
 
+## Mapping a sink
+
+A sink with a `map` block splits its input and writes each part as an item of
+its own. `group_by` names the columns to split by: every distinct value is one
+item, and the item writes all of its rows, in the order they came.
+
+```json
+{
+  "id": "per_region",
+  "type": "sink_file",
+  "config": {
+    "conn_id": "lake",
+    "path": "orders/region=${item.region}/day=${item.day}/orders.csv",
+    "map": {"over": "orders", "group_by": ["region", "day"], "max_parallel": 8}
+  }
+}
+```
+
+An item's values are those of its `group_by` columns. Without `group_by` every
+row is an item, and all of its columns are its values. A row without a value in
+a `group_by` column fails the node before anything is written.
+
+What an item may do depends on the sink:
+
+- **`sink_file`** must have an item value in `path`, or every item would write
+  over the last. A value becomes part of a file or directory name as it is, so
+  one that is empty, or has a slash, a backslash or a control character, fails
+  its item, as does one that makes a directory of `.` or `..`. Two items that
+  come out at the same path fail the node before anything is written.
+- **`sink_api`** sends each item's rows in its own requests. Item values may be
+  in the url's path or query, a `headers` value and a JSON `body_template`,
+  encoded as they are for a [`source_api`](#mapping-a-source_api-node).
+- **`sink_db`** must have `"mode": "upsert"`. Each item commits on its own, so
+  if one fails and the run is resumed, all of them write again: an append would
+  store those rows twice. For the same reason of one table and many items,
+  `create_table` and `truncate` are refused. It takes no item values, because a
+  table name cannot come from data. Two items that hold the same `key_columns`
+  value fail the node before anything is written, because which one stayed would
+  be chance.
+
+An item that fails does not undo the ones that succeeded: a file or a commit
+that is done stays done. A retry within the run writes only the items that
+failed.
+
+The whole input is in memory while a sink maps, unlike a sink that streams it.
+Items are written by the server or worker that runs the node.
+
 ## Keys
 
 Every item has an instance key, recorded with its status and used to
@@ -270,7 +319,9 @@ recognise it on a retry.
   must be unique, and a key may be at most 256 characters. A missing, null,
   duplicate or longer value fails the node before any item runs, naming the
   items.
-- Without `key`, the key is the item's position, `idx:0`, `idx:1` and so on.
+- With `group_by`, the key is `key:<value>` of that column. For several columns
+  the values are percent-encoded and joined by a slash: `key:north/2026-12-01`.
+- Without `key` or `group_by`, the key is the item's position, `idx:0`, `idx:1` and so on.
   A position identifies the item only as long as the upstream output keeps
   its order, so set `key` when the upstream can reorder or gain rows.
 
@@ -374,14 +425,15 @@ items, keys or another failure policy, write `map` instead.
 
 ## What cannot map yet
 
-`code`, `task`, `source_db` and `source_api` nodes can map in this version.
+`code`, `task`, `source_db`, `source_api`, `sink_file`, `sink_db` and
+`sink_api` nodes can map in this version.
 A `map` block on any other node type is refused when the pipeline is saved,
 and again when the node runs, so a pipeline stored before the check cannot
 run that node once over its whole input as if the block were not there:
 
 ```text
-node Out (out): 'map' is not supported on sink_file nodes in this version; code, task, source_db and source_api nodes can map
+node Both (both): 'map' is not supported on join nodes in this version; code, sink_api, sink_db, sink_file, source_api, source_db, task nodes can map
 ```
 
-Mapping sinks, groups of nodes and calls to other pipelines are the next
-phases of [ADR-050](adr/050-dynamic-pipelines.md), tracked in issue #972.
+To run several nodes per item, use a mapped group, described in
+[ADR-050](adr/050-dynamic-pipelines.md).
