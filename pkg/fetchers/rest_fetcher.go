@@ -35,8 +35,16 @@ var (
 // misbehaving or misconfigured API (e.g. a next_link/cursor that never
 // terminates) — legitimate paginated sources are expected to terminate via
 // their own max_records/end_flag/total_pages/empty-page signal long before
-// this is reached.
-const maxPaginationPages = 100000
+// this is reached. Reaching it is an error, because the rows read so far are
+// not the whole result. A var so tests can lower it.
+var maxPaginationPages = 100000
+
+// errPageRepeats is a server naming the page just read as the next one.
+var errPageRepeats = errors.New("the server gives the same page as the next one, so the read would never end")
+
+func errTooManyPages() error {
+	return fmt.Errorf("pagination did not end after %d pages: check how it ends, or set max_records", maxPaginationPages)
+}
 
 // defaultPageRetries is how many times a single failed page fetch is
 // retried before the whole source_api node fails, when the node config
@@ -813,7 +821,7 @@ func (f *RESTFetcher) paginateOffset(source string, baseOptions RequestOptions, 
 		}
 		offset += batch * pageSize
 	}
-	return nil
+	return errTooManyPages()
 }
 
 func (f *RESTFetcher) paginateNumbered(source string, baseOptions RequestOptions, cfg map[string]interface{}, fetchPage fetchPageFunc, appendPage appendPageFunc, maxConcurrency int, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
@@ -878,7 +886,7 @@ func (f *RESTFetcher) paginateNumbered(source string, baseOptions RequestOptions
 		}
 		page += batch
 	}
-	return nil
+	return errTooManyPages()
 }
 
 func (f *RESTFetcher) paginateCursor(source string, baseOptions RequestOptions, cfg map[string]interface{}, fetchPage fetchPageFunc, appendPage appendPageFunc, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
@@ -922,10 +930,13 @@ func (f *RESTFetcher) paginateCursor(source string, baseOptions RequestOptions, 
 		if nextCursor == "" {
 			return nil
 		}
+		if nextCursor == cursor {
+			return fmt.Errorf("pagination cursor page: %w", errPageRepeats)
+		}
 		cursor = nextCursor
 		checkpoint(pagesFetched+1, PaginationCheckpoint{Cursor: cursor})
 	}
-	return nil
+	return errTooManyPages()
 }
 
 func (f *RESTFetcher) paginateNextLink(source string, baseOptions RequestOptions, cfg map[string]interface{}, fetchPage fetchPageFunc, appendPage appendPageFunc, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
@@ -964,6 +975,9 @@ func (f *RESTFetcher) paginateNextLink(source string, baseOptions RequestOptions
 		if next == "" {
 			return nil
 		}
+		if next == nextURL && len(opts.Params) == 0 {
+			return fmt.Errorf("pagination next_link page: %w", errPageRepeats)
+		}
 		// The next-page URL is expected to be a complete, ready-to-use URL
 		// (that's the point of next_link pagination) — subsequent requests
 		// send no extra query params of their own.
@@ -971,7 +985,7 @@ func (f *RESTFetcher) paginateNextLink(source string, baseOptions RequestOptions
 		opts.Params = nil
 		checkpoint(pagesFetched+1, PaginationCheckpoint{NextURL: nextURL})
 	}
-	return nil
+	return errTooManyPages()
 }
 
 func (f *RESTFetcher) paginateLinkHeader(source string, baseOptions RequestOptions, cfg map[string]interface{}, fetchPage fetchPageFunc, appendPage appendPageFunc, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
@@ -1002,11 +1016,14 @@ func (f *RESTFetcher) paginateLinkHeader(source string, baseOptions RequestOptio
 		if next == "" {
 			return nil
 		}
+		if next == nextURL && len(opts.Params) == 0 {
+			return fmt.Errorf("pagination link_header page: %w", errPageRepeats)
+		}
 		nextURL = next
 		opts.Params = nil
 		checkpoint(pagesFetched+1, PaginationCheckpoint{NextURL: nextURL})
 	}
-	return nil
+	return errTooManyPages()
 }
 
 // parseLinkHeader extracts the URL for the given rel value out of an RFC

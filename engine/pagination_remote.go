@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -84,7 +85,7 @@ func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType st
 	var columns []string
 	pagesFetched := 0
 	for pagesFetched < remotePaginationMaxPages {
-		batch := minRemote(maxConcurrency, remotePaginationMaxPages-pagesFetched)
+		batch := min(maxConcurrency, remotePaginationMaxPages-pagesFetched)
 		specs := make([]remotePageSpec, batch)
 		for i := range specs {
 			pageNumber := pagesFetched + i
@@ -109,9 +110,7 @@ func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType st
 			if result.data == nil {
 				return nil, true, fmt.Errorf("pagination page %s returned no dataset", specs[i].instanceKey)
 			}
-			if len(columns) == 0 {
-				columns = append(columns, result.data.Columns...)
-			}
+			columns = mergeColumns(columns, result.data.Columns)
 			allRows = append(allRows, result.data.Rows...)
 			pagesFetched++
 			if maxRecords > 0 && len(allRows) >= maxRecords {
@@ -143,8 +142,8 @@ func buildRemotePageSpec(strategy string, cfg map[string]interface{}, index int)
 		return remotePageSpec{
 			instanceKey: fmt.Sprintf("page-%d", index),
 			params: map[string]string{
-				stringOptRemote(cfg, "offset_param", "offset"): strconvRemote(offset),
-				stringOptRemote(cfg, "limit_param", "limit"):   strconvRemote(pageSize),
+				stringOptRemote(cfg, "offset_param", "offset"): strconv.Itoa(offset),
+				stringOptRemote(cfg, "limit_param", "limit"):   strconv.Itoa(pageSize),
 			},
 		}
 	}
@@ -152,7 +151,7 @@ func buildRemotePageSpec(strategy string, cfg map[string]interface{}, index int)
 	return remotePageSpec{
 		instanceKey: fmt.Sprintf("page-%d", page),
 		params: map[string]string{
-			stringOptRemote(cfg, "page_param", "page"): strconvRemote(page),
+			stringOptRemote(cfg, "page_param", "page"): strconv.Itoa(page),
 		},
 	}
 }
@@ -238,7 +237,7 @@ func remotePageRetryDelay(backoff string, attempt int) time.Duration {
 	if strings.EqualFold(backoff, "fixed") {
 		return time.Second
 	}
-	seconds := 1 << minRemote(attempt, 5)
+	seconds := 1 << min(attempt, 5)
 	return time.Duration(seconds) * time.Second
 }
 
@@ -265,15 +264,4 @@ func stringOptRemote(cfg map[string]interface{}, key, fallback string) string {
 		return value
 	}
 	return fallback
-}
-
-func strconvRemote(value int) string {
-	return fmt.Sprintf("%d", value)
-}
-
-func minRemote(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

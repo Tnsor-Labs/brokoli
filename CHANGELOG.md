@@ -70,6 +70,11 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A paginated API read is complete, or it fails.** A read that reached the limit of
+  100,000 pages ended as a success with the rows it had. It is an error now, and so is a
+  server that gives the page just read as the next one, which repeated its rows up to
+  that limit. When workers fetch the pages, a field that first appears on a later page
+  keeps its column; only the first page's columns were kept. _hc12r_
 - **BigQuery sources work in a run.** Every `source_db` node with a BigQuery connection
   failed with `BigQuery does not support streaming query in this build`. The query now
   runs, and its result is read in batches. `NUMERIC` values are numbers, not fractions such
