@@ -163,7 +163,7 @@ func TestAdapterNamesItsDistribution(t *testing.T) {
 		models.ConnTypePostgres: "dbt-postgres",
 		models.ConnTypeMySQL:    "dbt-mysql",
 	} {
-		a, ok := dbtAdapterFor(connType)
+		a, ok := dbtAdapters[connType]
 		if !ok {
 			t.Errorf("%s has no adapter", connType)
 			continue
@@ -175,7 +175,7 @@ func TestAdapterNamesItsDistribution(t *testing.T) {
 			t.Errorf("%s has no default port", connType)
 		}
 	}
-	if _, ok := dbtAdapterFor(models.ConnTypeSnowflake); ok {
+	if _, ok := dbtAdapters[models.ConnTypeSnowflake]; ok {
 		t.Error("snowflake should not claim an adapter while Brokoli cannot read it back")
 	}
 }

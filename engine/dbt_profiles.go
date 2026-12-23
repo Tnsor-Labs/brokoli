@@ -230,13 +230,6 @@ func yamlString(s string) string {
 // untrusted text in a structural position.
 func yamlKey(s string) string { return yamlString(s) }
 
-// dbtAdapterFor reports the adapter a connection type needs, for an error
-// that tells an operator what to install.
-func dbtAdapterFor(t models.ConnectionType) (dbtAdapter, bool) {
-	a, ok := dbtAdapters[t]
-	return a, ok
-}
-
 // generateDBTProfileForNode resolves a node's connection and writes a
 // profile for it.
 //

@@ -191,9 +191,6 @@ func TestScopedListMethods(t *testing.T) {
 	}
 }
 
-//go:fix inline
-func ptrTime(t time.Time) *time.Time { return new(t) }
-
 // Pipelines read, changed and listed through the scope (ADR-049): a member
 // of both workspaces, working in wsA, reads wsB's pipeline but changes only
 // wsA's, and no write moves a pipeline out of the workspace.

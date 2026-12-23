@@ -182,3 +182,8 @@ func TestAnUnknownRoleHoldsNothing(t *testing.T) {
 		}
 	}
 }
+
+// fallbackPermissionMiddleware is the gate without agents.
+func fallbackPermissionMiddleware(perm models.Permission) func(http.Handler) http.Handler {
+	return fallbackPermissionMiddlewareWith(perm, nil)
+}

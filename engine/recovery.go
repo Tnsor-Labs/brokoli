@@ -3,10 +3,11 @@ package engine
 import (
 	"context"
 	"fmt"
-	"github.com/Tnsor-Labs/brokoli/extensions"
 	"slices"
 	"sync/atomic"
 	"time"
+
+	"github.com/Tnsor-Labs/brokoli/extensions"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"

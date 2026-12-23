@@ -67,3 +67,9 @@ func TestRateLimiterStillLimits(t *testing.T) {
 		t.Fatalf("codes = %v, want 200 200 429 429 (2 tokens, no time to refill)", codes)
 	}
 }
+
+func (rl *rateLimiter) visitorCount() int {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	return len(rl.visitors)
+}

@@ -78,9 +78,6 @@ func (e *routingTestExecutor) lastInput(nodeID string) *common.DataSet {
 	return inputs[len(inputs)-1]
 }
 
-//go:fix inline
-func boolPointer(value bool) *bool { return new(value) }
-
 func runRoutingPipeline(t *testing.T, pipeline *models.Pipeline, executors ...extensions.NodeExecutor) (*models.Run, *store.SQLiteStore) {
 	t.Helper()
 	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "routing.db"))

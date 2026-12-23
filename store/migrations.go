@@ -182,18 +182,3 @@ func checkMigrationList(migrations []migration) error {
 	}
 	return nil
 }
-
-// schemaVersion reports the highest migration version db has recorded.
-func schemaVersion(db *sql.DB) (int, error) {
-	applied, err := appliedMigrations(db)
-	if err != nil {
-		return 0, err
-	}
-	max := 0
-	for v := range applied {
-		if v > max {
-			max = v
-		}
-	}
-	return max, nil
-}

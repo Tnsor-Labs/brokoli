@@ -550,7 +550,7 @@ func truncateList(items []string, max int) string {
 	var result strings.Builder
 	for i, item := range items {
 		if i >= max {
-			result.WriteString(fmt.Sprintf(", ...+%d more", len(items)-max))
+			fmt.Fprintf(&result, ", ...+%d more", len(items)-max)
 			break
 		}
 		if i > 0 {
@@ -911,7 +911,7 @@ func (r *Runner) runQualityCheck(node models.Node, input *common.DataSet) (*comm
 			if len(vs) > 40 {
 				vs = vs[:40] + "..."
 			}
-			sample.WriteString(fmt.Sprintf("%s=%s", k, vs))
+			fmt.Fprintf(&sample, "%s=%s", k, vs)
 			count++
 		}
 		r.log(node.ID, models.LogLevelInfo, "  Sample row: {%s}", sample.String())
@@ -955,13 +955,13 @@ func (r *Runner) runQualityCheck(node models.Node, input *common.DataSet) (*comm
 
 	if result.ShouldBlock() {
 		var errMsg strings.Builder
-		errMsg.WriteString(fmt.Sprintf("quality check failed: %d/%d checks failed on %d rows", failCount, len(result.Results), len(input.Rows)))
+		fmt.Fprintf(&errMsg, "quality check failed: %d/%d checks failed on %d rows", failCount, len(result.Results), len(input.Rows))
 		for _, cr := range result.Results {
 			if !cr.Passed {
-				errMsg.WriteString(fmt.Sprintf("\n  FAIL: %s(%s) — %s", cr.Check.Rule, cr.Check.Column, cr.Message))
+				fmt.Fprintf(&errMsg, "\n  FAIL: %s(%s) — %s", cr.Check.Rule, cr.Check.Column, cr.Message)
 			}
 		}
-		return nil, fmt.Errorf("%s", errMsg.String())
+		return nil, errors.New(errMsg.String())
 	}
 
 	// Pass data through

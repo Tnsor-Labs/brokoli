@@ -428,13 +428,6 @@ func decodeDatasetRef(r io.Reader, ref *artifact.DatasetRef) (*common.DataSet, e
 	}
 }
 
-// spilledCount reports how many outputs are currently held by reference.
-func (o *nodeOutputs) spilledCount() int {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return len(o.spilled)
-}
-
 // estimateEncodedSize approximates how many bytes ds would occupy in the
 // NDJSON encoding, without encoding all of it.
 //

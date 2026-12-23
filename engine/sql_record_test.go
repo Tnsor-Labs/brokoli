@@ -374,9 +374,6 @@ func TestRecordedSQL_DryRunRecordsNothing(t *testing.T) {
 	}
 }
 
-//go:fix inline
-func ptrTime(t time.Time) *time.Time { return new(t) }
-
 // forceBatch disables ADR-019 reference passing, so a source_db takes the
 // materialising path (runSourceDB) instead of the streamed one
 // (runSourceDBStreamed).

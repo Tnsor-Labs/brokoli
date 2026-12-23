@@ -555,18 +555,8 @@ func systemInfo(s store.Store, e *engine.Engine) http.HandlerFunc {
 	}
 }
 
-// fallbackPermissionMiddleware is the open-source permission gate, used
-// whenever the enterprise Team extension is not supplying real RBAC.
-//
-// It is a package-level function rather than a closure inside
-// RegisterRoutes so that it can be driven directly by a test. A gate
-// that can only be exercised by standing up the whole router is a gate
-// whose refusals nobody checks.
-func fallbackPermissionMiddleware(perm models.Permission) func(http.Handler) http.Handler {
-	return fallbackPermissionMiddlewareWith(perm, nil)
-}
-
-// fallbackPermissionMiddlewareWith is fallbackPermissionMiddleware that
+// fallbackPermissionMiddlewareWith is the open-source permission gate, used
+// whenever the enterprise Team extension is not supplying real RBAC. It
 // decides for an agent (ADR-046) by pc: its role's permissions narrowed to
 // its owner's. Without pc an agent is refused.
 func fallbackPermissionMiddlewareWith(perm models.Permission, pc *PermissionChecker) func(http.Handler) http.Handler {

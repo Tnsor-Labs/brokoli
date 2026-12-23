@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 	"math"
 	"net/url"
 	"os"
@@ -14,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 

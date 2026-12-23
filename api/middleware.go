@@ -125,12 +125,6 @@ func newRateLimiter(requestsPerSecond int, now func() time.Time) *rateLimiter {
 	}
 }
 
-func (rl *rateLimiter) visitorCount() int {
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
-	return len(rl.visitors)
-}
-
 func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Skip rate limiting for static assets and WebSocket

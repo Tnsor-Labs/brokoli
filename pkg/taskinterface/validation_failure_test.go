@@ -124,6 +124,3 @@ func TestDescribeValueKind_NeverIncludesContent(t *testing.T) {
 		})
 	}
 }
-
-//go:fix inline
-func intPtr(i int) *int { return new(i) }

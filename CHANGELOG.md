@@ -31,6 +31,8 @@ reconstruct from git archaeology.
 
 ### Removed
 
+- **The Go package `pkg/errors`.** Nothing in Brokoli used its error types. Code that
+  embeds Brokoli and imports it can use the standard `errors` package. _hc12r_
 - **`engine.WriteColumnarBinary` and `engine.ReadColumnarBinary`.** Nothing read or wrote
   that file format. _hc12r_
 - **`brokoli assert`.** It posted to `/api/pipelines/{id}/test`, which no released server

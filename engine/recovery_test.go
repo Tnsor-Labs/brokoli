@@ -101,9 +101,6 @@ func appendRecoveryEvent(t *testing.T, s *store.SQLiteStore, ev *models.RunEvent
 	}
 }
 
-//go:fix inline
-func attemptPtr(n int) *int { return new(n) }
-
 // eventTypes extracts the ordered event_type sequence for a run, for
 // assertions against the audit trail RecoverNonTerminalRuns is required to
 // leave behind (issue #9's "recovery is itself auditable" requirement).

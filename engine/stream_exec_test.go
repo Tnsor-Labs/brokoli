@@ -87,24 +87,6 @@ func TestNDJSONBatchReader_MalformedInputErrsLoudly(t *testing.T) {
 	}
 }
 
-func TestRowLocalTransformRules(t *testing.T) {
-	rowLocal := []TransformRule{
-		{Type: "add_column", Name: "x", Expression: "'v'"},
-		{Type: "filter_rows", Condition: "id > 1"},
-		{Type: "rename_columns", Mapping: map[string]string{"a": "b"}},
-		{Type: "drop_columns", Columns: []string{"a"}},
-	}
-	if !rowLocalTransformRules(rowLocal) {
-		t.Fatal("all-row-local rule list misclassified as blocking")
-	}
-	for _, blocking := range []string{"sort", "deduplicate", "aggregate"} {
-		mixed := append(append([]TransformRule{}, rowLocal...), TransformRule{Type: blocking})
-		if rowLocalTransformRules(mixed) {
-			t.Fatalf("rule list containing %q misclassified as row-local", blocking)
-		}
-	}
-}
-
 // newStreamTestOutputs builds a real nodeOutputs over a temp local-disk
 // blob store, with a tiny threshold so everything spills/streams.
 func newStreamTestOutputs(t *testing.T) *nodeOutputs {

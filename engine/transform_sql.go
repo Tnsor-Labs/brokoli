@@ -49,16 +49,13 @@ type prefixSQL struct {
 	Requires []string
 }
 
-// compilePrefixToSQL renders a transform's row-wise prefix as a SELECT over
+// compilePrefixToSQLTyped renders a transform's row-wise prefix as a SELECT over
 // srcQuery. ok is false when any rule in the prefix is not compilable, in
 // which case the caller runs the whole transform in the engine -- prefixes are
 // not split, because a half-pushed transform would need the engine to hold the
 // intermediate anyway.
-func compilePrefixToSQL(prefix []TransformRule, srcQuery string, srcColumns []string, dialect string) (prefixSQL, bool) {
-	return compilePrefixToSQLTyped(prefix, srcQuery, srcColumns, dialect, nil)
-}
-
-// compilePrefixToSQLTyped is compilePrefixToSQL with the source column types
+//
+// It takes the source column types
 // the caller was able to learn. Rules that need to know whether a column is
 // text or numeric are compiled only when they are present; without them the
 // compiler behaves as it did before types existed and declines those rules.

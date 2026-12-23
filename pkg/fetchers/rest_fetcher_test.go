@@ -6,8 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"github.com/Tnsor-Labs/brokoli/pkg/errors"
 )
 
 func TestRESTFetcher_Fetch(t *testing.T) {
@@ -17,18 +15,18 @@ func TestRESTFetcher_Fetch(t *testing.T) {
 		case "/array":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			errors.CheckErrorMultiple(w.Write([]byte(`[
+			_, _ = w.Write([]byte(`[
 				{"id": 1, "name": "John", "age": 30},
 				{"id": 2, "name": "Jane", "age": 25}
-			]`)))
+			]`))
 		case "/object":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			errors.CheckErrorMultiple(w.Write([]byte(`{"id": 1, "name": "John", "age": 30}`)))
+			_, _ = w.Write([]byte(`{"id": 1, "name": "John", "age": 30}`))
 		case "/complex":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			errors.CheckErrorMultiple(w.Write([]byte(`{
+			_, _ = w.Write([]byte(`{
 				"id": 1, 
 				"name": "John", 
 				"address": {
@@ -36,14 +34,14 @@ func TestRESTFetcher_Fetch(t *testing.T) {
 					"city": "Anytown"
 				},
 				"tags": ["developer", "golang"]
-			}`)))
+			}`))
 		case "/empty":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			errors.CheckErrorMultiple(w.Write([]byte(`[]`)))
+			_, _ = w.Write([]byte(`[]`))
 		case "/error":
 			w.WriteHeader(http.StatusInternalServerError)
-			errors.CheckErrorMultiple(w.Write([]byte(`{"error": "Internal Server Error"}`)))
+			_, _ = w.Write([]byte(`{"error": "Internal Server Error"}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

@@ -5,8 +5,6 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-
-	"github.com/Tnsor-Labs/brokoli/pkg/errors"
 )
 
 // TestRESTFetcher_Records_ExtractsNestedArray is the concrete regression
@@ -17,14 +15,14 @@ import (
 func TestRESTFetcher_Records_ExtractsNestedArray(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		errors.CheckErrorMultiple(w.Write([]byte(`{
+		_, _ = w.Write([]byte(`{
 			"results": [
 				{"key": 1, "scientificName": "Aves"},
 				{"key": 2, "scientificName": "Mammalia"}
 			],
 			"endOfRecords": true,
 			"count": 2
-		}`)))
+		}`))
 	}))
 	defer server.Close()
 
@@ -58,7 +56,7 @@ func TestRESTFetcher_Records_ExtractsNestedArray(t *testing.T) {
 func TestRESTFetcher_Records_NestedDotPath(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		errors.CheckErrorMultiple(w.Write([]byte(`{"data": {"items": [{"id": 1}, {"id": 2}, {"id": 3}]}}`)))
+		_, _ = w.Write([]byte(`{"data": {"items": [{"id": 1}, {"id": 2}, {"id": 3}]}}`))
 	}))
 	defer server.Close()
 
@@ -79,7 +77,7 @@ func TestRESTFetcher_Records_NestedDotPath(t *testing.T) {
 func TestRESTFetcher_Scalar_ExtractsValuePath(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		errors.CheckErrorMultiple(w.Write([]byte(`{"meta": {"total_count": 42}}`)))
+		_, _ = w.Write([]byte(`{"meta": {"total_count": 42}}`))
 	}))
 	defer server.Close()
 
@@ -104,7 +102,7 @@ func TestRESTFetcher_Scalar_ExtractsValuePath(t *testing.T) {
 func TestRESTFetcher_Scalar_MissingPathErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		errors.CheckErrorMultiple(w.Write([]byte(`{"meta": {"total_count": 42}}`)))
+		_, _ = w.Write([]byte(`{"meta": {"total_count": 42}}`))
 	}))
 	defer server.Close()
 
@@ -121,7 +119,7 @@ func TestRESTFetcher_Scalar_MissingPathErrors(t *testing.T) {
 // TestRESTFetcher_Artifact_ReturnsRawBody covers response="artifact".
 func TestRESTFetcher_Artifact_ReturnsRawBody(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		errors.CheckErrorMultiple(w.Write([]byte(`not-json-at-all`)))
+		_, _ = w.Write([]byte(`not-json-at-all`))
 	}))
 	defer server.Close()
 
@@ -146,13 +144,13 @@ func TestRESTFetcher_NoNewFields_PinsAutoDetectBehavior(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/array":
-			errors.CheckErrorMultiple(w.Write([]byte(`[{"id":1},{"id":2}]`)))
+			_, _ = w.Write([]byte(`[{"id":1},{"id":2}]`))
 		case "/envelope":
 			// Pre-brokoli-sdk#1 behavior: an envelope-shaped object with no
 			// `records` config is wrapped whole as ONE row — this is the
 			// (arguably wrong, but load-bearing for backward compatibility)
 			// legacy behavior this PR must not change for old pipelines.
-			errors.CheckErrorMultiple(w.Write([]byte(`{"results":[{"id":1},{"id":2}],"endOfRecords":true}`)))
+			_, _ = w.Write([]byte(`{"results":[{"id":1},{"id":2}],"endOfRecords":true}`))
 		}
 	}))
 	defer server.Close()
@@ -186,7 +184,7 @@ func TestRESTFetcher_Params_AppendedToURL(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
-		errors.CheckErrorMultiple(w.Write([]byte(`[{"id":1}]`)))
+		_, _ = w.Write([]byte(`[{"id":1}]`))
 	}))
 	defer server.Close()
 
@@ -217,7 +215,7 @@ func TestRESTFetcher_Params_MergedWithExistingURLQuery(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
-		errors.CheckErrorMultiple(w.Write([]byte(`[{"id":1}]`)))
+		_, _ = w.Write([]byte(`[{"id":1}]`))
 	}))
 	defer server.Close()
 
@@ -249,11 +247,11 @@ func TestRESTFetcher_Pagination_Offset(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch offset {
 		case "0", "":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"results":[{"id":1},{"id":2}],"endOfRecords":false}`)))
+			_, _ = w.Write([]byte(`{"results":[{"id":1},{"id":2}],"endOfRecords":false}`))
 		case "2":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"results":[{"id":3},{"id":4}],"endOfRecords":false}`)))
+			_, _ = w.Write([]byte(`{"results":[{"id":3},{"id":4}],"endOfRecords":false}`))
 		case "4":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"results":[{"id":5}],"endOfRecords":true}`)))
+			_, _ = w.Write([]byte(`{"results":[{"id":5}],"endOfRecords":true}`))
 		default:
 			t.Fatalf("unexpected offset requested: %q", offset)
 		}
@@ -289,9 +287,9 @@ func TestRESTFetcher_Pagination_Offset_MaxRecords(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch offset {
 		case "0", "":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"results":[{"id":1},{"id":2},{"id":3}]}`)))
+			_, _ = w.Write([]byte(`{"results":[{"id":1},{"id":2},{"id":3}]}`))
 		case "3":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"results":[{"id":4},{"id":5},{"id":6}]}`)))
+			_, _ = w.Write([]byte(`{"results":[{"id":4},{"id":5},{"id":6}]}`))
 		default:
 			t.Fatalf("should not have requested a third page, got offset=%q", offset)
 		}
@@ -323,9 +321,9 @@ func TestRESTFetcher_Pagination_Numbered(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch page {
 		case "1":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"items":[{"id":1}],"total_pages":2}`)))
+			_, _ = w.Write([]byte(`{"items":[{"id":1}],"total_pages":2}`))
 		case "2":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"items":[{"id":2}],"total_pages":2}`)))
+			_, _ = w.Write([]byte(`{"items":[{"id":2}],"total_pages":2}`))
 		default:
 			t.Fatalf("unexpected page requested: %q", page)
 		}
@@ -357,9 +355,9 @@ func TestRESTFetcher_Pagination_Cursor(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch cursor {
 		case "":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"data":[{"id":1}],"meta":{"next_cursor":"abc"}}`)))
+			_, _ = w.Write([]byte(`{"data":[{"id":1}],"meta":{"next_cursor":"abc"}}`))
 		case "abc":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"data":[{"id":2}],"meta":{"next_cursor":""}}`)))
+			_, _ = w.Write([]byte(`{"data":[{"id":2}],"meta":{"next_cursor":""}}`))
 		default:
 			t.Fatalf("unexpected cursor requested: %q", cursor)
 		}
@@ -391,9 +389,9 @@ func TestRESTFetcher_Pagination_NextLink(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/page1":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"data":[{"id":1}],"paging":{"next":"` + server.URL + `/page2"}}`)))
+			_, _ = w.Write([]byte(`{"data":[{"id":1}],"paging":{"next":"` + server.URL + `/page2"}}`))
 		case "/page2":
-			errors.CheckErrorMultiple(w.Write([]byte(`{"data":[{"id":2}],"paging":{"next":null}}`)))
+			_, _ = w.Write([]byte(`{"data":[{"id":2}],"paging":{"next":null}}`))
 		default:
 			t.Fatalf("unexpected path requested: %q", r.URL.Path)
 		}
@@ -424,10 +422,10 @@ func TestRESTFetcher_Pagination_LinkHeader(t *testing.T) {
 		switch r.URL.Path {
 		case "/page1":
 			w.Header().Set("Link", `<`+server.URL+`/page2>; rel="next"`)
-			errors.CheckErrorMultiple(w.Write([]byte(`[{"id":1}]`)))
+			_, _ = w.Write([]byte(`[{"id":1}]`))
 		case "/page2":
 			// No Link header at all on the last page.
-			errors.CheckErrorMultiple(w.Write([]byte(`[{"id":2}]`)))
+			_, _ = w.Write([]byte(`[{"id":2}]`))
 		default:
 			t.Fatalf("unexpected path requested: %q", r.URL.Path)
 		}
@@ -461,10 +459,10 @@ func TestRESTFetcher_Pagination_PageRetry_SucceedsAfterTransientFailure(t *testi
 			n := attempts.Add(1)
 			if n == 1 {
 				w.WriteHeader(http.StatusInternalServerError)
-				errors.CheckErrorMultiple(w.Write([]byte(`{"error":"transient"}`)))
+				_, _ = w.Write([]byte(`{"error":"transient"}`))
 				return
 			}
-			errors.CheckErrorMultiple(w.Write([]byte(`{"results":[{"id":1}],"endOfRecords":true}`)))
+			_, _ = w.Write([]byte(`{"results":[{"id":1}],"endOfRecords":true}`))
 			return
 		}
 		t.Fatalf("unexpected offset: %q", offset)
@@ -499,7 +497,7 @@ func TestRESTFetcher_Pagination_PageRetry_FailsPastRetryLimit(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
-		errors.CheckErrorMultiple(w.Write([]byte(`{"error":"down"}`)))
+		_, _ = w.Write([]byte(`{"error":"down"}`))
 	}))
 	defer server.Close()
 

@@ -442,8 +442,3 @@ func SetOutboundForTesting(p Policy) (restore func()) {
 		outboundOnce.Do(func() { outboundPolicy = prev })
 	}
 }
-
-func resetOutboundForTest() {
-	outboundOnce = sync.Once{}
-	outboundPolicy = Policy{}
-}

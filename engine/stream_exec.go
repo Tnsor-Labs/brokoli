@@ -44,29 +44,6 @@ import (
 // sized for a mechanism that only parks memory already paid for.
 const DefaultStreamThresholdBytes int64 = 8 << 20 // 8 MiB
 
-// rowLocalTransformRules reports whether every rule in the list is
-// row-local — computable on one row without seeing any other — which is
-// the streamability condition for a transform node. The blocking rules
-// (sort, dedup, aggregate) need the whole dataset and keep the batch
-// path; per ADR-019 they are barriers, not failures.
-func rowLocalTransformRules(rules []TransformRule) bool {
-	for _, rule := range rules {
-		switch rule.Type {
-		case "rename_columns", "rename",
-			"add_column",
-			"project", "projection",
-			"filter_rows", "filter",
-			"apply_function", "function",
-			"replace_values", "replace",
-			"drop_columns", "drop":
-			// row-local
-		default:
-			return false
-		}
-	}
-	return true
-}
-
 // streamTransformToRef applies row-local rules to a referenced input,
 // batch by batch, writing the result straight into the blob store —
 // neither the input nor the output dataset ever materializes. The

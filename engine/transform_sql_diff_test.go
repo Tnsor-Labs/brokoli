@@ -334,9 +334,9 @@ func runPrefixDifferentialCorpus(t *testing.T, uri, dialectName string) {
 // A column name is not a safe SQL fragment. The compiler quotes identifiers,
 // and this is the check that it keeps doing so.
 func TestPrefixSQLQuotesIdentifiers(t *testing.T) {
-	compiled, ok := compilePrefixToSQL(
+	compiled, ok := compilePrefixToSQLTyped(
 		[]TransformRule{{Type: "rename_columns", Mapping: map[string]string{`we"ird`: "safe"}}},
-		"SELECT 1", []string{`we"ird`, "keep"}, "postgres")
+		"SELECT 1", []string{`we"ird`, "keep"}, "postgres", nil)
 	if !ok {
 		t.Fatal("expected a rename to compile")
 	}
