@@ -715,17 +715,21 @@ type InstanceWorkOrder struct {
 
 // MigrateWorkOrder is the credential-free payload for one migrate partition.
 type MigrateWorkOrder struct {
-	SourceConnID   string         `json:"source_conn_id,omitempty"`
-	DestConnID     string         `json:"dest_conn_id,omitempty"`
-	SourceURI      string         `json:"source_uri,omitempty"`
-	DestURI        string         `json:"dest_uri,omitempty"`
-	SourceQuery    string         `json:"source_query"`
-	DestTable      string         `json:"dest_table"`
+	SourceConnID string `json:"source_conn_id,omitempty"`
+	DestConnID   string `json:"dest_conn_id,omitempty"`
+	// Query is the source query with its ${param.x} references, and
+	// QueryValues what they stand for: the worker binds them. A worker that
+	// predates this looks for source_query, finds none, and fails the
+	// partition rather than reading it without the parameters.
+	Query       string            `json:"query"`
+	QueryValues map[string]string `json:"query_values,omitempty"`
+	DestTable   string            `json:"dest_table"`
+	// Dialect overrides the one of the destination's connection.
 	Dialect        string         `json:"dialect,omitempty"`
+	DedupPolicy    string         `json:"dedup_policy,omitempty"`
 	Mode           string         `json:"mode,omitempty"`
 	KeyColumns     []string       `json:"key_columns,omitempty"`
 	ChunkSize      int            `json:"chunk_size,omitempty"`
-	CreateTable    bool           `json:"create_table,omitempty"`
 	Partition      map[string]any `json:"partition"`
 	PartitionIndex int            `json:"partition_index"`
 }

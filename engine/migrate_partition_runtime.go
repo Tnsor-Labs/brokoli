@@ -29,33 +29,22 @@ func (r *Runner) runMigrate(ctx context.Context, node models.Node, attempt int) 
 	if err != nil {
 		return nil, err
 	}
-	mode, _ := node.Config["mode"].(string)
-	if !strings.EqualFold(mode, ModeUpsert) {
-		return nil, fmt.Errorf("partitioned migrate requires mode=upsert so a retried partition cannot duplicate rows")
+	if problems := migratePartitionErrors(node.Config); len(problems) > 0 {
+		return nil, fmt.Errorf("partitioned migrate: %s", problems[0])
 	}
-	if len(configStringSlice(node.Config["key_columns"])) == 0 {
-		return nil, fmt.Errorf("partitioned migrate requires key_columns for idempotent upsert")
+	sourceURI, err := r.migrateURI(node, "source", models.NodeTypeSourceDB)
+	if err != nil {
+		return nil, fmt.Errorf("source: %w", err)
 	}
-	if !containsStringFold(configStringSlice(node.Config["key_columns"]), partition.Column) {
-		return nil, fmt.Errorf("partitioned migrate requires partition.column %q to be included in key_columns", partition.Column)
-	}
-	if create, _ := node.Config["create_table"].(bool); create {
-		return nil, fmt.Errorf("partitioned migrate requires an existing destination table; create_table must be false")
-	}
-	sourceQuery, _ := node.Config["source_query"].(string)
-	sourceURI, _ := node.Config["source_uri"].(string)
+	sourceQuery := getStr(node.Config, "source_query")
 	if sourceQuery == "" || sourceURI == "" {
-		return nil, fmt.Errorf("partitioned migrate requires a resolved source URI and source_query")
-	}
-	dialect := dialectForURI(sourceURI)
-	if dialect == "" {
-		dialect = "generic"
+		return nil, fmt.Errorf("partitioned migrate requires a source connection (source_conn_id or source_uri) and source_query")
 	}
 	if r.instanceJobQueue != nil {
 		if _, ok := r.store.(store.ExecutionAttemptStore); !ok {
 			return nil, fmt.Errorf("partitioned migrate remote dispatch requires execution-attempt storage")
 		}
-		if stringValue(node.Config["source_conn_id"]) == "" || stringValue(node.Config["dest_conn_id"]) == "" {
+		if getStr(node.Config, "source_conn_id") == "" || getStr(node.Config, "dest_conn_id") == "" {
 			return nil, fmt.Errorf("partitioned migrate remote dispatch requires source_conn_id and dest_conn_id; direct URIs are not sent to workers")
 		}
 	}
@@ -73,7 +62,7 @@ func (r *Runner) runMigrate(ctx context.Context, node models.Node, attempt int) 
 				return
 			}
 			defer func() { <-sem }()
-			result, err := r.runMigratePartition(ctx, node, attempt, partition, ranges[i], sourceQuery, dialect)
+			result, err := r.runMigratePartition(ctx, node, attempt, partition, ranges[i], sourceURI, sourceQuery)
 			if err != nil {
 				errs <- fmt.Errorf("partition %d: %w", i, err)
 				return
@@ -91,28 +80,25 @@ func (r *Runner) runMigrate(ctx context.Context, node models.Node, attempt int) 
 
 	total := 0
 	for _, result := range results {
-		if result == nil || len(result.Rows) == 0 {
-			continue
-		}
-		if rows, ok := result.Rows[0]["migrated_rows"].(int); ok {
-			total += rows
-		} else if rows, ok := result.Rows[0]["migrated_rows"].(int64); ok {
-			total += int(rows)
-		} else if rows, ok := result.Rows[0]["migrated_rows"].(float64); ok {
-			total += int(rows)
-		}
+		total += migrateResultRows(result)
 	}
 	destTable, _ := node.Config["dest_table"].(string)
 	r.log(node.ID, models.LogLevelInfo, "Partitioned migration complete: %d rows migrated to %s in %d partitions", total, destTable, len(ranges))
 	return migrateSummary(total, destTable, len(ranges)), nil
 }
 
-func (r *Runner) runMigratePartition(ctx context.Context, node models.Node, attempt int, partition migratePartitionConfig, bounds migratePartitionRange, sourceQuery, dialect string) (*common.DataSet, error) {
+func (r *Runner) runMigratePartition(ctx context.Context, node models.Node, attempt int, partition migratePartitionConfig, bounds migratePartitionRange, sourceURI, sourceQuery string) (*common.DataSet, error) {
 	key := fmt.Sprintf("range:%d", bounds.Index)
 	if result, ok := r.reusedExpansionInstance(node.ID, key); ok {
 		return result, nil
 	}
-	partitionQuery, args, err := migratePartitionQuery(sourceQuery, dialect, partition, bounds)
+	// The values of the parameters, by reference, as a worker needs them.
+	values := map[string]string{}
+	bound, args, err := r.bindNodeSQLRecording(ctx, sourceURI, sourceQuery, values)
+	if err != nil {
+		return nil, fmt.Errorf("source query: %w", err)
+	}
+	partitionQuery, args, err := migratePartitionQuery(bound, args, sourceURI, partition, bounds)
 	if err != nil {
 		return nil, err
 	}
@@ -166,14 +152,12 @@ func (r *Runner) runMigratePartition(ctx context.Context, node models.Node, atte
 		work := &extensions.InstanceWorkOrder{
 			NodeType: string(models.NodeTypeMigrate), RunID: r.run.ID, WorkspaceID: r.workspaceID(),
 			Migrate: &extensions.MigrateWorkOrder{
-				SourceConnID: stringValue(node.Config["source_conn_id"]), DestConnID: stringValue(node.Config["dest_conn_id"]),
-				SourceQuery: sourceQuery, DestTable: stringValue(node.Config["dest_table"]),
-				Dialect: dialect, Mode: stringValue(node.Config["mode"]), KeyColumns: configStringSlice(node.Config["key_columns"]),
-				ChunkSize: intConfig(node.Config["chunk_size"]), Partition: node.Config["partition"].(map[string]any), PartitionIndex: bounds.Index,
+				SourceConnID: getStr(node.Config, "source_conn_id"), DestConnID: getStr(node.Config, "dest_conn_id"),
+				Query: sourceQuery, QueryValues: values, DestTable: getStr(node.Config, "dest_table"),
+				Dialect: getStr(node.Config, "dialect"), Mode: getStr(node.Config, "mode"), KeyColumns: configStringSlice(node.Config["key_columns"]),
+				DedupPolicy: getStr(node.Config, "dedup_policy"),
+				ChunkSize:   intConfig(node.Config["chunk_size"]), Partition: node.Config["partition"].(map[string]any), PartitionIndex: bounds.Index,
 			}, TimeoutSeconds: migrateTimeout(node),
-		}
-		if stringValue(node.Config["source_uri"]) != "" || stringValue(node.Config["dest_uri"]) != "" {
-			return nil, fmt.Errorf("partitioned migrate remote work order cannot contain direct connection URIs")
 		}
 		result, err = r.dispatchInstanceWorkOrderRemotely(node.ID, attempt, key, fencing, work, migrateTimeout(node), nil)
 	} else {
@@ -233,11 +217,6 @@ func intConfig(raw any) int {
 	if !ok {
 		return 0
 	}
-	return value
-}
-
-func stringValue(raw any) string {
-	value, _ := raw.(string)
 	return value
 }
 

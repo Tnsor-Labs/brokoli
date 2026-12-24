@@ -1661,31 +1661,34 @@ func (r *Runner) runSinkAPI(ctx context.Context, node models.Node, input *common
 	return nil, nil
 }
 
+// migrateURI is the database at one side of a migrate node, "source" or
+// "dest": the connection it names, or else the URI written in it.
+func (r *Runner) migrateURI(node models.Node, side string, as models.NodeType) (string, error) {
+	uri := getStr(node.Config, side+"_uri")
+	connID := getStr(node.Config, side+"_conn_id")
+	if connID == "" || r.connResolver == nil {
+		return uri, nil
+	}
+	resolved, err := r.connResolver.ResolveScoped(map[string]any{"conn_id": connID}, as, r.credScope(node.ID))
+	if err != nil {
+		return "", err
+	}
+	if u, ok := resolved["uri"].(string); ok {
+		uri = u
+	}
+	return uri, nil
+}
+
 // ── DB-to-DB Migration ──────────────────────────────────────
 
 func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt int) (result *common.DataSet, retErr error) {
-	// Resolve source connection
-	sourceURI, _ := node.Config["source_uri"].(string)
-	if sourceConnID, _ := node.Config["source_conn_id"].(string); sourceConnID != "" && r.connResolver != nil {
-		resolved, err := r.connResolver.ResolveScoped(map[string]any{"conn_id": sourceConnID}, models.NodeTypeSourceDB, r.credScope(node.ID))
-		if err != nil {
-			return nil, fmt.Errorf("source: %w", err)
-		}
-		if u, ok := resolved["uri"].(string); ok {
-			sourceURI = u
-		}
+	sourceURI, err := r.migrateURI(node, "source", models.NodeTypeSourceDB)
+	if err != nil {
+		return nil, fmt.Errorf("source: %w", err)
 	}
-
-	// Resolve dest connection
-	destURI, _ := node.Config["dest_uri"].(string)
-	if destConnID, _ := node.Config["dest_conn_id"].(string); destConnID != "" && r.connResolver != nil {
-		resolved, err := r.connResolver.ResolveScoped(map[string]any{"conn_id": destConnID}, models.NodeTypeSinkDB, r.credScope(node.ID))
-		if err != nil {
-			return nil, fmt.Errorf("destination: %w", err)
-		}
-		if u, ok := resolved["uri"].(string); ok {
-			destURI = u
-		}
+	destURI, err := r.migrateURI(node, "dest", models.NodeTypeSinkDB)
+	if err != nil {
+		return nil, fmt.Errorf("destination: %w", err)
 	}
 
 	sourceQuery, _ := node.Config["source_query"].(string)
@@ -1730,8 +1733,8 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	}
 
 	chunkSize := 5000
-	if cs, ok := node.Config["chunk_size"].(float64); ok && cs > 0 {
-		chunkSize = int(cs)
+	if cs := intConfig(node.Config["chunk_size"]); cs > 0 {
+		chunkSize = cs
 	}
 	createTable, _ := node.Config["create_table"].(bool)
 

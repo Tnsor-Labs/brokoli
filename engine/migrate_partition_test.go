@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,21 +73,52 @@ func TestPartitionedMigrateRequiresPartitionColumnInKey(t *testing.T) {
 }
 
 func TestMigratePartitionQuery(t *testing.T) {
-	query, args, err := migratePartitionQuery(
-		"SELECT id, name FROM source",
-		"postgres",
-		migratePartitionConfig{Column: "id", Strategy: "numeric"},
-		migratePartitionRange{Lower: float64(10), Upper: float64(20)},
-	)
-	if err != nil {
-		t.Fatalf("partition query: %v", err)
+	partition := migratePartitionConfig{Column: "id", Strategy: "numeric"}
+	bounds := migratePartitionRange{Lower: float64(10), Upper: float64(20)}
+	for uri, want := range map[string]string{
+		"postgres://h/db":     `SELECT * FROM (SELECT 1) brokoli_partition_source WHERE "id" >= $2 AND "id" < $3`,
+		"mysql://h/db":        "SELECT * FROM (SELECT 1) brokoli_partition_source WHERE `id` >= ? AND `id` < ?",
+		"sqlserver://h/db":    `SELECT * FROM (SELECT 1) brokoli_partition_source WHERE [id] >= @p2 AND [id] < @p3`,
+		"oracle://h:1521/svc": `SELECT * FROM (SELECT 1) brokoli_partition_source WHERE "id" >= :2 AND "id" < :3`,
+	} {
+		query, args, err := migratePartitionQuery("SELECT 1", []any{"the query's own"}, uri, partition, bounds)
+		if err != nil || query != want {
+			t.Errorf("%s: %q, %v; want %q", uri, query, err, want)
+		}
+		if !slices.Equal(args, []any{"the query's own", 10.0, 20.0}) {
+			t.Errorf("%s: args = %v", uri, args)
+		}
 	}
-	want := `SELECT * FROM (SELECT id, name FROM source) AS brokoli_partition_source WHERE "id" >= $1 AND "id" < $2`
-	if query != want {
-		t.Fatalf("query=%q, want %q", query, want)
+}
+
+func TestPartitionedMigrateRefusals(t *testing.T) {
+	base := func() map[string]any {
+		return map[string]any{
+			"source_conn_id": "a", "source_query": "SELECT 1", "dest_conn_id": "b", "dest_table": "t",
+			"mode": "upsert", "key_columns": []any{"id"},
+			"partition": map[string]any{"column": "id", "strategy": "numeric", "boundaries": []any{1.0, 2.0}},
+		}
 	}
-	if len(args) != 2 || args[0] != float64(10) || args[1] != float64(20) {
-		t.Fatalf("args=%#v", args)
+	if errs := migratePartitionErrors(base()); len(errs) > 0 {
+		t.Fatalf("a good node is refused: %v", errs)
+	}
+	for _, c := range []struct {
+		key   string
+		value any
+		want  string
+	}{
+		{"mode", "append", "mode=upsert"},
+		{"key_columns", nil, "key_columns"},
+		{"create_table", true, "create_table"},
+		{"incremental", true, "incremental"},
+		{"cdc", true, "cdc"},
+		{"delete_policy", "soft_delete", "soft_delete"},
+	} {
+		config := base()
+		config[c.key] = c.value
+		if errs := migratePartitionErrors(config); len(errs) != 1 || !strings.Contains(errs[0], c.want) {
+			t.Errorf("%s=%v: %v, want one error about %s", c.key, c.value, errs, c.want)
+		}
 	}
 }
 

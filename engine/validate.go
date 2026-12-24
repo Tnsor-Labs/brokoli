@@ -599,20 +599,6 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 		for _, msg := range migratePartitionErrors(n.Config) {
 			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, msg))
 		}
-		if _, partitioned := n.Config["partition"]; partitioned {
-			if !strings.EqualFold(getStr(n.Config, "mode"), ModeUpsert) {
-				ve.Add(fmt.Sprintf("Node %q: partitioned migrate requires mode=upsert", n.Name))
-			}
-			if len(configStringSlice(n.Config["key_columns"])) == 0 {
-				ve.Add(fmt.Sprintf("Node %q: partitioned migrate requires key_columns", n.Name))
-			}
-			if partition, _, err := parseMigratePartitionConfig(n.Config["partition"]); err == nil && !containsStringFold(configStringSlice(n.Config["key_columns"]), partition.Column) {
-				ve.Add(fmt.Sprintf("Node %q: partition.column %q must be included in key_columns", n.Name, partition.Column))
-			}
-			if create, _ := n.Config["create_table"].(bool); create {
-				ve.Add(fmt.Sprintf("Node %q: partitioned migrate requires create_table=false", n.Name))
-			}
-		}
 		if boolConfig(n.Config["incremental"]) {
 			cursor := getStr(n.Config, "cursor_column")
 			if cursor == "" {
@@ -625,9 +611,6 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 			}
 			if len(configStringSlice(n.Config["key_columns"])) == 0 {
 				ve.Add(fmt.Sprintf("Node %q: incremental migrate requires key_columns", n.Name))
-			}
-			if _, partitioned := n.Config["partition"]; partitioned {
-				ve.Add(fmt.Sprintf("Node %q: incremental and partitioned migrate cannot be combined", n.Name))
 			}
 		}
 	case models.NodeTypeUnion:
@@ -1137,20 +1120,6 @@ func validateNodeConfigDetailed(n models.Node, r *NodeValidationResult) {
 		}
 	case models.NodeTypeMigrate:
 		r.Errors = append(r.Errors, migratePartitionErrors(n.Config)...)
-		if _, partitioned := n.Config["partition"]; partitioned {
-			if !strings.EqualFold(getStr(n.Config, "mode"), ModeUpsert) {
-				r.Errors = append(r.Errors, "partitioned migrate requires mode=upsert")
-			}
-			if len(configStringSlice(n.Config["key_columns"])) == 0 {
-				r.Errors = append(r.Errors, "partitioned migrate requires key_columns")
-			}
-			if partition, _, err := parseMigratePartitionConfig(n.Config["partition"]); err == nil && !containsStringFold(configStringSlice(n.Config["key_columns"]), partition.Column) {
-				r.Errors = append(r.Errors, fmt.Sprintf("partition.column %q must be included in key_columns", partition.Column))
-			}
-			if create, _ := n.Config["create_table"].(bool); create {
-				r.Errors = append(r.Errors, "partitioned migrate requires create_table=false")
-			}
-		}
 	case models.NodeTypeBash:
 		r.Errors = append(r.Errors, bashConfigErrors(n.Config)...)
 	case models.NodeTypeTransform:
