@@ -714,7 +714,6 @@ type NodeProfileRecord struct {
 
 // CalendarStore answers run-activity aggregation queries.
 type CalendarStore interface {
-	GetRunCalendar(days int) ([]CalendarDay, error)
 	GetRunCalendarByOrg(days int, orgID string) ([]CalendarDay, error)
 }
 
