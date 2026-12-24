@@ -157,3 +157,31 @@ test('a file source reads the newest match and moves it aside', async ({ page },
   expect(await readFile(info.outputPath('done/orders_2.csv'), 'utf8')).toBe('file\norders_2.csv\n')
   await expect(readFile(info.outputPath('orders_2.csv'))).rejects.toThrow()
 })
+
+test('a revoked webhook token stops working', async ({ page, request }) => {
+  const pipeline = {
+    name: 'Called by a webhook',
+    webhook_token: 'whk_a-token-that-gets-out',
+    nodes: [{ id: 'read', type: 'source_file', name: 'Read', config: { path: 'in.csv' } }],
+    edges: [],
+  }
+  await importJSON(page, pipeline)
+  await page.getByRole('link', { name: pipeline.name }).click()
+  await page.getByRole('button', { name: 'Open editor' }).click()
+  const id = /pipelines\/([^/]+)/.exec(page.url())![1]
+  const call = async () =>
+    (
+      await request.post(`/api/pipelines/${id}/webhook`, {
+        headers: { 'X-Webhook-Token': pipeline.webhook_token },
+      })
+    ).status()
+  expect(await call()).toBe(202)
+
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Pipeline settings' }).click()
+  await page.getByRole('button', { name: 'Revoke' }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Saved just now')).toBeVisible()
+  expect(await call()).toBe(404)
+})

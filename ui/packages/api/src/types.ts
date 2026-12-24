@@ -143,7 +143,8 @@ export interface Pipeline {
   sla_timezone?: string
   depends_on?: string[] | null
   dependency_rules?: DependencyRule[] | null
-  webhook_token?: string
+  /** On a save: absent keeps the token, "" makes one, null revokes it. */
+  webhook_token?: string | null
   extensions?: Record<string, unknown>
   enabled: boolean
   pipeline_id?: string

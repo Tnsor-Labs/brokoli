@@ -176,29 +176,19 @@ func webhookTriggerHandler(s store.Store, e *engine.Engine) http.HandlerFunc {
 			typedParams = body.Parameters
 		}
 
+		// The caller is another system, which gives up long before a run
+		// ends, and is not owed why it failed.
 		// #241: a webhook is nobody in particular, but it is not the
 		// scheduler and it is not a person, and saying so is the point.
-		run, err := e.RunPipelineOpts(p.ID, engine.RunOptions{
+		runID, err := e.RunPipelineAsyncOpts(p.ID, engine.RunOptions{
 			TypedParams: typedParams,
 			TriggeredBy: &models.RunAttribution{Kind: models.RunTriggerKindWebhook},
 		})
 		if err != nil {
-			// Same as the trigger route: a draft is a state, not a fault.
-			if errors.Is(err, engine.ErrPipelineIsDraft) {
-				writeError(w, http.StatusConflict, err.Error())
-				return
-			}
-			if errors.Is(err, engine.ErrParameterResolution) {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeStartError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"run_id": run.ID,
-			"status": run.Status,
-		})
+		writeJSON(w, http.StatusAccepted, map[string]any{"run_id": runID, "status": models.RunStatusPending})
 	}
 }
 

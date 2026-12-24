@@ -82,8 +82,8 @@ func TestWebhookRateLimitIsNotClaimedByUnauthenticatedCallers(t *testing.T) {
 	}
 
 	// The real sender, immediately afterwards, must still be served.
-	if code := postWebhook(t, s, e, id, token); code != http.StatusOK {
-		t.Fatalf("the legitimate webhook got %d after two unauthenticated attempts, want 200; "+
+	if code := postWebhook(t, s, e, id, token); code != http.StatusAccepted {
+		t.Fatalf("the legitimate webhook got %d after two unauthenticated attempts, want 202; "+
 			"an anonymous caller must not be able to consume this pipeline's rate-limit slot", code)
 	}
 }
@@ -93,8 +93,8 @@ func TestWebhookRateLimitStillAppliesToAuthenticatedCallers(t *testing.T) {
 	const id, token = "wh-limit", "whk_limittoken0123456789abcdef012345678"
 	s, e := newWebhookPipeline(t, id, token)
 
-	if code := postWebhook(t, s, e, id, token); code != http.StatusOK {
-		t.Fatalf("first trigger = %d, want 200", code)
+	if code := postWebhook(t, s, e, id, token); code != http.StatusAccepted {
+		t.Fatalf("first trigger = %d, want 202", code)
 	}
 	if code := postWebhook(t, s, e, id, token); code != http.StatusTooManyRequests {
 		t.Fatalf("second trigger = %d, want 429; the interval must still be enforced", code)

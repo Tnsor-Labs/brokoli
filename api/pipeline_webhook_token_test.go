@@ -135,3 +135,23 @@ func TestWebhookToken_UpdateArmsTokenlessPipeline(t *testing.T) {
 		t.Fatalf("webhook_token after arming update = %q, want a minted whk_ token", tok)
 	}
 }
+
+// An explicit null is the one save that removes a token, and the old token
+// stops working with it.
+func TestWebhookToken_NullRevokes(t *testing.T) {
+	h := webhookTestHandler(t)
+	empty := ""
+	created := createWebhookPipeline(t, h, webhookBody("revoked", &empty))
+	id, _ := created["id"].(string)
+	body := bytes.Replace(webhookBody("revoke", nil), []byte("{"), []byte(`{"webhook_token":null,`), 1)
+	if tok := updateWebhookPipeline(t, h, id, body)["webhook_token"]; tok != nil {
+		t.Fatalf("webhook_token after null = %v, want none", tok)
+	}
+	stored, err := h.store.GetPipeline(id)
+	if err != nil || stored.WebhookToken != "" {
+		t.Fatalf("stored token = %q, %v; want none", stored.WebhookToken, err)
+	}
+	if tok := createWebhookPipeline(t, h, body)["webhook_token"]; tok != nil {
+		t.Errorf("a new pipeline with null got a token: %v", tok)
+	}
+}

@@ -149,7 +149,7 @@ export function SettingsDrawer({
                   Copy token
                 </Button>
                 {!readonly && (
-                  <Button size="sm" variant="danger" onClick={() => onChange({ webhook_token: undefined })}>
+                  <Button size="sm" variant="danger" onClick={() => onChange({ webhook_token: null })}>
                     Revoke
                   </Button>
                 )}
