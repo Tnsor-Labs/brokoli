@@ -500,6 +500,10 @@ type RunStore interface {
 	// GetLatestRunsByPipelineIDs returns the most recent run per pipeline ID in a single query.
 	// Used by the dependency gate check to fold an O(N) loop of ListRunsByPipeline calls into O(1).
 	GetLatestRunsByPipelineIDs(ids []string) (map[string]*models.Run, error)
+	// ListRecentRunsByPipelineIDs is ListRunsByPipeline for many pipelines
+	// in one query: up to perPipeline runs of each, in the same order. A
+	// pipeline without runs is not in the map.
+	ListRecentRunsByPipelineIDs(ids []string, perPipeline int) (map[string][]models.Run, error)
 
 	CreateRun(r *models.Run) error
 	// CreateRunTx runs inside an existing transaction; used by
@@ -774,6 +778,10 @@ type CountStore interface {
 	// first. The dashboard's running_run_ids must be the authoritative
 	// set, because the UI clears any live entry missing from it.
 	ListRunIDsByStatus(status string, scope RunScope, limit int) ([]string, error)
+
+	// ListRecentRuns returns the newest runs of a scope across its
+	// pipelines, newest start first and runs that have not started last.
+	ListRecentRuns(scope RunScope, limit int) ([]models.Run, error)
 
 	// Who started a run (#241). Kept in its own table rather than as
 	// columns on runs: that row is read through seventeen positional

@@ -1155,74 +1155,6 @@ func (s *PostgresStore) ListPipelineDepsByOrg(orgID string) ([]models.PipelineDe
 	return out, rows.Err()
 }
 
-// GetLatestRunsByPipelineIDs returns the most recent run per pipeline id in a single query
-// using DISTINCT ON (postgres-specific, index-friendly).
-func (s *PostgresStore) GetLatestRunsByPipelineIDs(ids []string) (map[string]*models.Run, error) {
-	out := make(map[string]*models.Run, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
-
-	uniq := make([]string, 0, len(ids))
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		uniq = append(uniq, id)
-	}
-	if len(uniq) == 0 {
-		return out, nil
-	}
-
-	placeholders := make([]string, len(uniq))
-	args := make([]any, len(uniq))
-	for i, id := range uniq {
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
-		args[i] = id
-	}
-
-	query := `
-		SELECT DISTINCT ON (pipeline_id)
-		    id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end
-		FROM runs
-		WHERE pipeline_id IN (` + strings.Join(placeholders, ",") + `)
-		ORDER BY pipeline_id, started_at DESC NULLS FIRST, id DESC
-	`
-	rows, err := s.db.Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var (
-			r                     models.Run
-			status                string
-			startedAt, finishedAt sql.NullTime
-			paramsJSON            []byte
-		)
-		if err := rows.Scan(&r.ID, &r.PipelineID, &status, &startedAt, &finishedAt, &r.TraceID, &r.Error, &paramsJSON, &r.PipelineVersion, &r.ResumedFromRunID, &r.OrgID, &r.CancelRequested, &r.Trigger, &r.DataIntervalStart, &r.DataIntervalEnd); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(paramsJSON, &r.Params); err != nil {
-			return nil, fmt.Errorf("decode run params: %w", err)
-		}
-		r.Status = models.RunStatus(status)
-		if startedAt.Valid {
-			t := startedAt.Time
-			r.StartedAt = &t
-		}
-		if finishedAt.Valid {
-			t := finishedAt.Time
-			r.FinishedAt = &t
-		}
-		out[r.PipelineID] = &r
-	}
-	return out, rows.Err()
-}
-
 // DeletePipelineTx deletes a pipeline inside an active transaction.
 func (s *PostgresStore) DeletePipelineTx(tx *sql.Tx, id string) error {
 	result, err := tx.Exec(`DELETE FROM pipelines WHERE id=$1`, id)
@@ -1557,30 +1489,14 @@ func (s *PostgresStore) GetRun(id string) (*models.Run, error) {
 
 func (s *PostgresStore) ListRunsByPipeline(pipelineID string, limit int) ([]models.Run, error) {
 	rows, err := s.db.Query(
-		`SELECT id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end
-		 FROM runs WHERE pipeline_id = $1 ORDER BY started_at DESC NULLS FIRST, id DESC LIMIT $2`,
+		`SELECT `+runColumns+` FROM runs WHERE pipeline_id = $1 ORDER BY started_at DESC NULLS FIRST, id DESC LIMIT $2`,
 		pipelineID, limit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var runs []models.Run
-	for rows.Next() {
-		var r models.Run
-		var status string
-		var paramsJSON []byte
-		if err := rows.Scan(&r.ID, &r.PipelineID, &status, &r.StartedAt, &r.FinishedAt, &r.TraceID, &r.Error, &paramsJSON, &r.PipelineVersion, &r.ResumedFromRunID, &r.OrgID, &r.CancelRequested, &r.Trigger, &r.DataIntervalStart, &r.DataIntervalEnd); err != nil {
-			return nil, err
-		}
-		r.Status = models.RunStatus(status)
-		if err := json.Unmarshal(paramsJSON, &r.Params); err != nil {
-			return nil, fmt.Errorf("decode run params: %w", err)
-		}
-		runs = append(runs, r)
-	}
-	return runs, rows.Err()
+	return scanRunsPG(rows)
 }
 
 // scanRunsPG drains a run query into models.Run values. The three run
@@ -1604,8 +1520,6 @@ func scanRunsPG(rows *sql.Rows) ([]models.Run, error) {
 	return runs, rows.Err()
 }
 
-const runColumnsPG = `id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end`
-
 func (s *PostgresStore) ListRunsByPipelineCursor(pipelineID, afterID string, limit int) ([]models.Run, bool, error) {
 	// Fetch one more than asked for: if it comes back, there is another
 	// page. That is what lets hasNext be exact without a COUNT.
@@ -1614,11 +1528,11 @@ func (s *PostgresStore) ListRunsByPipelineCursor(pipelineID, afterID string, lim
 	var err error
 	if afterID == "" {
 		rows, err = s.db.Query(
-			`SELECT `+runColumnsPG+` FROM runs WHERE pipeline_id = $1 ORDER BY id DESC LIMIT $2`,
+			`SELECT `+runColumns+` FROM runs WHERE pipeline_id = $1 ORDER BY id DESC LIMIT $2`,
 			pipelineID, fetchN)
 	} else {
 		rows, err = s.db.Query(
-			`SELECT `+runColumnsPG+` FROM runs WHERE pipeline_id = $1 AND id < $2 ORDER BY id DESC LIMIT $3`,
+			`SELECT `+runColumns+` FROM runs WHERE pipeline_id = $1 AND id < $2 ORDER BY id DESC LIMIT $3`,
 			pipelineID, afterID, fetchN)
 	}
 	if err != nil {
@@ -1643,7 +1557,7 @@ func (s *PostgresStore) ListRunsByPipelinePaged(pipelineID string, limit, offset
 		return nil, 0, err
 	}
 	rows, err := s.db.Query(
-		`SELECT `+runColumnsPG+` FROM runs WHERE pipeline_id = $1 ORDER BY id DESC LIMIT $2 OFFSET $3`,
+		`SELECT `+runColumns+` FROM runs WHERE pipeline_id = $1 ORDER BY id DESC LIMIT $2 OFFSET $3`,
 		pipelineID, limit, offset)
 	if err != nil {
 		return nil, 0, err
@@ -1667,14 +1581,12 @@ func (s *PostgresStore) ListNonTerminalRuns(afterID string, limit int) ([]models
 	var err error
 	if afterID == "" {
 		rows, err = s.db.Query(
-			`SELECT id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end
-			 FROM runs WHERE `+nonTerminalRunStatusFilter+` ORDER BY id ASC LIMIT $1`,
+			`SELECT `+runColumns+` FROM runs WHERE `+nonTerminalRunStatusFilter+` ORDER BY id ASC LIMIT $1`,
 			fetchN,
 		)
 	} else {
 		rows, err = s.db.Query(
-			`SELECT id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end
-			 FROM runs WHERE `+nonTerminalRunStatusFilter+` AND id > $1 ORDER BY id ASC LIMIT $2`,
+			`SELECT `+runColumns+` FROM runs WHERE `+nonTerminalRunStatusFilter+` AND id > $1 ORDER BY id ASC LIMIT $2`,
 			afterID, fetchN,
 		)
 	}

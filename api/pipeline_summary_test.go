@@ -43,11 +43,11 @@ func (s summaryStore) AggregateRunsByPipelineStatus(since time.Time, scope store
 	return s.Store.AggregateRunsByPipelineStatus(since, scope)
 }
 
-func (s summaryStore) ListRunsByPipeline(id string, limit int) ([]models.Run, error) {
+func (s summaryStore) ListRecentRunsByPipelineIDs(ids []string, perPipeline int) (map[string][]models.Run, error) {
 	if s.failRuns {
 		return nil, errSummaryBlip
 	}
-	return s.Store.ListRunsByPipeline(id, limit)
+	return s.Store.ListRecentRunsByPipelineIDs(ids, perPipeline)
 }
 
 type summaryEntry struct {
