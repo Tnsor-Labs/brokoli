@@ -11,6 +11,16 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Changed
+
+- **An overwrite without rows empties the table, always.** When a `sink_db` or a `migrate`
+  with `mode: overwrite` got no rows, the table was emptied if the rows had stayed in the
+  database, and kept the rows of the run before if they had passed through the engine. Now
+  the table's content is the result in both cases, also when the result is empty, and also
+  in BigQuery. **If you count on an empty source not to empty your table,** put a
+  `quality_check` before the sink, with the rule `row_count`, `min: 1` and
+  `on_failure: block`: the run then stops there. #1212. _hc12r_
+
 ## [0.32.1] - 2026-12-25
 
 ### Fixed

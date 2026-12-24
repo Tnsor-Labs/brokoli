@@ -981,10 +981,10 @@ func (r *Runner) runSinkDBStreamed(ctx context.Context, node models.Node, inputR
 		return nodeExecutionResult{}, fmt.Errorf("sink_db streamed path requires a referenced input (dispatch bug)")
 	}
 
-	// Matches runSinkDB: an empty input writes nothing at all, and in
-	// particular does not clear the table an overwrite would have cleared.
 	if inputRef.RowCount == 0 {
-		r.log(node.ID, models.LogLevelInfo, "sink_db: no rows to write to %q", cfg.Table)
+		if err := r.writeNoRows(ctx, node.ID, uri, cfg); err != nil {
+			return nodeExecutionResult{}, fmt.Errorf("sink_db: %w", err)
+		}
 		return nodeExecutionResult{}, nil
 	}
 

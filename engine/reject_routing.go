@@ -69,7 +69,7 @@ func (r *Runner) writeChunkWithRejects(
 	rowCfg := cfg
 	rowCfg.CreateTable = false
 	rowCfg.CreateDDL = ""
-	if strings.EqualFold(strings.TrimSpace(rowCfg.Mode), ModeOverwrite) || strings.EqualFold(strings.TrimSpace(rowCfg.Mode), "replace") {
+	if overwrites(rowCfg.Mode) {
 		// The chunk's overwrite already cleared the table (or would have);
 		// per-row writes must append, not clear once per row.
 		rowCfg.Mode = ModeAppend

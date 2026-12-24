@@ -1311,7 +1311,9 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 			return nil, fmt.Errorf("sink_db requires a 'table' for BigQuery")
 		}
 		if len(input.Rows) == 0 {
-			r.log(node.ID, models.LogLevelInfo, "sink_db: no rows to write to %q", table)
+			if err := r.writeNoRowsToBigQuery(ctx, node, uri, table); err != nil {
+				return nil, fmt.Errorf("sink_db: %w", err)
+			}
 			return nil, nil
 		}
 		mode, _ := node.Config["mode"].(string)
@@ -1359,10 +1361,6 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 	if table == "" {
 		return nil, fmt.Errorf("sink_db requires a 'table' (or input from a sql_generate node providing sql_output)")
 	}
-	if len(input.Rows) == 0 {
-		r.log(node.ID, models.LogLevelInfo, "sink_db: no rows to write to %q", table)
-		return nil, nil
-	}
 	mode, _ := node.Config["mode"].(string)
 	tableEngine, _ := node.Config["table_engine"].(string)
 	cfg := SQLGenConfig{
@@ -1374,6 +1372,12 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 		CreateTable: configBool(node.Config["create_table"]),
 		Truncate:    configBool(node.Config["truncate"]),
 		TableEngine: tableEngine,
+	}
+	if len(input.Rows) == 0 {
+		if err := r.writeNoRows(ctx, node.ID, uri, cfg); err != nil {
+			return nil, fmt.Errorf("sink_db: %w", err)
+		}
+		return nil, nil
 	}
 	// #363: create the table from the columns' real types where an upstream
 	// could report them, rather than from a sample of the values. Per
@@ -1969,6 +1973,14 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		tableCreated = true
 	}
 
+	// The first chunk of an overwrite clears the table, so a source without
+	// rows needs the clear on its own. The bulk writers do it by themselves.
+	if len(sourceDS.Rows) == 0 && overwrites(mode) {
+		if err := r.writeNoRows(ctx, node.ID, destURI, writeCfg); err != nil {
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
+	}
+
 	// Process in chunks
 	totalMigrated := 0
 	totalRejected := 0
@@ -1991,7 +2003,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		// DELETE; later chunks append, or they would wipe the rows the
 		// earlier chunks just wrote. Upsert and append apply to every chunk.
 		chunkMode := mode
-		if i > 0 && (strings.EqualFold(mode, ModeOverwrite) || strings.EqualFold(mode, "replace")) {
+		if i > 0 && overwrites(mode) {
 			chunkMode = ModeAppend
 		}
 		cfg := SQLGenConfig{

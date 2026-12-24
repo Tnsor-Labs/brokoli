@@ -66,8 +66,7 @@ func humanizeDBError(err error, h dbErrorHints) string {
 		}
 		return fmt.Sprintf("a column this sync reads is no longer in the %s %s -- it was renamed or dropped.", role, tbl)
 
-	case (strings.Contains(msg, "relation") || strings.Contains(msg, "table")) && (strings.Contains(msg, "does not exist") || strings.Contains(msg, "doesn't exist")),
-		strings.Contains(msg, "no such table"):
+	case isMissingTableError(err):
 		return fmt.Sprintf("the %s %s was not found -- it was renamed or dropped, or the connection points at the wrong database.", role, tbl)
 
 	case strings.Contains(msg, "password authentication failed"),
@@ -89,6 +88,17 @@ func humanizeDBError(err error, h dbErrorHints) string {
 		return fmt.Sprintf("the %s connection does not have permission for this operation. Grant it on %s.", role, where)
 	}
 	return ""
+}
+
+// isMissingTableError reports whether a statement failed because its table is
+// not there, in the words of each database the engine writes to.
+func isMissingTableError(err error) bool {
+	msg := strings.ToLower(err.Error())
+	named := strings.Contains(msg, "relation") || strings.Contains(msg, "table")
+	return named && (strings.Contains(msg, "does not exist") || strings.Contains(msg, "doesn't exist") ||
+		strings.Contains(msg, "no such table") || strings.Contains(msg, "not found: table") || // BigQuery
+		strings.Contains(msg, "table not found")) || // its emulator
+		strings.Contains(msg, "invalid object name") // SQL Server
 }
 
 // humanizeOr wraps a database error with a plain message when one is
