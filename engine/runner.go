@@ -267,6 +267,9 @@ type nodeExecutionResult struct {
 	// pushedAbsorbed names the nodes whose work a pushed-down segment
 	// already performed, so each can be credited with the segment's count.
 	pushedAbsorbed []string
+	// inputRead is the input of a node that was offered a table reference
+	// and could not use it, once its rows had been read.
+	inputRead *common.DataSet
 	// outputSchema is what this node could say about its output columns'
 	// real types (#363). Nil is the normal answer -- most nodes cannot
 	// say, and a consumer that gets nothing infers, as it always did.
@@ -790,6 +793,8 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 	var inputSchema columnSchema
 	var inputRef *artifact.DatasetRef
 	var inputTable *TableRef
+	var inputTableFrom string
+	var inputRead *common.DataSet // see nodeExecutionResult.inputRead
 	var outputTable *TableRef
 	var outputSchema columnSchema
 	var pushedRowCount int64
@@ -807,21 +812,19 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 		if edge.To == node.ID && edgeStates[edgeIndex] == edgeActive && joinSides == nil {
 			// An upstream that stayed in its database offers a TableRef.
 			// Taking it is what lets this node keep the work there too.
-			if inputTable == nil {
-				if tref, ok := outputs.GetTable(edge.From); ok {
-					inputTable = tref
-					// #363: nothing records a schema alongside a
-					// TableRef today -- a reference is only ever handed
-					// out for a chain ending at a sink that is not
-					// creating its table, which is the one consumer that
-					// has no use for column types. Taken anyway so a
-					// future producer that does record one cannot lose
-					// it here by omission.
-					if inputSchema == nil {
-						inputSchema = outputs.Schema(edge.From)
-					}
-					continue
-				}
+			// Nothing combines a reference with another input, so a node
+			// with several reads the rows below.
+			tref, isTable := outputs.GetTable(edge.From)
+			if isTable && !usesInput(node.Type) {
+				continue
+			}
+			if isTable && activeInputs == 1 {
+				inputTable, inputTableFrom = tref, edge.From
+				// #363: nothing records a schema alongside a TableRef
+				// today. Taken anyway so a future producer that does
+				// record one cannot lose it here by omission.
+				inputSchema = outputs.Schema(edge.From)
+				continue
 			}
 			if streamable && inputRef == nil {
 				if ref, ok := outputs.GetRef(edge.From); ok {
@@ -840,6 +843,10 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 				}
 			}
 			ds, ok, err := outputs.Get(edge.From)
+			if isTable {
+				ds, err = r.materializeTableRef(r.ctx, node.ID, tref, 0)
+				ok = true
+			}
 			if err != nil {
 				// The upstream output was spilled and cannot be read back.
 				// Continuing would hand this node an empty input, which is
@@ -1213,16 +1220,17 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 				// other node falls through to exactly what it did before.
 				if pushed, handled, perr := r.tryPushdown(node, inputTable, attempt); handled || perr != nil {
 					result, e = pushed, perr
-				} else if inputTable != nil && input == nil {
-					// The segment plan said this node could consume the
-					// reference and it could not. Read the rows rather than
-					// run the node against nothing, which would report
-					// success having written zero.
-					ds, merr := r.materializeTableRef(node.ID, inputTable, attempt)
+				} else if inputTable != nil {
+					// This node cannot use the reference. Read the rows
+					// rather than run it against nothing, which would
+					// report success having written zero.
+					ds, merr := r.materializeTableRef(attemptCtx, node.ID, inputTable, attempt)
 					if merr != nil {
 						e = merr
 					} else {
-						result, e = r.runNodeLogic(node, ds, inputSchema, []*common.DataSet{ds}, []columnSchema{inputSchema}, edgeInputsByFrom, attempt, idempotencyKey, attemptCtx, execFencingGen)
+						byFrom := map[string]*common.DataSet{inputTableFrom: ds}
+						result, e = r.runNodeLogic(node, ds, inputSchema, []*common.DataSet{ds}, []columnSchema{inputSchema}, byFrom, attempt, idempotencyKey, attemptCtx, execFencingGen)
+						result.inputRead = ds
 					}
 				} else if joinSides != nil {
 					result, e = r.runJoinStreamed(attemptCtx, node, joinSides, outputs)
@@ -1242,6 +1250,7 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 			outputTable = result.result.outputTable
 			outputSchema = result.result.outputSchema
 			pushedRowCount, pushedAbsorbed = result.result.pushedRowCount, result.result.pushedAbsorbed
+			inputRead = result.result.inputRead
 			if err == nil {
 				var outputColumns []string
 				hasOutput := false
@@ -1290,6 +1299,9 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 		if err == nil {
 			// ── Success ──
 			r.saveNodeProfile(node.ID, output, outputRef)
+			if inputRead != nil {
+				input = inputRead
+			}
 			rowCount := nodeRowCount(output, outputRef, input, inputRef)
 			if pushedRowCount > 0 || len(pushedAbsorbed) > 0 {
 				// ADR-023: a segment that executed in the database has one

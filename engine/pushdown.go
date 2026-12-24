@@ -93,14 +93,8 @@ func (r *Runner) segmentPushesDown(fromNodeID string, ref *TableRef) bool {
 			return false
 		}
 		switch next.Type {
-		case models.NodeTypeTransform:
-			composed, ok := r.composeTransformOntoTableRef(next, current)
-			if !ok {
-				return false
-			}
-			current, nodeID = composed, next.ID
-		case models.NodeTypeFilter:
-			composed, ok := r.composeNativeFilterOntoTableRef(next, current)
+		case models.NodeTypeTransform, models.NodeTypeFilter:
+			composed, ok := r.composeOntoTableRef(next, current)
 			if !ok {
 				return false
 			}
@@ -112,6 +106,17 @@ func (r *Runner) segmentPushesDown(fromNodeID string, ref *TableRef) bool {
 		}
 	}
 	return false
+}
+
+// composeOntoTableRef rewrites a reference's query with the work of a node.
+// The look-ahead and the run both ask here, so a kind of node that one of
+// them knows is known to the other: the look-ahead alone knew filter, whose
+// run was then left without input and wrote nothing.
+func (r *Runner) composeOntoTableRef(node models.Node, in *TableRef) (*TableRef, bool) {
+	if node.Type == models.NodeTypeFilter {
+		return r.composeNativeFilterOntoTableRef(node, in)
+	}
+	return r.composeTransformOntoTableRef(node, in)
 }
 
 func (r *Runner) composeNativeFilterOntoTableRef(node models.Node, in *TableRef) (*TableRef, bool) {
@@ -193,21 +198,30 @@ func (r *Runner) sinkAcceptsTableRef(node models.Node, in *TableRef) bool {
 	}
 }
 
-// materializeTableRef reads a reference's rows into the engine.
-//
-// It exists as a guard, not as a path anyone should take: the lookahead above
-// means a node should never receive a reference it cannot use. If that is ever
-// wrong, this is what stops the failure from being a run that reports success
-// having written nothing.
-func (r *Runner) materializeTableRef(nodeID string, in *TableRef, attempt int) (*common.DataSet, error) {
-	r.log(nodeID, models.LogLevelWarning,
-		"received a database reference this node cannot consume; reading its rows into the engine "+
-			"(this should not happen — the segment plan is supposed to prevent it)")
-	r.recordExecutedSQL(nodeID, attempt, in.Query)
-	ds, err := QueryDatabase(in.ConnURI, in.Query)
-	if err != nil {
-		return nil, fmt.Errorf("materialize pushed-down input: %w", err)
+// usesInput reports whether a node does anything with the rows an edge
+// brings it. For the others the edge only says what runs first.
+func usesInput(t models.NodeType) bool {
+	switch t {
+	case models.NodeTypeSourceFile, models.NodeTypeSourceAPI, models.NodeTypeSourceDB,
+		models.NodeTypeMigrate, models.NodeTypeDBT, models.NodeTypeCall:
+		return false
+	default:
+		return true
 	}
+}
+
+// materializeTableRef reads a reference's rows into the engine, for a node
+// that cannot use them where they are. A source_db looks ahead and offers a
+// reference only to a chain that can take it. A dbt node offers one to
+// whatever reads its output_model, so any node can be given one.
+func (r *Runner) materializeTableRef(ctx context.Context, nodeID string, in *TableRef, attempt int) (*common.DataSet, error) {
+	r.recordExecutedSQL(nodeID, attempt, in.Query)
+	ds, err := QueryDatabaseContext(ctx, in.ConnURI, in.Query)
+	if err != nil {
+		return nil, fmt.Errorf("read the rows that %s left in the database: %w", strings.Join(in.Absorbed, ", "), err)
+	}
+	r.log(nodeID, models.LogLevelInfo,
+		"Read %d row(s) from the database: this node cannot work on them there", len(ds.Rows))
 	return ds, nil
 }
 
@@ -427,8 +441,8 @@ func (r *Runner) tryPushdown(node models.Node, inputTable *TableRef, attempt int
 			"Kept in the database as a reference; no rows read into the engine")
 		return nodeExecutionResult{outputTable: ref}, true, nil
 
-	case models.NodeTypeTransform:
-		ref, ok := r.composeTransformOntoTableRef(node, inputTable)
+	case models.NodeTypeTransform, models.NodeTypeFilter:
+		ref, ok := r.composeOntoTableRef(node, inputTable)
 		if !ok {
 			return nodeExecutionResult{}, false, nil
 		}
