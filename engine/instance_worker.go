@@ -106,6 +106,7 @@ func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrd
 		"dest_table":          m.DestTable,
 		"dialect":             m.Dialect,
 		"dedup_policy":        m.DedupPolicy,
+		"route_rejects":       m.RouteRejects,
 		"mode":                m.Mode,
 		"key_columns":         m.KeyColumns,
 		"chunk_size":          m.ChunkSize,

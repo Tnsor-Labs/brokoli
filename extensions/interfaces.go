@@ -727,6 +727,7 @@ type MigrateWorkOrder struct {
 	// Dialect overrides the one of the destination's connection.
 	Dialect        string         `json:"dialect,omitempty"`
 	DedupPolicy    string         `json:"dedup_policy,omitempty"`
+	RouteRejects   bool           `json:"route_rejects,omitempty"`
 	Mode           string         `json:"mode,omitempty"`
 	KeyColumns     []string       `json:"key_columns,omitempty"`
 	ChunkSize      int            `json:"chunk_size,omitempty"`

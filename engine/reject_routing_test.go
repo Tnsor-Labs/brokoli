@@ -1,12 +1,15 @@
 package engine
 
 import (
+	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
@@ -79,5 +82,78 @@ func TestMigrateRoutesRejectedRows(t *testing.T) {
 	reason := scalar(t, dst, `SELECT brk_error FROM t_rejects`)
 	if reason == "" {
 		t.Error("quarantined row has no error reason")
+	}
+}
+
+// PostgreSQL copies without create_table never hold the rows, so they fail
+// inside the bulk write. The rejected row is set aside there too: copied within
+// one server, streamed from another database, and in partitions.
+func TestMigrateRoutesRejectsOfABulkCopy(t *testing.T) {
+	uri := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
+	if uri == "" {
+		t.Skip("BROKOLI_TEST_POSTGRES_URL not set")
+	}
+	pg := openFor(t, uri)
+	elsewhere := filepath.Join(t.TempDir(), "src.db")
+	for name, c := range map[string]struct {
+		source string
+		mode   string
+		extra  map[string]any
+	}{
+		"within one server":   {uri, ModeUpsert, nil},
+		"from another, added": {elsewhere, ModeAppend, nil},
+		"from another, merge": {elsewhere, ModeUpsert, nil},
+		"in partitions": {uri, ModeUpsert, map[string]any{
+			"partition": map[string]any{"column": "id", "strategy": "numeric", "boundaries": []any{0.0, 2.0, 10.0}},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			from := "rej_" + strings.ReplaceAll(common.NewID(), "-", "")
+			to := from + "_to"
+			src := openFor(t, c.source)
+			mustExec(t, src, "CREATE TABLE "+from+" (id BIGINT PRIMARY KEY, val TEXT)")
+			mustExec(t, src, "INSERT INTO "+from+" VALUES (1,'ok'),(2,'BAD'),(3,'fine')")
+			mustExec(t, pg, "CREATE TABLE "+to+" (id BIGINT PRIMARY KEY, val TEXT CHECK (val <> 'BAD'))")
+			t.Cleanup(func() {
+				_, _ = src.Exec("DROP TABLE " + from)
+				_, _ = pg.Exec("DROP TABLE IF EXISTS " + to + ", " + to + "_rejects")
+			})
+			config := map[string]any{
+				"source_uri": c.source, "source_query": "SELECT * FROM " + from,
+				"dest_uri": uri, "dest_table": to, "mode": c.mode, "key_columns": []any{"id"},
+			}
+			maps.Copy(config, c.extra)
+			nodes := []models.Node{{ID: "m", Name: "Copy", Type: models.NodeTypeMigrate, Config: config}}
+
+			// Unless asked, a bad row fails the node and nothing is written.
+			if c.extra == nil {
+				if run, _ := runSQLRecordPipeline(t, nodes, nil); run.Status != models.RunStatusFailed || count(t, pg, to) != 0 {
+					t.Fatalf("without route_rejects: %s with %d rows", run.Status, count(t, pg, to))
+				}
+			}
+			config["route_rejects"] = true
+			if run, _ := runSQLRecordPipeline(t, nodes, nil); run.Status != models.RunStatusSuccess {
+				t.Fatal(run.Error)
+			}
+			if good, bad := count(t, pg, to), count(t, pg, to+"_rejects"); good != 2 || bad != 1 {
+				t.Errorf("%d rows copied and %d set aside, want 2 and 1", good, bad)
+			}
+		})
+	}
+}
+
+// A failed quality check names the checks that failed the node, not the ones
+// that only warn.
+func TestQualityErrorNamesOnlyBlockingChecks(t *testing.T) {
+	path := writeCSV(t, t.TempDir(), "in.csv", "id,note\n1,\n1,\n")
+	run, _ := runSQLRecordPipeline(t, []models.Node{
+		{ID: "in", Name: "In", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": path}},
+		{ID: "q", Name: "Q", Type: models.NodeTypeQualityCheck, Config: map[string]any{"rules": []any{
+			map[string]any{"column": "id", "rule": "unique", "on_failure": "block"},
+			map[string]any{"column": "note", "rule": "not_null", "on_failure": "warn"},
+		}}},
+	}, []models.Edge{{From: "in", To: "q"}})
+	if !strings.Contains(run.Error, "1/2 checks failed") || !strings.Contains(run.Error, "unique(id)") || strings.Contains(run.Error, "not_null") {
+		t.Errorf("run error = %q", run.Error)
 	}
 }

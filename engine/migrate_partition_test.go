@@ -374,7 +374,7 @@ func TestMigratePartitionsPostgresCrossDatabaseBenchmark(t *testing.T) {
 	})
 	sourceURI := postgresURIForDatabase(t, uri, sourceDBName)
 	destURI := postgresURIForDatabase(t, uri, destDBName)
-	if canMigratePostgresSameServer(sourceURI, destURI, "postgres", ModeUpsert, false, "SELECT 1") {
+	if canMigratePostgresSameServer(sourceURI, destURI, "postgres", ModeUpsert, "SELECT 1") {
 		t.Fatal("cross-database benchmark must use the portable migration path")
 	}
 	sourceDB, err := sql.Open("pgx", sourceURI)

@@ -53,12 +53,14 @@ func (c *Checker) Run(checks []Check, dataset *common.DataSet) (*Result, error) 
 	}, nil
 }
 
-// ShouldBlock returns true if any failing check has on_failure="block".
-func (r *Result) ShouldBlock() bool {
+// Blocking returns the failed checks with on_failure="block": the ones that
+// fail the node. The others only warn.
+func (r *Result) Blocking() []CheckResult {
+	var out []CheckResult
 	for _, cr := range r.Results {
 		if !cr.Passed && cr.Check.OnFailure == "block" {
-			return true
+			out = append(out, cr)
 		}
 	}
-	return false
+	return out
 }
