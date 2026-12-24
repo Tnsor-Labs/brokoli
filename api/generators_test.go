@@ -556,6 +556,43 @@ func TestAGeneratorHasItsAuthorsAccess(t *testing.T) {
 		req.Generator = gen
 		b.refused(req, "nobody has saved this generator")
 	})
+	t.Run("saved by the server for someone", func(t *testing.T) {
+		b := newGeneratorBed(t, "auto")
+		// deploy changes the generator in the store, for person.
+		deploy := func(path, person string) {
+			t.Helper()
+			gen, err := b.s.GetPipeline(b.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gen.Nodes[0].Config["path"] = path
+			if err := b.s.UpdatePipeline(gen); err != nil {
+				t.Fatal(err)
+			}
+			if err := SetGeneratorAuthor(b.eng, gen, person); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.onEve(`UPDATE users SET role = 'viewer' WHERE id = ?`)
+		deploy("/tmp/1.json", b.ids["ada"])
+		b.apply(b.request(false, a), "a=created")
+		deploy("/tmp/2.json", b.ids["eve"])
+		b.refused(b.request(false, a), "eve")
+		deploy("/tmp/3.json", "someone-gone")
+		b.refused(b.request(false, a), "no user account")
+		deploy("/tmp/4.json", "")
+		b.refused(b.request(false, a), "not saved by a person")
+	})
+	t.Run("only generators have one", func(t *testing.T) {
+		e := engine.NewEngine(newAgentBed(t).s) // applies nothing
+		if err := SetGeneratorAuthor(e, &models.Pipeline{ID: "plain"}, "ada"); err != nil {
+			t.Error(err)
+		}
+		gen := &models.Pipeline{ID: "g", Nodes: []models.Node{{ID: "a", Type: models.NodeTypeApplyPipelines}}}
+		if err := SetGeneratorAuthor(e, gen, "ada"); err == nil {
+			t.Error("a process that applies nothing recorded an author")
+		}
+	})
 }
 
 func TestAnOlderRunDoesNotUndoANewerOne(t *testing.T) {

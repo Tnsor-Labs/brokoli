@@ -183,6 +183,8 @@ Someone who has the access takes the generator over by saving it.
 - Saving with an API key or as an agent leaves no person to act for, so its
   runs are refused until a person saves it. An agent can propose a change to
   a generator, and the person who applies it answers for it.
+- A distribution that saves pipelines another way, such as from a repository,
+  decides who a generator saved that way acts for.
 - A run only applies the definition that person saved. One that changed
   since the run started, or was changed outside Brokoli, is refused.
 

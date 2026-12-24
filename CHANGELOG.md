@@ -27,6 +27,9 @@ reconstruct from git archaeology.
   does this, a generator that would go to a worker is refused when it starts, not when it
   gets there. See [Where generators run](docs/generators.md#where-generators-run). Part of
   #1149. _hc12r_
+- **`api.SetGeneratorAuthor`** lets a distribution that saves pipelines itself, such as from a
+  repository, say which person a generator acts for. Without it the generator's runs are
+  refused. Part of #1149. _hc12r_
 
 ### Fixed
 
