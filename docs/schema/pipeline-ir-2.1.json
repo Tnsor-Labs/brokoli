@@ -154,13 +154,21 @@
       "required": ["pipeline_id"],
       "additionalProperties": false,
       "properties": {
-        "pipeline_id": { "type": "string", "minLength": 1 },
+        "pipeline_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The upstream's id, or its pipeline_id in the same workspace. The server stores the id."
+        },
         "state": {
           "type": "string",
           "enum": ["", "succeeded", "completed", "failed"]
         },
         "within_seconds": { "type": "integer", "minimum": 0 },
-        "mode": { "type": "string", "enum": ["", "gate", "trigger"] }
+        "mode": { "type": "string", "enum": ["", "gate", "trigger"] },
+        "when_paused": {
+          "type": "boolean",
+          "description": "Only for mode trigger: start the pipeline although it is paused."
+        }
       }
     }
   }
