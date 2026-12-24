@@ -54,10 +54,10 @@ func TestRateLimiterKeepsDistinctClientsIndependent(t *testing.T) {
 func TestRateLimitKeyStripsThePort(t *testing.T) {
 	cases := map[string]string{
 		"203.0.113.9:40000": "203.0.113.9",
-		"[2001:db8::1]:443": "2001:db8::1",
-		"203.0.113.9":       "203.0.113.9", // no port: used as given
-		"":                  "",            // no address at all: used as given
-		"@":                 "@",           // abstract unix socket: used as given
+		"[2001:db8::1]:443": "2001:db8::/64", // see TestRateLimitKeyCountsAnIPv6NetworkAsOneCaller
+		"203.0.113.9":       "203.0.113.9",   // no port: used as given
+		"":                  "",              // no address at all: used as given
+		"@":                 "@",             // abstract unix socket: used as given
 	}
 	for remote, want := range cases {
 		t.Run(fmt.Sprintf("%q", remote), func(t *testing.T) {

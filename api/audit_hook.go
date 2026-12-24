@@ -3,6 +3,7 @@ package api
 import (
 	"maps"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
@@ -88,11 +89,6 @@ func AuditLog(r *http.Request, action, resource, resourceID string, before, afte
 		}
 	}
 
-	ip := r.RemoteAddr
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		ip = fwd
-	}
-
 	// Stamp the tenant onto every entry. The audit query filters by the
 	// caller's org — that is the isolation boundary and it is applied
 	// server-side — so an entry written without one can never be read
@@ -111,10 +107,17 @@ func AuditLog(r *http.Request, action, resource, resourceID string, before, afte
 		ResourceID: resourceID,
 		Before:     before,
 		After:      after,
-		IP:         ip,
+		IP:         CallerIP(r),
 	}
 	if orgID := auditOrgID(r, userID); orgID != "" {
 		entry.Metadata = map[string]any{"org_id": orgID}
+	}
+	// What the sender or a proxy said, which anyone can make up.
+	if claimed := strings.Join(r.Header.Values("X-Forwarded-For"), ", "); claimed != "" {
+		if entry.Metadata == nil {
+			entry.Metadata = map[string]any{}
+		}
+		entry.Metadata["forwarded_for"] = claimed[:min(len(claimed), 256)]
 	}
 	// An agent's action says it was an agent, whose, and for whom.
 	if claims, ok := r.Context().Value("claims").(*jwt.MapClaims); ok && isAgentClaims(claims) {

@@ -43,6 +43,11 @@ type Server struct {
 func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *AuthConfig, userStore *UserStore, sched *engine.Scheduler, ext *extensions.Registry, cryptoCfg ...*crypto.Config) *Server {
 	r := chi.NewRouter()
 	metrics := NewMetrics()
+	address, err := callerAddress(os.Getenv("BROKOLI_TRUSTED_PROXIES"))
+	if err != nil {
+		log.Fatalf("BROKOLI_TRUSTED_PROXIES: %v", err)
+	}
+	r.Use(address)
 	r.Use(MetricsMiddleware(metrics))
 	r.Use(Logger)
 	r.Use(SecurityHeaders)

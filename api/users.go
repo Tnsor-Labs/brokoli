@@ -697,21 +697,21 @@ func LoginHandler(us *UserStore) http.HandlerFunc {
 			// brute force, exactly what an incident responder needs to see. It
 			// does not go through RecordLoginAttempt (that counts toward the
 			// lockout, which has already tripped), so record it directly.
-			AuditAuthEvent(req.Username, r.RemoteAddr, "auth.login", false, map[string]any{"reason": "account_locked"})
+			AuditAuthEvent(req.Username, CallerIP(r), "auth.login", false, map[string]any{"reason": "account_locked"})
 			writeError(w, http.StatusTooManyRequests, "account temporarily locked — try again in 15 minutes")
 			return
 		}
 
 		user, err := us.Authenticate(req.Username, req.Password)
 		if err != nil {
-			us.RecordLoginAttempt(req.Username, r.RemoteAddr, false)
+			us.RecordLoginAttempt(req.Username, CallerIP(r), false)
 			writeError(w, http.StatusUnauthorized, "invalid credentials")
 			return
 		}
 
 		// Success — clear failed attempts and record success
 		us.ClearAttempts(req.Username)
-		us.RecordLoginAttempt(req.Username, r.RemoteAddr, true)
+		us.RecordLoginAttempt(req.Username, CallerIP(r), true)
 
 		token, err := GenerateToken(user)
 		if err != nil {

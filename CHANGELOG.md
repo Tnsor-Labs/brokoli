@@ -11,6 +11,23 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **`BROKOLI_TRUSTED_PROXIES`: the caller's own address behind a proxy.** Everyone behind a
+  proxy shared one rate limit, also the one of 3 sign-ins a second. With the addresses of
+  your proxies in this setting, each caller has their own limit, and the audit log records
+  the caller. See [Behind a proxy](docs/behind-a-proxy.md). #1196. _hc12r_
+
+### Changed
+
+- **The audit log no longer takes an address from `X-Forwarded-For` as a fact.** Anyone can
+  send that header. The address of an entry is now the sender's, or the caller's behind a
+  proxy that you trust. What the header said is in the entry's metadata, as
+  `forwarded_for`. If Brokoli runs behind a proxy, set `BROKOLI_TRUSTED_PROXIES` when you
+  upgrade. #1196. _hc12r_
+- **The rate limit counts an IPv6 /64 network as one caller**, since one caller usually has
+  that many addresses. _hc12r_
+
 ### Fixed
 
 - **A pipeline can start with a plain Python task, a sensor, a shell command or a `wait`.**
