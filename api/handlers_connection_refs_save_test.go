@@ -131,3 +131,20 @@ func TestConnectionAPIShowsLocationsAndHidesCiphertext(t *testing.T) {
 		t.Errorf("password returned: %q", p)
 	}
 }
+
+// What cannot work is refused when it is saved, not in the first run.
+func TestConnectionSaveRefusesFieldsThatCannotWork(t *testing.T) {
+	h, _ := connRoundTripEnv(t)
+	r := routeConn(h)
+	good := map[string]any{"conn_id": "wh", "type": "postgres", "host": "db.example.com", "port": 5432}
+	if w := doJSON(t, r, "POST", "/api/connections", good); w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	bad := map[string]any{"conn_id": "wh2", "type": "postgres", "host": "db.example.com", "extra": "sslmode=require"}
+	if w := doJSON(t, r, "POST", "/api/connections", bad); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "extra must be a JSON object") {
+		t.Errorf("create: %d %s", w.Code, w.Body)
+	}
+	if w := doJSON(t, r, "PUT", "/api/connections/wh", map[string]any{"type": "postgres", "host": "", "port": 5432}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "needs a host") {
+		t.Errorf("update: %d %s", w.Code, w.Body)
+	}
+}

@@ -227,6 +227,10 @@ func (h *ConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	c.WorkspaceID = ws
 
+	if msg := c.Problem(); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if msg := refErrors(&c, nil); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
@@ -329,6 +333,10 @@ func (h *ConnectionHandler) Update(w http.ResponseWriter, r *http.Request) {
 	// them into an update means "unchanged", never "set the credential to the
 	// mask".
 	unmaskCredentials(&c)
+	if msg := c.Problem(); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if msg := refErrors(&c, existing); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return

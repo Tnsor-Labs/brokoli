@@ -92,6 +92,11 @@ reconstruct from git archaeology.
   partitioned one. One bad row failed the whole node there. _hc12r_
 - **A failed `quality_check` names only the checks that failed the node.** It counted and
   listed those with `on_failure: warn` as well. They are still in the log. _hc12r_
+- **A connection that cannot work is refused when it is saved**: an unknown type, no host where
+  one is needed, a port out of range, or `extra` that is not a JSON object. The last was
+  ignored, so a mistyped `sslmode` setting was not used. _hc12r_
+- **A plugin can be uploaded with curl's default content type.** The archive arrived empty.
+  _hc12r_
 - **A plugin no longer sees the server's environment.** It gets `PATH`, `HOME`, `LANG`,
   `LC_*`, `TZ`, `TMPDIR`, the proxy and certificate variables, and what
   `BROKOLI_PLUGIN_PASS_ENV` lists, as code nodes and dbt already do. **After upgrading**, list

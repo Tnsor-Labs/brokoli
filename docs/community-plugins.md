@@ -64,7 +64,7 @@ commit) is exactly what gets built and published.
 ## Installing a plugin
 
 ```bash
-brokoli plugins install hello-py --from community
+brokoli plugins install example-hello --from community
 ```
 
 The resolver fetches the catalog index, finds the named entry, downloads its
@@ -74,7 +74,7 @@ what is installed:
 
 ```bash
 brokoli plugins list
-brokoli plugins inspect hello-py
+brokoli plugins inspect example-hello
 ```
 
 ### What install verifies
@@ -113,7 +113,7 @@ To install from a local `.bkg` or a mirror without the catalog, point
 `--index-url` at that index, or install the package directly:
 
 ```bash
-brokoli plugins install ./hello-py-0.1.0.bkg
+brokoli plugins install ./example-hello-0.1.0.bkg
 ```
 
 ### Upgrading and rolling back
@@ -123,23 +123,23 @@ Install a plugin again to upgrade it. The command, the Plugins page and
 what you install, whether its version is newer or older.
 
 ```bash
-brokoli plugins install hello-py --from community
-# Upgraded plugin hello-py from 0.1.0 to 0.2.0
-#   To undo: brokoli plugins rollback hello-py
+brokoli plugins install example-hello --from community
+# Upgraded plugin example-hello from 0.1.0 to 0.2.0
+#   To undo: brokoli plugins rollback example-hello
 ```
 
 - The new version is checked in full, as above, before it becomes active. If a
   check fails, the installed version stays as it was.
 - A node that is running when you upgrade finishes on the version it started
   with. Nodes that start later use the new one, so one run can use both.
-- `brokoli plugins rollback hello-py`, the Plugins page or
-  `POST /api/plugins/hello-py/rollback` returns to the version before the last
+- `brokoli plugins rollback example-hello`, the Plugins page or
+  `POST /api/plugins/example-hello/rollback` returns to the version before the last
   upgrade. Rolling back again returns to the upgrade.
 - Upgrade a running server through its Plugins page or API. The commands change
   the files only, and a server reads them when it starts.
 
-In the plugin directory each version has a directory of its own: `hello-py` for
-the first, then `hello-py@1`, `hello-py@2` and so on. The highest number is
+In the plugin directory each version has a directory of its own: `example-hello` for
+the first, then `example-hello@1`, `example-hello@2` and so on. The highest number is
 the active one, and the last three are kept. That number counts installs; the
 plugin's version is in its `manifest.json`.
 
@@ -148,7 +148,7 @@ plugin's version is in its `manifest.json`.
 This removes every version of it.
 
 ```bash
-brokoli plugins remove hello-py
+brokoli plugins remove example-hello
 ```
 
 ## Publishing a plugin
