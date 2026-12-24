@@ -5,8 +5,10 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/secrets"
@@ -38,6 +40,57 @@ type VariableContext struct {
 	// and validation warns about the combination up front.
 	IntervalStart *time.Time
 	IntervalEnd   *time.Time
+
+	// onSecret, when set, is told every secret a reference resolves to, so
+	// that the run can keep it out of what it records.
+	onSecret  func(string)
+	secretsMu sync.Mutex
+	secrets   []string // what onSecret was told, each once
+	// unreadable are the secret variables that exist and cannot be
+	// decrypted, by name.
+	unreadable map[string]error
+}
+
+// secretEnvPrefixes start the names of the environment variables behind
+// ${secret.name}. The second is an old misspelling that is still read, so an
+// operator who set it keeps working.
+var secretEnvPrefixes = []string{"BROKOLI_SECRET_", "BROKED_SECRET_"}
+
+// noteSecret remembers a secret that a reference resolved to.
+func (vc *VariableContext) noteSecret(value string) {
+	vc.secretsMu.Lock()
+	defer vc.secretsMu.Unlock()
+	if value == "" || slices.Contains(vc.secrets, value) {
+		return
+	}
+	vc.secrets = append(vc.secrets, value)
+	if vc.onSecret != nil {
+		vc.onSecret(value)
+	}
+}
+
+// unreadableIn is an error for a config with a reference to a secret variable
+// that could not be decrypted. A node must not run with nothing in its place.
+func (vc *VariableContext) unreadableIn(config map[string]any) error {
+	vc.secretsMu.Lock()
+	defer vc.secretsMu.Unlock()
+	if len(vc.unreadable) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	writeTemplateStrings(config, &b)
+	for _, name := range templateVarNames(b.String()) {
+		if err := vc.unreadable[name]; err != nil {
+			return fmt.Errorf("variable %q is a secret that cannot be decrypted: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (vc *VariableContext) resolvedSecrets() []string {
+	vc.secretsMu.Lock()
+	defer vc.secretsMu.Unlock()
+	return slices.Clone(vc.secrets)
 }
 
 // NewVariableContext creates a context from the current environment and params.
@@ -136,27 +189,24 @@ func (vc *VariableContext) resolveReference(key string) string {
 				"signing secret and encryption key.", name, pipelineEnvAllowEnv)
 			return "${" + key + "}"
 		}
-		if v, ok := vc.Env[name]; ok {
-			return v
+		v := vc.Env[name]
+		if slices.ContainsFunc(secretEnvPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
+			vc.noteSecret(v)
 		}
-		return ""
+		return v
 	case "param":
 		if v, ok := vc.Params[name]; ok {
 			return v
 		}
 		return ""
 	case "secret":
-		// Secrets resolve from an env var with a BROKOLI_SECRET_ prefix.
-		// The prefix was misspelled BROKED_SECRET_ before; the old spelling
-		// is still read so an operator who set it keeps working, with the
-		// correct one preferred. (This env-backed path predates the
-		// env://, vault:// and k8s:// secret references, which are the
-		// modern way to back a secret.)
-		if v, ok := vc.Env["BROKOLI_SECRET_"+strings.ToUpper(name)]; ok {
-			return v
-		}
-		if v, ok := vc.Env["BROKED_SECRET_"+strings.ToUpper(name)]; ok {
-			return v
+		// This env-backed path predates the env://, vault:// and k8s://
+		// secret references, which are the modern way to back a secret.
+		for _, prefix := range secretEnvPrefixes {
+			if v, ok := vc.Env[prefix+strings.ToUpper(name)]; ok {
+				vc.noteSecret(v)
+				return v
+			}
 		}
 		return ""
 	case "var":
@@ -165,8 +215,20 @@ func (vc *VariableContext) resolveReference(key string) string {
 			// Scoped to the run's workspace. Reading by key alone
 			// returned whichever workspace had written that name last,
 			// and variables hold secrets.
-			if val, _, err := vc.Vars.GetVariableValue(vc.WorkspaceID, name); err == nil {
+			val, encrypted, err := vc.Vars.GetVariableValue(vc.WorkspaceID, name)
+			switch {
+			case err == nil && encrypted:
+				vc.noteSecret(val)
 				return val
+			case err == nil:
+				return val
+			case encrypted:
+				vc.secretsMu.Lock()
+				defer vc.secretsMu.Unlock()
+				if vc.unreadable == nil {
+					vc.unreadable = map[string]error{}
+				}
+				vc.unreadable[name] = err
 			}
 		}
 		return ""

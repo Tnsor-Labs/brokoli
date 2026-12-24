@@ -30,6 +30,10 @@ func (r *Runner) prepareNode(node models.Node) (preparedNode, error) {
 	}
 	if r.varCtx != nil {
 		p.Config = resolveNodeConfig(r.varCtx, node)
+		if err := r.varCtx.unreadableIn(node.Config); err != nil {
+			r.log(node.ID, models.LogLevelError, "%v", err)
+			return p, fmt.Errorf("node %s: %w", node.Name, err)
+		}
 	}
 	p.reference = p.Config
 

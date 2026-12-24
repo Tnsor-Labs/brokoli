@@ -2,6 +2,7 @@ package engine
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -73,6 +74,9 @@ func runSQLRecordPipeline(t *testing.T, nodes []models.Node, edges []models.Edge
 		ID: "sqlrec", Name: "SQL Record", Enabled: true,
 		Nodes: nodes, Edges: edges,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}
+	if slices.ContainsFunc(nodes, func(n models.Node) bool { return n.Type == models.NodeTypeGroup }) {
+		p.IRVersion = models.IRGroupsVersion
 	}
 	if err := st.CreatePipeline(p); err != nil {
 		t.Fatalf("create pipeline: %v", err)
@@ -255,7 +259,7 @@ func TestRecordedSQL_TruncatesALargeStatementVisibly(t *testing.T) {
 // A secret substituted into a query must not be written into the event log.
 func TestRecordedSQL_MasksASubstitutedSecret(t *testing.T) {
 	const secret = "super-secret-token-value"
-	t.Setenv("BROKED_SECRET_TOKEN", secret)
+	t.Setenv("BROKOLI_SECRET_TOKEN", secret)
 	uri := sqlRecordSourceDB(t, 3)
 
 	run, st := runSQLRecordPipeline(t, []models.Node{
@@ -281,7 +285,7 @@ func TestRecordedSQL_MasksASubstitutedSecret(t *testing.T) {
 // Masking a very short secret would shred the statement while still not
 // showing the secret was removed, so the statement is refused instead.
 func TestRecordedSQL_RefusesWhenASecretIsTooShortToMask(t *testing.T) {
-	t.Setenv("BROKED_SECRET_TOKEN", "abc")
+	t.Setenv("BROKOLI_SECRET_TOKEN", "abc")
 	uri := sqlRecordSourceDB(t, 3)
 
 	run, st := runSQLRecordPipeline(t, []models.Node{
@@ -565,41 +569,27 @@ func (fakeVarStore) GetVariableValue(workspaceID, key string) (string, bool, err
 		return "an-encrypted-variable-value", true, nil
 	case "plain_one":
 		return "a-plain-variable-value", false, nil
+	case "sealed":
+		return "", true, errors.New("the key that sealed it is gone")
 	}
 	return "", false, fmt.Errorf("no such variable")
 }
 
 // An encrypted stored variable is a secret; an unencrypted one is not,
 // because not encrypting it was a choice.
-func TestRecordedSQLSecrets_EncryptedVariablesOnly(t *testing.T) {
-	r := &Runner{
-		varCtx: &VariableContext{
-			Env:  map[string]string{"BROKED_SECRET_TOKEN": "an-env-secret-value", "PATH": "/usr/bin"},
-			Vars: fakeVarStore{},
+func TestRecordedSQLSecrets(t *testing.T) {
+	t.Setenv("BROKOLI_PIPELINE_ENV_ALLOW", "PATH,BROKOLI_SECRET_OTHER")
+	r := &Runner{varCtx: &VariableContext{
+		Env: map[string]string{
+			"BROKOLI_SECRET_TOKEN": "an-env-secret-value", "BROKED_SECRET_OLD": "abc", "BROKED_SECRET_TOKEN": "the-old-spelling",
+			"BROKOLI_SECRET_OTHER": "read-as-env", "BROKOLI_SECRET_ENV_ALLOW": "*", "PATH": "/usr/bin",
 		},
-		pipe: &models.Pipeline{Nodes: []models.Node{{
-			ID: "src",
-			Config: map[string]any{
-				"query": "SELECT ${var.secret_one}, ${var.plain_one}, ${secret.token} FROM t",
-			},
-		}}},
-	}
-
-	got := r.recordedSQLSecrets("src")
-	has := func(v string) bool {
-		return slices.Contains(got, v)
-	}
-	if !has("an-env-secret-value") {
-		t.Error("a BROKED_SECRET_* value was not collected")
-	}
-	if !has("an-encrypted-variable-value") {
-		t.Error("an encrypted stored variable was not collected")
-	}
-	if has("a-plain-variable-value") {
-		t.Error("an unencrypted stored variable was collected as a secret")
-	}
-	if has("/usr/bin") {
-		t.Error("an ordinary environment variable was collected as a secret")
+		Vars: fakeVarStore{},
+	}}
+	r.varCtx.Resolve("${var.secret_one} ${var.plain_one} ${secret.token} ${secret.token} ${secret.old} ${env.PATH} ${env.BROKOLI_SECRET_OTHER}")
+	want := []string{"an-encrypted-variable-value", "an-env-secret-value", "abc", "read-as-env"}
+	if got := r.recordedSQLSecrets(); !slices.Equal(got, want) {
+		t.Errorf("secrets = %q, want %q", got, want)
 	}
 }
 
