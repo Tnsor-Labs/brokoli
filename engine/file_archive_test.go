@@ -312,7 +312,7 @@ func TestAFileStaysUntilAResumedRunDeliversIt(t *testing.T) {
 	if err := os.Remove(blocked); err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := f.eng.ResumeRun(run.ID)
+	resumed, err := resumeAndWait(t, f.eng, run.ID, "")
 	if err != nil || resumed.Status != models.RunStatusSuccess {
 		t.Fatalf("resumed run %+v: %v", resumed, err)
 	}

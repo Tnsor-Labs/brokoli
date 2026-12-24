@@ -72,7 +72,7 @@ func TestResumeRunFromNode_ReRunsChosenNodeAndItsDescendants(t *testing.T) {
 		t.Fatalf("after first run a/b/c executed %d/%d/%d, want 1/1/1", a.callCount(), b.callCount(), c.callCount())
 	}
 
-	resumed, err := eng.ResumeRunFromNode(first.ID, "b")
+	resumed, err := resumeAndWait(t, eng, first.ID, "b")
 	if err != nil {
 		t.Fatalf("resume from node: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestResumeRunFromNode_LeafHasNoDescendants(t *testing.T) {
 		t.Fatalf("first run status = %s, want success (error: %s)", first.Status, first.Error)
 	}
 
-	if _, err := eng.ResumeRunFromNode(first.ID, "c"); err != nil {
+	if _, err := resumeAndWait(t, eng, first.ID, "c"); err != nil {
 		t.Fatalf("resume from leaf: %v", err)
 	}
 	if a.callCount() != 1 || b.callCount() != 1 {
@@ -141,41 +141,12 @@ func TestResumeRunFromNode_RefusesAnUnknownNode(t *testing.T) {
 		t.Fatalf("run pipeline: %v", err)
 	}
 
-	_, err = eng.ResumeRunFromNode(first.ID, "not-a-node")
+	_, err = resumeAndWait(t, eng, first.ID, "not-a-node")
 	if err == nil {
 		t.Fatal("resuming from a node that does not exist must be refused")
 	}
 	if !strings.Contains(err.Error(), "not-a-node") {
 		t.Errorf("error must name the node it refused, got: %v", err)
-	}
-}
-
-func TestResumeRunFromNode_RefusesAnEmptyNodeID(t *testing.T) {
-	eng, s := newResumeTestEngine(t)
-	dir := t.TempDir()
-	csvPath := writeCSV(t, dir, "in.csv", "id,name\n1,brokoli\n")
-
-	pipeline, a, b, c := chainPipeline(t, "p-empty-node", csvPath)
-	eng.Executors = []extensions.NodeExecutor{a, b, c}
-	if err := s.CreatePipeline(pipeline); err != nil {
-		t.Fatalf("create pipeline: %v", err)
-	}
-	first, err := eng.RunPipeline(pipeline.ID)
-	if err != nil {
-		t.Fatalf("run pipeline: %v", err)
-	}
-
-	// The run id must be real, and the message must be the one the guard
-	// produces. An invented run id passes this test even with no guard at
-	// all, because the store's "no such run" error arrives first -- which
-	// is exactly how the earlier version of this test managed to survive
-	// having its guard deleted.
-	_, err = eng.ResumeRunFromNode(first.ID, "")
-	if err == nil {
-		t.Fatal("an empty node id must be refused")
-	}
-	if !strings.Contains(err.Error(), "node id is required") {
-		t.Errorf("refusal must name the missing node id, got: %v", err)
 	}
 }
 
@@ -212,7 +183,7 @@ func TestResumeRunFromNode_RefusesARunStillInFlight(t *testing.T) {
 		if err := s.UpdateRun(live); err != nil {
 			t.Fatalf("update run to %s: %v", status, err)
 		}
-		_, err = eng.ResumeRunFromNode(first.ID, "b")
+		_, err = resumeAndWait(t, eng, first.ID, "b")
 		if err == nil {
 			t.Fatalf("resuming from a node in a %s run must be refused", status)
 		}
@@ -251,7 +222,7 @@ func TestResumeRunFromNode_AcceptsACancelledRun(t *testing.T) {
 		t.Fatalf("mark cancelled: %v", err)
 	}
 
-	resumed, err := eng.ResumeRunFromNode(first.ID, "b")
+	resumed, err := resumeAndWait(t, eng, first.ID, "b")
 	if err != nil {
 		t.Fatalf("a cancelled run must be resumable from a node: %v", err)
 	}
@@ -284,7 +255,7 @@ func TestResumeRunFromNode_LeavesTheOriginalRunUntouched(t *testing.T) {
 	}
 	wantStatus, wantNodes := runSnapshot(t, before)
 
-	if _, err := eng.ResumeRunFromNode(first.ID, "b"); err != nil {
+	if _, err := resumeAndWait(t, eng, first.ID, "b"); err != nil {
 		t.Fatalf("resume from node: %v", err)
 	}
 
@@ -324,7 +295,7 @@ func TestResumeRunFromNode_RecordsTheChosenNodeAndReplayIgnoresIt(t *testing.T) 
 		t.Fatalf("run pipeline: %v", err)
 	}
 
-	resumed, err := eng.ResumeRunFromNode(first.ID, "b")
+	resumed, err := resumeAndWait(t, eng, first.ID, "b")
 	if err != nil {
 		t.Fatalf("resume from node: %v", err)
 	}
@@ -392,7 +363,7 @@ func TestResumeRun_PlainPathStillRefusesASucceededRun(t *testing.T) {
 
 	// The node-scoped path accepting a succeeded run must not have widened
 	// the plain path, which stays failed-only.
-	if _, err := eng.ResumeRun(first.ID); err == nil {
+	if _, err := resumeAndWait(t, eng, first.ID, ""); err == nil {
 		t.Fatal("plain ResumeRun must still refuse a run that succeeded")
 	}
 }
@@ -447,7 +418,7 @@ func TestResumeRunFromNode_ConditionNodeDecidesAgain(t *testing.T) {
 		t.Fatalf("first run: yes=%d no=%d, want 1/0", executor.callCount("yes"), executor.callCount("no"))
 	}
 
-	resumed, err := eng.ResumeRunFromNode(first.ID, "check")
+	resumed, err := resumeAndWait(t, eng, first.ID, "check")
 	if err != nil {
 		t.Fatalf("resume from condition node: %v", err)
 	}

@@ -247,7 +247,7 @@ func TestResumedRunKeepsItsInterval(t *testing.T) {
 	if err := os.MkdirAll(blocked, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := eng.ResumeRun(first.ID)
+	resumed, err := resumeAndWait(t, eng, first.ID, "")
 	if err != nil {
 		t.Fatalf("resume: %v", err)
 	}

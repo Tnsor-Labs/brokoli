@@ -38,7 +38,7 @@ func TestEngineClose_RefusesNewDispatch(t *testing.T) {
 	if _, err := eng.ExecuteQueuedRun("r", "p-refuse", nil); !errors.Is(err, ErrEngineClosed) {
 		t.Errorf("ExecuteQueuedRun after close: %v, want ErrEngineClosed", err)
 	}
-	if _, err := eng.ResumeRun("r"); !errors.Is(err, ErrEngineClosed) {
+	if _, err := eng.ResumeRun("r", ResumeOptions{}); !errors.Is(err, ErrEngineClosed) {
 		t.Errorf("ResumeRun after close: %v, want ErrEngineClosed", err)
 	}
 }

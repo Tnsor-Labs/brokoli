@@ -39,6 +39,12 @@ reconstruct from git archaeology.
   `max_concurrent`, and their settings are checked when the pipeline is saved, not only when
   it runs. `GET /api/capabilities` lists `group` and `call` in `node_type_capabilities`.
   _hc12r_
+- **Resuming a run does not wait for it to end.** `POST /api/runs/{id}/resume` answered when
+  the new run had ended, and with a 400 if it had failed, so `brokoli retry` timed out. It
+  answers with 202 and the new run at once. The run counts against the limit of concurrent
+  runs, keeps the parameters that the pipeline declares, and says who asked for it. _hc12r_
+- **A run request that cannot be read is refused** with a 400. The run started without the
+  parameters in it. _hc12r_
 - **More runs start what depends on them.** A pipeline that triggers on another's failure or
   completion did not start when the other run was cancelled while it waited or was queued,
   was refused by a worker, or was finished by recovery after a crash. _hc12r_

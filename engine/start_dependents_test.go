@@ -46,7 +46,7 @@ func TestEveryFinishedRunStartsItsDependents(t *testing.T) {
 			if err := e.store.CreateRun(failed); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := e.ResumeRun(failed.ID); err != nil {
+			if _, err := resumeAndWait(t, e, failed.ID, ""); err != nil {
 				t.Fatal(err)
 			}
 		},

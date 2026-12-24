@@ -1329,6 +1329,14 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 	runner.parentRunID = opts.ParentRunID
 	runner.parentNodeID = opts.ParentNodeID
 
+	return e.startInProcess(runner, runID)
+}
+
+// startInProcess records the run under runID, executes it in the background
+// and returns: every run this process starts for somebody who does not wait
+// can be cancelled, counts against the limit of concurrent runs, and starts
+// its dependents when it ends.
+func (e *Engine) startInProcess(runner *Runner, runID string) (string, error) {
 	runner.preRunID = runID
 	e.mu.Lock()
 	e.active[runID] = runner
@@ -1710,55 +1718,55 @@ func (e *Engine) reusableOutcomes(pipe *models.Pipeline, oldRun *models.Run) (ma
 	return succeeded, conditionResults, artifactSourceRunIDs, nil
 }
 
-// ResumeRun re-runs a failed run from the first failed node.
+// ResumeRun starts a new run that goes on where an earlier one failed, and
+// returns its id. The earlier run stays as it was; the new one names it in
+// models.Run.ResumedFromRunID.
 //
-// Two correctness properties matter here, both fixed by Tnsor-Labs/brokoli#8:
+// It runs the version of the pipeline that the earlier run did, not the
+// current one, and a step it skips hands on the output it had then (#8).
 //
-//  1. It resumes the DAG the original run actually executed, not whatever
-//     the live pipeline looks like now — resolved via
-//     resolvePipelineForRun(oldRun.PipelineID, oldRun.PipelineVersion)
-//     instead of e.store.GetPipeline, which always returns the current,
-//     possibly-since-edited row.
-//  2. Skipped nodes (those that already succeeded) get their REAL prior
-//     output restored from the durable artifact store — see
-//     Runner.restoreSkippedNodeOutput — instead of the previous behavior,
-//     where a skipped node's entry in the in-memory outputs map was simply
-//     never populated and its downstream consumer silently received an
-//     empty dataset.
-//
-// The new run records its lineage back to oldRun via
-// models.Run.ResumedFromRunID, and pins itself to the SAME PipelineVersion
-// oldRun used — a resume-of-a-resume stays pinned to the original DAG
-// snapshot, not whatever version happened to be live if oldRun itself had
-// no recorded version.
-func (e *Engine) ResumeRun(runID string) (*models.Run, error) {
-	return e.resumeRun(runID, "")
+// With opts.FromNode that node and everything after it run again, and the
+// rest is reused. That also works on a run that succeeded, for example after
+// the data behind one branch was corrected; see resumeFromNodeStatusError
+// for what is refused.
+func (e *Engine) ResumeRun(runID string, opts ResumeOptions) (string, error) {
+	if e.closing() {
+		return "", ErrEngineClosed
+	}
+	runner, err := e.resumeRunner(runID, opts.FromNode)
+	if err != nil {
+		return "", err
+	}
+	// #241: a resume is a retry of an existing run, whoever asked for it.
+	runner.triggeredBy = &models.RunAttribution{}
+	if opts.RequestedBy != nil {
+		*runner.triggeredBy = *opts.RequestedBy
+	}
+	runner.triggeredBy.Kind = models.RunTriggerKindRetry
+
+	id, err := e.startInProcess(runner, common.NewID())
+	if err != nil {
+		return "", err
+	}
+	// Recorded at once, so that a run that goes on to fail also says why it
+	// started where it did.
+	if opts.FromNode != "" {
+		e.appendEvent(&models.RunEvent{
+			RunID:     id,
+			NodeID:    opts.FromNode,
+			EventType: models.RunEventResumedFromNode,
+		})
+	}
+	return id, nil
 }
 
-// ResumeRunFromNode re-runs an earlier run from a node the operator chose,
-// re-executing that node and every node downstream of it while reusing
-// everything the earlier run already produced upstream of it.
-//
-// This is the "clear a task and it runs again, and so do its children"
-// shape, in this project's model rather than Airflow's. ADR-028 records
-// that re-doing a slice "must append a new attempt at that slice", and
-// rejects Airflow's clear-and-mutate outright because mutating history
-// contradicts the execution-attempt store's append-only choice. So this
-// appends a NEW run and leaves the run it came from exactly as it was:
-// lineage via models.Run.ResumedFromRunID, the same pointer an ordinary
-// resume sets, plus a durable models.RunEventResumedFromNode event on the
-// new run naming the node that was chosen.
-//
-// Unlike ResumeRun this accepts a run that SUCCEEDED. Re-running one
-// branch after fixing the query behind it is the ordinary reason to reach
-// for this, and refusing it would leave the operator editing the pipeline
-// and re-running the whole thing. resumeFromNodeStatusError says what is
-// refused and why.
-func (e *Engine) ResumeRunFromNode(runID, nodeID string) (*models.Run, error) {
-	if nodeID == "" {
-		return nil, fmt.Errorf("resume from node: a node id is required")
-	}
-	return e.resumeRun(runID, nodeID)
+// ResumeOptions says how ResumeRun resumes.
+type ResumeOptions struct {
+	// FromNode is the node to run again with everything after it. Empty
+	// resumes a failed run where it failed.
+	FromNode string
+	// RequestedBy is who asked for it, if that is known.
+	RequestedBy *models.RunAttribution
 }
 
 // resumeFromNodeStatusError refuses by name the run statuses a node-scoped
@@ -1856,12 +1864,9 @@ func dropReusedOutcomes(reRun map[string]bool, succeeded, conditionResults map[s
 	}
 }
 
-// resumeRun is the shared body of ResumeRun and ResumeRunFromNode. An
-// empty fromNodeID is the plain resume, whose behaviour is unchanged.
-func (e *Engine) resumeRun(runID, fromNodeID string) (*models.Run, error) {
-	if e.closing() {
-		return nil, ErrEngineClosed
-	}
+// resumeRunner prepares the run that ResumeRun starts. An empty fromNodeID is
+// the plain resume.
+func (e *Engine) resumeRunner(runID, fromNodeID string) (*Runner, error) {
 	oldRun, err := e.store.GetRun(runID)
 	if err != nil {
 		return nil, fmt.Errorf("get run: %w", err)
@@ -1925,13 +1930,8 @@ func (e *Engine) resumeRun(runID, fromNodeID string) (*models.Run, error) {
 	runner.conditionResults = conditionResults
 	runner.artifactSourceRunIDs = artifactSourceRunIDs
 	runner.params = oldRun.Params
+	runner.parameters = oldRun.Parameters
 	runner.resumedFromRunID = oldRun.ID
-	// #241: a resume is a retry of an existing run. The person who asked
-	// for it is not known here -- ResumeRun takes only a run id -- so the
-	// kind is recorded without a name rather than inheriting the original
-	// run's, which would credit the resume to whoever started the run
-	// that failed.
-	runner.triggeredBy = &models.RunAttribution{Kind: models.RunTriggerKindRetry}
 	// ADR-028: a resume processes the slice the failed run was
 	// responsible for, so the original's data interval carries over. The
 	// TRIGGER deliberately does not -- a resumed run with trigger
@@ -1941,20 +1941,7 @@ func (e *Engine) resumeRun(runID, fromNodeID string) (*models.Run, error) {
 	runner.intervalStart = oldRun.DataIntervalStart
 	runner.intervalEnd = oldRun.DataIntervalEnd
 	runner.pipelineVersion = newRunVersion
-
-	run, err := runner.Execute()
-	e.startDependents(run)
-	// Record the choice on the new run even when it went on to fail: the
-	// question "why did this run start here" is asked most often about a
-	// run that did not work out.
-	if run != nil && fromNodeID != "" {
-		e.appendEvent(&models.RunEvent{
-			RunID:     run.ID,
-			NodeID:    fromNodeID,
-			EventType: models.RunEventResumedFromNode,
-		})
-	}
-	return run, err
+	return runner, nil
 }
 
 type runResult struct {

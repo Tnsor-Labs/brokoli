@@ -77,7 +77,7 @@ func TestAPluginsCursorMovesOnlyWhenTheRunSucceeds(t *testing.T) {
 	if err := os.Remove(blocked); err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := f.eng.ResumeRun(failed.ID)
+	resumed, err := resumeAndWait(t, f.eng, failed.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

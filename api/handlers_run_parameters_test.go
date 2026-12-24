@@ -175,3 +175,23 @@ func TestRunAndBackfillTakeThePipelineID(t *testing.T) {
 		}
 	}
 }
+
+// A body that cannot be read is refused. The run would otherwise start
+// without the parameters it was asked for.
+func TestTriggerRunRefusesABodyItCannotRead(t *testing.T) {
+	h, r, pipelineID := runParametersTestEnv(t)
+	for body, reason := range map[string]string{
+		`{"parameters": {"region": "us-east"`:                          "unexpected EOF",
+		`{"parameters": {"region": "us-east"}, "params": {"days": 7}}`: "params",
+	} {
+		req := httptest.NewRequest("POST", "/api/pipelines/"+pipelineID+"/run", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req.WithContext(withOpenMode(req.Context())))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), reason) {
+			t.Errorf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if runs, err := h.store.ListRunsByPipeline(pipelineID, 10); err != nil || len(runs) != 0 {
+		t.Errorf("%d runs started, %v", len(runs), err)
+	}
+}

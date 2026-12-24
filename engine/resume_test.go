@@ -164,7 +164,7 @@ func TestResumeRun_RestoresSourceOutputForDownstreamNode(t *testing.T) {
 		t.Fatalf("flaky call count after first run = %d, want 1", flaky.callCount())
 	}
 
-	resumed, err := eng.ResumeRun(firstRun.ID)
+	resumed, err := resumeAndWait(t, eng, firstRun.ID, "")
 	if err != nil {
 		t.Fatalf("resume run: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestResumeRun_RestoresTransformOutputForDownstreamNode(t *testing.T) {
 		t.Fatalf("first run status = %s, want failed", firstRun.Status)
 	}
 
-	resumed, err := eng.ResumeRun(firstRun.ID)
+	resumed, err := resumeAndWait(t, eng, firstRun.ID, "")
 	if err != nil {
 		t.Fatalf("resume run: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestResumeRun_EmptyDatasetRegressionGuard(t *testing.T) {
 		t.Fatalf("first run status = %s, want failed", firstRun.Status)
 	}
 
-	resumed, err := eng.ResumeRun(firstRun.ID)
+	resumed, err := resumeAndWait(t, eng, firstRun.ID, "")
 	if err != nil {
 		t.Fatalf("resume run: %v", err)
 	}
@@ -350,7 +350,7 @@ func TestResumeRun_SkipsAlreadySucceededSinkWithoutReexecuting(t *testing.T) {
 		t.Fatalf("sink call count after first run = %d, want 1", sink.callCount())
 	}
 
-	resumed, err := eng.ResumeRun(firstRun.ID)
+	resumed, err := resumeAndWait(t, eng, firstRun.ID, "")
 	if err != nil {
 		t.Fatalf("resume run: %v", err)
 	}
@@ -415,7 +415,7 @@ func TestResumeRun_NonResumableSucceededNodeWithDownstreamFailsLoudly(t *testing
 		t.Fatalf("dbt call count after first run = %d, want 1", dbt.callCount())
 	}
 
-	resumed, err := eng.ResumeRun(firstRun.ID)
+	resumed, err := resumeAndWait(t, eng, firstRun.ID, "")
 	if err == nil {
 		t.Fatalf("expected resume to fail loudly for a non-resumable node with downstream consumers, got resumed run %+v", resumed)
 	}
@@ -490,7 +490,7 @@ func TestResumeRun_PinsOriginalPipelineVersionNotLiveEdit(t *testing.T) {
 		t.Fatalf("update pipeline: %v", err)
 	}
 
-	resumed, err := eng.ResumeRun(firstRun.ID)
+	resumed, err := resumeAndWait(t, eng, firstRun.ID, "")
 	if err != nil {
 		t.Fatalf("resume run: %v (should have used the pinned snapshot, not the edited live pipeline)", err)
 	}
