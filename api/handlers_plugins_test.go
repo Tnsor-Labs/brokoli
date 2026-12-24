@@ -13,6 +13,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -370,5 +372,32 @@ func TestPluginInstallByName_UnknownNameIs404(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status=%d, want 404 for a name not in the index", rec.Code)
+	}
+}
+
+// curl sends --data-binary as a form unless it is told a content type.
+func TestPluginUploadWithCurlsContentType(t *testing.T) {
+	archive := helloPyArchive(t)
+	for _, contentType := range []string{"", "application/x-www-form-urlencoded", "application/octet-stream"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/plugins", bytes.NewReader(archive))
+		req.Header.Set("Content-Type", contentType)
+		got, err := io.ReadAll(archiveReader(req))
+		if err != nil || !bytes.Equal(got, archive) {
+			t.Errorf("%q: read %d of %d bytes, %v", contentType, len(got), len(archive), err)
+		}
+	}
+
+	var form bytes.Buffer
+	w := multipart.NewWriter(&form)
+	part, err := w.CreateFormFile("file", "p.bkg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write(archive)
+	_ = w.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/plugins", &form)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	if got, err := io.ReadAll(archiveReader(req)); err != nil || !bytes.Equal(got, archive) {
+		t.Errorf("a form with a file: read %d of %d bytes, %v", len(got), len(archive), err)
 	}
 }

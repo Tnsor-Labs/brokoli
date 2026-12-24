@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"time"
@@ -317,8 +318,12 @@ func (h *PluginHandler) Archive(w http.ResponseWriter, r *http.Request) {
 // archiveReader returns the archive bytes from either a multipart "file"
 // field or the raw request body.
 func archiveReader(r *http.Request) io.Reader {
-	if file, _, err := r.FormFile("file"); err == nil {
-		return file
+	// Asked only for a form of that kind: FormFile reads the body of any
+	// form, and curl calls every body one unless told otherwise.
+	if mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mediaType == "multipart/form-data" {
+		if file, _, err := r.FormFile("file"); err == nil {
+			return file
+		}
 	}
 	return r.Body
 }
