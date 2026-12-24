@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-25
+
 ### Fixed
 
 - **A pipeline can start with a `task` node that takes no input.** Saving refused it with
