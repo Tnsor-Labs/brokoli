@@ -25,6 +25,11 @@ reconstruct from git archaeology.
 
 ### Changed
 
+- **The output of a node is written once.** The copy a resumed run reads was encoded and
+  written again beside the one the next node reads. They are one file now where both are on
+  disk, and the copy is in Arrow where it can be, which takes almost a quarter fewer
+  memory allocations over a run of 200,000 rows. Copies written before the upgrade are still
+  read. _hc12r_
 - **The audit log no longer takes an address from `X-Forwarded-For` as a fact.** Anyone can
   send that header. The address of an entry is now the sender's, or the caller's behind a
   proxy that you trust. What the header said is in the entry's metadata, as
