@@ -1226,67 +1226,6 @@ func (s *SQLiteStore) ListPipelineDepsByOrg(orgID string) ([]models.PipelineDepS
 	return out, rows.Err()
 }
 
-// GetLatestRunsByPipelineIDs returns a map of pipelineID → most recent run in one query.
-func (s *SQLiteStore) GetLatestRunsByPipelineIDs(ids []string) (map[string]*models.Run, error) {
-	out := make(map[string]*models.Run, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
-
-	// Dedupe IDs and build placeholders for WHERE IN (...)
-	uniq := make([]string, 0, len(ids))
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		uniq = append(uniq, id)
-	}
-	if len(uniq) == 0 {
-		return out, nil
-	}
-
-	placeholders := make([]string, len(uniq))
-	args := make([]any, len(uniq))
-	for i, id := range uniq {
-		placeholders[i] = "?"
-		args[i] = id
-	}
-
-	// Rank pending runs first, then started runs newest-first, consistently with Postgres.
-	query := `
-		SELECT id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end
-		FROM (
-			SELECT id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end,
-			       ROW_NUMBER() OVER (
-			           PARTITION BY pipeline_id
-			           ORDER BY (started_at IS NULL) DESC, started_at DESC, id DESC
-			       ) AS rank
-			FROM runs
-			WHERE pipeline_id IN (` + strings.Join(placeholders, ",") + `)
-		)
-		WHERE rank = 1
-	`
-	rows, err := s.db.Query(query, args...)
-	if err != nil {
-		return nil, wrapStoreErr("GetLatestRunsByPipelineIDs", "", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		run, err := scanRunRows(rows)
-		if err != nil {
-			return nil, wrapStoreErr("GetLatestRunsByPipelineIDs", "", err)
-		}
-		// In case of ties on started_at, keep whichever sorts first — harmless for dep checks.
-		if _, exists := out[run.PipelineID]; !exists {
-			out[run.PipelineID] = run
-		}
-	}
-	return out, rows.Err()
-}
-
 // DeletePipelineTx deletes a pipeline inside an active transaction.
 func (s *SQLiteStore) DeletePipelineTx(tx *sql.Tx, id string) error {
 	result, err := tx.Exec(`DELETE FROM pipelines WHERE id=?`, id)
@@ -1607,27 +1546,15 @@ func (s *SQLiteStore) GetRun(id string) (*models.Run, error) {
 
 func (s *SQLiteStore) ListRunsByPipeline(pipelineID string, limit int) ([]models.Run, error) {
 	rows, err := s.db.Query(
-		`SELECT id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end
-		 FROM runs WHERE pipeline_id = ? ORDER BY (started_at IS NULL) DESC, started_at DESC, id DESC LIMIT ?`,
+		`SELECT `+runColumns+` FROM runs WHERE pipeline_id = ? ORDER BY (started_at IS NULL) DESC, started_at DESC, id DESC LIMIT ?`,
 		pipelineID, limit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var runs []models.Run
-	for rows.Next() {
-		r, err := scanRunRows(rows)
-		if err != nil {
-			return nil, err
-		}
-		runs = append(runs, *r)
-	}
-	return runs, rows.Err()
+	return scanRuns("sqlite", rows)
 }
-
-const runColumns = `id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end`
 
 func (s *SQLiteStore) ListRunsByPipelineCursor(pipelineID, afterID string, limit int) ([]models.Run, bool, error) {
 	// Fetch one more than asked for: if it comes back, there is another
@@ -1649,15 +1576,8 @@ func (s *SQLiteStore) ListRunsByPipelineCursor(pipelineID, afterID string, limit
 	}
 	defer rows.Close()
 
-	var runs []models.Run
-	for rows.Next() {
-		r, err := scanRunRows(rows)
-		if err != nil {
-			return nil, false, err
-		}
-		runs = append(runs, *r)
-	}
-	if err := rows.Err(); err != nil {
+	runs, err := scanRuns("sqlite", rows)
+	if err != nil {
 		return nil, false, err
 	}
 	hasNext := len(runs) > limit
@@ -1680,15 +1600,11 @@ func (s *SQLiteStore) ListRunsByPipelinePaged(pipelineID string, limit, offset i
 	}
 	defer rows.Close()
 
-	var runs []models.Run
-	for rows.Next() {
-		r, err := scanRunRows(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		runs = append(runs, *r)
+	runs, err := scanRuns("sqlite", rows)
+	if err != nil {
+		return nil, 0, err
 	}
-	return runs, total, rows.Err()
+	return runs, total, nil
 }
 
 // ListNonTerminalRuns returns a keyset-paginated page of runs left in a
@@ -1702,14 +1618,12 @@ func (s *SQLiteStore) ListNonTerminalRuns(afterID string, limit int) ([]models.R
 	var err error
 	if afterID == "" {
 		rows, err = s.db.Query(
-			`SELECT id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end
-			 FROM runs WHERE `+nonTerminalRunStatusFilter+` ORDER BY id ASC LIMIT ?`,
+			`SELECT `+runColumns+` FROM runs WHERE `+nonTerminalRunStatusFilter+` ORDER BY id ASC LIMIT ?`,
 			fetchN,
 		)
 	} else {
 		rows, err = s.db.Query(
-			`SELECT id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end
-			 FROM runs WHERE `+nonTerminalRunStatusFilter+` AND id > ? ORDER BY id ASC LIMIT ?`,
+			`SELECT `+runColumns+` FROM runs WHERE `+nonTerminalRunStatusFilter+` AND id > ? ORDER BY id ASC LIMIT ?`,
 			afterID, fetchN,
 		)
 	}
@@ -1718,15 +1632,8 @@ func (s *SQLiteStore) ListNonTerminalRuns(afterID string, limit int) ([]models.R
 	}
 	defer rows.Close()
 
-	var runs []models.Run
-	for rows.Next() {
-		r, err := scanRunRows(rows)
-		if err != nil {
-			return nil, false, wrapStoreErr("ListNonTerminalRuns", afterID, err)
-		}
-		runs = append(runs, *r)
-	}
-	if err := rows.Err(); err != nil {
+	runs, err := scanRuns("sqlite", rows)
+	if err != nil {
 		return nil, false, wrapStoreErr("ListNonTerminalRuns", afterID, err)
 	}
 	hasNext := len(runs) > limit

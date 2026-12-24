@@ -33,6 +33,12 @@ reconstruct from git archaeology.
 - **The rate limit counts an IPv6 /64 network as one caller**, since one caller usually has
   that many addresses. _hc12r_
 
+- **The dashboard and the pipeline list stay fast with many pipelines.** Each asked the
+  database for the newest runs of one pipeline at a time. Now one query answers for all of
+  them. With 2,000 pipelines and 300,000 runs on PostgreSQL, the dashboard went from 3.5
+  seconds to 0.5, the pipeline list from 1.8 to 0.6 and the scheduler page from 1.6 to 0.5.
+  The check of a pipeline's dependencies uses the same query. _hc12r_
+
 ### Fixed
 
 - **A pipeline can start with a plain Python task, a sensor, a shell command or a `wait`.**

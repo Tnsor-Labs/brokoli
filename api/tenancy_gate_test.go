@@ -54,9 +54,8 @@ var rawTenantCallAllowlist = map[string]int{
 	"handlers_misc.go: webhookTriggerHandler: GetPipeline": 1,
 	// The ids come from a scoped list just before; fetching each
 	// through the scope again would double the reads.
-	"handlers_run_started_by.go: ListStartedBy: GetRun":            1,
-	"handlers_misc.go: dashboardHandler: ListRunsByPipeline":       1,
-	"handlers_misc.go: pipelineSummaryHandler: ListRunsByPipeline": 1,
+	"handlers_run_started_by.go: ListStartedBy: GetRun":                     1,
+	"handlers_misc.go: pipelineSummaryHandler: ListRecentRunsByPipelineIDs": 1,
 	// The graph reads the organization's dependencies, then keeps those of
 	// the pipelines the scoped list returns.
 	"handlers_misc.go: pipelineDependencyGraphHandler: ListPipelineDepsByOrg": 1,
