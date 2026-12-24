@@ -49,6 +49,10 @@ reconstruct from git archaeology.
   the new run had ended, and with a 400 if it had failed, so `brokoli retry` timed out. It
   answers with 202 and the new run at once. The run counts against the limit of concurrent
   runs, keeps the parameters that the pipeline declares, and says who asked for it. _hc12r_
+- **Setting a new password for somebody unlocks their account.** After five wrong passwords
+  they still had to wait 15 minutes, with the right one in hand. _hc12r_
+- **Creating a user with a role that does not exist is refused.** `POST /api/auth/users` made
+  the person a viewer and said nothing. Without a role it is still a viewer. _hc12r_
 - **A run request that cannot be read is refused** with a 400. The run started without the
   parameters in it. _hc12r_
 - **More runs start what depends on them.** A pipeline that triggers on another's failure or

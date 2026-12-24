@@ -33,6 +33,7 @@ func TestCreateUserRoleCeiling(t *testing.T) {
 		{"admin", "admin", http.StatusCreated},
 		{"admin", "editor", http.StatusCreated},
 		{"admin", "viewer", http.StatusCreated},
+		{"admin", "operator", http.StatusBadRequest}, // not a role: it became a viewer
 		{"superadmin", "superadmin", http.StatusCreated},
 	} {
 		caller, err := us.CreateUser("caller-for-"+tc.callerRole+"-"+tc.requested, "ValidPass123", Role(tc.callerRole))

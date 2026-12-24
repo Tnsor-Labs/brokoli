@@ -240,7 +240,7 @@ func (us *UserStore) IsLocked(username string) bool {
 	return count >= lockoutThreshold
 }
 
-// ClearAttempts removes all login attempts for a user (called on successful login).
+// ClearAttempts removes all login attempts for a user, which unlocks the account.
 func (us *UserStore) ClearAttempts(username string) {
 	if us.attempts == nil {
 		return
@@ -250,26 +250,12 @@ func (us *UserStore) ClearAttempts(username string) {
 	}
 }
 
-// IsSuperAdmin checks whether the given user has the superadmin role.
-func (us *UserStore) IsSuperAdmin(userID string) bool {
-	var role string
-	us.db.QueryRow(us.q(`SELECT role FROM users WHERE id = ?`), userID).Scan(&role)
-	if role == "" {
-		us.db.QueryRow(`SELECT role FROM users WHERE id = $1`, userID).Scan(&role)
-	}
-	return role == "superadmin"
-}
-
 // GetUserByID returns a user by ID.
 func (us *UserStore) GetUserByID(id string) (*User, error) {
 	var u User
 	var createdAt string
 	err := us.db.QueryRow(us.q(`SELECT id, username, display_name, email, avatar_url, role, created_at FROM users WHERE id = ?`), id).
 		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.AvatarURL, &u.Role, &createdAt)
-	if err != nil {
-		err = us.db.QueryRow(`SELECT id, username, display_name, email, avatar_url, role, created_at FROM users WHERE id = $1`, id).
-			Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.AvatarURL, &u.Role, &createdAt)
-	}
 	if err != nil {
 		return nil, fmt.Errorf("user not found")
 	}
@@ -294,13 +280,6 @@ func (us *UserStore) CreateUser(username, password string, role Role) (*User, er
 		id, username, string(hash), string(role), now.Format(time.RFC3339),
 	)
 	if err != nil {
-		// Try Postgres syntax
-		_, err = us.db.Exec(
-			`INSERT INTO users (id, username, password_hash, role, created_at) VALUES ($1, $2, $3, $4, $5)`,
-			id, username, string(hash), string(role), now.Format(time.RFC3339),
-		)
-	}
-	if err != nil {
 		// Both SQLite and Postgres surface UNIQUE constraint violations as
 		// errors whose Error() contains "UNIQUE" or "unique". Map those to
 		// ErrUserExists; everything else stays as-is and becomes a 500.
@@ -320,12 +299,6 @@ func (us *UserStore) Authenticate(username, password string) (*User, error) {
 	err := us.db.QueryRow(
 		us.q(`SELECT id, username, display_name, email, avatar_url, password_hash, role, created_at FROM users WHERE username = ? AND kind <> 'agent'`), username,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.AvatarURL, &hash, &u.Role, &createdAt)
-	if err != nil {
-		// Try Postgres
-		err = us.db.QueryRow(
-			`SELECT id, username, display_name, email, avatar_url, password_hash, role, created_at FROM users WHERE username = $1 AND kind <> 'agent'`, username,
-		).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.AvatarURL, &hash, &u.Role, &createdAt)
-	}
 	if err != nil {
 		return nil, fmt.Errorf("invalid credentials")
 	}
@@ -375,7 +348,8 @@ func (us *UserStore) ChangePassword(userID, currentPassword, newPassword string)
 }
 
 // AdminResetPassword sets a new password for any user. It also ends their
-// sessions: whoever knew the old password may have signed in with it.
+// sessions, because whoever knew the old password may have signed in with it,
+// and unlocks the account: the attempts that locked it were at that password.
 func (us *UserStore) AdminResetPassword(userID, newPassword string) error {
 	if err := validatePassword(newPassword); err != nil {
 		return err
@@ -384,14 +358,16 @@ func (us *UserStore) AdminResetPassword(userID, newPassword string) error {
 	if err != nil {
 		return err
 	}
-	result, err := us.db.Exec(us.q(`UPDATE users SET password_hash = ?, sessions_valid_from = ? WHERE id = ?`),
-		string(newHash), nextMilli(), userID)
+	var username string
+	err = us.db.QueryRow(us.q(`UPDATE users SET password_hash = ?, sessions_valid_from = ? WHERE id = ? RETURNING username`),
+		string(newHash), nextMilli(), userID).Scan(&username)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("user not found")
+	}
 	if err != nil {
 		return err
 	}
-	if n, err := result.RowsAffected(); err == nil && n == 0 {
-		return fmt.Errorf("user not found")
-	}
+	us.ClearAttempts(username)
 	return nil
 }
 
@@ -857,8 +833,13 @@ func CreateUserHandler(us *UserStore) http.HandlerFunc {
 		}
 
 		role := Role(req.Role)
-		if role != RoleSuperAdmin && role != RoleAdmin && role != RoleEditor && role != RoleViewer {
+		switch role {
+		case RoleSuperAdmin, RoleAdmin, RoleEditor, RoleViewer:
+		case "":
 			role = RoleViewer
+		default:
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("there is no role %q; use admin, editor or viewer", req.Role))
+			return
 		}
 		// No caller grants more than it holds. superadmin is above admin:
 		// it operates the whole instance, every tenant included, so an
