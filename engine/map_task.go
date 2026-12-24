@@ -29,7 +29,7 @@ func mappedTaskErrors(n models.Node) []string {
 	if _, err := parseMapConfig(n); err != nil {
 		errs = append(errs, err.Error())
 	}
-	if _, declaresInput := portValueFromInterface(effectiveNodeInterface(n), "inputs", "input"); !declaresInput {
+	if !taskDeclaresInput(n) {
 		errs = append(errs, fmt.Sprintf("Node %q: a mapped task receives each item as its input, but this task declares no input port", n.Name))
 	}
 	return errs

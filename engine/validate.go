@@ -138,7 +138,7 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 		hasInput[e.To] = true
 	}
 	if !slices.ContainsFunc(p.Nodes, func(n models.Node) bool {
-		return nodeIsSourceCapable(n, executors) || runsWithoutInput(n.Type) && !hasInput[n.ID]
+		return nodeIsSourceCapable(n, executors) || runsWithoutInput(n) && !hasInput[n.ID]
 	}) {
 		ve.Add("Pipeline must start with a node that needs no input (source_file, source_api, source_db, dbt, migrate, call, task, code, bash or wait)")
 	}
@@ -418,14 +418,23 @@ func functionRefConfigError(cfg map[string]any, kind string) string {
 	return ""
 }
 
-// runsWithoutInput reports whether a node of this type can run with or without
-// an input. It is not a source, which refuses one.
-func runsWithoutInput(t models.NodeType) bool {
-	switch t {
+// runsWithoutInput reports whether the node can run although no edge leads to
+// it. It is not a source, which refuses such an edge.
+func runsWithoutInput(n models.Node) bool {
+	switch n.Type {
 	case models.NodeTypeCode, models.NodeTypeBash, models.NodeTypeWait, models.NodeTypeCall:
 		return true
+	case models.NodeTypeTask:
+		return !taskDeclaresInput(n)
 	}
 	return false
+}
+
+// taskDeclaresInput reports whether the task's interface has the input port
+// that an edge feeds. A task without an interface declares nothing.
+func taskDeclaresInput(n models.Node) bool {
+	_, ok := portValueFromInterface(effectiveNodeInterface(n), "inputs", "input")
+	return ok
 }
 
 // withoutReferences returns the node without the settings whose value is known
@@ -487,8 +496,7 @@ func nodeIsSourceCapable(n models.Node, executors []extensions.NodeExecutor) boo
 		// same authority phase 3b uses for outputs -- a task with no
 		// interface at all stays a source, since absence is honest and
 		// nothing said it consumes anything.
-		_, declaresInput := portValueFromInterface(effectiveNodeInterface(n), "inputs", "input")
-		return !declaresInput
+		return !taskDeclaresInput(n)
 	case models.NodeTypeSourceFile, models.NodeTypeSourceAPI, models.NodeTypeSourceDB,
 		models.NodeTypeDBT, models.NodeTypeMigrate:
 		return true
