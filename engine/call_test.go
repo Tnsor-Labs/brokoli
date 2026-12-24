@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,5 +256,18 @@ func TestCallConfigValidation(t *testing.T) {
 				t.Fatalf("want an error containing %q, got %v", c.errSub, errs)
 			}
 		})
+	}
+}
+
+// The config comes from JSON, where every number is a float64.
+func TestCallParamsAreTheTextThatWasWritten(t *testing.T) {
+	var raw any
+	config := `{"day": 20261014, "rate": 0.25, "full": true, "region": "emea", "ids": [1, 2], "unset": null}`
+	if err := json.Unmarshal([]byte(config), &raw); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"day": "20261014", "rate": "0.25", "full": "true", "region": "emea", "ids": "[1,2]"}
+	if got := callParams(raw); !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

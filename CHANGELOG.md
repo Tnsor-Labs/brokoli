@@ -20,6 +20,8 @@ reconstruct from git archaeology.
   _hc12r_
 - **A `dbt` command that the node cannot run, such as `debug`, is refused on save** and not
   only by the run. _hc12r_
+- **A `call` node gives the other pipeline its numbers as they were written.** The parameter
+  `20261014` arrived as `2.0261014e+07`. _hc12r_
 - **`lz4` is at a version that its author stands by.** The one before could lose data when a
   stream was read in part and then copied. Brokoli and its drivers do not read that way, so
   no run was affected. _hc12r_
