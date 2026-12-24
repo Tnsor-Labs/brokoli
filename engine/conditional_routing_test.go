@@ -342,7 +342,7 @@ func TestResumeRestoresConditionDecisionEvenIfExpressionChanges(t *testing.T) {
 		t.Fatalf("change live condition: %v", err)
 	}
 
-	resumed, err := eng.ResumeRun(failedRun.ID)
+	resumed, err := resumeAndWait(t, eng, failedRun.ID, "")
 	if err != nil {
 		t.Fatalf("resume: %v", err)
 	}
@@ -398,11 +398,11 @@ func TestConditionDecisionAndArtifactsSurviveRepeatedResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	second, err := eng.ResumeRun(first.ID)
+	second, err := resumeAndWait(t, eng, first.ID, "")
 	if err == nil || second.Status != models.RunStatusFailed {
 		t.Fatalf("second run = status %q error %v, want failed", second.Status, err)
 	}
-	third, err := eng.ResumeRun(second.ID)
+	third, err := resumeAndWait(t, eng, second.ID, "")
 	if err != nil {
 		t.Fatalf("third run: %v", err)
 	}
@@ -451,12 +451,12 @@ func TestResumeFindsAncestorAfterLineageCarryFails(t *testing.T) {
 	}
 
 	fault.failAppendEventType = models.AttemptSkipped
-	second, err := eng.ResumeRun(first.ID)
+	second, err := resumeAndWait(t, eng, first.ID, "")
 	if err == nil || second.Status != models.RunStatusFailed {
 		t.Fatalf("second run = status %q error %v, want lineage carry failure", second.Status, err)
 	}
 	fault.failAppendEventType = ""
-	third, err := eng.ResumeRun(second.ID)
+	third, err := resumeAndWait(t, eng, second.ID, "")
 	if err != nil {
 		t.Fatalf("resume through failed carry: %v", err)
 	}

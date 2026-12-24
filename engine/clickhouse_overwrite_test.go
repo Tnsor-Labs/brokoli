@@ -329,7 +329,7 @@ func TestClickHouseResumedRunWarnsAboutDuplicates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resumed, err := eng.ResumeRun(first.ID)
+	resumed, err := resumeAndWait(t, eng, first.ID, "")
 	if err != nil {
 		t.Fatalf("resume: %v", err)
 	}

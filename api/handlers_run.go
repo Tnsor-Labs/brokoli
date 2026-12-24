@@ -73,7 +73,12 @@ func (h *RunHandler) TriggerRun(w http.ResponseWriter, r *http.Request) {
 		Params     map[string]string `json:"params"`
 		Parameters map[string]any    `json:"parameters"`
 	}
-	decodeJSON(w, r, &req) // ignore error — body may be empty
+	// No body is a run without parameters. One that cannot be read is refused:
+	// the pipeline would run with its defaults, not with what was asked for.
+	if err := decodeJSON(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "request body could not be read as JSON: "+err.Error())
+		return
+	}
 
 	// Async: return immediately with run ID. Pipeline executes in background.
 	// This prevents client timeouts from creating duplicate runs.
@@ -549,15 +554,17 @@ func (h *RunHandler) ResumeRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var run *models.Run
-	var err error
-	if req.FromNode == "" {
-		run, err = h.engine.ResumeRun(runID)
-	} else {
-		run, err = h.engine.ResumeRunFromNode(runID, req.FromNode)
-	}
+	id, err := h.engine.ResumeRun(runID, engine.ResumeOptions{
+		FromNode:    req.FromNode,
+		RequestedBy: runAttributionFromRequest(r),
+	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	run, err := h.store.GetRun(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "run "+id+" started, and could not be read back")
 		return
 	}
 	writeJSON(w, http.StatusAccepted, run)

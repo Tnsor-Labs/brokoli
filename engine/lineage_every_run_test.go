@@ -63,7 +63,7 @@ func TestTheCatalogueHearsOfEveryWayToRun(t *testing.T) {
 		}
 		heard := &capturingLineage{}
 		e.Lineage = heard
-		if _, err := e.ResumeRun(failed.ID); err != nil {
+		if _, err := resumeAndWait(t, e, failed.ID, ""); err != nil {
 			t.Fatal(err)
 		}
 		if got := heard.settled(e); got != "START COMPLETE" {
