@@ -84,7 +84,7 @@ type PipelineSummary struct {
 	UpdatedAt    string   `json:"updated_at"`
 }
 
-func toPipelineSummary(p models.Pipeline) PipelineSummary {
+func toPipelineSummary(p store.PipelineOutline) PipelineSummary {
 	tags := p.Tags
 	if tags == nil {
 		tags = []string{}
@@ -101,8 +101,8 @@ func toPipelineSummary(p models.Pipeline) PipelineSummary {
 		Enabled:      p.Enabled,
 		Draft:        p.Draft,
 		Tags:         tags,
-		NodeCount:    len(p.Nodes),
-		EdgeCount:    len(p.Edges),
+		NodeCount:    p.NodeCount,
+		EdgeCount:    p.EdgeCount,
 		SLADeadline:  p.SLADeadline,
 		SLATimezone:  p.SLATimezone,
 		DependsOn:    deps,
@@ -140,7 +140,7 @@ func (h *PipelineHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		summaries := make([]PipelineSummary, 0, len(pipelines))
 		for _, p := range pipelines {
-			summaries = append(summaries, toPipelineSummary(p))
+			summaries = append(summaries, toPipelineSummary(store.OutlineOf(p)))
 		}
 		cursor := ""
 		if len(pipelines) > 0 {
@@ -152,14 +152,8 @@ func (h *PipelineHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Community mode fallback
-	var pipelines []models.Pipeline
-	var err error
-	if OrgResolverFunc != nil {
-		pipelines = []models.Pipeline{}
-	} else {
-		pipelines, err = scopedStore(h.store, r).ListPipelines()
-	}
+	// Community mode: every pipeline of the workspace.
+	pipelines, err := listOutlinesForRequest(h.store, r)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

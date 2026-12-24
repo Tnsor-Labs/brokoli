@@ -87,7 +87,7 @@ func TestCatchupPerIntervalDispatchesEachMissedSlice(t *testing.T) {
 	sched := NewScheduler(eng, st, &fakeLeaderElector{leader: true})
 
 	p, anchor := catchupFixture(t, st, dir, true, 3)
-	sched.catchUpMissedRuns([]models.Pipeline{*p})
+	sched.catchUpMissedRuns([]store.PipelineOutline{store.OutlineOf(*p)})
 	eng.bg.Wait()
 
 	// Three whole hours behind means at least three complete intervals
@@ -129,7 +129,7 @@ func TestCatchupCapKeepsTheNewestSlices(t *testing.T) {
 	t.Cleanup(func() { catchUpMaxIntervals = old })
 
 	p, anchor := catchupFixture(t, st, dir, true, 5)
-	sched.catchUpMissedRuns([]models.Pipeline{*p})
+	sched.catchUpMissedRuns([]store.PipelineOutline{store.OutlineOf(*p)})
 	eng.bg.Wait()
 
 	// Five missed, cap two: exactly two dispatched, and they are the
@@ -160,7 +160,7 @@ func TestCatchupDefaultStaysSingleShot(t *testing.T) {
 	// Three hours behind, catchup NOT set: today's behavior exactly -- one
 	// catch-up run, not one per missed interval.
 	p, _ := catchupFixture(t, st, dir, false, 3)
-	sched.catchUpMissedRuns([]models.Pipeline{*p})
+	sched.catchUpMissedRuns([]store.PipelineOutline{store.OutlineOf(*p)})
 	eng.bg.Wait()
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -188,7 +188,7 @@ func TestCatchupPerIntervalSkipsWhenNotLeader(t *testing.T) {
 	sched := NewScheduler(eng, st, &fakeLeaderElector{leader: false})
 
 	p, _ := catchupFixture(t, st, dir, true, 3)
-	sched.catchUpMissedRuns([]models.Pipeline{*p})
+	sched.catchUpMissedRuns([]store.PipelineOutline{store.OutlineOf(*p)})
 	eng.bg.Wait()
 
 	if got := newRunsOldestFirst(t, st, p.ID); len(got) != 0 {

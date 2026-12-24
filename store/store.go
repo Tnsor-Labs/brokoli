@@ -462,6 +462,12 @@ type PipelineStore interface {
 	// workspace is a different question, and these answer it.
 	ListPipelinesByOrgAndWorkspace(orgID, workspaceID string) ([]models.Pipeline, error)
 	ListPipelinesByOrgAndWorkspaceCursor(orgID, workspaceID, afterID string, limit int) ([]models.Pipeline, bool, error)
+	// ListPipelineOutlines and ListPipelineOutlinesIn list pipelines without
+	// their graphs: every one on the server, for the scheduler, and those of
+	// one workspace. Prefer them to the lists above, which read every node
+	// of every pipeline, unless the nodes are what you need.
+	ListPipelineOutlines() ([]PipelineOutline, error)
+	ListPipelineOutlinesIn(orgID, workspaceID string) ([]PipelineOutline, error)
 	UpdatePipeline(p *models.Pipeline) error
 	// UpdatePipelineTx runs inside an existing transaction; for atomic cascades/decouples.
 	UpdatePipelineTx(tx *sql.Tx, p *models.Pipeline) error
@@ -482,11 +488,6 @@ type PipelineStore interface {
 	// GetPipelineByPipelineIDInWorkspace finds the pipeline with this
 	// pipeline_id in one workspace, where it is unique.
 	GetPipelineByPipelineIDInWorkspace(orgID, workspaceID, pipelineID string) (*models.Pipeline, error)
-	// PipelinesDependingOn returns pipelines that list the given id in DependsOn or DependencyRules.
-	// NOTE: returns raw cross-org matches; callers are responsible for org filtering when relevant.
-	// Prefer ListPipelineDepsByOrg for graph walks — it avoids loading nodes/edges/params blobs.
-	PipelinesDependingOn(pipelineID string) ([]models.Pipeline, error)
-
 	// ListPipelineDepsByOrg returns a lightweight projection of every pipeline in the given org,
 	// carrying only the fields needed for dependency-graph operations. Use this for cycle
 	// detection, save-time validation, reverse-lookup, and the /dependency-graph endpoint —

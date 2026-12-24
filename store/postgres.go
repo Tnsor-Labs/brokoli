@@ -59,6 +59,7 @@ func ensureMetadataSSLMode(uri string) string {
 
 // PostgresStore implements Store using PostgreSQL.
 type PostgresStore struct {
+	pipelineLists
 	db *sql.DB
 }
 
@@ -75,7 +76,7 @@ func NewPostgresStore(uri string) (*PostgresStore, error) {
 
 	keepIdleConnections(db)
 
-	s := &PostgresStore{db: db}
+	s := &PostgresStore{db: db, pipelineLists: pipelineLists{db: db, dialect: "postgres", scan: scanPipelineRowPG}}
 	if err := s.migrateExclusively(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
@@ -969,34 +970,14 @@ func (s *PostgresStore) GetPipeline(id string) (*models.Pipeline, error) {
 	// carry a second copy of the destination list, and adding a column to
 	// the table meant remembering to widen both. Adding `draft` did not,
 	// and the mismatch only showed up against Postgres in CI.
-	return s.scanPipelineRow(s.db.QueryRow(
+	return scanPipelineRowPG(s.db.QueryRow(
 		`SELECT `+pipelineColumns+` FROM pipelines WHERE id = $1`, id,
 	))
 }
 
-func (s *PostgresStore) ListPipelines() ([]models.Pipeline, error) {
-	rows, err := s.db.Query(
-		`SELECT ` + pipelineColumns + `
-		 FROM pipelines ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := s.scanPipelineRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	return pipelines, rows.Err()
-}
-
-// scanPipelineRow scans a pipeline row from any scanner (Row or Rows).
+// scanPipelineRowPG scans a pipeline row from any scanner (Row or Rows).
 // pipelineColumns is the select list every pipeline read uses, in the
-// order scanPipelineRow scans them.
+// order scanPipelineRowPG scans them.
 //
 // It lives next to that function on purpose. The list was written out at
 // each of the eight call sites, so a new column had to be added to all
@@ -1009,7 +990,7 @@ const pipelineColumns = `id, ir_version, name, description, nodes, edges, schedu
 	`enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, ` +
 	`catchup, parameters, draft, max_instances`
 
-func (s *PostgresStore) scanPipelineRow(sc interface{ Scan(...any) error }) (*models.Pipeline, error) {
+func scanPipelineRowPG(sc scanner) (*models.Pipeline, error) {
 	var p models.Pipeline
 	var nodesJSON, edgesJSON, paramsJSON, tagsJSON, depsJSON, depRulesJSON, hooksJSON, extensionsJSON, parametersJSON []byte
 	if err := sc.Scan(&p.ID, &p.IRVersion, &p.Name, &p.Description, &nodesJSON, &edgesJSON,
@@ -1094,7 +1075,7 @@ func (s *PostgresStore) GetPipelineByPipelineIDInOrg(orgID, pipelineID string) (
 	if n > 1 {
 		return nil, ErrAmbiguousPipelineID
 	}
-	return s.scanPipelineRow(s.db.QueryRow(
+	return scanPipelineRowPG(s.db.QueryRow(
 		`SELECT `+pipelineColumns+` FROM pipelines WHERE org_id = $1 AND pipeline_id = $2`, orgID, pipelineID,
 	))
 }
@@ -1102,13 +1083,13 @@ func (s *PostgresStore) GetPipelineByPipelineIDInOrg(orgID, pipelineID string) (
 // GetPipelineByPipelineIDInWorkspace finds the pipeline with this
 // pipeline_id in one workspace of an organization, where it is unique.
 func (s *PostgresStore) GetPipelineByPipelineIDInWorkspace(orgID, workspaceID, pipelineID string) (*models.Pipeline, error) {
-	return s.scanPipelineRow(s.db.QueryRow(
+	return scanPipelineRowPG(s.db.QueryRow(
 		`SELECT `+pipelineColumns+` FROM pipelines WHERE org_id = $1 AND workspace_id = $2 AND pipeline_id = $3`, orgID, workspaceID, pipelineID,
 	))
 }
 
 func (s *PostgresStore) GetPipelineByPipelineID(pipelineID string) (*models.Pipeline, error) {
-	return s.scanPipelineRow(s.db.QueryRow(
+	return scanPipelineRowPG(s.db.QueryRow(
 		`SELECT `+pipelineColumns+` FROM pipelines WHERE pipeline_id = $1`, pipelineID,
 	))
 }
@@ -1205,23 +1186,6 @@ func (s *PostgresStore) UpdatePipelineTx(tx *sql.Tx, p *models.Pipeline) error {
 		return fmt.Errorf("pipeline not found: %s", p.ID)
 	}
 	return nil
-}
-
-func (s *PostgresStore) PipelinesDependingOn(pipelineID string) ([]models.Pipeline, error) {
-	all, err := s.ListPipelines()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]models.Pipeline, 0)
-	for _, p := range all {
-		for _, dep := range p.EffectiveDependencies() {
-			if dep.PipelineID == pipelineID {
-				out = append(out, p)
-				break
-			}
-		}
-	}
-	return out, nil
 }
 
 func (s *PostgresStore) DeletePipeline(id string) error {
@@ -3099,159 +3063,6 @@ func (s *PostgresStore) ListAPITokens(workspaceID string) ([]models.APIToken, er
 func (s *PostgresStore) DeleteAPIToken(id string) error {
 	_, err := s.db.Exec(`DELETE FROM api_tokens WHERE id=$1`, id)
 	return err
-}
-
-func (s *PostgresStore) ListPipelinesByWorkspace(workspaceID string) ([]models.Pipeline, error) {
-	rows, err := s.db.Query(
-		`SELECT `+pipelineColumns+`
-		 FROM pipelines WHERE workspace_id = $1 ORDER BY created_at DESC`, workspaceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := s.scanPipelineRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	return pipelines, rows.Err()
-}
-
-func (s *PostgresStore) ListPipelinesByOrg(orgID string) ([]models.Pipeline, error) {
-	rows, err := s.db.Query(
-		`SELECT `+pipelineColumns+`
-		 FROM pipelines WHERE org_id = $1 ORDER BY created_at DESC`, orgID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := s.scanPipelineRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	return pipelines, rows.Err()
-}
-
-// ListPipelinesByOrgAndWorkspace narrows ListPipelinesByOrg to one
-// workspace. Both predicates are applied: the workspace alone would match
-// a row another organization put in a workspace of the same name, and the
-// organization alone is what made every workspace show the same list.
-func (s *PostgresStore) ListPipelinesByOrgAndWorkspace(orgID, workspaceID string) ([]models.Pipeline, error) {
-	rows, err := s.db.Query(
-		`SELECT `+pipelineColumns+`
-		 FROM pipelines WHERE org_id = $1 AND workspace_id = $2 ORDER BY created_at DESC`, orgID, workspaceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := s.scanPipelineRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	return pipelines, rows.Err()
-}
-
-// ListPipelinesByOrgAndWorkspaceCursor is ListPipelinesByOrgCursor scoped
-// to one workspace, with the same keyset walk: id is a sortable UUIDv7, so
-// paging is "id < cursor" descending, and one extra row answers has_next.
-func (s *PostgresStore) ListPipelinesByOrgAndWorkspaceCursor(orgID, workspaceID, afterID string, limit int) ([]models.Pipeline, bool, error) {
-	var rows *sql.Rows
-	var err error
-	fetchN := limit + 1 // fetch one extra to detect has_next
-	if afterID == "" {
-		rows, err = s.db.Query(
-			`SELECT `+pipelineColumns+`
-			 FROM pipelines WHERE org_id = $1 AND workspace_id = $2 ORDER BY id DESC LIMIT $3`, orgID, workspaceID, fetchN)
-	} else {
-		rows, err = s.db.Query(
-			`SELECT `+pipelineColumns+`
-			 FROM pipelines WHERE org_id = $1 AND workspace_id = $2 AND id < $3 ORDER BY id DESC LIMIT $4`, orgID, workspaceID, afterID, fetchN)
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := s.scanPipelineRow(rows)
-		if err != nil {
-			return nil, false, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	hasNext := len(pipelines) > limit
-	if hasNext {
-		pipelines = pipelines[:limit]
-	}
-	return pipelines, hasNext, rows.Err()
-}
-
-func (s *PostgresStore) ListPipelinesByOrgPaged(orgID string, limit, offset int) ([]models.Pipeline, int, error) {
-	var total int
-	s.db.QueryRow(`SELECT COUNT(*) FROM pipelines WHERE org_id = $1`, orgID).Scan(&total)
-	rows, err := s.db.Query(
-		`SELECT `+pipelineColumns+`
-		 FROM pipelines WHERE org_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`, orgID, limit, offset,
-	)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := s.scanPipelineRow(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	return pipelines, total, rows.Err()
-}
-
-func (s *PostgresStore) ListPipelinesByOrgCursor(orgID string, afterID string, limit int) ([]models.Pipeline, bool, error) {
-	var rows *sql.Rows
-	var err error
-	fetchN := limit + 1 // fetch one extra to detect has_next
-	if afterID == "" {
-		rows, err = s.db.Query(
-			`SELECT `+pipelineColumns+`
-			 FROM pipelines WHERE org_id = $1 ORDER BY id DESC LIMIT $2`, orgID, fetchN)
-	} else {
-		rows, err = s.db.Query(
-			`SELECT `+pipelineColumns+`
-			 FROM pipelines WHERE org_id = $1 AND id < $2 ORDER BY id DESC LIMIT $3`, orgID, afterID, fetchN)
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := s.scanPipelineRow(rows)
-		if err != nil {
-			return nil, false, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	hasNext := len(pipelines) > limit
-	if hasNext {
-		pipelines = pipelines[:limit]
-	}
-	return pipelines, hasNext, rows.Err()
 }
 
 func (s *PostgresStore) ListConnectionsByWorkspacePaged(workspaceID string, limit, offset int) ([]models.Connection, int, error) {

@@ -117,7 +117,7 @@ type dashboardRollup struct {
 // logged and the rest is still served.
 func dashboardHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		pipelines, err := listPipelinesForRequest(s, r)
+		pipelines, err := listOutlinesForRequest(s, r)
 		if err != nil {
 			log.Printf("dashboard: list pipelines: %v", err)
 			writeError(w, http.StatusInternalServerError, "pipelines unavailable")

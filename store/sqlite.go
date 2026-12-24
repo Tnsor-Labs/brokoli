@@ -36,6 +36,7 @@ func wrapStoreErr(op string, id string, err error) error {
 
 // SQLiteStore implements Store using an embedded SQLite database.
 type SQLiteStore struct {
+	pipelineLists
 	db *sql.DB
 }
 
@@ -56,7 +57,7 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 	db.SetMaxIdleConns(25)
 	db.SetConnMaxLifetime(5 * time.Minute)
 
-	s := &SQLiteStore{db: db}
+	s := &SQLiteStore{db: db, pipelineLists: pipelineLists{db: db, dialect: "sqlite", scan: scanPipelineFromScanner}}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("run migrations: %w", err)
@@ -907,188 +908,13 @@ func (s *SQLiteStore) CreatePipeline(p *models.Pipeline) error {
 
 func (s *SQLiteStore) GetPipeline(id string) (*models.Pipeline, error) {
 	row := s.db.QueryRow(
-		`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-		 FROM pipelines WHERE id = ?`, id,
+		`SELECT `+pipelineColumns+` FROM pipelines WHERE id = ?`, id,
 	)
 	p, err := scanPipeline(row)
 	if err != nil {
 		return nil, wrapStoreErr("GetPipeline", id, err)
 	}
 	return p, nil
-}
-
-func (s *SQLiteStore) ListPipelines() ([]models.Pipeline, error) {
-	rows, err := s.db.Query(
-		`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-		 FROM pipelines ORDER BY created_at DESC`,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := scanPipelineRows(rows)
-		if err != nil {
-			return nil, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	return pipelines, rows.Err()
-}
-
-func (s *SQLiteStore) ListPipelinesByWorkspace(workspaceID string) ([]models.Pipeline, error) {
-	rows, err := s.db.Query(
-		`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-		 FROM pipelines WHERE workspace_id = ? ORDER BY created_at DESC`, workspaceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := scanPipelineRows(rows)
-		if err != nil {
-			return nil, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	return pipelines, rows.Err()
-}
-
-func (s *SQLiteStore) ListPipelinesByOrg(orgID string) ([]models.Pipeline, error) {
-	rows, err := s.db.Query(
-		`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-		 FROM pipelines WHERE org_id = ? ORDER BY created_at DESC`, orgID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := scanPipelineRows(rows)
-		if err != nil {
-			return nil, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	return pipelines, rows.Err()
-}
-
-// ListPipelinesByOrgAndWorkspace narrows ListPipelinesByOrg to one
-// workspace. Both predicates are applied: the workspace alone would match
-// a row another organization put in a workspace of the same name, and the
-// organization alone is what made every workspace show the same list.
-func (s *SQLiteStore) ListPipelinesByOrgAndWorkspace(orgID, workspaceID string) ([]models.Pipeline, error) {
-	rows, err := s.db.Query(
-		`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-		 FROM pipelines WHERE org_id = ? AND workspace_id = ? ORDER BY created_at DESC`, orgID, workspaceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := scanPipelineRows(rows)
-		if err != nil {
-			return nil, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	return pipelines, rows.Err()
-}
-
-// ListPipelinesByOrgAndWorkspaceCursor is ListPipelinesByOrgCursor scoped
-// to one workspace, with the same keyset walk: id is a sortable UUIDv7, so
-// paging is "id < cursor" descending, and one extra row answers has_next.
-func (s *SQLiteStore) ListPipelinesByOrgAndWorkspaceCursor(orgID, workspaceID, afterID string, limit int) ([]models.Pipeline, bool, error) {
-	fetchN := limit + 1
-	var rows *sql.Rows
-	var err error
-	if afterID == "" {
-		rows, err = s.db.Query(
-			`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-			 FROM pipelines WHERE org_id = ? AND workspace_id = ? ORDER BY id DESC LIMIT ?`, orgID, workspaceID, fetchN)
-	} else {
-		rows, err = s.db.Query(
-			`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-			 FROM pipelines WHERE org_id = ? AND workspace_id = ? AND id < ? ORDER BY id DESC LIMIT ?`, orgID, workspaceID, afterID, fetchN)
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := scanPipelineRows(rows)
-		if err != nil {
-			return nil, false, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	hasNext := len(pipelines) > limit
-	if hasNext {
-		pipelines = pipelines[:limit]
-	}
-	return pipelines, hasNext, rows.Err()
-}
-
-func (s *SQLiteStore) ListPipelinesByOrgPaged(orgID string, limit, offset int) ([]models.Pipeline, int, error) {
-	var total int
-	s.db.QueryRow(`SELECT COUNT(*) FROM pipelines WHERE org_id = ?`, orgID).Scan(&total)
-	rows, err := s.db.Query(
-		`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-		 FROM pipelines WHERE org_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?`, orgID, limit, offset,
-	)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := scanPipelineRows(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	return pipelines, total, rows.Err()
-}
-
-func (s *SQLiteStore) ListPipelinesByOrgCursor(orgID string, afterID string, limit int) ([]models.Pipeline, bool, error) {
-	fetchN := limit + 1
-	var rows *sql.Rows
-	var err error
-	if afterID == "" {
-		rows, err = s.db.Query(
-			`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-			 FROM pipelines WHERE org_id = ? ORDER BY id DESC LIMIT ?`, orgID, fetchN)
-	} else {
-		rows, err = s.db.Query(
-			`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-			 FROM pipelines WHERE org_id = ? AND id < ? ORDER BY id DESC LIMIT ?`, orgID, afterID, fetchN)
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	var pipelines []models.Pipeline
-	for rows.Next() {
-		p, err := scanPipelineRows(rows)
-		if err != nil {
-			return nil, false, err
-		}
-		pipelines = append(pipelines, *p)
-	}
-	hasNext := len(pipelines) > limit
-	if hasNext {
-		pipelines = pipelines[:limit]
-	}
-	return pipelines, hasNext, rows.Err()
 }
 
 func (s *SQLiteStore) ListConnectionsByWorkspacePaged(wsID string, limit, offset int) ([]models.Connection, int, error) {
@@ -1148,8 +974,7 @@ func (s *SQLiteStore) GetPipelineByPipelineIDInOrg(orgID, pipelineID string) (*m
 		return nil, ErrAmbiguousPipelineID
 	}
 	row := s.db.QueryRow(
-		`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-		 FROM pipelines WHERE org_id = ? AND pipeline_id = ?`, orgID, pipelineID,
+		`SELECT `+pipelineColumns+` FROM pipelines WHERE org_id = ? AND pipeline_id = ?`, orgID, pipelineID,
 	)
 	p, err := scanPipeline(row)
 	if err != nil {
@@ -1162,8 +987,7 @@ func (s *SQLiteStore) GetPipelineByPipelineIDInOrg(orgID, pipelineID string) (*m
 // pipeline_id in one workspace of an organization, where it is unique.
 func (s *SQLiteStore) GetPipelineByPipelineIDInWorkspace(orgID, workspaceID, pipelineID string) (*models.Pipeline, error) {
 	row := s.db.QueryRow(
-		`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-		 FROM pipelines WHERE org_id = ? AND workspace_id = ? AND pipeline_id = ?`, orgID, workspaceID, pipelineID,
+		`SELECT `+pipelineColumns+` FROM pipelines WHERE org_id = ? AND workspace_id = ? AND pipeline_id = ?`, orgID, workspaceID, pipelineID,
 	)
 	p, err := scanPipeline(row)
 	if err != nil {
@@ -1174,8 +998,7 @@ func (s *SQLiteStore) GetPipelineByPipelineIDInWorkspace(orgID, workspaceID, pip
 
 func (s *SQLiteStore) GetPipelineByPipelineID(pipelineID string) (*models.Pipeline, error) {
 	row := s.db.QueryRow(
-		`SELECT id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances
-		 FROM pipelines WHERE pipeline_id = ?`, pipelineID,
+		`SELECT `+pipelineColumns+` FROM pipelines WHERE pipeline_id = ?`, pipelineID,
 	)
 	p, err := scanPipeline(row)
 	if err != nil {
@@ -1251,23 +1074,6 @@ func (s *SQLiteStore) UpdatePipelineTx(tx *sql.Tx, p *models.Pipeline) error {
 		return wrapStoreErr("UpdatePipelineTx", p.ID, err)
 	}
 	return wrapStoreErr("UpdatePipelineTx", p.ID, checkRowsAffected(result, "pipeline", p.ID))
-}
-
-func (s *SQLiteStore) PipelinesDependingOn(pipelineID string) ([]models.Pipeline, error) {
-	all, err := s.ListPipelines()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]models.Pipeline, 0)
-	for _, p := range all {
-		for _, dep := range p.EffectiveDependencies() {
-			if dep.PipelineID == pipelineID {
-				out = append(out, p)
-				break
-			}
-		}
-	}
-	return out, nil
 }
 
 func (s *SQLiteStore) DeletePipeline(id string) error {
@@ -2682,10 +2488,6 @@ func scanPipelineFromScanner(sc scanner) (*models.Pipeline, error) {
 
 func scanPipeline(row *sql.Row) (*models.Pipeline, error) {
 	return scanPipelineFromScanner(row)
-}
-
-func scanPipelineRows(rows *sql.Rows) (*models.Pipeline, error) {
-	return scanPipelineFromScanner(rows)
 }
 
 func scanRunFromScanner(sc scanner) (*models.Run, error) {

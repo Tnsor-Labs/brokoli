@@ -95,7 +95,7 @@ func (s *tzCronSchedule) Next(t time.Time) time.Time {
 
 // Start loads all scheduled pipelines, checks for missed runs, and begins the cron scheduler.
 func (s *Scheduler) Start() error {
-	pipelines, err := s.store.ListPipelines()
+	pipelines, err := s.store.ListPipelineOutlines()
 	if err != nil {
 		return fmt.Errorf("list pipelines: %w", err)
 	}
@@ -169,7 +169,7 @@ func (s *Scheduler) runScheduleSync() {
 // in one pass: register or update everything that should be scheduled,
 // then drop anything registered that should not be.
 func (s *Scheduler) syncSchedulesFromStore() {
-	pipelines, err := s.store.ListPipelines()
+	pipelines, err := s.store.ListPipelineOutlines()
 	if err != nil {
 		common.SLog().Warn("scheduler: could not reload pipelines", "error", err)
 		return
@@ -252,9 +252,20 @@ func (s *Scheduler) runReclaimSweep() {
 // both up front (cheap early exit for the common non-leader case) and
 // again on every loop iteration below, since a long pipeline list could in
 // principle take long enough for this instance's lease to lapse mid-pass.
-func (s *Scheduler) catchUpMissedRuns(pipelines []models.Pipeline) {
+func (s *Scheduler) catchUpMissedRuns(pipelines []store.PipelineOutline) {
 	if !s.leader.IsLeader() {
 		common.SLog().Debug("catch-up skipped: not leader")
+		return
+	}
+	var scheduled []string
+	for _, p := range pipelines {
+		if p.Enabled && !p.Draft && p.Schedule != "" {
+			scheduled = append(scheduled, p.ID)
+		}
+	}
+	latest, err := s.store.GetLatestRunsByPipelineIDs(scheduled)
+	if err != nil {
+		common.SLog().Error("catch-up: could not read the last runs, so missed runs are not started", "error", err)
 		return
 	}
 	for _, p := range pipelines {
@@ -294,24 +305,16 @@ func (s *Scheduler) catchUpMissedRuns(pipelines []models.Pipeline) {
 			continue
 		}
 
-		// Get the last run for this pipeline
-		runs, err := s.store.ListRunsByPipeline(p.ID, 1)
-		if err != nil || len(runs) == 0 {
-			continue // no runs yet, don't catch up on first deploy
-		}
-
-		now := time.Now().UTC()
-
-		// Get last run time (may be a pointer)
-		var lastRunTime time.Time
-		if runs[0].StartedAt != nil {
-			lastRunTime = *runs[0].StartedAt
-		} else {
+		// Without a run there is nothing to catch up on: a first deploy
+		// must not start everything it registers.
+		last := latest[p.ID]
+		if last == nil || last.StartedAt == nil {
 			continue
 		}
 
 		// Find when the schedule should have fired after the last run
-		nextExpected := schedule.Next(lastRunTime)
+		now := time.Now().UTC()
+		nextExpected := schedule.Next(*last.StartedAt)
 
 		// If the expected fire time is in the past (we missed it), and it's been less than 24h
 		if nextExpected.Before(now) && now.Sub(nextExpected) < 24*time.Hour {
@@ -363,7 +366,7 @@ var catchUpMaxIntervals = 50
 // they ARE the scheduled runs that never fired -- so the scheduled-dispatch
 // unique index collapses races against a concurrently-booting leader's own
 // pass into quiet no-ops.
-func (s *Scheduler) catchUpPerInterval(p models.Pipeline, sched cron.Schedule) {
+func (s *Scheduler) catchUpPerInterval(p store.PipelineOutline, sched cron.Schedule) {
 	// A pipeline that has never run is owed nothing: same first-deploy
 	// rule as the single-shot path, otherwise enabling catchup on a brand
 	// new pipeline would immediately replay history nobody asked for.

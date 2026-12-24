@@ -304,7 +304,7 @@ func pipelineDependencyGraphHandler(s store.Store) http.HandlerFunc {
 		// An empty org means "no filter" to the store, so this returned
 		// every pipeline in the deployment -- names, ids and the
 		// dependency structure of every tenant -- to a caller whose org
-		// could not be resolved. listPipelinesForRequest already gets
+		// could not be resolved. listOutlinesForRequest already gets
 		// this right a few hundred lines away: in multi-tenant mode, a
 		// user without an org sees nothing rather than everything.
 		if orgID == "" && OrgResolverFunc != nil {
@@ -443,18 +443,29 @@ func calendarHandler(s store.Store) http.HandlerFunc {
 	}
 }
 
-// listPipelinesForRequest returns pipelines scoped to the user's org or workspace.
+// listPipelinesForRequest returns the pipelines of the request's workspace
+// with their nodes. A handler that does not read the nodes wants
+// listOutlinesForRequest.
 func listPipelinesForRequest(s store.Store, r *http.Request) ([]models.Pipeline, error) {
-	// In multi-tenant mode (OrgResolverFunc set), users without an org see
-	// nothing; an organization member in no workspace has a scope that
-	// sees nothing too.
-	if GetOrgIDFromRequest(r) == "" && OrgResolverFunc != nil {
+	if seesNoPipelines(r) {
 		return []models.Pipeline{}, nil
 	}
-	// The current workspace's pipelines (ADR-049): by org alone, every
-	// view built on this read counted and displayed the whole
-	// organization's pipelines no matter which workspace was open.
 	return scopedStore(s, r).ListPipelines()
+}
+
+// listOutlinesForRequest is listPipelinesForRequest without the nodes and
+// edges of each pipeline, which are most of what there is to read.
+func listOutlinesForRequest(s store.Store, r *http.Request) ([]store.PipelineOutline, error) {
+	if seesNoPipelines(r) {
+		return []store.PipelineOutline{}, nil
+	}
+	return scopedStore(s, r).PipelineOutlines()
+}
+
+// seesNoPipelines reports a person who is in no organization of a server
+// that has them.
+func seesNoPipelines(r *http.Request) bool {
+	return GetOrgIDFromRequest(r) == "" && OrgResolverFunc != nil
 }
 
 // requestRunScope is which runs a request may see, for database
@@ -491,7 +502,7 @@ const pipelineSummaryRecentRuns = 5
 // so a busy pipeline was undercounted (#624).
 func pipelineSummaryHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		pipelinesList, err := listPipelinesForRequest(s, r)
+		pipelinesList, err := listOutlinesForRequest(s, r)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "pipelines unavailable")
 			return
@@ -591,7 +602,7 @@ func searchHandler(s store.Store) http.HandlerFunc {
 		wsID := GetWorkspaceID(r)
 
 		// Search pipelines
-		if pipes, err := listPipelinesForRequest(s, r); err == nil {
+		if pipes, err := listOutlinesForRequest(s, r); err == nil {
 			for _, p := range pipes {
 				if strings.Contains(strings.ToLower(p.Name), q) || strings.Contains(strings.ToLower(p.Description), q) {
 					results = append(results, SearchResult{Type: "pipeline", ID: p.ID, Name: p.Name, Description: p.Description, Meta: p.Schedule})
@@ -850,7 +861,7 @@ func schedulerStatusHandler(sched *engine.Scheduler, s store.Store) http.Handler
 			writeJSON(w, http.StatusOK, out)
 			return
 		}
-		pipelines, err := listPipelinesForRequest(s, r)
+		pipelines, err := listOutlinesForRequest(s, r)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "could not list pipelines")
 			return

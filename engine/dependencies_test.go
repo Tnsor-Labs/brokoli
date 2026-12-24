@@ -180,19 +180,3 @@ func TestDetectCycle_NoCycle(t *testing.T) {
 		t.Errorf("unexpected cycle: %v", err)
 	}
 }
-
-func TestPipelinesDependingOn(t *testing.T) {
-	s := newDepTestStore(t)
-	newPipe(t, s, "up", "Upstream", nil)
-	newPipe(t, s, "d1", "D1", []models.DependencyRule{{PipelineID: "up"}})
-	newPipe(t, s, "d2", "D2", []models.DependencyRule{{PipelineID: "up", Mode: models.DepModeTrigger}})
-	newPipe(t, s, "other", "Other", nil)
-
-	deps, err := s.PipelinesDependingOn("up")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(deps) != 2 {
-		t.Errorf("expected 2 dependents, got %d", len(deps))
-	}
-}

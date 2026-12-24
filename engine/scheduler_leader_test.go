@@ -151,7 +151,7 @@ func TestSchedulerCatchUpMissedRunsSkipsWhenNotLeader(t *testing.T) {
 	fake := &fakeLeaderElector{leader: false}
 	sched := NewScheduler(eng, s, fake)
 
-	sched.catchUpMissedRuns([]models.Pipeline{*p})
+	sched.catchUpMissedRuns([]store.PipelineOutline{store.OutlineOf(*p)})
 
 	runs, err := s.ListRunsByPipeline(p.ID, 10)
 	if err != nil {
@@ -164,7 +164,7 @@ func TestSchedulerCatchUpMissedRunsSkipsWhenNotLeader(t *testing.T) {
 	// Flip to leader: catch-up should now dispatch (asynchronously — see
 	// catchUpMissedRuns' `go func(){ RunPipeline }()` — so poll briefly).
 	fake.leader = true
-	sched.catchUpMissedRuns([]models.Pipeline{*p})
+	sched.catchUpMissedRuns([]store.PipelineOutline{store.OutlineOf(*p)})
 
 	deadline := time.Now().Add(2 * time.Second)
 	for {
