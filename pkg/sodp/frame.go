@@ -159,11 +159,6 @@ type ErrorBody struct {
 	Message string `msgpack:"message" json:"message"`
 }
 
-// AuthBody carries the JWT token from the client.
-type AuthBody struct {
-	Token string `msgpack:"token" json:"token"`
-}
-
 // AuthOKBody confirms authentication success.
 type AuthOKBody struct {
 	Subject string `msgpack:"sub" json:"sub"`

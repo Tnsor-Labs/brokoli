@@ -39,10 +39,8 @@ type Server struct {
 	sessions     map[string]*Session
 	sessionCount atomic.Int64
 
-	serverID    string
-	jwtSecret   []byte // HS256 secret; empty = auth disabled
-	requireAuth bool   // when true, WATCH/CALL require authenticated session
-	upgrader    websocket.Upgrader
+	serverID string
+	upgrader websocket.Upgrader
 
 	// Workspace isolation (ADR-049), set by the embedding API. ScopeFor
 	// is the tenancy scope of the request that opens a connection;
@@ -81,12 +79,6 @@ func NewServer() *Server {
 			},
 		},
 	}
-}
-
-// SetJWTSecret configures HS256 JWT validation and enables auth requirement.
-func (srv *Server) SetJWTSecret(secret []byte) {
-	srv.jwtSecret = secret
-	srv.requireAuth = len(secret) > 0
 }
 
 // HandleWS is the HTTP handler for WebSocket upgrade — drop-in replacement for Hub.HandleWS.
@@ -158,14 +150,15 @@ func (srv *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 	})
 
 	// Send HELLO before starting pumps (only safe direct write).
-	// "auth" tells @sodp/client whether to send an AUTH frame.
+	// "auth" tells @sodp/client whether to send an AUTH frame. It never has
+	// to: the HTTP middleware has checked who this is before the upgrade.
 	if data, err := EncodeFrame(Frame{
 		Type: FrameHello,
 		Body: HelloBody{
 			Protocol: "sodp",
 			Version:  ProtocolVersion,
 			ServerID: srv.serverID,
-			Auth:     srv.requireAuth && !preAuthed,
+			Auth:     false,
 		},
 	}); err == nil {
 		conn.SetWriteDeadline(time.Now().Add(serverWriteWait))
@@ -266,21 +259,15 @@ func (srv *Server) readPump(conn *websocket.Conn, sess *Session) {
 func (srv *Server) dispatch(sess *Session, f Frame) {
 	switch f.Type {
 	case FrameAuth:
-		srv.handleAuth(sess, f)
+		srv.handleAuth(sess)
 	case FrameWatch:
-		if srv.requireAuthenticated(sess) {
-			srv.handleWatch(sess, f)
-		}
+		srv.handleWatch(sess, f)
 	case FrameUnwatch:
 		srv.handleUnwatch(sess, f)
 	case FrameCall:
-		if srv.requireAuthenticated(sess) {
-			srv.handleCall(sess, f)
-		}
+		srv.handleCall(sess, f)
 	case FrameResume:
-		if srv.requireAuthenticated(sess) {
-			srv.handleResume(sess, f)
-		}
+		srv.handleResume(sess, f)
 	case FrameHeartbeat:
 		srv.sendFrame(sess, Frame{Type: FrameHeartbeat, Seq: f.Seq})
 	case FrameAck:
@@ -290,62 +277,17 @@ func (srv *Server) dispatch(sess *Session, f Frame) {
 	}
 }
 
-// requireAuthenticated checks that the session has been authenticated.
-// Returns false and sends an error if auth is required but missing.
-func (srv *Server) requireAuthenticated(sess *Session) bool {
-	if !srv.requireAuth {
-		return true // auth not configured — open mode
-	}
-	if sess.IsAuthenticated() {
-		return true
-	}
-	srv.sendError(sess, 0, 401, "authentication required")
-	return false
-}
-
-// handleAuth validates a JWT and stores claims on the session.
-func (srv *Server) handleAuth(sess *Session, f Frame) {
+// handleAuth answers an AUTH frame, which a client sends only by mistake: the
+// token was checked by the HTTP middleware, before the upgrade, and HELLO says
+// that none is needed here.
+func (srv *Server) handleAuth(sess *Session) {
 	// Prevent re-auth (org_id escape)
 	if sess.IsAuthenticated() {
 		srv.sendError(sess, 0, 400, "already authenticated")
 		return
 	}
-
-	if len(srv.jwtSecret) == 0 {
-		sess.MarkAuthenticated()
-		srv.sendFrame(sess, Frame{Type: FrameAuthOK, Body: AuthOKBody{Subject: "anonymous"}})
-		return
-	}
-
-	body, err := decodeAuthBody(f.Body)
-	if err != nil {
-		srv.sendError(sess, 0, 400, "invalid auth body")
-		return
-	}
-
-	token, err := jwt.Parse(body.Token, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method")
-		}
-		return srv.jwtSecret, nil
-	})
-	if err != nil || !token.Valid {
-		srv.sendError(sess, 0, 401, "invalid token")
-		return
-	}
-
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		srv.sendError(sess, 0, 401, "invalid claims")
-		return
-	}
-
-	sub, _ := claims["sub"].(string)
-	claimMap := make(map[string]any, len(claims))
-	maps.Copy(claimMap, claims)
-	sess.SetAuth(sub, claimMap)
-
-	srv.sendFrame(sess, Frame{Type: FrameAuthOK, Body: AuthOKBody{Subject: sub}})
+	sess.MarkAuthenticated()
+	srv.sendFrame(sess, Frame{Type: FrameAuthOK, Body: AuthOKBody{Subject: "anonymous"}})
 }
 
 // handleWatch subscribes the session to a state key and sends STATE_INIT.
@@ -594,15 +536,6 @@ func (srv *Server) MutateAppend(key string, element any, maxLen int) {
 	}
 }
 
-// MutateDelete is the server-side API for removing state.
-func (srv *Server) MutateDelete(key string) {
-	delta := srv.State.Delete(key)
-	if delta != nil {
-		orgID := extractOrgFromKey(key)
-		srv.Fanout.BroadcastAll(*delta, "", orgID)
-	}
-}
-
 // SessionCount returns the number of active sessions.
 func (srv *Server) SessionCount() int {
 	return int(srv.sessionCount.Load())
@@ -634,7 +567,7 @@ func (srv *Server) StartEviction(ttl time.Duration, interval time.Duration, done
 // community mode remains unrestricted; authenticated sessions may only read
 // explicitly recognized server-owned namespaces scoped to their organization.
 func (srv *Server) keyAllowedForSession(sess *Session, key string) bool {
-	if !sess.IsAuthenticated() && !srv.requireAuth {
+	if !sess.IsAuthenticated() {
 		return true
 	}
 
@@ -723,18 +656,6 @@ func extractOrgFromKey(key string) string {
 }
 
 // --- body decoders (zero-alloc: direct map access, no JSON round-trip) ---
-
-func decodeAuthBody(body any) (AuthBody, error) {
-	m, ok := body.(map[string]any)
-	if !ok {
-		return AuthBody{}, fmt.Errorf("expected map")
-	}
-	token, _ := m["token"].(string)
-	if token == "" {
-		return AuthBody{}, fmt.Errorf("missing token")
-	}
-	return AuthBody{Token: token}, nil
-}
 
 func decodeWatchBody(body any) (WatchBody, error) {
 	m, ok := body.(map[string]any)

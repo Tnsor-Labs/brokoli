@@ -44,13 +44,6 @@ func createPipeForAPI(t *testing.T, s store.Store, id, name string, deps []model
 	return p
 }
 
-// routerWithID wraps a handler so chi.URLParam("id") works in tests.
-func routerWithID(id string, h http.HandlerFunc) http.Handler {
-	r := chi.NewRouter()
-	r.MethodFunc("DELETE", "/pipelines/{id}", h)
-	return r
-}
-
 func TestDeletePipeline_AbortWhenDependentsExist(t *testing.T) {
 	s := newDepAPIStore(t)
 	h := NewPipelineHandler(s, nil)
@@ -204,5 +197,3 @@ func TestDependencyGraphHandler(t *testing.T) {
 		t.Errorf("expected 2 edges, got %d", len(edges))
 	}
 }
-
-var _ = routerWithID // silence unused helper if I don't use it

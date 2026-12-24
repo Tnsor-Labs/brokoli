@@ -219,18 +219,6 @@ func (s *StateStore) DeltasSince(key string, sinceVersion uint64) []DeltaEntry {
 	return result
 }
 
-// GlobalVersion returns the current global version counter.
-func (s *StateStore) GlobalVersion() uint64 {
-	return s.global.Load()
-}
-
-// KeyCount returns the number of state keys.
-func (s *StateStore) KeyCount() int {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return len(s.entries)
-}
-
 // Keys returns all current key names.
 func (s *StateStore) Keys() []string {
 	s.mu.RLock()
