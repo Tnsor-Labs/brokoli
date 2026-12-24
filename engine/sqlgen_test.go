@@ -193,6 +193,12 @@ func TestTypeInference(t *testing.T) {
 		{"dates", []any{"2024-01-01", "2024-02-15", "2024-03-20"}, "TIMESTAMP"},
 		{"text", []any{"hello", "world", "foo"}, "TEXT"},
 		{"empty", []any{nil, nil, nil}, "TEXT"},
+		// The type holds every value, not most of them.
+		{"one_text_among_integers", []any{"1", "2", "3", "4", "5", "6", "7", "8", "9", "n/a"}, "TEXT"},
+		{"one_float_among_integers", []any{1, 2, 3, 4, 5, 6, 7, 8, 9, 1.5}, "FLOAT"},
+		{"one_text_among_dates", []any{"2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05", "later"}, "TEXT"},
+		{"an_integer_among_booleans", []any{true, true, true, true, true, 1}, "TEXT"},
+		{"missing_values", []any{1, nil, 3, nil}, "INTEGER"},
 	}
 
 	for _, tt := range tests {

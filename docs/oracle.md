@@ -92,8 +92,8 @@ with Pipeline("Oracle export") as pipeline:
     sink_file(
         "Write orders",
         input=orders,
-        path="exports/orders.parquet",
-        format="parquet",
+        path="exports/orders.csv",
+        format="csv",
     )
 ```
 
@@ -102,7 +102,7 @@ with Pipeline("Oracle export") as pipeline:
 The TypeScript option is `connId`:
 
 ```typescript
-import { Pipeline } from "brokoli";
+import { Pipeline } from "@tnsor-labs/brokoli";
 
 const pipeline = new Pipeline("Oracle export");
 const orders = pipeline.sourceDb("Read orders", {
@@ -110,8 +110,8 @@ const orders = pipeline.sourceDb("Read orders", {
   connId: "erp-oracle",
 });
 pipeline.sinkFile("Write orders", orders, {
-  path: "exports/orders.parquet",
-  format: "parquet",
+  path: "exports/orders.csv",
+  format: "csv",
 });
 ```
 

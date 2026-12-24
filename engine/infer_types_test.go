@@ -52,17 +52,16 @@ func referenceInferColumnType(col string, rows []common.DataRow) string {
 	if total == 0 {
 		return "TEXT"
 	}
-	threshold := max(int(float64(total)*0.8), 1)
 	switch {
-	case intCount >= threshold && wide:
+	case intCount == total && wide:
 		return "BIGINT"
-	case intCount >= threshold:
+	case intCount == total:
 		return "INTEGER"
-	case floatCount+intCount >= threshold:
+	case floatCount+intCount == total:
 		return "FLOAT"
-	case boolCount >= threshold:
+	case boolCount == total:
 		return "BOOLEAN"
-	case dateCount >= threshold:
+	case dateCount == total:
 		return "TIMESTAMP"
 	}
 	return "TEXT"
