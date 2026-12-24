@@ -42,6 +42,12 @@ reconstruct from git archaeology.
 - **More runs start what depends on them.** A pipeline that triggers on another's failure or
   completion did not start when the other run was cancelled while it waited or was queued,
   was refused by a worker, or was finished by recovery after a crash. _hc12r_
+- **`brokoli migrate` copies everything, or fails.** It copied a fixed list of columns that had
+  fallen behind the schema: from SQLite to PostgreSQL no connections, pipelines or runs
+  arrived, and the keys that decrypt credentials were never copied. It cleared the target
+  first and reported success. It now reads the tables and columns from both databases and
+  copies in one transaction, so a failure leaves the target as it was. A target that is in
+  use is refused unless `--overwrite` is given. _hc12r_
 - **Dependents go on the job queue** on a server that has one, as every other run does. They
   used to run inside the worker that finished the upstream run, beyond its limit of runs. A
   generator that already waits on the queue is not queued again for a later write. _hc12r_
