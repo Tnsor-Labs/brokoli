@@ -198,18 +198,6 @@ func (r *Runner) sinkAcceptsTableRef(node models.Node, in *TableRef) bool {
 	}
 }
 
-// usesInput reports whether a node does anything with the rows an edge
-// brings it. For the others the edge only says what runs first.
-func usesInput(t models.NodeType) bool {
-	switch t {
-	case models.NodeTypeSourceFile, models.NodeTypeSourceAPI, models.NodeTypeSourceDB,
-		models.NodeTypeMigrate, models.NodeTypeDBT, models.NodeTypeCall:
-		return false
-	default:
-		return true
-	}
-}
-
 // materializeTableRef reads a reference's rows into the engine, for a node
 // that cannot use them where they are. A source_db looks ahead and offers a
 // reference only to a chain that can take it. A dbt node offers one to
