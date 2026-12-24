@@ -340,6 +340,14 @@ func (x ScopedStore) ListPipelines() ([]models.Pipeline, error) {
 	return x.st.ListPipelinesByWorkspace(x.scope.Workspace)
 }
 
+// PipelineOutlines is ListPipelines without the graphs.
+func (x ScopedStore) PipelineOutlines() ([]PipelineOutline, error) {
+	if !x.scope.Valid() {
+		return []PipelineOutline{}, nil
+	}
+	return x.st.ListPipelineOutlinesIn(x.scope.OrgID, x.scope.Workspace)
+}
+
 // PipelinesAfter is one page of the current workspace's pipelines in an
 // organization, starting after the pipeline afterID, and whether there are
 // more.

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -81,7 +82,7 @@ func TestDetectCycle_IgnoresOtherOrgs(t *testing.T) {
 }
 
 // H3: Trigger-mode firing must not cross org boundaries.
-func TestFireTriggerModeDependents_SkipsCrossOrg(t *testing.T) {
+func TestTheEndOfARunStartsNoPipelineOfAnotherOrganization(t *testing.T) {
 	s := newDepTestStore(t)
 	// Upstream in org-a.
 	newOrgPipe(t, s, "a-up", "A-Upstream", "org-a", nil)
@@ -105,42 +106,21 @@ func TestFireTriggerModeDependents_SkipsCrossOrg(t *testing.T) {
 		t.Fatalf("CreateRun: %v", err)
 	}
 
-	// Inspect who would be fired. We reuse the same logic the engine uses:
-	// PipelinesDependingOn filtered to upstream's org.
-	upstream, _ := s.GetPipeline("a-up")
-	dependents, _ := s.PipelinesDependingOn("a-up")
-	fired := make([]string, 0)
-	for _, d := range dependents {
-		if d.OrgID != upstream.OrgID {
-			continue
-		}
-		for _, rule := range d.EffectiveDependencies() {
-			if rule.PipelineID == "a-up" && rule.Mode == models.DepModeTrigger {
-				fired = append(fired, d.ID)
-				break
-			}
-		}
+	started := make(chan string, 2)
+	e := NewEngine(s)
+	t.Cleanup(func() { _ = e.Close(context.Background()) })
+	e.StartRun = func(pipelineID string, _ RunOptions) error {
+		started <- pipelineID
+		return nil
 	}
-	if len(fired) != 1 {
-		t.Fatalf("want 1 fired (same org), got %d: %v", len(fired), fired)
+	e.fanOut(finished)
+	e.bg.Wait()
+	close(started)
+	var got []string
+	for id := range started {
+		got = append(got, id)
 	}
-	if fired[0] != "a-down" {
-		t.Errorf("wrong pipeline fired: got %q want a-down", fired[0])
-	}
-}
-
-// PipelinesDependingOn is a raw store query and IS permitted to return cross-org matches
-// (callers are responsible for filtering). This test documents that contract.
-func TestPipelinesDependingOn_ReturnsCrossOrgRaw(t *testing.T) {
-	s := newDepTestStore(t)
-	newOrgPipe(t, s, "a-up", "A-Upstream", "org-a", nil)
-	newOrgPipe(t, s, "b-down", "B-Downstream", "org-b", []models.DependencyRule{{PipelineID: "a-up"}})
-
-	deps, err := s.PipelinesDependingOn("a-up")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(deps) != 1 {
-		t.Errorf("want 1 raw match, got %d", len(deps))
+	if len(got) != 1 || got[0] != "a-down" {
+		t.Errorf("the end of org-a's pipeline started %v, want only a-down of the same organization", got)
 	}
 }

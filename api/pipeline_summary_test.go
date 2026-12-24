@@ -22,18 +22,11 @@ type summaryStore struct {
 
 var errSummaryBlip = errors.New("database is unavailable")
 
-func (s summaryStore) ListPipelines() ([]models.Pipeline, error) {
+func (s summaryStore) ListPipelineOutlinesIn(orgID, workspaceID string) ([]store.PipelineOutline, error) {
 	if s.failList {
 		return nil, errSummaryBlip
 	}
-	return s.Store.ListPipelines()
-}
-
-func (s summaryStore) ListPipelinesByWorkspace(ws string) ([]models.Pipeline, error) {
-	if s.failList {
-		return nil, errSummaryBlip
-	}
-	return s.Store.ListPipelinesByWorkspace(ws)
+	return s.Store.ListPipelineOutlinesIn(orgID, workspaceID)
 }
 
 func (s summaryStore) AggregateRunsByPipelineStatus(since time.Time, scope store.RunScope) ([]store.RunAggregate, error) {

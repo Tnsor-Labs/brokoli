@@ -92,7 +92,7 @@ func (f failingPipelineReads) GetPipeline(id string) (*models.Pipeline, error) {
 // failingPipelineLists is a store that cannot list pipelines.
 type failingPipelineLists struct{ store.Store }
 
-func (failingPipelineLists) ListPipelinesByOrgAndWorkspace(_, _ string) ([]models.Pipeline, error) {
+func (failingPipelineLists) ListPipelineOutlinesIn(_, _ string) ([]store.PipelineOutline, error) {
 	return nil, errors.New("database is unavailable")
 }
 

@@ -9,14 +9,13 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/engine"
-	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
 	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 type listFailsStore struct{ store.Store }
 
-func (listFailsStore) ListPipelines() ([]models.Pipeline, error) {
+func (listFailsStore) ListPipelineOutlines() ([]store.PipelineOutline, error) {
 	return nil, errors.New("database unavailable")
 }
 
