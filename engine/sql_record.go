@@ -93,7 +93,7 @@ func (r *Runner) recordExecutedSQL(nodeID string, attempt int, statement string)
 	if statement == "" {
 		return
 	}
-	recorded := renderRecordedSQL(statement, r.recordedSQLSecrets(nodeID))
+	recorded := renderRecordedSQL(statement, r.recordedSQLSecrets())
 	a := attempt
 	r.appendEvent(models.RunEvent{
 		RunID:     r.run.ID,
@@ -206,44 +206,19 @@ func maskRecordedSQL(statement string, secrets []string) string {
 	return statement
 }
 
-// recordedSQLSecrets is every value this node could have substituted that
-// must not be written down.
-//
-// Three sources, deliberately asymmetric:
-//
-//   - Every credential this run resolved from a connection reference
-//     (run_redaction.go, #782): a password embedded in a URI the
-//     statement quotes, a key a node spliced in.
-//   - Every BROKED_SECRET_* value in the run's environment, whether or not
-//     this node references it. Enumerating them costs nothing and masks a
-//     secret that reached the statement by some route this function did not
-//     predict, which is the failure worth defending against.
-//   - Each ${var.*} the node's own template names, masked only when the
-//     store reports it encrypted. Stored variables cannot be enumerated by
-//     value, so these have to be looked up by name; an unencrypted one is
-//     not a secret, because not encrypting it was a choice.
-func (r *Runner) recordedSQLSecrets(nodeID string) []string {
+// recordedSQLSecrets is every secret this run has resolved, from a
+// connection (run_redaction.go, #782) or from a ${secret.*} or an encrypted
+// ${var.*} reference. The second kind is listed at any length, because
+// maskRecordedSQL refuses a statement that holds one too short to mask; the
+// first leaves those out. An unencrypted ${var.*} is not a secret, because
+// not encrypting it was a choice.
+func (r *Runner) recordedSQLSecrets() []string {
 	var out []string
 	if r.run != nil {
-		out = append(out, runSecrets(r.run.ID)...)
+		out = runSecrets(r.run.ID)
 	}
-	vc := r.varCtx
-	if vc == nil {
-		return out
-	}
-	for k, v := range vc.Env {
-		if v != "" && strings.HasPrefix(k, "BROKED_SECRET_") {
-			out = append(out, v)
-		}
-	}
-	if vc.Vars == nil {
-		return out
-	}
-	for _, name := range templateVarNames(r.nodeConfigTemplate(nodeID)) {
-		v, encrypted, err := vc.Vars.GetVariableValue(vc.WorkspaceID, name)
-		if err == nil && encrypted && v != "" {
-			out = append(out, v)
-		}
+	if r.varCtx != nil {
+		out = append(out, r.varCtx.resolvedSecrets()...)
 	}
 	return out
 }
@@ -270,28 +245,6 @@ func templateVarNames(template string) []string {
 		}
 	}
 	return names
-}
-
-// nodeConfigTemplate is a node's config as authored, before variables were
-// resolved.
-//
-// Runner.executeNode resolves into a NEW map and assigns it to its own copy
-// of the node, so the pipeline's own node still holds the ${...} references.
-// That is what names the variables whose values have to be masked -- by the
-// time a handler runs, its config holds the values themselves and no longer
-// says where they came from.
-func (r *Runner) nodeConfigTemplate(nodeID string) string {
-	if r.pipe == nil {
-		return ""
-	}
-	for _, n := range r.pipe.Nodes {
-		if n.ID == nodeID {
-			var b strings.Builder
-			writeTemplateStrings(n.Config, &b)
-			return b.String()
-		}
-	}
-	return ""
 }
 
 // writeTemplateStrings collects every string in a config value, walking the
