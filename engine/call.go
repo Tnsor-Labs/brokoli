@@ -19,6 +19,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -91,9 +92,9 @@ func parseCallConfig(node models.Node) (callConfig, error) {
 	return cfg, nil
 }
 
-// callParams reads the optional params object as a string map, the legacy
-// run-parameter channel the child receives. Non-string values are rendered
-// with %v -- the child validates them against its own declarations.
+// callParams reads the optional params object as the text parameters the
+// child receives. JSON has one kind of number, so a day such as 20261014
+// arrives as a float64, which %v writes as 2.0261014e+07.
 func callParams(raw any) map[string]string {
 	m, ok := raw.(map[string]any)
 	if !ok || len(m) == 0 {
@@ -101,10 +102,13 @@ func callParams(raw any) map[string]string {
 	}
 	params := make(map[string]string, len(m))
 	for k, v := range m {
-		if v == nil {
-			continue
+		switch v := v.(type) {
+		case nil:
+		case float64:
+			params[k] = strconv.FormatFloat(v, 'f', -1, 64)
+		default:
+			params[k] = valueText(v)
 		}
-		params[k] = fmt.Sprintf("%v", v)
 	}
 	return params
 }
