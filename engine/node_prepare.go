@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 )
@@ -14,10 +15,10 @@ type preparedNode struct {
 	// reference is the config before the connection was resolved, so without
 	// credentials (see Runner.referenceConfigs).
 	reference map[string]any
-	// pool names the connection whose max_concurrent budget the node uses
-	// while it runs (#398), "" for none. explicitPool: the node names it
-	// with `pool`, so it must exist.
-	pool         string
+	// pools names the connections whose max_concurrent budgets the node uses
+	// while it runs (#398), sorted, each once. explicitPool: the node names
+	// the one there is with `pool`, so it must exist.
+	pools        []string
 	explicitPool bool
 }
 
@@ -34,11 +35,17 @@ func (r *Runner) prepareNode(node models.Node) (preparedNode, error) {
 	p.reference = p.Config
 
 	// Decided before the resolver rewrites the config: an explicit pool
-	// wins, else the conn_id the node resolves.
-	if v, ok := p.Config["pool"].(string); ok && v != "" {
-		p.pool, p.explicitPool = v, true
-	} else if v, ok := p.Config["conn_id"].(string); ok {
-		p.pool = v
+	// wins, else every connection the node names.
+	if v := getStr(p.Config, "pool"); v != "" {
+		p.pools, p.explicitPool = []string{v}, true
+	} else {
+		for _, key := range []string{"conn_id", "source_conn_id", "dest_conn_id"} {
+			if v := getStr(p.Config, key); v != "" {
+				p.pools = append(p.pools, v)
+			}
+		}
+		slices.Sort(p.pools)
+		p.pools = slices.Compact(p.pools)
 	}
 
 	if r.connResolver == nil {

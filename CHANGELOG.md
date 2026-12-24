@@ -89,6 +89,8 @@ reconstruct from git archaeology.
   token; leaving it out still keeps it. _hc12r_
 - **A run put back on the queue** after a lost delivery or a crash goes to a worker that has
   the drivers it needs, as it did the first time. _hc12r_
+- **`migrate` respects `max_concurrent`.** It takes a slot of its source and of its
+  destination. It took none, so a limit on either connection did not hold it back. _hc12r_
 - **Moving a file in S3 after reading it** (`after_read`) no longer deletes a newer version
   that arrives between the copy and the delete, nor overwrites a file that appears in the
   archive at that moment. Azure and Google Cloud Storage were already safe. An S3-compatible

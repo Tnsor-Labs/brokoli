@@ -31,6 +31,10 @@ default.
 - A retry gives its slot back and takes a new one.
 - The limit counts nodes, not database connections: one node can open more
   than one.
+- A `migrate` node takes a slot of its source and one of its destination. It
+  can hold one while it waits for the other. Nodes that copy between the same
+  two connections in opposite directions do not block each other: both ask in
+  the same order.
 - A change to the limit applies to the next node that asks. Nodes that already
   have a slot keep it, so after lowering the limit the count can stay above it
   until they finish.
@@ -39,7 +43,8 @@ default.
 
 ## Counting a node that has no connection of its own
 
-A node takes a slot of the connection in its `conn_id`. A node that reaches
+A node takes a slot of each connection it names (`conn_id`, or `source_conn_id`
+and `dest_conn_id` in a `migrate`). A node that reaches
 the same system in another way, such as a `code` node with its own client, can
 name the connection in `pool`:
 
@@ -50,6 +55,12 @@ name the connection in `pool`:
   "config": { "language": "python", "pool": "warehouse", "script": "..." }
 }
 ```
+
+`pool` replaces the connections the node names: only that one is counted.
+
+A group that names a `pool` keeps its slot while its steps wait for slots of
+other connections. Do not combine that with nodes that take the same limits the
+other way round: they can wait for each other until a run is cancelled.
 
 A `pool` that names no connection fails the node. A limit that is not applied
 would otherwise look like one that is.

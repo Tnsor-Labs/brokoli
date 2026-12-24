@@ -209,7 +209,29 @@ func (p *connectionPools) renewShared(pool, holder string) (stop func()) {
 	}
 }
 
-// acquireConnectionSlot resolves the node's pool to a budget and takes a
+// acquireConnectionSlots takes a slot of every connection the node uses, and
+// returns what releases them. They are taken in sorted order: two nodes that
+// copy between the same databases in opposite directions would otherwise each
+// hold the slot the other waits for.
+func (r *Runner) acquireConnectionSlots(ctx context.Context, node preparedNode) (func(), error) {
+	var held []func()
+	release := func() {
+		for _, free := range held {
+			free()
+		}
+	}
+	for _, pool := range node.pools {
+		free, err := r.acquireConnectionSlot(ctx, node, pool)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		held = append(held, free)
+	}
+	return release, nil
+}
+
+// acquireConnectionSlot resolves one pool of the node to a budget and takes a
 // slot, returning the release func. Three shapes come back:
 //
 //   - the pool names a connection with max_concurrent > 0: block until a
@@ -222,9 +244,8 @@ func (p *connectionPools) renewShared(pool, holder string) (stop func()) {
 //     codebase has been bitten by exactly that shape before.
 //
 // ctx bounds the wait.
-func (r *Runner) acquireConnectionSlot(ctx context.Context, node preparedNode) (func(), error) {
-	pool := node.pool
-	if pool == "" || r.connResolver == nil || r.connResolver.pools == nil || poolHeld(ctx, pool) {
+func (r *Runner) acquireConnectionSlot(ctx context.Context, node preparedNode, pool string) (func(), error) {
+	if r.connResolver == nil || r.connResolver.pools == nil || poolHeld(ctx, pool) {
 		return func() {}, nil
 	}
 	// The pool is a connection of this pipeline's workspace, and its budget

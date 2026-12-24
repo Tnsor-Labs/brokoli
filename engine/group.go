@@ -415,7 +415,7 @@ func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, prepar
 // runInnerNode runs one node of a group for one item, holding a slot of its
 // connection while it does.
 func (r *Runner) runInnerNode(ctx context.Context, node preparedNode, input *common.DataSet, allInputs []*common.DataSet, innerOutputs map[string]*common.DataSet, nodeAttempt int, idemKey string) (nodeExecutionResult, error) {
-	release, err := r.acquireConnectionSlot(ctx, node)
+	release, err := r.acquireConnectionSlots(ctx, node)
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}

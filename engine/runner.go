@@ -1177,7 +1177,7 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 		// connection (the pool's whole guarantee).
 		releaseSlot := func() {}
 		var slotErr error // fails the attempt like any other error of the node
-		if rel, err := r.acquireConnectionSlot(r.ctx, prepared); err != nil {
+		if rel, err := r.acquireConnectionSlots(r.ctx, prepared); err != nil {
 			slotErr = err
 		} else {
 			releaseSlot = rel
