@@ -154,8 +154,9 @@ Brokoli Cloud builds on the open-source core with team and governance features â
 | Flag | Default | Description |
 |---|---|---|
 | `--port` / `-p` | 8080 | HTTP server port |
+| `--host` | every address | Address to listen on, such as `127.0.0.1` |
 | `--db` | ./brokoli.db | SQLite path or `postgres://...` URI |
-| `--api-key` | â€” | Enable API key authentication |
+| `--api-key` | none | A key that gives full access to the API, beside the sessions of people who sign in. Needed to create the first user |
 
 | Environment variable | Description |
 |---|---|
