@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -57,6 +58,10 @@ type Engine struct {
 	// place a run. The run must be created with opts.RunID. Nil uses
 	// JobQueue, or runs in process without one.
 	StartRun func(pipelineID string, opts RunOptions) error
+	// QueuesResumed says, for a host that sets StartRun, whether JobQueue's
+	// workers can take a resumed run of pipe. Such a host may run a pipeline
+	// somewhere else, so without this a resumed run stays in this process.
+	QueuesResumed func(pipe *models.Pipeline) bool
 	// NoFanOut is set on an engine that executes another server's runs:
 	// that server calls StartDependents when it hears of the end of one.
 	NoFanOut bool
@@ -1222,90 +1227,7 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 		if runParams != nil {
 			accepted.Params = runParams
 		}
-		createdEvent := &models.RunEvent{
-			RunID:     accepted.ID,
-			EventType: models.RunEventCreated,
-			Payload: models.RunEventPayload{
-				Status:          models.RunStatusPending,
-				PipelineID:      accepted.PipelineID,
-				Params:          accepted.Params,
-				PipelineVersion: accepted.PipelineVersion,
-			},
-		}
-		// The durable dispatch-intent/outbox record (Tnsor-Labs/brokoli#7).
-		// NodeID/Attempt stay at their zero values — this is a pipeline-level
-		// outbox row, not a per-node one; see models.ExecutionAttempt's doc
-		// comment. IdempotencyKey is the run ID itself: already a globally
-		// unique, stable identity for this dispatch.
-		outboxAttempt := &models.ExecutionAttempt{
-			RunID:          accepted.ID,
-			Status:         models.AttemptStatusQueued,
-			IdempotencyKey: accepted.ID,
-		}
-
-		// Outbox pattern: the pending-run row, its run.created event, and its
-		// durable execution-attempt record commit in one transaction.
-		// Previously CreateRun and JobQueue.Enqueue below were two
-		// independent, non-transactional calls — a crash between them left a
-		// `pending` run in the store with nothing ever enqueued to execute
-		// it, and no durable trace that dispatch was ever intended. Wrapping
-		// the DB-side writes in one transaction closes that specific gap:
-		// JobQueue.Enqueue can still fail (handled below) or the process can
-		// still die before or during that call, but by the time this
-		// transaction commits, a durable execution_attempts row already
-		// exists recording the dispatch intent, making the run reconcilable
-		// on restart (Tnsor-Labs/brokoli#9) instead of silently orphaned.
-		if err := e.store.WithTx(func(tx *sql.Tx) error {
-			if err := e.store.CreateRunTx(tx, accepted); err != nil {
-				return fmt.Errorf("create pending run: %w", err)
-			}
-			if err := e.store.AppendEventTx(tx, createdEvent); err != nil {
-				return fmt.Errorf("append run created event: %w", err)
-			}
-			if attemptStore, ok := e.store.(store.ExecutionAttemptStore); ok {
-				if err := attemptStore.CreateExecutionAttemptTx(tx, outboxAttempt); err != nil {
-					return fmt.Errorf("create execution attempt outbox record: %w", err)
-				}
-			}
-			return nil
-		}); err != nil {
-			return "", err
-		}
-		// Outside the transaction on purpose. The run and its outbox
-		// record must commit together for #7's reconcilability; a
-		// provenance row is not part of that guarantee, and failing the
-		// dispatch because it could not be written would trade an outage
-		// for a reporting gap.
-		recordRunAttribution(e.store, accepted.ID, opts.TriggeredBy)
-
-		job := pipelineRunJob(accepted, append([]string(nil), requiredCapabilities...))
-		if err := e.JobQueue.Enqueue(job); err != nil {
-			now := time.Now().UTC()
-			accepted.Status = models.RunStatusFailed
-			accepted.Error = "queue publication failed: " + err.Error()
-			accepted.FinishedAt = &now
-			if updateErr := e.store.UpdateRun(accepted); updateErr != nil {
-				return "", fmt.Errorf("enqueue job: %v; mark run failed: %w", err, updateErr)
-			}
-			e.appendEvent(&models.RunEvent{
-				RunID:     accepted.ID,
-				EventType: models.RunEventTerminal,
-				Payload: models.RunEventPayload{
-					Status:     models.RunStatusFailed,
-					FinishedAt: accepted.FinishedAt,
-					Error:      accepted.Error,
-				},
-			})
-			return "", fmt.Errorf("enqueue job: %w", err)
-		}
-		e.appendEvent(&models.RunEvent{
-			RunID:     accepted.ID,
-			EventType: models.RunEventQueued,
-			Payload: models.RunEventPayload{
-				Status: models.RunStatusPending,
-			},
-		})
-		return runID, nil
+		return e.enqueueRun(accepted, requiredCapabilities, opts.TriggeredBy)
 	}
 
 	// Default: run in-process (current behavior)
@@ -1323,6 +1245,98 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 	runner.parentNodeID = opts.ParentNodeID
 
 	return e.startInProcess(runner, runID)
+}
+
+// enqueueRun records a pending run and gives it to the queue, for a worker that
+// has capabilities. events are recorded together with it.
+func (e *Engine) enqueueRun(accepted *models.Run, capabilities []string, triggeredBy *models.RunAttribution, events ...*models.RunEvent) (string, error) {
+	createdEvent := &models.RunEvent{
+		RunID:     accepted.ID,
+		EventType: models.RunEventCreated,
+		Payload: models.RunEventPayload{
+			Status:           models.RunStatusPending,
+			PipelineID:       accepted.PipelineID,
+			Params:           accepted.Params,
+			PipelineVersion:  accepted.PipelineVersion,
+			ResumedFromRunID: accepted.ResumedFromRunID,
+		},
+	}
+	// The durable dispatch-intent/outbox record (Tnsor-Labs/brokoli#7).
+	// NodeID/Attempt stay at their zero values — this is a pipeline-level
+	// outbox row, not a per-node one; see models.ExecutionAttempt's doc
+	// comment. IdempotencyKey is the run ID itself: already a globally
+	// unique, stable identity for this dispatch.
+	outboxAttempt := &models.ExecutionAttempt{
+		RunID:          accepted.ID,
+		Status:         models.AttemptStatusQueued,
+		IdempotencyKey: accepted.ID,
+	}
+
+	// Outbox pattern: the pending-run row, its run.created event, and its
+	// durable execution-attempt record commit in one transaction.
+	// Previously CreateRun and JobQueue.Enqueue below were two
+	// independent, non-transactional calls — a crash between them left a
+	// `pending` run in the store with nothing ever enqueued to execute
+	// it, and no durable trace that dispatch was ever intended. Wrapping
+	// the DB-side writes in one transaction closes that specific gap:
+	// JobQueue.Enqueue can still fail (handled below) or the process can
+	// still die before or during that call, but by the time this
+	// transaction commits, a durable execution_attempts row already
+	// exists recording the dispatch intent, making the run reconcilable
+	// on restart (Tnsor-Labs/brokoli#9) instead of silently orphaned.
+	if err := e.store.WithTx(func(tx *sql.Tx) error {
+		if err := e.store.CreateRunTx(tx, accepted); err != nil {
+			return fmt.Errorf("create pending run: %w", err)
+		}
+		for _, event := range append([]*models.RunEvent{createdEvent}, events...) {
+			if err := e.store.AppendEventTx(tx, event); err != nil {
+				return fmt.Errorf("append %s event: %w", event.EventType, err)
+			}
+		}
+		if attemptStore, ok := e.store.(store.ExecutionAttemptStore); ok {
+			if err := attemptStore.CreateExecutionAttemptTx(tx, outboxAttempt); err != nil {
+				return fmt.Errorf("create execution attempt outbox record: %w", err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	// Outside the transaction on purpose. The run and its outbox
+	// record must commit together for #7's reconcilability; a
+	// provenance row is not part of that guarantee, and failing the
+	// dispatch because it could not be written would trade an outage
+	// for a reporting gap.
+	recordRunAttribution(e.store, accepted.ID, triggeredBy)
+
+	job := pipelineRunJob(accepted, slices.Clone(capabilities))
+	if err := e.JobQueue.Enqueue(job); err != nil {
+		now := time.Now().UTC()
+		accepted.Status = models.RunStatusFailed
+		accepted.Error = "queue publication failed: " + err.Error()
+		accepted.FinishedAt = &now
+		if updateErr := e.store.UpdateRun(accepted); updateErr != nil {
+			return "", fmt.Errorf("enqueue job: %v; mark run failed: %w", err, updateErr)
+		}
+		e.appendEvent(&models.RunEvent{
+			RunID:     accepted.ID,
+			EventType: models.RunEventTerminal,
+			Payload: models.RunEventPayload{
+				Status:     models.RunStatusFailed,
+				FinishedAt: accepted.FinishedAt,
+				Error:      accepted.Error,
+			},
+		})
+		return "", fmt.Errorf("enqueue job: %w", err)
+	}
+	e.appendEvent(&models.RunEvent{
+		RunID:     accepted.ID,
+		EventType: models.RunEventQueued,
+		Payload: models.RunEventPayload{
+			Status: models.RunStatusPending,
+		},
+	})
+	return accepted.ID, nil
 }
 
 // startInProcess records the run under runID, executes it in the background
@@ -1407,19 +1421,9 @@ func (e *Engine) ExecuteQueuedRun(runID, pipelineID string, params map[string]st
 		return nil, fmt.Errorf("run %s is already %s", runID, accepted.Status)
 	}
 
-	pipe, err := e.store.GetPipeline(pipelineID)
+	runner, err := e.queuedRunner(accepted)
 	if err != nil {
-		return e.failAcceptedRun(accepted, fmt.Errorf("get pipeline: %w", err))
-	}
-	// A pipeline can be turned back into a draft only by an admin editing
-	// the row directly, but a run already sitting on the queue would
-	// otherwise execute it. Fail the run rather than run unvalidated
-	// work.
-	if pipe.Draft {
-		return e.failAcceptedRun(accepted, ErrPipelineIsDraft)
-	}
-	if ve := ValidatePipeline(pipe, e.Executors...); ve.HasErrors() {
-		return e.failAcceptedRun(accepted, ve)
+		return e.failAcceptedRun(accepted, err)
 	}
 
 	claimer, ok := e.store.(store.PendingRunClaimer)
@@ -1478,8 +1482,6 @@ func (e *Engine) ExecuteQueuedRun(runID, pipelineID string, params map[string]st
 			Params:    params,
 		},
 	})
-	runner := e.newRunRunner(pipe)
-	runner.orgID = pipe.OrgID
 	runner.params = params
 	runner.acceptedRun = accepted
 	// Without this a WORKER's runner has no issuer, so a task input over
@@ -1529,6 +1531,30 @@ func (e *Engine) ExecuteQueuedRun(runID, pipelineID string, params map[string]st
 	}
 	e.startDependents(persisted)
 	return persisted, executeErr
+}
+
+// queuedRunner is the runner of a run that came from the queue.
+func (e *Engine) queuedRunner(accepted *models.Run) (*Runner, error) {
+	if accepted.ResumedFromRunID != "" {
+		return e.queuedResumeRunner(accepted)
+	}
+	pipe, err := e.store.GetPipeline(accepted.PipelineID)
+	if err != nil {
+		return nil, fmt.Errorf("get pipeline: %w", err)
+	}
+	// A pipeline can be turned back into a draft only by an admin editing
+	// the row directly, but a run already sitting on the queue would
+	// otherwise execute it. Fail the run rather than run unvalidated
+	// work.
+	if pipe.Draft {
+		return nil, ErrPipelineIsDraft
+	}
+	if ve := ValidatePipeline(pipe, e.Executors...); ve.HasErrors() {
+		return nil, ve
+	}
+	runner := e.newRunRunner(pipe)
+	runner.orgID = pipe.OrgID
+	return runner, nil
 }
 
 func (e *Engine) failAcceptedRun(run *models.Run, cause error) (*models.Run, error) {
@@ -1731,26 +1757,74 @@ func (e *Engine) ResumeRun(runID string, opts ResumeOptions) (string, error) {
 		return "", err
 	}
 	// #241: a resume is a retry of an existing run, whoever asked for it.
-	runner.triggeredBy = &models.RunAttribution{}
+	triggeredBy := &models.RunAttribution{}
 	if opts.RequestedBy != nil {
-		*runner.triggeredBy = *opts.RequestedBy
+		*triggeredBy = *opts.RequestedBy
 	}
-	runner.triggeredBy.Kind = models.RunTriggerKindRetry
+	triggeredBy.Kind = models.RunTriggerKindRetry
 
-	id, err := e.startInProcess(runner, common.NewID())
-	if err != nil {
+	id := common.NewID()
+	// Recorded at once: a run that goes on to fail also says why it started
+	// where it did, and a worker reads from it where to start.
+	var events []*models.RunEvent
+	if opts.FromNode != "" {
+		events = append(events, &models.RunEvent{RunID: id, NodeID: opts.FromNode, EventType: models.RunEventResumedFromNode})
+	}
+
+	if e.queuesResumed(runner.pipe) {
+		capabilities, err := e.ConnResolver.PipelineRequiredCapabilities(runner.pipe)
+		if err != nil {
+			return "", fmt.Errorf("pipeline worker requirements: %w", err)
+		}
+		return e.enqueueRun(&models.Run{
+			ID:                id,
+			PipelineID:        runner.pipe.ID,
+			Status:            models.RunStatusPending,
+			PipelineVersion:   runner.pipelineVersion,
+			OrgID:             runner.orgID,
+			Params:            runner.params,
+			Parameters:        runner.parameters,
+			ResumedFromRunID:  runner.resumedFromRunID,
+			DataIntervalStart: runner.intervalStart,
+			DataIntervalEnd:   runner.intervalEnd,
+		}, capabilities, triggeredBy, events...)
+	}
+
+	runner.triggeredBy = triggeredBy
+	if _, err := e.startInProcess(runner, id); err != nil {
 		return "", err
 	}
-	// Recorded at once, so that a run that goes on to fail also says why it
-	// started where it did.
-	if opts.FromNode != "" {
-		e.appendEvent(&models.RunEvent{
-			RunID:     id,
-			NodeID:    opts.FromNode,
-			EventType: models.RunEventResumedFromNode,
-		})
+	for _, event := range events {
+		e.appendEvent(event)
 	}
 	return id, nil
+}
+
+// queuesResumed reports whether a resumed run of pipe goes to a worker.
+func (e *Engine) queuesResumed(pipe *models.Pipeline) bool {
+	switch {
+	case e.JobQueue == nil, IsGenerator(pipe) && e.generatorsRefused():
+		return false
+	case e.StartRun == nil:
+		return true
+	default:
+		return e.QueuesResumed != nil && e.QueuesResumed(pipe)
+	}
+}
+
+// queuedResumeRunner is the runner of a resumed run that came from the queue.
+func (e *Engine) queuedResumeRunner(accepted *models.Run) (*Runner, error) {
+	events, err := e.store.ListEventsByRun(accepted.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read where to resume: %w", err)
+	}
+	var fromNode string
+	for _, event := range events {
+		if event.EventType == models.RunEventResumedFromNode {
+			fromNode = event.NodeID
+		}
+	}
+	return e.resumeRunner(accepted.ResumedFromRunID, fromNode)
 }
 
 // ResumeOptions says how ResumeRun resumes.
