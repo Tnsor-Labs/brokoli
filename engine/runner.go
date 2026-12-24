@@ -717,949 +717,115 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 	return r.run, nil
 }
 
-// defaultNodeTimeout bounds one node attempt that sets no numeric
-// "timeout". A var so a test can shrink it.
-var defaultNodeTimeout = 30 * time.Minute
-
+// executeNode runs one node to its end: it reuses, retries and records it,
+// and hands its output on. The decision is a condition node's, for its edges.
 func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates []edgeResolution, readyAt time.Time) (*bool, error) {
-	// Skip nodes that already succeeded (resume mode). Restore the node's
-	// real durable output into the outputs map so downstream nodes see the
-	// original data — never leave it unpopulated, which previously caused
-	// executeNode's nil-input fallback further down to silently substitute
-	// an empty dataset (Tnsor-Labs/brokoli#8).
-	if r.skipNodes != nil && r.skipNodes[node.ID] {
-		ds, restored, err := r.restoreSkippedNodeOutput(node)
-		if err != nil {
-			return nil, err
-		}
-		if restored {
-			if err := outputs.Put(node.ID, ds); err != nil {
-				r.log(node.ID, models.LogLevelWarning, "Could not spill restored output, keeping it in memory: %v", err)
-			}
-			// Carry the artifact into this run so a resume-of-a-resume can
-			// restore from its immediate parent without losing lineage.
-			if r.artifactStore != nil {
-				if err := r.writeOutputArtifact(node.ID, ds, outputs); err != nil {
-					return nil, fmt.Errorf("carry resumed artifact for node %s: %w", node.Name, err)
-				}
-			}
-			rowCount := 0
-			if ds != nil {
-				rowCount = len(ds.Rows)
-			}
-			r.log(node.ID, models.LogLevelInfo, "Resumed node %s (already succeeded) — restored %d row(s) from durable artifact", node.Name, rowCount)
-		} else {
-			r.log(node.ID, models.LogLevelInfo, "Skipping node %s (already succeeded, no downstream consumers of its output)", node.Name)
-		}
-		var decision *bool
-		if selected, ok := r.conditionResults[node.ID]; ok {
-			decision = &selected
-		}
-		artifactRunID := ""
-		if restored {
-			artifactRunID = r.run.ID
-		}
-		if err := r.persistSkippedOutcome(node, readyAt, true, decision, artifactRunID); err != nil {
-			return nil, err
-		}
-		return decision, nil
+	if r.skipNodes[node.ID] {
+		return r.reuseNode(node, outputs, readyAt)
 	}
-
 	prepared, err := r.prepareNode(node)
 	if err != nil {
 		return nil, err
 	}
 	node = prepared.Node
 	r.referenceConfigs.Store(node.ID, prepared.reference)
-
-	// ADR-019 Milestone 1: decide whether this node takes the
-	// reference-passing path BEFORE resolving inputs, because the whole
-	// point is not materializing them. streamEligible is a static
-	// property of the node; whether streaming actually engages also
-	// depends on what the inputs turn out to be (a ref, or nothing),
-	// resolved in the loop below. Any node this isn't certain about
-	// takes exactly the path it always took.
-	activeInputs := 0
-	for edgeIndex, edge := range r.pipe.Edges {
-		if edge.To == node.ID && edgeStates[edgeIndex] == edgeActive {
-			activeInputs++
-		}
+	in, err := r.resolveInputs(node, outputs, edgeStates)
+	if err != nil {
+		return nil, err
 	}
-	streamable := r.streamEligible(node, outputs) && activeInputs <= 1
-
-	// Find input data from connected upstream nodes. nodeOutputs is
-	// internally synchronized, so no lock is held here.
-	var input *common.DataSet
-	var inputSchema columnSchema
-	var inputRef *artifact.DatasetRef
-	var inputTable *TableRef
-	var inputTableFrom string
-	var inputRead *common.DataSet // see nodeExecutionResult.inputRead
-	var outputTable *TableRef
-	var outputSchema columnSchema
-	var pushedRowCount int64
-	var pushedAbsorbed []string
-	var allInputs []*common.DataSet
-	var allInputSchemas []columnSchema
-	// edgeInputsByFrom indexes the same upstream outputs by upstream node
-	// ID, alongside input/allInputs above — needed by dynamic-expansion
-	// nodes (#31) to resolve expansion.over[param], which names upstream
-	// nodes by ID rather than relying on edge order the way allInputs does.
-	edgeInputsByFrom := make(map[string]*common.DataSet)
-	// A join of stored inputs reads them itself, a batch at a time.
-	joinSides := r.joinSides(node, outputs, edgeStates)
-	for edgeIndex, edge := range r.pipe.Edges {
-		if edge.To == node.ID && edgeStates[edgeIndex] == edgeActive && joinSides == nil {
-			// An upstream that stayed in its database offers a TableRef.
-			// Taking it is what lets this node keep the work there too.
-			// Nothing combines a reference with another input, so a node
-			// with several reads the rows below.
-			tref, isTable := outputs.GetTable(edge.From)
-			if isTable && !usesInput(node.Type) {
-				continue
-			}
-			if isTable && activeInputs == 1 {
-				inputTable, inputTableFrom = tref, edge.From
-				// #363: nothing records a schema alongside a TableRef
-				// today. Taken anyway so a future producer that does
-				// record one cannot lose it here by omission.
-				inputSchema = outputs.Schema(edge.From)
-				continue
-			}
-			if streamable && inputRef == nil {
-				if ref, ok := outputs.GetRef(edge.From); ok {
-					// Held by reference: flow it through without ever
-					// decoding the whole thing. Inline (small) inputs
-					// fall through to Get below — batch is faster and
-					// their memory doesn't matter, per the ADR's
-					// engagement rule.
-					inputRef = ref
-					// #363: the types describe the columns, not where
-					// the rows are being held.
-					if inputSchema == nil {
-						inputSchema = outputs.Schema(edge.From)
-					}
-					continue
-				}
-			}
-			ds, ok, err := outputs.Get(edge.From)
-			if isTable {
-				ds, err = r.materializeTableRef(r.ctx, node.ID, tref, 0)
-				ok = true
-			}
-			if err != nil {
-				// The upstream output was spilled and cannot be read back.
-				// Continuing would hand this node an empty input, which is
-				// the silent data loss Tnsor-Labs/brokoli#8 fixed; fail
-				// instead.
-				return nil, fmt.Errorf("resolve input from node %s: %w", edge.From, err)
-			}
-			if ok {
-				if input == nil {
-					input = ds
-					// #363: the schema travels with the input it
-					// describes, so it is taken from the same edge.
-					inputSchema = outputs.Schema(edge.From)
-				}
-				allInputs = append(allInputs, ds)
-				allInputSchemas = append(allInputSchemas, outputs.Schema(edge.From))
-				edgeInputsByFrom[edge.From] = ds
-			}
-		}
-	}
-	if inputTable == nil && joinSides == nil {
-		r.noteGeneratorInput(node, allInputs, inputRef)
-	}
-
-	// A transform only streams FROM a ref; a code node also streams with
-	// no input at all (its output side is the win — the benchmark's own
-	// generator node is exactly this shape). Everything else needs the
-	// materialized input it just got.
-	if streamable {
-		switch node.Type {
-		case models.NodeTypeTransform:
-			streamable = inputRef != nil
-		case models.NodeTypeContractGate:
-			// Same rule as a transform: it reshapes an input, so there
-			// has to be one and it has to arrive by reference.
-			streamable = inputRef != nil
-		case models.NodeTypeCode:
-			streamable = inputRef != nil || (activeInputs == 0 && input == nil)
-		case models.NodeTypeSourceDB:
-			// Produces a ref, consumes nothing.
-			streamable = activeInputs == 0
-		case models.NodeTypeSinkFile:
-			streamable = inputRef != nil
-		case models.NodeTypeSinkAPI:
-			// Same rule as the other sinks: stream only from a reference. An
-			// inline input already fits, and re-reading it off disk to send
-			// it in the same batches would be slower for no gain.
-			streamable = inputRef != nil
-		case models.NodeTypeSinkDB:
-			// Consumes a ref, produces nothing. A sink handed an inline
-			// input takes the batch path: the data already fits, and
-			// re-reading it off disk to stream it would be slower.
-			streamable = inputRef != nil
-		}
-	}
-
-	// Ensure input is never nil for non-source nodes (prevents panics)
-	if input == nil && node.Type != models.NodeTypeSourceFile &&
-		node.Type != models.NodeTypeSourceAPI && node.Type != models.NodeTypeSourceDB {
-		input = &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}
-	}
-
-	// Retry config
-	maxRetries := 0
-	if mr, ok := node.Config["max_retries"].(float64); ok {
-		maxRetries = int(mr)
-	}
-	baseDelay := time.Second
-	if rd, ok := node.Config["retry_delay"].(float64); ok && rd > 0 {
-		baseDelay = time.Duration(rd) * time.Millisecond
-	}
-	backoffType := "exponential"
-	if bt, ok := node.Config["retry_backoff"].(string); ok && bt != "" {
-		backoffType = bt
-	}
-	// brokoli#138: retry_backoff used to be accepted and compiled but never
-	// read here -- every node retried with a hardcoded exponential formula
-	// regardless of what was configured. ComputeBackoff (engine/retry.go)
-	// already implements exponential/linear/fixed; this just wires it in,
-	// preserving today's max_retries/retry_delay semantics (opt-in via
-	// explicit config, no per-node-type auto-retry defaults) and the
-	// existing 60s cap exactly.
-	retryCfg := RetryConfig{BackoffType: backoffType, BackoffBase: baseDelay, BackoffMax: 60 * time.Second}
-	nodeTimeout := defaultNodeTimeout
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		nodeTimeout = time.Duration(t) * time.Second
-	}
-	if node.Type == models.NodeTypeWait && r.waitInPlace {
-		// A wait in place ends on its own deadline. Its "timeout" is the
-		// wait's duration string, not this numeric attempt timeout, so
-		// without this every in-place wait was cut off at the default.
-		if _, poll, waitTimeout, err := parseWaitCondition(node); err == nil {
-			nodeTimeout = waitTimeout + poll + time.Minute
-		}
-	}
-
-	type nodeResult struct {
-		result nodeExecutionResult
-		err    error
-	}
-
+	policy := r.attemptPolicyOf(node)
 	r.emit(models.Event{Type: models.EventNodeStarted, RunID: r.run.ID, NodeID: node.ID})
 
-	var output *common.DataSet
-	var outputRef *artifact.DatasetRef
-	var conditionDecision *bool
-	var lastErr error
-	attemptsRun := 0
-
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		attemptsRun = attempt + 1
-		if attempt > 0 {
-			delay := ComputeBackoff(retryCfg, attempt)
-			r.logWithTrace(node.ID, models.LogLevelWarning, "", attempt, nil,
-				"Retry %d/%d in %v (%s backoff)", attempt, maxRetries, delay, backoffType)
-			r.emit(models.Event{
-				Type: models.EventNodeStarted, RunID: r.run.ID, NodeID: node.ID,
-				Status: "retrying", Error: fmt.Sprintf("retry %d/%d", attempt, maxRetries),
-			})
-			// Persist the retry decision — previously this only reached the
-			// ephemeral WebSocket event above, with no durable counterpart.
-			if !r.dryRun {
-				retryAttempt := attempt
-				r.appendEvent(models.RunEvent{
-					RunID:     r.run.ID,
-					NodeID:    node.ID,
-					Attempt:   &retryAttempt,
-					EventType: models.RetryScheduled,
-					Payload: models.RunEventPayload{
-						Error:     lastErr.Error(),
-						BackoffMs: delay.Milliseconds(),
-					},
-				})
-			}
-			select {
-			case <-time.After(delay):
-			case <-r.ctx.Done():
-				return nil, fmt.Errorf("cancelled during retry wait")
-			}
-		}
-
-		// Create a NodeRun for THIS attempt
-		spanID := common.NewID()
-		startTime := time.Now().UTC()
-		queueMs := int64(0)
-		if attempt == 0 {
-			queueMs = startTime.Sub(readyAt).Milliseconds()
-		}
-
-		nr := &models.NodeRun{
-			ID:        common.NewID(),
-			RunID:     r.run.ID,
-			NodeID:    node.ID,
-			Status:    models.RunStatusRunning,
-			StartedAt: &startTime,
-			Attempt:   attempt,
-			ReadyAt:   &readyAt,
-			QueueMs:   queueMs,
-			TraceID:   r.traceID,
-			SpanID:    spanID,
-		}
-		idempotencyKey := nodeAttemptIdempotencyKey(r.run.ID, node.ID, attempt)
-
-		// execAttemptStore is the optional store.ExecutionAttemptStore
-		// capability (Tnsor-Labs/brokoli#90 M3) — nil on a store that
-		// doesn't implement it (e.g. an older EE APIStore), in which case
-		// this attempt's claim/lease/fencing bookkeeping below is simply
-		// skipped and node execution behaves exactly as it always has.
-		// execFencingGen is only meaningful while execAttemptStore != nil.
-		var execAttemptStore store.ExecutionAttemptStore
-		var execFencingGen int64
-		if as, ok := r.store.(store.ExecutionAttemptStore); ok && !r.dryRun {
-			execAttemptStore = as
-		}
-
-		crashAt(crashPointBeforeNodeAttemptCreate, node.ID)
-		if !r.dryRun {
-			// CreateNodeRun is the durable attempt record: no external
-			// side effect (runNodeLogic below) is permitted to start until
-			// it is persisted. Matches the already-correct run-level
-			// pattern (CreateRun above checks and propagates); previously
-			// this error was discarded entirely.
-			//
-			// When the store also supports ExecutionAttemptStore, the
-			// node-level outbox/claim row is created in the SAME
-			// transaction as the NodeRun — mirroring the pipeline-level
-			// outbox pattern in Engine.RunPipelineAsync (see
-			// models.ExecutionAttempt's doc comment: this is that pattern's
-			// "natural next caller"). It starts Queued; ClaimAttempt right
-			// after commit is this Runner claiming its own just-created
-			// attempt, since there is no separate worker dequeue step yet.
-			if execAttemptStore != nil {
-				execAttempt := &models.ExecutionAttempt{
-					RunID:          r.run.ID,
-					NodeID:         node.ID,
-					Attempt:        attempt,
-					Status:         models.AttemptStatusQueued,
-					IdempotencyKey: idempotencyKey,
-				}
-				if err := r.store.WithTx(func(tx *sql.Tx) error {
-					if err := r.store.CreateNodeRunTx(tx, nr); err != nil {
-						return err
-					}
-					return execAttemptStore.CreateExecutionAttemptTx(tx, execAttempt)
-				}); err != nil {
-					return nil, fmt.Errorf("persist node attempt for %s (attempt %d): %w", node.Name, attempt, err)
-				}
-				// Short lease (store.DefaultLeaseDuration/RenewInterval —
-				// the same 15s/5s tradeoff already accepted for scheduler
-				// leader election, store/postgres_leader.go) kept alive by
-				// a renewal goroutine below for as long as this attempt
-				// actually runs, rather than one long lease sized to
-				// nodeTimeout: a genuinely crashed process stops renewing
-				// and its lease is reclaimable within ~15s regardless of
-				// how long the node's own timeout is, instead of leaving
-				// reconcileExecutionAttempts (engine/recovery.go) deferring
-				// to it for the whole nodeTimeout window.
-				gen, ok, err := execAttemptStore.ClaimAttempt(r.run.ID, node.ID, "", attempt, r.instanceID, store.DefaultLeaseDuration)
-				if err != nil {
-					return nil, fmt.Errorf("claim execution attempt for %s (attempt %d): %w", node.Name, attempt, err)
-				}
-				if !ok {
-					// A just-created Queued row must be claimable; failure
-					// here means something else already claimed or settled
-					// it, which should never happen for in-process dispatch
-					// and indicates a genuine correctness violation worth
-					// surfacing loudly rather than silently proceeding
-					// without a valid lease.
-					return nil, fmt.Errorf("claim execution attempt for %s (attempt %d): already claimed or terminal", node.Name, attempt)
-				}
-				execFencingGen = gen
-			} else {
-				if err := r.store.CreateNodeRun(nr); err != nil {
-					return nil, fmt.Errorf("persist node attempt for %s (attempt %d): %w", node.Name, attempt, err)
-				}
-			}
-			attemptNum := attempt
-			r.appendEvent(models.RunEvent{
-				RunID:     r.run.ID,
-				NodeID:    node.ID,
-				Attempt:   &attemptNum,
-				EventType: models.AttemptStarted,
-				Payload: models.RunEventPayload{
-					Status:    models.RunStatusRunning,
-					NodeRunID: nr.ID,
-					StartedAt: nr.StartedAt,
-					ReadyAt:   nr.ReadyAt,
-					QueueMs:   nr.QueueMs,
-					TraceID:   nr.TraceID,
-					SpanID:    nr.SpanID,
-				},
-			})
-		}
-		crashAt(crashPointAfterNodeAttemptCreate, node.ID)
-
-		// Span/metrics for this attempt only apply to real (non-dry-run)
-		// execution — a dry run never persists a NodeRun record either (see
-		// the `if !r.dryRun` block above), so it has no durable attempt
-		// identity to attach a span to. attemptSpan stays a nil-safe no-op
-		// trace.Span (the zero value returned by an unstarted span variable
-		// is never dereferenced below since every use is gated on
-		// !r.dryRun too) when this is a dry run.
-		var attemptSpan trace.Span
-		if !r.dryRun {
-			_, attemptSpan = tracing.Tracer().Start(r.ctx, "brokoli.node.attempt",
-				trace.WithAttributes(
-					attribute.String("run_id", r.run.ID),
-					attribute.String("node_id", node.ID),
-					attribute.Int("attempt", attempt),
-				))
-			r.metrics.incrAttemptsStarted()
-			if attempt > 0 {
-				r.metrics.incrAttemptsRetried()
-			}
-		}
-
-		if attempt == 0 {
-			r.logWithTrace(node.ID, models.LogLevelInfo, spanID, attempt,
-				map[string]string{"queue_ms": fmt.Sprintf("%d", queueMs)},
-				"Starting node: %s (%s)", node.Name, node.Type)
-		} else {
-			r.logWithTrace(node.ID, models.LogLevelInfo, spanID, attempt, nil,
-				"Retry attempt %d for node: %s", attempt, node.Name)
-		}
-
-		// claimCtx covers the whole attempt, the wait for a connection slot
-		// included: the attempt's lease is renewed for as long as it lasts.
-		claimCtx, attemptCancel := context.WithCancel(r.ctx)
-
-		if execAttemptStore != nil {
-			// AckAttempt records that this Runner is about to actually
-			// start runNodeLogic under the lease it holds — the claimed→
-			// started transition models.AttemptStatus documents. Fencing-
-			// checked against execFencingGen for the same reason ClaimAttempt
-			// itself is: if this ever fails, some other claimant already
-			// holds the lease, which must not be silently overridden.
-			if err := execAttemptStore.AckAttempt(r.run.ID, node.ID, "", attempt, r.instanceID, execFencingGen); err != nil {
-				attemptCancel()
-				return nil, fmt.Errorf("ack execution attempt for %s (attempt %d): %w", node.Name, attempt, err)
-			}
-			// Keep the short lease alive for as long as runNodeLogic is
-			// actually still executing, exactly like PostgresLeaderElector.Run
-			// renews leadership (store/postgres_leader.go): renew on a tick
-			// well below the lease duration so one missed tick doesn't cost
-			// the lease, and stop when the attempt ends (success, failure,
-			// or timeout — attemptCancel() below covers all three),
-			// so a real process crash simply stops renewing and the lease
-			// expires on its own.
-			go r.renewAttemptLease(claimCtx, execAttemptStore, node.ID, "", attempt, execFencingGen)
-		}
-
-		// Connection pool (#398): take a slot for the duration of this
-		// attempt's actual execution. Waiting is bounded by the RUN's
-		// context, not the attempt timeout -- a queued wait is not the
-		// node running -- and the slot is released by the executing
-		// goroutine itself, so a timed-out-but-still-running handler
-		// keeps holding its slot until it genuinely stops touching the
-		// connection (the pool's whole guarantee).
-		releaseSlot := func() {}
-		var slotErr error // fails the attempt like any other error of the node
-		if rel, err := r.acquireConnectionSlots(r.ctx, prepared); err != nil {
-			slotErr = err
-		} else {
-			releaseSlot = rel
-		}
-
-		// Execute with timeout. attemptCtx is derived from r.ctx (the
-		// pipeline run's own cancellable context) with this attempt's
-		// timeout applied — its Done() channel closes on EITHER pipeline
-		// cancellation or the attempt timing out, whichever comes first.
-		// It is handed to external NodeExecutors (extensions.ExecutionContext.Context)
-		// below via runNodeLogic so they can observe cancellation/deadline
-		// instead of being silently abandoned when this select moves on.
-		// It starts here, after the wait for a slot, which is not the node
-		// running.
-		attemptCtx, stopTimeout := context.WithTimeout(claimCtx, nodeTimeout)
-
-		resultCh := make(chan nodeResult, 1)
-		go func() {
-			defer releaseSlot()
-			var result nodeExecutionResult
-			var e error
-			// A handler panics in this goroutine, outside the wave's
-			// recover, and an unrecovered panic in any goroutine ends the
-			// process: the server, the scheduler and every other run in
-			// it. The panic fails this attempt instead, and the result is
-			// sent from here so the select below always gets one.
-			defer func() {
-				if rec := recover(); rec != nil {
-					common.SLog().Error("node panicked", common.RunAttr(r.run.ID),
-						"node", node.ID, "panic", fmt.Sprint(rec), "stack", string(debug.Stack()))
-					result, e = nodeExecutionResult{}, fmt.Errorf("node %s panicked: %v", node.Name, rec)
-				}
-				resultCh <- nodeResult{result, e}
-			}()
-			if slotErr != nil {
-				e = slotErr
-				return
-			}
-			crashAt(crashPointBeforeNodeExecution, node.ID)
-			// The plan gate is checked here, at the one point both
-			// execution paths pass through, rather than inside either of
-			// them. It used to live in runNodeLogic, which the streaming
-			// path does not call, so a gated node type executed anyway
-			// whenever its upstream produced a reference — the gate held
-			// only for as long as nothing upstream happened to stream.
-			if e = r.checkNodeTypeGate(node); e == nil {
-				// ADR-023: before either execution path, ask whether this
-				// node's work can stay in the database. It can only ever
-				// answer yes for a narrow, checked set of shapes; every
-				// other node falls through to exactly what it did before.
-				if pushed, handled, perr := r.tryPushdown(node, inputTable, attempt); handled || perr != nil {
-					result, e = pushed, perr
-				} else if inputTable != nil {
-					// This node cannot use the reference. Read the rows
-					// rather than run it against nothing, which would
-					// report success having written zero.
-					ds, merr := r.materializeTableRef(attemptCtx, node.ID, inputTable, attempt)
-					if merr != nil {
-						e = merr
-					} else {
-						byFrom := map[string]*common.DataSet{inputTableFrom: ds}
-						result, e = r.runNodeLogic(node, ds, inputSchema, []*common.DataSet{ds}, []columnSchema{inputSchema}, byFrom, attempt, idempotencyKey, attemptCtx, execFencingGen)
-						result.inputRead = ds
-					}
-				} else if joinSides != nil {
-					result, e = r.runJoinStreamed(attemptCtx, node, joinSides, outputs)
-				} else if streamable {
-					result, e = r.runNodeStreamed(attemptCtx, node, inputRef, inputSchema, outputs, attempt)
-				} else {
-					result, e = r.runNodeLogic(node, input, inputSchema, allInputs, allInputSchemas, edgeInputsByFrom, attempt, idempotencyKey, attemptCtx, execFencingGen)
-				}
-			}
-		}()
-
-		var err error
-		stillRunning := false
-		select {
-		case result := <-resultCh:
-			output, outputRef, conditionDecision, err = result.result.output, result.result.outputRef, result.result.condition, result.err
-			outputTable = result.result.outputTable
-			outputSchema = result.result.outputSchema
-			pushedRowCount, pushedAbsorbed = result.result.pushedRowCount, result.result.pushedAbsorbed
-			inputRead = result.result.inputRead
-			if err == nil {
-				var outputColumns []string
-				hasOutput := false
-				switch {
-				case output != nil:
-					outputColumns = output.Columns
-					hasOutput = true
-				case outputRef != nil:
-					outputColumns = outputRef.Columns
-					hasOutput = true
-				}
-				if hasOutput {
-					if schemaErr := validateDatasetSchemaColumnsFromConfig(node.Config, outputColumns); schemaErr != nil {
-						err = fmt.Errorf("validate dataset schema: %w", schemaErr)
-					}
-				}
-			}
-		case <-attemptCtx.Done():
-			if r.ctx.Err() != nil {
-				err = ErrRunCancelled
-			} else {
-				err = fmt.Errorf("node timed out after %s", nodeTimeout)
-				// A timed-out attempt is abandoned, not stopped: a handler
-				// that does not watch attemptCtx keeps running. Retrying
-				// beside it could write twice (a sink, a migrate), so the
-				// retry waits for it to stop, and if it does not stop
-				// within the grace period the node fails here instead.
-				grace := min(nodeTimeout, maxAttemptStopGrace)
-				select {
-				case <-resultCh:
-				case <-time.After(grace):
-					stillRunning = true
-					err = fmt.Errorf("node timed out after %s and was still running %s later, so it was not retried: a retry alongside it could write twice", nodeTimeout, grace)
-				}
-			}
-		}
-		stopTimeout()
-		attemptCancel()
-		crashAt(crashPointAfterNodeExecutionBeforePersist, node.ID)
-
-		duration := time.Since(startTime).Milliseconds()
-		if err == nil && models.IRVersionAtLeast(r.pipe.IRVersion, models.ConditionalEdgesIRVersion) && node.Type == models.NodeTypeCondition && conditionDecision == nil {
-			err = fmt.Errorf("condition node completed without a routing decision")
-		}
-
-		if err == nil {
-			// ── Success ──
-			r.saveNodeProfile(node.ID, output, outputRef)
-			if inputRead != nil {
-				input = inputRead
-			}
-			rowCount := nodeRowCount(output, outputRef, input, inputRef)
-			if pushedRowCount > 0 || len(pushedAbsorbed) > 0 {
-				// ADR-023: a segment that executed in the database has one
-				// count source, the server's own report, and it covers the
-				// whole segment rather than this node alone.
-				rowCount = int(pushedRowCount)
-				r.creditAbsorbedNodes(pushedAbsorbed, pushedRowCount, node.ID)
-			}
-			rowsPerSec := float64(0)
-			if duration > 0 && rowCount > 0 {
-				rowsPerSec = float64(rowCount) / (float64(duration) / 1000.0)
-			}
-
-			nr.Status = models.RunStatusSuccess
-			nr.DurationMs = duration
-			nr.RowCount = rowCount
-			nr.RowsPerSec = rowsPerSec
-			if !r.dryRun {
-				attemptNum := attempt
-				completedEvent := models.RunEvent{
-					RunID:     r.run.ID,
-					NodeID:    node.ID,
-					Attempt:   &attemptNum,
-					EventType: models.AttemptCompleted,
-					Payload: models.RunEventPayload{
-						Status:          models.RunStatusSuccess,
-						NodeRunID:       nr.ID,
-						RowCount:        nr.RowCount,
-						DurationMs:      nr.DurationMs,
-						RowsPerSec:      nr.RowsPerSec,
-						ConditionResult: conditionDecision,
-					},
-				}
-				if models.IRVersionAtLeast(r.pipe.IRVersion, models.ConditionalEdgesIRVersion) && node.Type == models.NodeTypeCondition {
-					if err := r.store.WithTx(func(tx *sql.Tx) error {
-						if err := r.store.UpdateNodeRunTx(tx, nr); err != nil {
-							return err
-						}
-						return r.store.AppendEventTx(tx, &completedEvent)
-					}); err != nil {
-						attemptSpan.RecordError(err)
-						attemptSpan.SetStatus(codes.Error, err.Error())
-						attemptSpan.End()
-						return nil, fmt.Errorf("persist successful condition %s with routing decision: %w", node.Name, err)
-					}
-					r.metrics.incrEventsAppended()
-				} else {
-					// If the success can't be durably recorded, the node is not
-					// considered done — same contract as CreateNodeRun above.
-					if err := r.store.UpdateNodeRun(nr); err != nil {
-						attemptSpan.RecordError(err)
-						attemptSpan.SetStatus(codes.Error, err.Error())
-						attemptSpan.End()
-						return nil, fmt.Errorf("persist successful node attempt for %s (attempt %d): %w", node.Name, attempt, err)
-					}
-					r.appendEvent(completedEvent)
-				}
-				if execAttemptStore != nil {
-					// Settle the claim/lease record BEFORE
-					// crashPointAfterNodeCompletionPersist, not after: the
-					// NodeRun success above and the attempt's terminal state
-					// must agree by the time that boundary is reached, or a
-					// crash landing exactly there leaves a non-terminal,
-					// still-live-leased attempt that startup recovery then
-					// correctly (but here undesirably) defers to instead of
-					// reconciling — see TestCrashRecoveryBaseline. Non-fatal:
-					// the NodeRun row is still the authoritative success
-					// record even if this best-effort call fails.
-					if err := execAttemptStore.CompleteAttempt(r.run.ID, node.ID, "", attempt, execFencingGen); err != nil {
-						r.log(node.ID, models.LogLevelWarning, "Failed to settle execution attempt %d as completed (node already succeeded; harmless — recovery reclaims it): %v", attempt, err)
-					}
-				}
-			}
-			crashAt(crashPointAfterNodeCompletionPersist, node.ID)
-
-			if attempt > 0 {
-				r.logWithTrace(node.ID, models.LogLevelInfo, spanID, attempt, nil,
-					"Succeeded after %d retries", attempt)
-			}
-
-			// Store output — reference form first (ADR-019 Milestone 1):
-			// the ref goes into nodeOutputs for downstream consumers
-			// (materialized on demand for batch ones, streamed for
-			// stream-capable ones), the preview keeps only the rows it
-			// would have kept anyway, and the resume artifact is recorded
-			// without materializing when the store supports it.
-			// ADR-023: a node whose rows stayed in the database records a
-			// reference for its consumer and nothing else. There is no blob
-			// to preview and no artifact to write, because the engine never
-			// held the rows — the resume unit is the segment, and its
-			// barrier is where durability lives.
-			if outputTable != nil && !r.dryRun {
-				outputs.PutTable(node.ID, outputTable)
-			}
-			// #363: what this node could say about its output column
-			// types, for a downstream sink that would otherwise guess
-			// them from values. Recorded alongside whichever output form
-			// this node produced, since the types describe the columns
-			// rather than where the rows ended up sitting.
-			if outputSchema != nil && !r.dryRun {
-				outputs.PutSchema(node.ID, outputSchema)
-			}
-			if outputRef != nil && !r.dryRun {
-				outputs.PutRef(node.ID, outputRef)
-				preview, perr := previewFromRef(outputs, outputRef, store.NodePreviewRowLimit)
-				if perr != nil {
-					attemptSpan.RecordError(perr)
-					attemptSpan.SetStatus(codes.Error, perr.Error())
-					attemptSpan.End()
-					return nil, fmt.Errorf("persist node preview for %s (attempt %d): %w", node.Name, attempt, perr)
-				}
-				// DatasetRef.RowCount is populated on every ref-producing
-				// path, so truncation and total_rows come from the ref —
-				// no peek past the filled preview batch (which missed the
-				// 51..1000 single-batch case). Engine is authoritative here;
-				// SaveNodePreview only re-derives as a safety net.
-				total := outputRef.RowCount
-				refPreview := store.NodePreview{
-					Columns:   preview.Columns,
-					Rows:      preview.Rows,
-					Truncated: outputRef.RowCount > int64(store.NodePreviewRowLimit),
-					TotalRows: &total,
-				}
-				if err := r.store.SaveNodePreview(r.run.ID, node.ID, refPreview); err != nil {
-					attemptSpan.RecordError(err)
-					attemptSpan.SetStatus(codes.Error, err.Error())
-					attemptSpan.End()
-					return nil, fmt.Errorf("persist node preview for %s (attempt %d): %w", node.Name, attempt, err)
-				}
-				if r.artifactStore != nil && !nonResumableNodeTypes[node.Type] {
-					var aerr error
-					if refWriter, ok := r.artifactStore.(RefArtifactWriter); ok {
-						aerr = refWriter.WriteArtifactRef(r.run.ID, node.ID, "", outputRef)
-					} else {
-						// Store can't record refs: materialize once for the
-						// artifact write — today's memory cost, only for
-						// such stores, only at this boundary.
-						ds, _, gerr := outputs.Get(node.ID)
-						if gerr != nil {
-							aerr = gerr
-						} else {
-							aerr = r.artifactStore.WriteArtifact(r.run.ID, node.ID, "", ds)
-						}
-					}
-					if aerr != nil {
-						r.log(node.ID, models.LogLevelWarning, "Failed to persist durable artifact for node %s (a future resume needing its output will fail loudly): %v", node.Name, aerr)
-					}
-				}
-			}
-
-			// Store output
-			if output != nil {
-				if r.dryRun && r.dryRunMaxRows > 0 && len(output.Rows) > r.dryRunMaxRows {
-					output.Rows = output.Rows[:r.dryRunMaxRows]
-				}
-				if err := outputs.PutPreferring(node.ID, output, r.singleStoredInputFormat(node, outputs, edgeStates)); err != nil {
-					r.log(node.ID, models.LogLevelWarning, "Could not spill output, keeping it in memory: %v", err)
-				}
-
-				if r.dryRun {
-					previewRows := make([]map[string]any, len(output.Rows))
-					for i, row := range output.Rows {
-						previewRows[i] = map[string]any(row)
-					}
-					r.recordDryRun(&DryRunNodeResult{
-						NodeID: node.ID, Name: node.Name, Status: "success",
-						Columns: output.Columns, Rows: previewRows,
-					})
-				} else {
-					n := int64(len(output.Rows))
-					if err := r.store.SaveNodePreview(r.run.ID, node.ID, store.NodePreview{
-						Columns: output.Columns, Rows: output.Rows, Truncated: n > int64(store.NodePreviewRowLimit), TotalRows: &n,
-					}); err != nil {
-						attemptSpan.RecordError(err)
-						attemptSpan.SetStatus(codes.Error, err.Error())
-						attemptSpan.End()
-						return nil, fmt.Errorf("persist node preview for %s (attempt %d): %w", node.Name, attempt, err)
-					}
-					// Durable full-output artifact — distinct from
-					// SaveNodePreview above, which truncates to 50 rows for
-					// UI display and is not sufficient to correctly resume
-					// a downstream node. See ArtifactStore and
-					// docs/adr/010-run-artifact-and-resume-semantics.md.
-					// Node types in nonResumableNodeTypes never get an
-					// artifact even on success — see that var's doc comment.
-					if r.artifactStore != nil && !nonResumableNodeTypes[node.Type] {
-						if err := r.writeOutputArtifact(node.ID, output, outputs); err != nil {
-							// Not fatal to this node's success — mirrors
-							// AppendLog's "log, don't abort" policy below —
-							// but it does mean a future resume that needs
-							// this node's output will fail loudly instead
-							// of silently substituting empty data, which is
-							// the correct failure mode either way.
-							r.log(node.ID, models.LogLevelWarning, "Failed to persist durable artifact for node %s (a future resume needing its output will fail loudly): %v", node.Name, err)
-						}
-					}
-				}
-			}
-			// Provenance is recorded only now, after every form of the output
-			// has been stored. A node that returns rows in memory is spilled by
-			// outputs.Put just above; recorded any earlier, its own record
-			// carried no digest while its consumer recorded one for the same
-			// bytes.
-			r.recordNodeProvenance(node, outputs, edgeStates, output, outputRef)
-
-			// Completion log with throughput
-			durStr := fmt.Sprintf("%dms", duration)
-			if duration >= 1000 {
-				durStr = fmt.Sprintf("%.1fs", float64(duration)/1000)
-			}
-			tpStr := ""
-			if rowsPerSec >= 1000 {
-				tpStr = fmt.Sprintf(" (%.0fK rows/sec)", rowsPerSec/1000)
-			} else if rowsPerSec > 0 {
-				tpStr = fmt.Sprintf(" (%.0f rows/sec)", rowsPerSec)
-			}
-			colInfo := ""
-			if output != nil && len(output.Columns) > 0 {
-				colInfo = fmt.Sprintf(", columns: [%s]", truncateList(output.Columns, 8))
-			} else if outputRef != nil && len(outputRef.Columns) > 0 {
-				colInfo = fmt.Sprintf(", columns: [%s]", truncateList(outputRef.Columns, 8))
-			}
-			r.logWithTrace(node.ID, models.LogLevelInfo, spanID, attempt,
-				map[string]string{
-					"duration_ms":  fmt.Sprintf("%d", duration),
-					"row_count":    fmt.Sprintf("%d", rowCount),
-					"rows_per_sec": fmt.Sprintf("%.1f", rowsPerSec),
-					"queue_ms":     fmt.Sprintf("%d", queueMs),
-				},
-				"Node completed: %d rows in %s%s%s", rowCount, durStr, tpStr, colInfo)
-			r.emit(models.Event{Type: models.EventNodeCompleted, RunID: r.run.ID, NodeID: node.ID, RowCount: rowCount, DurationMs: duration})
-			if !r.dryRun {
-				attemptSpan.SetAttributes(
-					attribute.Int("row_count", rowCount),
-					attribute.Int64("duration_ms", duration),
-				)
-				attemptSpan.SetStatus(codes.Ok, "")
-				attemptSpan.End()
-				r.metrics.incrAttemptsSucceeded()
-				common.SLog().Info("node attempt succeeded",
-					common.RunAttr(r.run.ID), common.NodeAttr(node.ID), common.AttemptAttr(attempt),
-					"row_count", rowCount, "duration_ms", duration)
-			}
-			lastErr = nil
-			break
-		}
-
-		// ── Parked wait for this attempt (#399) ──
-		// Not a failure: the wait node's condition is not met YET. The
-		// node-run is recorded as waiting, the attempt's lease is dropped
-		// so the eventual wake can reclaim it without waiting out the
-		// 15s expiry, and the park signal bubbles up untouched -- retries
-		// make no sense for a condition that polls on its own clock.
-		var parkSignal *WaitParkError
-		if errors.As(err, &parkSignal) && !r.dryRun {
-			nr.Status = models.RunStatusWaiting
-			nr.DurationMs = duration
-			if persistErr := r.store.UpdateNodeRun(nr); persistErr != nil {
-				return nil, fmt.Errorf("persist waiting node attempt: %w", persistErr)
-			}
-			if execAttemptStore != nil {
-				if _, rlErr := execAttemptStore.RenewLease(r.run.ID, node.ID, "", attempt, r.instanceID, execFencingGen, 0); rlErr != nil {
-					r.log(node.ID, models.LogLevelWarning, "Failed to drop parked attempt lease (wake may wait out the expiry): %v", rlErr)
-				}
-			}
-			r.logWithTrace(node.ID, models.LogLevelInfo, spanID, attempt, nil,
-				"Waiting: condition %q not met; run parks (poll %s, deadline %s)",
-				parkSignal.Condition.Type, parkSignal.Poll, parkSignal.Deadline.Format(time.RFC3339))
-			attemptSpan.End()
+	for number := 0; ; number++ {
+		attempt, err := r.beginAttempt(prepared, number, readyAt)
+		if err != nil {
 			return nil, err
 		}
-
-		// ── Failure for this attempt ──
-		nr.Status = models.RunStatusFailed
-		nr.DurationMs = duration
-		nr.Error = r.redact(err.Error())
-		if r.dryRun {
-			// A preview shows the failure on the node; the last attempt's
-			// error is the one that stands.
-			r.recordDryRun(&DryRunNodeResult{NodeID: node.ID, Name: node.Name, Status: string(models.RunStatusFailed), Error: nr.Error})
-		}
-		if !r.dryRun {
-			// If we can't durably record that this attempt failed, don't
-			// keep retrying against a store we can no longer trust to
-			// track attempt state — surface both errors and stop, rather
-			// than silently continuing (previous behavior).
-			if persistErr := r.store.UpdateNodeRun(nr); persistErr != nil {
-				attemptSpan.RecordError(persistErr)
-				attemptSpan.SetStatus(codes.Error, persistErr.Error())
-				attemptSpan.End()
-				return nil, fmt.Errorf("node %s (%s) failed: %v; persist failed node attempt (attempt %d): %w", node.Name, node.ID, err, attempt, persistErr)
+		result, cause := attempt.execute(in, outputs, policy.timeout)
+		if cause == nil {
+			if err := attempt.succeed(result, in, outputs); err != nil {
+				return nil, err
 			}
-			attemptNum := attempt
-			r.appendEvent(models.RunEvent{
-				RunID:     r.run.ID,
-				NodeID:    node.ID,
-				Attempt:   &attemptNum,
-				EventType: models.AttemptFailed,
-				Payload: models.RunEventPayload{
-					Status:     models.RunStatusFailed,
-					NodeRunID:  nr.ID,
-					DurationMs: nr.DurationMs,
-					Error:      nr.Error,
-				},
-			})
-			attemptSpan.RecordError(err)
-			attemptSpan.SetStatus(codes.Error, err.Error())
-			attemptSpan.End()
-			r.metrics.incrAttemptsFailed()
-			common.SLog().Warn("node attempt failed",
-				common.RunAttr(r.run.ID), common.NodeAttr(node.ID), common.AttemptAttr(attempt),
-				"error", err, "duration_ms", duration)
-			if execAttemptStore != nil {
-				// Same non-fatal treatment as CompleteAttempt above: the
-				// NodeRun row is already the durable record of this
-				// attempt's failure; this settles the supplementary
-				// claim/lease record to match, best-effort.
-				if failErr := execAttemptStore.FailAttempt(r.run.ID, node.ID, "", attempt, execFencingGen, err.Error()); failErr != nil {
-					r.log(node.ID, models.LogLevelWarning, "Failed to settle execution attempt %d as failed (node already marked failed; harmless — recovery reclaims it): %v", attempt, failErr)
-				}
-			}
+			return result.condition, nil
 		}
-		lastErr = err
 
-		r.logWithTrace(node.ID, models.LogLevelWarning, spanID, attempt,
-			map[string]string{"error": err.Error(), "duration_ms": fmt.Sprintf("%d", duration)},
-			"Attempt %d/%d failed: %v", attempt+1, maxRetries+1, err)
-		// Fail fast on a deterministic error: a missing column or table, a
-		// rejected credential or a denied grant fails the same way on every
-		// attempt, so retrying only delays the real (now plain) message. A
-		// transient error -- a dropped connection, a deadlock, a timeout --
-		// still gets its retries.
-		if attempt < maxRetries && isNonRetryableDBError(err) {
-			r.logWithTrace(node.ID, models.LogLevelWarning, spanID, attempt, nil,
-				"Not retrying: this failure will not clear on another attempt")
-			break
+		var parked *WaitParkError
+		if errors.As(cause, &parked) && !r.dryRun {
+			if err := attempt.park(parked); err != nil {
+				return nil, err
+			}
+			return nil, cause
 		}
-		if stillRunning {
-			break
+
+		if err := attempt.fail(cause); err != nil {
+			return nil, err
+		}
+		attempt.log(models.LogLevelWarning,
+			map[string]string{"error": cause.Error(), "duration_ms": fmt.Sprint(attempt.record.DurationMs)},
+			"Attempt %d/%d failed: %v", number+1, policy.retries+1, cause)
+		if number >= policy.retries || !attempt.mayRetry(cause) {
+			return nil, r.nodeFailed(node, number+1, policy, cause)
+		}
+		if err := r.waitForRetry(node, number+1, policy, cause); err != nil {
+			return nil, err
 		}
 	}
+}
 
-	if lastErr != nil {
-		r.logWithTrace(node.ID, models.LogLevelError, "", maxRetries, nil,
-			"Node %s failed after %d attempt(s): %v", node.Name, attemptsRun, lastErr)
-		r.emit(models.Event{Type: models.EventNodeFailed, RunID: r.run.ID, NodeID: node.ID, Error: lastErr.Error()})
-		common.SLog().Error("node failed",
-			common.RunAttr(r.run.ID), common.NodeAttr(node.ID), "attempts", attemptsRun, "error", lastErr)
-		// A node stopped by a cancel did not fail on its own, and a
-		// cancelled run calls no failure hook at all.
-		if r.ctx.Err() == nil {
-			r.fireHook("on_node_failure", map[string]string{
-				"node_id": node.ID, "node": node.Name, "error": r.redact(lastErr.Error()),
-			})
-		}
-		return nil, fmt.Errorf("node %s (%s) failed: %w", node.Name, node.ID, lastErr)
+// nodeFailed announces a node that is not tried again.
+func (r *Runner) nodeFailed(node models.Node, attempts int, policy attemptPolicy, cause error) error {
+	r.logWithTrace(node.ID, models.LogLevelError, "", policy.retries, nil,
+		"Node %s failed after %d attempt(s): %v", node.Name, attempts, cause)
+	r.emit(models.Event{Type: models.EventNodeFailed, RunID: r.run.ID, NodeID: node.ID, Error: cause.Error()})
+	common.SLog().Error("node failed",
+		common.RunAttr(r.run.ID), common.NodeAttr(node.ID), "attempts", attempts, "error", cause)
+	// A node stopped by a cancel did not fail on its own, and a cancelled
+	// run calls no failure hook at all.
+	if r.ctx.Err() == nil {
+		r.fireHook("on_node_failure", map[string]string{
+			"node_id": node.ID, "node": node.Name, "error": r.redact(cause.Error()),
+		})
 	}
-	return conditionDecision, nil
+	return fmt.Errorf("node %s (%s) failed: %w", node.Name, node.ID, cause)
+}
+
+// reuseNode stands in for a node that succeeded in the run being resumed.
+// Its output is restored for the nodes after it, never left out: they would
+// run against an empty dataset (Tnsor-Labs/brokoli#8).
+func (r *Runner) reuseNode(node models.Node, outputs *nodeOutputs, readyAt time.Time) (*bool, error) {
+	ds, restored, err := r.restoreSkippedNodeOutput(node)
+	if err != nil {
+		return nil, err
+	}
+	artifactRunID := ""
+	if restored {
+		artifactRunID = r.run.ID
+		if err := outputs.Put(node.ID, ds); err != nil {
+			r.log(node.ID, models.LogLevelWarning, "Could not spill restored output, keeping it in memory: %v", err)
+		}
+		// Carry the artifact into this run so a resume-of-a-resume can
+		// restore from its immediate parent without losing lineage.
+		if r.artifactStore != nil {
+			if err := r.writeOutputArtifact(node.ID, ds, outputs); err != nil {
+				return nil, fmt.Errorf("carry resumed artifact for node %s: %w", node.Name, err)
+			}
+		}
+		rows := 0
+		if ds != nil {
+			rows = len(ds.Rows)
+		}
+		r.log(node.ID, models.LogLevelInfo, "Resumed node %s (already succeeded) — restored %d row(s) from durable artifact", node.Name, rows)
+	} else {
+		r.log(node.ID, models.LogLevelInfo, "Skipping node %s (already succeeded, no downstream consumers of its output)", node.Name)
+	}
+	var decision *bool
+	if selected, ok := r.conditionResults[node.ID]; ok {
+		decision = &selected
+	}
+	if err := r.persistSkippedOutcome(node, readyAt, true, decision, artifactRunID); err != nil {
+		return nil, err
+	}
+	return decision, nil
 }
 
 // saveNodeProfile makes runtime schema and profile evidence available to
@@ -1859,17 +1025,6 @@ func (r *Runner) restoreSkippedNodeOutput(node models.Node) (ds *common.DataSet,
 	return ds, true, nil
 }
 
-// writeOutputArtifact records ds, which outputs already holds, as the node's
-// durable output. When ds was spilled to the store that keeps artifacts,
-// the artifact is a reference to that blob, and the rows are not encoded
-// and written a second time.
-func (r *Runner) writeOutputArtifact(nodeID string, ds *common.DataSet, outputs *nodeOutputs) error {
-	if ref, spilled := outputs.GetRef(nodeID); spilled && keepsArtifactsAsBlobs(r.artifactStore) {
-		return r.artifactStore.(RefArtifactWriter).WriteArtifactRef(r.run.ID, nodeID, "", ref)
-	}
-	return r.artifactStore.WriteArtifact(r.run.ID, nodeID, "", ds)
-}
-
 // nodeAttemptIdempotencyKey derives a stable identifier for one (run, node,
 // attempt) unit of dispatchable work, for external NodeExecutors that need
 // to recognize a redispatch of the same attempt rather than starting a new
@@ -1942,11 +1097,6 @@ func externalExecutorMustReturnData(n models.Node) bool {
 // its own remote dispatch (ADR-033) rather than claiming a second,
 // competing one at the same key: a task node's one instance IS the
 // whole node, unlike an expansion item's own distinct "idx:N" key.
-// maxAttemptStopGrace caps how long a timed-out attempt is given to
-// stop before its node fails without a retry. The grace is the node's
-// own timeout, up to this.
-const maxAttemptStopGrace = 30 * time.Second
-
 func (r *Runner) runNodeLogic(node models.Node, input *common.DataSet, inputSchema columnSchema, allInputs []*common.DataSet, allInputSchemas []columnSchema, edgeInputsByFrom map[string]*common.DataSet, attempt int, idempotencyKey string, ctx context.Context, execFencingGen int64) (nodeExecutionResult, error) {
 	// A disabled node type is refused here as well as at validation: this
 	// runs on the worker, whose operator may disable what the server that
