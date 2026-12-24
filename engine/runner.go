@@ -779,41 +779,12 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 		return decision, nil
 	}
 
-	// Resolve variables in node config
-	if r.varCtx != nil && node.Config != nil {
-		node.Config = resolveNodeConfig(r.varCtx, node)
+	prepared, err := r.prepareNode(node)
+	if err != nil {
+		return nil, err
 	}
-
-	// Connection-pool membership (#398) is decided by the config BEFORE
-	// the resolver rewrites it: an explicit pool: wins, else the conn_id
-	// the node resolves. Captured here; acquired around each attempt's
-	// actual execution further down.
-	poolName, poolExplicit := "", false
-	if node.Config != nil {
-		if v, ok := node.Config["pool"].(string); ok && v != "" {
-			poolName, poolExplicit = v, true
-		} else if v, ok := node.Config["conn_id"].(string); ok && v != "" {
-			poolName = v
-		}
-	}
-
-	// Resolve connection (conn_id → URI/headers). The warnings go to the
-	// run's own log as well as the server's: the person who has to act on
-	// them is the pipeline author, who reads this node's log.
-	if r.connResolver != nil && node.Config != nil {
-		r.referenceConfigs.Store(node.ID, node.Config)
-		resolved, warnings, err := r.connResolver.ResolveWithWarningsScoped(node.Config, node.Type, r.credScope(node.ID))
-		for _, w := range warnings {
-			r.log(node.ID, models.LogLevelWarning, "%s", w)
-		}
-		if err != nil {
-			// #751: a credential that cannot be resolved stops the node
-			// here, saying why, instead of letting it run without one.
-			r.log(node.ID, models.LogLevelError, "%v", err)
-			return nil, fmt.Errorf("node %s: %w", node.Name, err)
-		}
-		node.Config = resolved
-	}
+	node = prepared.Node
+	r.referenceConfigs.Store(node.ID, prepared.reference)
 
 	// ADR-019 Milestone 1: decide whether this node takes the
 	// reference-passing path BEFORE resolving inputs, because the whole
@@ -1206,11 +1177,10 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 		// connection (the pool's whole guarantee).
 		releaseSlot := func() {}
 		var slotErr error // fails the attempt like any other error of the node
-		if poolName != "" && r.connResolver != nil && r.connResolver.pools != nil {
-			var rel func()
-			if rel, slotErr = r.acquireConnectionSlot(node, poolName, poolExplicit, attempt); slotErr == nil {
-				releaseSlot = rel
-			}
+		if rel, err := r.acquireConnectionSlot(r.ctx, prepared); err != nil {
+			slotErr = err
+		} else {
+			releaseSlot = rel
 		}
 
 		// Execute with timeout. attemptCtx is derived from r.ctx (the

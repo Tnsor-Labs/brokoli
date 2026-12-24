@@ -436,5 +436,11 @@ node Both (both): 'map' is not supported on join nodes in this version; code, si
 ```
 
 To run several nodes per item, use a mapped group, described in
-[ADR-050](adr/050-dynamic-pipelines.md). To have a separate pipeline for each
-item, with its own schedule and history, use a [generator](generators.md).
+[ADR-050](adr/050-dynamic-pipelines.md). The nodes in a group use
+connections and `${...}` references like any other node. A connection's
+`max_concurrent` covers them, so it can hold back a group's `max_parallel`. If
+the group itself names a `pool`, it holds one slot of that connection for all
+its items, and its nodes take no further slot of it.
+
+To have a separate pipeline for each item, with its own schedule and history,
+use a [generator](generators.md).

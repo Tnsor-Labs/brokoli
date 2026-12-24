@@ -42,6 +42,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -88,6 +89,16 @@ func mappedGroupErrors(n models.Node) []string {
 			errs = append(errs, fmt.Sprintf("Node %q: duplicate inner node id %q", n.Name, inner.ID))
 		}
 		ids[inner.ID] = true
+		ve := &ValidationError{}
+		if err := nodeTypeDisabledError(inner.Type); err != nil {
+			ve.Add(fmt.Sprintf("Node %q: %v", inner.Name, err))
+		}
+		if inner.Type != models.NodeTypeGroup {
+			validateNodeConfig(inner, ve)
+		}
+		for _, msg := range ve.Errors {
+			errs = append(errs, fmt.Sprintf("Node %q > %s", n.Name, msg))
+		}
 		if inner.Type == models.NodeTypeGroup {
 			// Nested mapping: the inner group is validated by the same rules,
 			// recursively. Its own messages carry its name, so the author
@@ -174,6 +185,16 @@ func (r *Runner) runMappedGroup(ctx context.Context, node models.Node, edgeInput
 	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
 		timeoutSec = int(t)
 	}
+	// Each inner node is prepared when the first item reaches it, and once: a
+	// secret is not fetched again for every item, and a branch that no item
+	// takes needs no connection.
+	prepare := make(map[string]func() (preparedNode, error), len(node.Nodes))
+	for _, inner := range node.Nodes {
+		prepare[inner.ID] = sync.OnceValues(func() (preparedNode, error) { return r.prepareNode(inner) })
+	}
+	if pool, ok := node.Config["pool"].(string); ok {
+		ctx = withHeldPool(ctx, pool)
+	}
 	// A group's subgraph runs in this process; there is no remote dispatch
 	// of a whole subgraph in this version. Each item's per-item contribution
 	// to fanOut's union depends on collect: union returns the item's output,
@@ -182,7 +203,7 @@ func (r *Runner) runMappedGroup(ctx context.Context, node models.Node, edgeInput
 	return r.fanOut(ctx, node, cfg, items, nodeAttempt, false, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
 		itemDS := &common.DataSet{Columns: columnsOf(items[i]), Rows: []common.DataRow{items[i]}}
 		out, err := r.executeMappedInstance(ctx, node, nodeAttempt, i, key, len(items), timeoutSec, false, func(ctx context.Context, fencingGen int64, dispatched bool) (*common.DataSet, string, error) {
-			ds, err := r.runGroupSubgraph(withItemScope(ctx, node.ID, key), node, itemDS, key, nodeAttempt)
+			ds, err := r.runGroupSubgraph(withItemScope(ctx, node.ID, key), node, prepare, itemDS, key, nodeAttempt)
 			return ds, "", err
 		})
 		if err != nil {
@@ -255,7 +276,7 @@ func itemScope(ctx context.Context) string {
 // plan is deferred. mappedGroupErrors has already proved the subgraph is
 // acyclic with one entry, one terminal, and conditional edges only out of
 // condition nodes.
-func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, seed *common.DataSet, itemKey string, nodeAttempt int) (*common.DataSet, error) {
+func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, prepare map[string]func() (preparedNode, error), seed *common.DataSet, itemKey string, nodeAttempt int) (*common.DataSet, error) {
 	order := TopoOrderedNodes(group.Nodes, group.Edges)
 	empty := func() *common.DataSet { return &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}} }
 
@@ -348,7 +369,11 @@ func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, seed *
 		// than doubling them. The run is part of it: the next run writes its
 		// own rows.
 		idemKey := fmt.Sprintf("%s:%s:%s:%s", r.run.ID, group.ID, itemKey, inner.ID)
-		res, err := r.runNodeLogic(inner, input, nil, allInputs, make([]columnSchema, len(allInputs)), innerOutputs, nodeAttempt, idemKey, ctx, 0)
+		var res nodeExecutionResult
+		prepared, err := prepare[inner.ID]()
+		if err == nil {
+			res, err = r.runInnerNode(ctx, prepared, input, allInputs, innerOutputs, nodeAttempt, idemKey)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("group %s (%s) item %s: inner node %q (%s): %w", group.Name, group.ID, itemKey, inner.Name, inner.ID, err)
 		}
@@ -385,4 +410,15 @@ func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, seed *
 		return empty(), nil
 	}
 	return terminalOut, nil
+}
+
+// runInnerNode runs one node of a group for one item, holding a slot of its
+// connection while it does.
+func (r *Runner) runInnerNode(ctx context.Context, node preparedNode, input *common.DataSet, allInputs []*common.DataSet, innerOutputs map[string]*common.DataSet, nodeAttempt int, idemKey string) (nodeExecutionResult, error) {
+	release, err := r.acquireConnectionSlot(ctx, node)
+	if err != nil {
+		return nodeExecutionResult{}, err
+	}
+	defer release()
+	return r.runNodeLogic(node.Node, input, nil, allInputs, make([]columnSchema, len(allInputs)), innerOutputs, nodeAttempt, idemKey, ctx, 0)
 }

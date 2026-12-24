@@ -221,7 +221,9 @@ func (r *Runner) runSourceAPI(ctx context.Context, node models.Node) (*common.Da
 		r.log(node.ID, models.LogLevelWarning, "source_api execution.retry_scope=%q is not a recognized value for source_api pagination (only \"page\" applies here) — ignoring", v)
 	}
 
-	if !mapped {
+	// Page jobs are found by node ID, which every item of a group shares, so
+	// inside a group the pages are fetched here.
+	if !mapped && itemScope(ctx) == "" {
 		if ds, handled, remoteErr := r.runSourceAPIRemotePages(node, source, sourceType, paginationCfg, execCfg); handled {
 			if remoteErr != nil {
 				return nil, fmt.Errorf("fetch %s: %w", source, remoteErr)
