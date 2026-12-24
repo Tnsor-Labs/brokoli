@@ -18,6 +18,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/crypto"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -27,7 +28,7 @@ import (
 // fake store would define it away.
 func connRoundTripEnv(t *testing.T) (*ConnectionHandler, store.Store) {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "conn.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "conn.db"))
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}

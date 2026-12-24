@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/engine"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // The version has to reach the API, because that is the only way the UI
@@ -46,7 +46,7 @@ func TestSystemInfoCarriesVersion(t *testing.T) {
 	t.Cleanup(func() { buildVersion = original })
 	SetBuildVersion("v9.9.9")
 
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "sysinfo.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "sysinfo.db"))
 	if err != nil {
 		t.Fatalf("NewSQLiteStore: %v", err)
 	}

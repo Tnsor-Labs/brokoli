@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -23,8 +24,8 @@ func TestAnAgentHasAnAvatarFromItsId(t *testing.T) {
 	}
 	// The hash spreads: 64 ids land on every avatar.
 	seen := map[string]bool{}
-	for range 64 {
-		seen[defaultAgentAvatar(generateID())] = true
+	for i := range 64 {
+		seen[defaultAgentAvatar(fmt.Sprintf("agent-%d", i))] = true
 	}
 	if len(seen) != len(AgentAvatars) {
 		t.Errorf("64 ids gave %d of %d avatars", len(seen), len(AgentAvatars))

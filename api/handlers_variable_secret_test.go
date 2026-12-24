@@ -11,6 +11,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/crypto"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // Saving a secret without re-entering its value restored the stored
@@ -21,7 +22,7 @@ import (
 
 func secretHandler(t *testing.T) (*VariableHandler, *crypto.Config, store.Store) {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "vars.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "vars.db"))
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}

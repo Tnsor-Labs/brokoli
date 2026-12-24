@@ -11,6 +11,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // GET /api/runs/{id}/provenance.
@@ -23,7 +24,7 @@ import (
 
 func provenanceHandlerStore(t *testing.T) store.Store {
 	t.Helper()
-	s, err := store.NewSQLiteStore(t.TempDir() + "/prov.db")
+	s, err := storetest.NewSQLiteStore(t.TempDir() + "/prov.db")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

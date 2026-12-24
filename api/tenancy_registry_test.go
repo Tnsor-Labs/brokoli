@@ -10,6 +10,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // ADR-049 section 5, for every resource registered anywhere this package
@@ -59,7 +60,7 @@ func regExec(t *testing.T, w regWorld, query string, args ...any) string {
 
 func newRegWorld(t *testing.T) regWorld {
 	t.Helper()
-	st, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "reg.db"))
+	st, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "reg.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -20,7 +21,7 @@ import (
 
 func incidentStore(t *testing.T) store.Store {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "incidents.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "incidents.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

@@ -10,11 +10,12 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 func newDashboardTestStore(t *testing.T) store.Store {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "dashboard.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "dashboard.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

@@ -11,11 +11,12 @@ import (
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 func newOrgCheckStore(t *testing.T) store.Store {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "t.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatalf("NewSQLiteStore: %v", err)
 	}

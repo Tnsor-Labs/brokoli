@@ -11,6 +11,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -77,7 +78,7 @@ func TestNoClaimsMeansNotRecorded(t *testing.T) {
 
 func attributionStore(t *testing.T) store.Store {
 	t.Helper()
-	s, err := store.NewSQLiteStore(t.TempDir() + "/attr.db")
+	s, err := storetest.NewSQLiteStore(t.TempDir() + "/attr.db")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

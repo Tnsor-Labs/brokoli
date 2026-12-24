@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/engine"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // TestPrometheusHandlerReportsEventAndAttemptMetrics exercises the metrics
@@ -20,7 +20,7 @@ import (
 // and gauges, reflecting whatever the Engine has actually recorded.
 func TestPrometheusHandlerReportsEventAndAttemptMetrics(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "metrics-gaps.db")
-	s, err := store.NewSQLiteStore(dbPath)
+	s, err := storetest.NewSQLiteStore(dbPath)
 	if err != nil {
 		t.Fatalf("NewSQLiteStore: %v", err)
 	}

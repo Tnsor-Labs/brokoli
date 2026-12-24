@@ -12,6 +12,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -24,7 +25,7 @@ import (
 
 func scopeStore(t *testing.T) store.Store {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "scope.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "scope.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

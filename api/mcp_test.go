@@ -14,6 +14,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/mcpserver"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -62,7 +63,7 @@ func callTool(t *testing.T, cs *mcp.ClientSession, name string, args map[string]
 
 func mcpBed(t *testing.T) (url string, tokens map[string]string, s store.Store) {
 	t.Helper()
-	sq, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "mcp.db"))
+	sq, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "mcp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

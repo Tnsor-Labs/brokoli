@@ -11,7 +11,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // recordingApplier answers every request with one change.
@@ -148,7 +148,7 @@ func TestAProcessThatCannotSaveRefusesAGenerator(t *testing.T) {
 // The fingerprint covers what the generating node reads, and is left out
 // where that cannot be seen whole.
 func TestTheInputFingerprint(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "gen.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "gen.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

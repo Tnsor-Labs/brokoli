@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/drivers"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 const managedTestSet = `[{"name":"flightsql","version":"1.12.0","library_sha256":"2c9ead4e46ce85223d152bd1b9aae33823c1de5bd20a5b2a888b4b75024d2d4e"},` +
@@ -28,7 +28,7 @@ func managedDriverHandler(t *testing.T) (*DriverHandler, *int32) {
 	}))
 	t.Cleanup(catalog.Close)
 	t.Setenv(drivers.IndexEnvVar, catalog.URL+"/index.json")
-	s, err := store.NewSQLiteStore(t.TempDir() + "/m.db")
+	s, err := storetest.NewSQLiteStore(t.TempDir() + "/m.db")
 	if err != nil {
 		t.Fatal(err)
 	}
