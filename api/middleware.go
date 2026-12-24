@@ -72,13 +72,13 @@ func CORS(next http.Handler) http.Handler {
 	})
 }
 
-// rateLimitKey is the bucket key for RateLimiter: the caller's address, or
-// its /64 network for IPv6, where one caller usually has that many addresses
-// to choose from.
+// RateLimitKey is what a limit per caller counts by: the caller's address
+// (see CallerIP), or its /64 network for IPv6, where one caller usually has
+// that many addresses to choose from.
 //
 // An address shape we do not recognise is used as given: it is a formatting
 // surprise, not an attack, and refusing it would take the whole API down.
-func rateLimitKey(r *http.Request) string {
+func RateLimitKey(r *http.Request) string {
 	caller := CallerIP(r)
 	addr, err := netip.ParseAddr(caller)
 	if err != nil || !addr.Is6() || addr.Is4In6() {
@@ -133,7 +133,7 @@ func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		ip := rateLimitKey(r)
+		ip := RateLimitKey(r)
 		rl.mu.Lock()
 		now := rl.now()
 		if now.Sub(rl.lastSweep) >= time.Minute {

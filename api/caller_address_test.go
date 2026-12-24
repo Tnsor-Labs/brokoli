@@ -63,7 +63,7 @@ func TestRateLimitKeyCountsAnIPv6NetworkAsOneCaller(t *testing.T) {
 	key := func(sender string) string {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.RemoteAddr = sender
-		return rateLimitKey(r)
+		return RateLimitKey(r)
 	}
 	if a, b := key("[2001:db8:0:1::1]:1"), key("[2001:db8:0:1:ffff::2]:2"); a != b {
 		t.Errorf("one network has two buckets: %s and %s", a, b)

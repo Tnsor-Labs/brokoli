@@ -63,8 +63,8 @@ func TestRateLimitKeyStripsThePort(t *testing.T) {
 		t.Run(fmt.Sprintf("%q", remote), func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/api/pipelines", nil)
 			r.RemoteAddr = remote
-			if got := rateLimitKey(r); got != want {
-				t.Errorf("rateLimitKey(%q) = %q, want %q", remote, got, want)
+			if got := RateLimitKey(r); got != want {
+				t.Errorf("RateLimitKey(%q) = %q, want %q", remote, got, want)
 			}
 		})
 	}
