@@ -13,6 +13,12 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **`create_table` picks a type that holds every value.** It went by four fifths of them, so
+  one `7.5` or one word in a column of whole numbers created an `INTEGER` column, and the
+  load failed on it. _hc12r_
+- **`sink_file` refuses a `format` it does not write.** `format: "parquet"` was accepted, and
+  wrote JSON. It writes `csv`, `json` and `sql`. A pipeline with another format has to be
+  corrected before it runs again. _hc12r_
 - **`Engine.StartDependents` for a host of remote workers.** It starts what depends on a run
   that a worker finished, and calling it again for the same run starts nothing more.
   `Engine.StartRun` lets the host place those runs, and `Engine.NoFanOut` keeps a worker's
@@ -45,12 +51,6 @@ reconstruct from git archaeology.
   runs, keeps the parameters that the pipeline declares, and says who asked for it. _hc12r_
 - **A run request that cannot be read is refused** with a 400. The run started without the
   parameters in it. _hc12r_
-- **`create_table` picks a type that holds every value.** It went by four fifths of them, so
-  one `7.5` or one word in a column of whole numbers created an `INTEGER` column, and the
-  load failed on it. _hc12r_
-- **`sink_file` refuses a `format` it does not write.** `format: "parquet"` was accepted, and
-  wrote JSON. It writes `csv`, `json` and `sql`. A pipeline with another format has to be
-  corrected before it runs again. _hc12r_
 - **More runs start what depends on them.** A pipeline that triggers on another's failure or
   completion did not start when the other run was cancelled while it waited or was queued,
   was refused by a worker, or was finished by recovery after a crash. _hc12r_
