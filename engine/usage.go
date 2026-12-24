@@ -10,7 +10,8 @@ import (
 // NodeUsesConnection reports whether a node, or one inside the group it is,
 // names the connection: to connect with, or as the pool it takes a slot of.
 func NodeUsesConnection(n models.Node, connID string) bool {
-	return namesConnection(n.Config, connID)
+	return namesConnection(n.Config, connID) ||
+		slices.ContainsFunc(n.Nodes, func(inner models.Node) bool { return NodeUsesConnection(inner, connID) })
 }
 
 func namesConnection(v any, connID string) bool {
@@ -33,9 +34,11 @@ func namesConnection(v any, connID string) bool {
 }
 
 // NodeUsesVariable reports whether a ${var.key} reference to the variable,
-// with or without filters, is anywhere in a node's config.
+// with or without filters, is anywhere in the config of a node, or of one
+// inside the group it is.
 func NodeUsesVariable(n models.Node, key string) bool {
 	var b strings.Builder
 	writeTemplateStrings(n.Config, &b)
-	return slices.Contains(templateVarNames(b.String()), key)
+	return slices.Contains(templateVarNames(b.String()), key) ||
+		slices.ContainsFunc(n.Nodes, func(inner models.Node) bool { return NodeUsesVariable(inner, key) })
 }
