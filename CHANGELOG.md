@@ -11,6 +11,12 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`lz4` is at a version that its author stands by.** The one before could lose data when a
+  stream was read in part and then copied. Brokoli and its drivers do not read that way, so
+  no run was affected. _hc12r_
+
 ## [0.31.0] - 2026-12-24
 
 ### Added
