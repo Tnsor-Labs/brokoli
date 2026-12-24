@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
@@ -228,15 +231,20 @@ func (r *Runner) Run(ctx context.Context, cmd Command, stdinJSON []byte, extraSt
 		defer close(stdinErrCh)
 		defer stdin.Close()
 		if len(stdinJSON) > 0 {
-			if _, err := stdin.Write(stdinJSON); err != nil {
-				stdinErrCh <- fmt.Errorf("write stdin header: %w", err)
+			header := stdinJSON
+			if header[len(header)-1] != '\n' {
+				header = append(slices.Clip(header), '\n')
+			}
+			_, err := stdin.Write(header)
+			if extraStdin == nil && (errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed)) {
+				// The plugin did not need its settings and closed its input or
+				// ended. Its exit status says whether that is a failure, as in
+				// os/exec. With records to follow it is one: they were not read.
 				return
 			}
-			if len(stdinJSON) == 0 || stdinJSON[len(stdinJSON)-1] != '\n' {
-				if _, err := stdin.Write([]byte{'\n'}); err != nil {
-					stdinErrCh <- fmt.Errorf("write stdin newline: %w", err)
-					return
-				}
+			if err != nil {
+				stdinErrCh <- fmt.Errorf("write stdin header: %w", err)
+				return
 			}
 		}
 		if extraStdin != nil {
