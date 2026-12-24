@@ -150,7 +150,7 @@ func TestChecker_ShouldBlock(t *testing.T) {
 	if result.Passed {
 		t.Error("expected check to fail")
 	}
-	if !result.ShouldBlock() {
+	if len(result.Blocking()) != 1 {
 		t.Error("expected ShouldBlock=true for on_failure=block")
 	}
 }
@@ -162,7 +162,7 @@ func TestChecker_WarnOnly(t *testing.T) {
 	result, _ := checker.Run([]Check{
 		{Column: "name", Rule: RuleNotNull, OnFailure: "warn"},
 	}, ds)
-	if result.ShouldBlock() {
+	if len(result.Blocking()) > 0 {
 		t.Error("expected ShouldBlock=false for on_failure=warn")
 	}
 }

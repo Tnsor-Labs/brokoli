@@ -955,13 +955,11 @@ func (r *Runner) runQualityCheck(node models.Node, input *common.DataSet) (*comm
 	r.log(node.ID, models.LogLevelInfo, "Quality summary: %d passed, %d failed out of %d checks on %d rows",
 		passCount, failCount, len(result.Results), len(input.Rows))
 
-	if result.ShouldBlock() {
+	if blocking := result.Blocking(); len(blocking) > 0 {
 		var errMsg strings.Builder
-		fmt.Fprintf(&errMsg, "quality check failed: %d/%d checks failed on %d rows", failCount, len(result.Results), len(input.Rows))
-		for _, cr := range result.Results {
-			if !cr.Passed {
-				fmt.Fprintf(&errMsg, "\n  FAIL: %s(%s) — %s", cr.Check.Rule, cr.Check.Column, cr.Message)
-			}
+		fmt.Fprintf(&errMsg, "quality check failed: %d/%d checks failed on %d rows", len(blocking), len(result.Results), len(input.Rows))
+		for _, cr := range blocking {
+			fmt.Fprintf(&errMsg, "\n  FAIL: %s(%s): %s", cr.Check.Rule, cr.Check.Column, cr.Message)
 		}
 		return nil, errors.New(errMsg.String())
 	}
@@ -1771,28 +1769,20 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		sourceArgs = partitionArgs
 	}
 	r.recordExecutedSQL(node.ID, attempt, sourceQuery)
-	if !softDelete && canMigratePostgresSameServer(sourceURI, destURI, dialect, mode, createTable, sourceQuery) {
-		r.log(node.ID, models.LogLevelInfo, "Migration: staging the source query inside PostgreSQL")
-		affected, err := migratePostgresSameServer(ctx, destURI, sourceQuery, destTable, keyColumns, sourceArgs, boolConfig(node.Config["_partition_disjoint"]))
-		if err != nil {
-			return nil, humanizeOr(err, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, "migrate: direct PostgreSQL upsert")
-		}
-		return migrateSummary(int(affected), destTable, 1), nil
+	writeCfg := SQLGenConfig{
+		Dialect: dialect, Table: destTable, BatchSize: chunkSize, Mode: mode, KeyColumns: keyColumns,
+		Partitioned: boolConfig(node.Config["_partition_disjoint"]),
+		DedupPolicy: getStr(node.Config, "dedup_policy"),
 	}
-	if !softDelete && !createTable && strings.EqualFold(dialect, "postgres") {
-		streamCfg := SQLGenConfig{
-			Dialect: dialect, Table: destTable, BatchSize: chunkSize, Mode: mode, KeyColumns: keyColumns,
-			Partitioned: boolConfig(node.Config["_partition_disjoint"]),
-			DedupPolicy: getStr(node.Config, "dedup_policy"),
+	// replay: the bulk write failed on a row, and the node wants the others.
+	replay := false
+	if !softDelete && !createTable {
+		summary, err := r.migrateUnread(ctx, node.ID, sourceURI, sourceQuery, sourceArgs, destURI, writeCfg)
+		if err == nil && summary != nil {
+			return summary, nil
 		}
-		if writer, ok := bulkWriterFor(streamCfg); ok {
-			r.log(node.ID, models.LogLevelInfo, "Migration: streaming source batches into the bulk writer")
-			affected, chunks, err := r.streamMigrateBulk(ctx, sourceURI, sourceQuery, sourceArgs, destURI, streamCfg, writer)
-			if err != nil {
-				return nil, humanizeOr(err, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, fmt.Sprintf("migrate: streaming bulk write to %s", destTable))
-			}
-			r.log(node.ID, models.LogLevelInfo, "Migration complete: %d rows migrated to %s in %d streamed chunks", affected, destTable, chunks)
-			return migrateSummary(int(affected), destTable, chunks), nil
+		if replay = r.replaysRows(node, destTable, err); err != nil && !replay {
+			return nil, bulkMigrateError(err, destTable, keyColumns)
 		}
 	}
 	sourceDS, err := QueryDatabaseContext(ctx, sourceURI, sourceQuery, sourceArgs...)
@@ -1890,19 +1880,11 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 
 	// One config for the whole migration, so the write path is chosen once
 	// with full information rather than per chunk.
-	writeCfg := SQLGenConfig{
-		Dialect:     dialect,
-		Table:       destTable,
-		BatchSize:   chunkSize,
-		Mode:        mode,
-		KeyColumns:  keyColumns,
-		Partitioned: boolConfig(node.Config["_partition_disjoint"]),
-		DedupPolicy: getStr(node.Config, "dedup_policy"),
-		// A rendered DDL supersedes the flag: the statement path must not
-		// emit CREATE TABLE a second time.
-		CreateTable: createTable && typedDDL == "",
-		CreateDDL:   typedDDL,
-	}
+	//
+	// A rendered DDL supersedes the flag: the statement path must not emit
+	// CREATE TABLE a second time.
+	writeCfg.CreateTable = createTable && typedDDL == ""
+	writeCfg.CreateDDL = typedDDL
 	writeCfg, cerr := bulkCreateReady(writeCfg, sourceDS)
 	if cerr != nil {
 		return nil, fmt.Errorf("migrate: %w", cerr)
@@ -1913,7 +1895,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	// destination had COPY or LOAD DATA. Appends and overwrites now go
 	// through the same writer sink_db uses. Upsert has no bulk protocol and
 	// keeps the chunked statement path below.
-	if w, ok := bulkWriterFor(writeCfg); ok {
+	if w, ok := bulkWriterFor(writeCfg); ok && !replay {
 		sent := 0
 		chunkNum := 0
 		next := func() (*common.DataSet, error) {
@@ -1945,24 +1927,9 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 			}
 			return migrateSummary(int(affected), destTable, chunkNum), nil
 		}
-		// Bad-row routing: a managed sync re-runs a row-data failure through
-		// the row-by-row statement path below, which writes the rows the
-		// destination accepts and quarantines the ones it rejects. A failed
-		// bulk load or staged merge is transactional -- nothing committed --
-		// so the replay cannot double-write. A transient or schema error is
-		// returned as-is: it is not one row's fault.
-		//
-		// A "fail" dedup policy is a deliberate stop, not a bad row: fail the
-		// run rather than fall through to the row-by-row reject path (its
-		// message contains "key", which otherwise reads as a row-data error).
-		if errors.Is(err, errDedupPolicyFail) {
-			return nil, fmt.Errorf("migrate: %w", err)
+		if !r.replaysRows(node, destTable, err) {
+			return nil, bulkMigrateError(err, destTable, keyColumns)
 		}
-		if !(rejectRoutingEnabled(node) && isRowDataError(err)) {
-			return nil, humanizeOr(err, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, fmt.Sprintf("migrate: bulk write to %s", destTable))
-		}
-		r.log(node.ID, models.LogLevelWarning,
-			"the bulk write to %s was rejected by a row; re-running it row by row to keep the good rows and quarantine the bad ones", destTable)
 		// fall through to the statement path, which routes rejects
 	}
 
@@ -2062,6 +2029,54 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	}
 
 	return migrateSummaryWithRejects(totalMigrated, destTable, totalChunks, totalRejected), nil
+}
+
+// migrateUnread copies without holding the rows: inside PostgreSQL when both
+// sides are one server, else from the source's cursor into the bulk writer.
+// It returns nil when neither can take this copy.
+func (r *Runner) migrateUnread(ctx context.Context, nodeID, sourceURI, query string, args []any, destURI string, cfg SQLGenConfig) (*common.DataSet, error) {
+	if canMigratePostgresSameServer(sourceURI, destURI, cfg.Dialect, cfg.Mode, query) {
+		r.log(nodeID, models.LogLevelInfo, "Migration: staging the source query inside PostgreSQL")
+		affected, err := migratePostgresSameServer(ctx, destURI, query, cfg.Table, cfg.KeyColumns, args, cfg.Partitioned)
+		if err != nil {
+			return nil, err
+		}
+		return migrateSummary(int(affected), cfg.Table, 1), nil
+	}
+	writer, ok := bulkWriterFor(cfg)
+	if !ok || !strings.EqualFold(cfg.Dialect, "postgres") {
+		return nil, nil
+	}
+	r.log(nodeID, models.LogLevelInfo, "Migration: streaming source batches into the bulk writer")
+	affected, chunks, err := r.streamMigrateBulk(ctx, sourceURI, query, args, destURI, cfg, writer)
+	if err != nil {
+		return nil, err
+	}
+	r.log(nodeID, models.LogLevelInfo, "Migration complete: %d rows migrated to %s in %d streamed chunks", affected, cfg.Table, chunks)
+	return migrateSummary(int(affected), cfg.Table, chunks), nil
+}
+
+// bulkMigrateError words a failed bulk write for the person who reads the run.
+// A dedup policy that stopped it has said all there is to say.
+func bulkMigrateError(err error, table string, keyColumns []string) error {
+	if errors.Is(err, errDedupPolicyFail) {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	return humanizeOr(err, dbErrorHints{Role: "destination", Table: table, KeyCols: keyColumns}, "migrate: bulk write to "+table)
+}
+
+// replaysRows reports whether a failed bulk write is repeated row by row, to
+// keep the rows the destination accepts and set the others aside. The bulk
+// write was one transaction, so the replay cannot write a row twice. A dropped
+// connection or a missing column is not one row's fault, and a dedup policy
+// of "fail" is a deliberate stop.
+func (r *Runner) replaysRows(node models.Node, table string, err error) bool {
+	if !rejectRoutingEnabled(node) || errors.Is(err, errDedupPolicyFail) || !isRowDataError(err) {
+		return false
+	}
+	r.log(node.ID, models.LogLevelWarning,
+		"the bulk write to %s was rejected by a row; re-running it row by row to keep the good rows and quarantine the bad ones", table)
+	return true
 }
 
 // totalChunksFor is how many chunks a row count divides into, for the

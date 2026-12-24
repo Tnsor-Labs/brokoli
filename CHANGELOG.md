@@ -85,6 +85,10 @@ reconstruct from git archaeology.
 - **A plugin that does not read its settings no longer fails at random** with `broken pipe`.
   Its exit status decides. One that ends before it has read the records it was to write
   still fails. _hc12r_
+- **`route_rejects` works for a `migrate` into PostgreSQL without `create_table`**, and in a
+  partitioned one. One bad row failed the whole node there. _hc12r_
+- **A failed `quality_check` names only the checks that failed the node.** It counted and
+  listed those with `on_failure: warn` as well. They are still in the log. _hc12r_
 - **A plugin no longer sees the server's environment.** It gets `PATH`, `HOME`, `LANG`,
   `LC_*`, `TZ`, `TMPDIR`, the proxy and certificate variables, and what
   `BROKOLI_PLUGIN_PASS_ENV` lists, as code nodes and dbt already do. **After upgrading**, list

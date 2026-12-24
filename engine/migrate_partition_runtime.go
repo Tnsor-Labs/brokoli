@@ -155,8 +155,8 @@ func (r *Runner) runMigratePartition(ctx context.Context, node models.Node, atte
 				SourceConnID: getStr(node.Config, "source_conn_id"), DestConnID: getStr(node.Config, "dest_conn_id"),
 				Query: sourceQuery, QueryValues: values, DestTable: getStr(node.Config, "dest_table"),
 				Dialect: getStr(node.Config, "dialect"), Mode: getStr(node.Config, "mode"), KeyColumns: configStringSlice(node.Config["key_columns"]),
-				DedupPolicy: getStr(node.Config, "dedup_policy"),
-				ChunkSize:   intConfig(node.Config["chunk_size"]), Partition: node.Config["partition"].(map[string]any), PartitionIndex: bounds.Index,
+				DedupPolicy: getStr(node.Config, "dedup_policy"), RouteRejects: rejectRoutingEnabled(node),
+				ChunkSize: intConfig(node.Config["chunk_size"]), Partition: node.Config["partition"].(map[string]any), PartitionIndex: bounds.Index,
 			}, TimeoutSeconds: migrateTimeout(node),
 		}
 		result, err = r.dispatchInstanceWorkOrderRemotely(node.ID, attempt, key, fencing, work, migrateTimeout(node), nil)

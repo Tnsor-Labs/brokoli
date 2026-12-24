@@ -101,8 +101,8 @@ func migratePostgresSameServer(ctx context.Context, uri, query, table string, ke
 	return affected, nil
 }
 
-func canMigratePostgresSameServer(sourceURI, destURI, dialect, mode string, createTable bool, query string) bool {
-	return !createTable && strings.EqualFold(dialect, "postgres") && strings.EqualFold(mode, ModeUpsert) &&
+func canMigratePostgresSameServer(sourceURI, destURI, dialect, mode, query string) bool {
+	return strings.EqualFold(dialect, "postgres") && strings.EqualFold(mode, ModeUpsert) &&
 		dialectForURI(sourceURI) == "postgres" && sameServer("postgres", sourceURI, destURI) && !strings.Contains(query, ";")
 }
 
