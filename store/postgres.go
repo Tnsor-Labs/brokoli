@@ -217,6 +217,7 @@ func (s *PostgresStore) migrations() []migration {
 		{version: 8, name: "plugin connector state waits for its run", apply: addPluginConnectorStatePending},
 		{version: 9, name: "connection host key", apply: addConnectionHostKeyPostgres},
 		{version: 10, name: "connection slots", apply: addConnectionSlots},
+		{version: 11, name: "unfinished runs index", apply: addUnfinishedRunsIndex},
 	}
 }
 
@@ -927,7 +928,10 @@ func (s *PostgresStore) ResolveDLQ(id string) error {
 }
 
 func (s *PostgresStore) Close() error { return s.db.Close() }
-func (s *PostgresStore) RawDB() any   { return s.db }
+
+// Ping is one round trip that also needs the schema to be there.
+func (s *PostgresStore) Ping(ctx context.Context) error { return pingSchema(ctx, s.db) }
+func (s *PostgresStore) RawDB() any                     { return s.db }
 
 // --- Pipelines ---
 

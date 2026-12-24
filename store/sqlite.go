@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -101,6 +102,7 @@ func (s *SQLiteStore) migrations() []migration {
 		{version: 9, name: "plugin connector state waits for its run", apply: addPluginConnectorStatePending},
 		{version: 10, name: "connection host key", apply: addConnectionHostKeySQLite},
 		{version: 11, name: "connection slots", apply: addConnectionSlots},
+		{version: 12, name: "unfinished runs index", apply: addUnfinishedRunsIndex},
 	}
 }
 
@@ -842,7 +844,17 @@ func (s *SQLiteStore) ResolveDLQ(id string) error {
 }
 
 func (s *SQLiteStore) Close() error { return s.db.Close() }
-func (s *SQLiteStore) RawDB() any   { return s.db }
+
+// Ping is one read that also needs the schema to be there.
+func (s *SQLiteStore) Ping(ctx context.Context) error { return pingSchema(ctx, s.db) }
+
+// pingSchema asks for one row of the table every store has: opening a
+// connection alone succeeds on an empty database.
+func pingSchema(ctx context.Context, db *sql.DB) error {
+	var found bool
+	return db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations)").Scan(&found)
+}
+func (s *SQLiteStore) RawDB() any { return s.db }
 
 // --- Pipelines ---
 
