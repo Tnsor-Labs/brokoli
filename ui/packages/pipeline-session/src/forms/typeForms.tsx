@@ -1098,7 +1098,7 @@ function Wait({ ctx }: TypeFormProps) {
         <TextField ctx={ctx} name="offset" label="Extra delay" mono placeholder="15m" />
       )}
       {condition === 'pipeline' && (
-        <TextField ctx={ctx} name="pipeline_id" label="Pipeline id" mono required />
+        <TextField ctx={ctx} name="pipeline_id" label="Pipeline" mono required hint="Its pipeline_id, or its internal id." />
       )}
       <TextField
         ctx={ctx}

@@ -445,6 +445,18 @@ than reporting its outcome (the orchestration case -- "run B, then continue"
 child run per item), which arrives with the shared `fanOut` the other
 mappable nodes use. No SDK emits a `call` yet, so nothing is stranded.
 
+## Update (2026-12-24): which pipelines a `call` may start
+
+The permission seam of the first slice is gone. `Engine.CallAuthorizer` was
+optional, and unset it allowed every call, so a deployment had to know that it
+had to set it. The rule is in core now, and is the one that a request to run a
+pipeline follows (ADR-049): the called pipeline must be in the caller's own
+workspace. A `wait` only looks, so any pipeline of its organization will do.
+Anything else is "not found". With one workspace nothing changes.
+
+Both take a pipeline's `pipeline_id` as well as its id. It is looked for in the
+caller's workspace first, then in the organization.
+
 ## Update - 2026-12-23: mapped tasks may return files (#977)
 
 Phase 1 refused a mapped task with an artifact or collection output, since the

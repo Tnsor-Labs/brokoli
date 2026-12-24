@@ -117,13 +117,6 @@ type Engine struct {
 	// executing it.
 	WakeHandoff func(run *models.Run) (handled bool, err error)
 
-	// CallAuthorizer, when set, decides whether a `call` node may start a
-	// child run of another pipeline (ADR-050 phase 3). Nil -- the community
-	// default -- allows every call. The EE sets it to enforce the called
-	// pipeline's workspace permissions, the check that would run in an API
-	// handler for a top-level run but has no request to run in for a call.
-	CallAuthorizer CallAuthorizer
-
 	// PipelineApplier saves the pipelines a generator returns (ADR-050
 	// phase 4). The server sets it, and a worker that can send them to its
 	// server; nil in a process that cannot save pipelines, where an

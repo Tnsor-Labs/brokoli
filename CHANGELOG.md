@@ -35,6 +35,9 @@ reconstruct from git archaeology.
   #1149. _hc12r_
 - **A secret variable that cannot be decrypted fails the step that uses it**, by name. The step
   ran with an empty value in its place. A variable that does not exist is still empty. _hc12r_
+- **`call` and `wait` find a pipeline by its `pipeline_id`**, not only by its internal id. A
+  `call` starts pipelines of its own workspace, and a `wait` sees those of its organization;
+  any other is "not found". The hook `Engine.CallAuthorizer` is gone. _hc12r_
 - **A run records no secret that a reference resolves to.** Recorded SQL masked encrypted
   variables, and `${secret.name}` only for the old `BROKED_SECRET_` spelling: the value of
   a `BROKOLI_SECRET_` variable was written out. Errors and logs of a run masked neither, and

@@ -23,6 +23,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
@@ -44,7 +45,9 @@ type ChildRunRequest struct {
 	Params       map[string]string
 	ParentRunID  string
 	ParentNodeID string
-	ParentOrgID  string
+	// Caller is the pipeline the call node is in. It decides which
+	// pipelines the call may start.
+	Caller *models.Pipeline
 }
 
 // CallStarter starts the child run a `call` node needs (ADR-050 phase 3).
@@ -54,39 +57,18 @@ type CallStarter interface {
 	StartChildRun(req ChildRunRequest) (childRunID string, err error)
 }
 
-// CallAuthorizer decides whether a run may call another pipeline (ADR-050
-// phase 3). It is a seam the EE fills with a workspace check; a nil
-// authorizer (the community default) allows every call. The engine itself
-// holds no tenancy, exactly as it holds none for a top-level run -- the
-// difference is only that a call runs below the request boundary, so the
-// check moves from the API handler to here.
-type CallAuthorizer interface {
-	// MayCall reports whether a run owned by callerOrgID may start a child
-	// run of called. A non-nil error refuses the call, and its message is
-	// surfaced on the node; the reason is the EE's to word.
-	MayCall(callerOrgID string, called *models.Pipeline) error
-}
-
 // StartChildRun starts a `call` node's child run (ADR-050 phase 3): it
 // resolves and authorizes the called pipeline, then dispatches it as an
 // ordinary run linked to the parent. Satisfies CallStarter.
 func (e *Engine) StartChildRun(req ChildRunRequest) (string, error) {
-	called, err := e.store.GetPipeline(req.PipelineID)
+	// A call acts, so the rule is the one of a request that runs a pipeline:
+	// it must be in the caller's own workspace.
+	scope := tenancy.New(orgOrDefault(req.Caller.OrgID), req.Caller.WorkspaceID, []string{req.Caller.WorkspaceID}, tenancy.ActorPerson)
+	called, err := findPipeline(e.store, req.Caller, req.PipelineID, scope.Acts)
 	if err != nil {
-		return "", fmt.Errorf("pipeline %q: %w", req.PipelineID, err)
+		return "", err
 	}
-	if called == nil {
-		return "", fmt.Errorf("pipeline %q not found", req.PipelineID)
-	}
-	// The permission check a top-level run gets in its API handler, moved
-	// here because a call runs below the request boundary. Nil authorizer
-	// (community) allows it.
-	if e.CallAuthorizer != nil {
-		if err := e.CallAuthorizer.MayCall(req.ParentOrgID, called); err != nil {
-			return "", fmt.Errorf("not permitted to run %q: %w", req.PipelineID, err)
-		}
-	}
-	return e.RunPipelineAsyncOpts(req.PipelineID, RunOptions{
+	return e.RunPipelineAsyncOpts(called.ID, RunOptions{
 		Params:       req.Params,
 		ParentRunID:  req.ParentRunID,
 		ParentNodeID: req.ParentNodeID,
@@ -163,7 +145,7 @@ func (r *Runner) runCall(ctx context.Context, node models.Node) (*common.DataSet
 			Params:       cfg.Params,
 			ParentRunID:  r.run.ID,
 			ParentNodeID: node.ID,
-			ParentOrgID:  r.run.OrgID,
+			Caller:       r.pipe,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("call node %q: %w", node.Name, err)
