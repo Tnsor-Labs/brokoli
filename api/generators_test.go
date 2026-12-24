@@ -764,7 +764,7 @@ func TestADefinitionIsTheSameOnceStored(t *testing.T) {
 					{"id":"g","type":"group","name":"G","collect":"union","config":{"map":{"over":"x"}},"nodes":[{"id":"i","type":"code","name":"I","position":{"x":4,"y":5}}]}],
 				"edges":[{"from":"a","to":"g"}]}`,
 		} {
-			p, err := decodePipelineStrict(strings.NewReader(def))
+			p, err := models.DecodePipelineStrict(strings.NewReader(def))
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}

@@ -409,7 +409,7 @@ func (g *generators) plan(r *http.Request, req engine.ApplyPipelinesRequest, mad
 
 func (g *generators) planOne(r *http.Request, req engine.ApplyPipelinesRequest, item engine.GeneratedPipeline, record *generatedPipeline) (plannedPipeline, error) {
 	p := plannedPipeline{key: item.Key, webhook: webhookChangeIn(item.Definition)}
-	doc, err := decodePipelineStrict(bytes.NewReader(item.Definition))
+	doc, err := models.DecodePipelineStrict(bytes.NewReader(item.Definition))
 	if err != nil {
 		return p, err
 	}

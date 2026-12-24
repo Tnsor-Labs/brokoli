@@ -649,7 +649,7 @@ func (h *changeRequestsAPI) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `send {"pipeline": <the proposed definition>, "title": "..."}`)
 		return
 	}
-	proposed, err := decodePipelineStrict(strings.NewReader(string(req.Pipeline)))
+	proposed, err := models.DecodePipelineStrict(strings.NewReader(string(req.Pipeline)))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

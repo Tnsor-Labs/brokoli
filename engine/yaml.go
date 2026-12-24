@@ -1,7 +1,13 @@
 package engine
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
@@ -12,198 +18,262 @@ import (
 
 const yamlFormatVersion = "1"
 
-// PipelineYAML is the YAML-serializable pipeline format.
-type PipelineYAML struct {
-	Version     string     `yaml:"version,omitempty"`
-	IRVersion   string     `yaml:"ir_version,omitempty"`
-	Name        string     `yaml:"name"`
-	Description string     `yaml:"description,omitempty"`
-	Schedule    string     `yaml:"schedule,omitempty"`
-	Enabled     *bool      `yaml:"enabled,omitempty"`
-	Tags        []string   `yaml:"tags,omitempty"`
-	Nodes       []NodeYAML `yaml:"nodes"`
-	Edges       []EdgeYAML `yaml:"edges"`
-}
-
-// NodeYAML is the YAML format for a pipeline node.
-type NodeYAML struct {
-	ID           string         `yaml:"id"`
-	Type         string         `yaml:"type"`
-	Name         string         `yaml:"name"`
-	Config       map[string]any `yaml:"config,omitempty"`
-	Capabilities []string       `yaml:"capabilities,omitempty"`
-	Position     *PositionYAML  `yaml:"position,omitempty"`
-}
-
-// PositionYAML is the optional canvas position.
-type PositionYAML struct {
-	X float64 `yaml:"x"`
-	Y float64 `yaml:"y"`
-}
-
-// EdgeYAML is the YAML format for an edge.
-type EdgeYAML struct {
-	From      string `yaml:"from"`
-	To        string `yaml:"to"`
-	Condition *bool  `yaml:"condition,omitempty"`
-}
-
-// internalConfigKeys are implementation-detail keys that should be stripped
-// from export so the YAML stays human-readable and forward-compatible.
-var internalConfigKeys = map[string]bool{
-	"_schema_hint": true,
-}
-
-// ImportPipelineYAML parses YAML bytes into a Pipeline model.
-// Validates edge endpoints, node types, and auto-generates layout positions when missing.
-func ImportPipelineYAML(data []byte, executors ...extensions.NodeExecutor) (*models.Pipeline, error) {
-	var py PipelineYAML
-	if err := yaml.Unmarshal(data, &py); err != nil {
-		return nil, fmt.Errorf("parse YAML: %w", err)
+// The YAML form of a pipeline is its JSON form, written as YAML, with a
+// version and without what follows. There is no list of the fields it has:
+// one that is added to the model is in it.
+var (
+	// yamlServerFields belong to the server a pipeline is on: who it is
+	// there, and the token that starts it, which is a secret.
+	yamlServerFields = map[string]bool{
+		"id": true, "org_id": true, "workspace_id": true, "source": true,
+		"webhook_token": true, "created_at": true, "updated_at": true,
 	}
+	// yamlInternalConfig are the config keys that only the editor uses.
+	yamlInternalConfig = map[string]bool{"_schema_hint": true}
+)
 
-	if py.Name == "" {
+// ImportPipelineYAML parses YAML bytes into a Pipeline model. A field it does
+// not know is an error, as in a pipeline sent as JSON. Validates edge
+// endpoints and node types, and lays out nodes that have no position.
+func ImportPipelineYAML(data []byte, executors ...extensions.NodeExecutor) (*models.Pipeline, error) {
+	p, err := decodePipelineYAML(data)
+	if err != nil {
+		return nil, err
+	}
+	if p.Name == "" {
 		return nil, fmt.Errorf("pipeline name is required")
 	}
-	if len(py.Nodes) == 0 {
+	if len(p.Nodes) == 0 {
 		return nil, fmt.Errorf("pipeline must have at least one node")
 	}
+	p.ID = common.NewID()
+	p.CreatedAt = time.Now()
+	p.UpdatedAt = p.CreatedAt
 
-	now := time.Now()
-	p := &models.Pipeline{
-		ID:          common.NewID(),
-		IRVersion:   py.IRVersion,
-		Name:        py.Name,
-		Description: py.Description,
-		Schedule:    py.Schedule,
-		Tags:        py.Tags,
-		Enabled:     true,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
-
-	if py.Enabled != nil {
-		p.Enabled = *py.Enabled
-	}
-
-	nodeIDs := make(map[string]bool, len(py.Nodes))
+	nodeIDs := make(map[string]bool, len(p.Nodes))
 	needsLayout := false
-
-	for _, ny := range py.Nodes {
-		if ny.ID == "" {
+	for i := range p.Nodes {
+		n := &p.Nodes[i]
+		if n.ID == "" {
 			return nil, fmt.Errorf("node missing id")
 		}
-		if nodeIDs[ny.ID] {
-			return nil, fmt.Errorf("duplicate node id: %s", ny.ID)
+		if nodeIDs[n.ID] {
+			return nil, fmt.Errorf("duplicate node id: %s", n.ID)
 		}
-		if ny.Type == "" {
-			return nil, fmt.Errorf("node %q missing type", ny.ID)
+		nodeIDs[n.ID] = true
+		if n.Type == "" {
+			return nil, fmt.Errorf("node %q missing type", n.ID)
 		}
-		if nodeType := models.NodeType(ny.Type); !IsBuiltInNodeType(nodeType) && !executorCanHandle(nodeType, executors) {
-			return nil, fmt.Errorf("node %q has unknown type %q", ny.ID, ny.Type)
+		if !IsBuiltInNodeType(n.Type) && !executorCanHandle(n.Type, executors) {
+			return nil, fmt.Errorf("node %q has unknown type %q", n.ID, n.Type)
 		}
-		nodeIDs[ny.ID] = true
-
-		node := models.Node{
-			ID:           ny.ID,
-			Type:         models.NodeType(ny.Type),
-			Name:         ny.Name,
-			Config:       ny.Config,
-			Capabilities: append([]string(nil), ny.Capabilities...),
+		if n.Config == nil {
+			n.Config = make(map[string]any)
 		}
-		if ny.Position != nil {
-			node.Position = models.Position{X: ny.Position.X, Y: ny.Position.Y}
-		} else {
-			needsLayout = true
+		if err := validateNodeConfigImport(*n); err != nil {
+			return nil, fmt.Errorf("node %q (%s): %w", n.ID, n.Name, err)
 		}
-		if node.Config == nil {
-			node.Config = make(map[string]any)
-		}
-
-		if err := validateNodeConfigImport(node); err != nil {
-			return nil, fmt.Errorf("node %q (%s): %w", ny.ID, ny.Name, err)
-		}
-
-		p.Nodes = append(p.Nodes, node)
+		needsLayout = needsLayout || n.Position == models.Position{}
 	}
-
-	for _, ey := range py.Edges {
-		if !nodeIDs[ey.From] {
-			return nil, fmt.Errorf("edge references unknown source node: %s", ey.From)
+	for _, e := range p.Edges {
+		if !nodeIDs[e.From] {
+			return nil, fmt.Errorf("edge references unknown source node: %s", e.From)
 		}
-		if !nodeIDs[ey.To] {
-			return nil, fmt.Errorf("edge references unknown target node: %s", ey.To)
+		if !nodeIDs[e.To] {
+			return nil, fmt.Errorf("edge references unknown target node: %s", e.To)
 		}
-		if ey.From == ey.To {
-			return nil, fmt.Errorf("self-referencing edge: %s", ey.From)
+		if e.From == e.To {
+			return nil, fmt.Errorf("self-referencing edge: %s", e.From)
 		}
-		p.Edges = append(p.Edges, models.Edge{From: ey.From, To: ey.To, Condition: ey.Condition})
 	}
-
 	if needsLayout {
 		autoLayoutNodes(p)
 	}
-
 	return p, nil
 }
 
-// ExportPipelineYAML converts a Pipeline model to YAML bytes.
-// Strips internal config keys and adds a format version.
+func decodePipelineYAML(data []byte) (*models.Pipeline, error) {
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("parse YAML: %w", err)
+	}
+	asTyped(&root, reflect.TypeFor[models.Pipeline]())
+	doc := map[string]any{"enabled": true}
+	if err := root.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("parse YAML: %w", err)
+	}
+	delete(doc, "version")
+	asJSON, err := json.Marshal(doc)
+	if err != nil {
+		return nil, fmt.Errorf("parse YAML: %w", err)
+	}
+	return models.DecodePipelineStrict(bytes.NewReader(asJSON))
+}
+
+// asTyped gives the scalars in n the type that the field of t they are for
+// has, so that a YAML author need not quote "id: 1" or "tags: [2026]", and may
+// write "enabled: yes". Where t is open, as in a config, a value keeps the type
+// it is written with, except that a date stays text and does not become a time.
+// An alias is typed where it is defined.
+func asTyped(n *yaml.Node, t reflect.Type) {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch n.Kind {
+	case yaml.DocumentNode:
+		asTyped(n.Content[0], t)
+	case yaml.SequenceNode:
+		if t.Kind() == reflect.Slice {
+			t = t.Elem()
+		} else {
+			t = anyType
+		}
+		for _, item := range n.Content {
+			asTyped(item, t)
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key, value := n.Content[i], n.Content[i+1]
+			if key.Kind == yaml.ScalarNode && key.ShortTag() != "!!merge" {
+				key.Tag = "!!str"
+			}
+			asTyped(value, valueType(t, key.Value))
+		}
+	case yaml.ScalarNode:
+		var b bool
+		switch tag := n.ShortTag(); {
+		case tag == "!!timestamp", t.Kind() == reflect.String && tag != "!!null":
+			n.Tag = "!!str"
+		case t.Kind() == reflect.Bool && n.Decode(&b) == nil:
+			n.Tag, n.Value = "!!bool", strconv.FormatBool(b)
+		}
+	}
+}
+
+var anyType = reflect.TypeFor[any]()
+
+// valueType is the type of the value that t has for key, in JSON.
+func valueType(t reflect.Type, key string) reflect.Type {
+	switch t.Kind() {
+	case reflect.Map:
+		return t.Elem()
+	case reflect.Struct:
+		for f := range t.Fields() {
+			if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name == key {
+				return f.Type
+			}
+		}
+	}
+	return anyType
+}
+
+// ExportPipelineYAML converts a Pipeline model to YAML bytes, without its empty
+// fields.
 func ExportPipelineYAML(p *models.Pipeline) ([]byte, error) {
-	py := PipelineYAML{
-		Version:     yamlFormatVersion,
-		IRVersion:   p.IRVersion,
-		Name:        p.Name,
-		Description: p.Description,
-		Schedule:    p.Schedule,
-		Tags:        p.Tags,
+	asJSON, err := json.Marshal(p)
+	if err != nil {
+		return nil, fmt.Errorf("marshal YAML: %w", err)
 	}
-
-	if !p.Enabled {
-		f := false
-		py.Enabled = &f
+	var doc yaml.Node // JSON is YAML, and a Node keeps its order
+	if err := yaml.Unmarshal(asJSON, &doc); err != nil {
+		return nil, fmt.Errorf("marshal YAML: %w", err)
 	}
-
-	for _, n := range p.Nodes {
-		cleanConfig := stripInternalKeys(n.Config)
-		ny := NodeYAML{
-			ID:           n.ID,
-			Type:         string(n.Type),
-			Name:         n.Name,
-			Config:       cleanConfig,
-			Capabilities: append([]string(nil), n.Capabilities...),
+	if err := blockStyle(&doc); err != nil {
+		return nil, fmt.Errorf("marshal YAML: %w", err)
+	}
+	root := doc.Content[0]
+	keepFields(root, func(key string, value *yaml.Node) bool {
+		if key == "enabled" {
+			return value.Value == "false" // enabled is what an import assumes
 		}
-		if n.Position.X != 0 || n.Position.Y != 0 {
-			ny.Position = &PositionYAML{X: n.Position.X, Y: n.Position.Y}
+		return !yamlServerFields[key] && !emptyYAML(value)
+	})
+	tidyNodes(root)
+
+	// The settings first, as a reader wants them; the graph is long.
+	fields := []*yaml.Node{
+		{Kind: yaml.ScalarNode, Value: "version"},
+		{Kind: yaml.ScalarNode, Value: yamlFormatVersion, Style: yaml.DoubleQuotedStyle},
+	}
+	var graph []*yaml.Node
+	for entry := range slices.Chunk(root.Content, 2) {
+		if key := entry[0].Value; key == "nodes" || key == "edges" {
+			graph = append(graph, entry...)
+		} else {
+			fields = append(fields, entry...)
 		}
-		py.Nodes = append(py.Nodes, ny)
 	}
+	root.Content = append(fields, graph...)
 
-	for _, e := range p.Edges {
-		py.Edges = append(py.Edges, EdgeYAML{From: e.From, To: e.To, Condition: e.Condition})
-	}
-
-	data, err := yaml.Marshal(&py)
+	data, err := yaml.Marshal(&doc)
 	if err != nil {
 		return nil, fmt.Errorf("marshal YAML: %w", err)
 	}
 	return data, nil
 }
 
-// stripInternalKeys returns a shallow copy of the config with internal
-// implementation-detail keys removed so the YAML export stays clean.
-func stripInternalKeys(cfg map[string]any) map[string]any {
-	if len(cfg) == 0 {
-		return cfg
+// tidyNodes drops the empty fields of the nodes and edges in graph, a
+// pipeline or a group, and the config keys that are internal. The rest of a
+// config is the author's, empty values included.
+func tidyNodes(graph *yaml.Node) {
+	notEmpty := func(_ string, value *yaml.Node) bool { return !emptyYAML(value) }
+	for _, edge := range yamlField(graph, "edges") {
+		keepFields(edge, notEmpty)
 	}
-	out := make(map[string]any, len(cfg))
-	for k, v := range cfg {
-		if internalConfigKeys[k] {
-			continue
+	for _, node := range yamlField(graph, "nodes") {
+		keepFields(node, func(key string, value *yaml.Node) bool {
+			switch key {
+			case "config":
+				keepFields(value, func(key string, _ *yaml.Node) bool { return !yamlInternalConfig[key] })
+			case "position":
+				keepFields(value, func(_ string, at *yaml.Node) bool { return at.Value != "0" })
+			}
+			return !emptyYAML(value)
+		})
+		tidyNodes(node)
+	}
+}
+
+// keepFields removes the entries of a mapping that keep refuses.
+func keepFields(mapping *yaml.Node, keep func(key string, value *yaml.Node) bool) {
+	kept := mapping.Content[:0]
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if key, value := mapping.Content[i], mapping.Content[i+1]; keep(key.Value, value) {
+			kept = append(kept, key, value)
 		}
-		out[k] = v
 	}
-	return out
+	mapping.Content = kept
+}
+
+// yamlField is the elements of a mapping's list.
+func yamlField(mapping *yaml.Node, name string) []*yaml.Node {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == name {
+			return mapping.Content[i+1].Content
+		}
+	}
+	return nil
+}
+
+func emptyYAML(n *yaml.Node) bool {
+	if n.Kind == yaml.ScalarNode {
+		return n.Value == "" || n.ShortTag() == "!!null"
+	}
+	return len(n.Content) == 0
+}
+
+// blockStyle undoes the braces and quotes of JSON. Encode decides which text
+// needs quotes in YAML, such as "on" or "06:00", which are not text in YAML 1.1.
+func blockStyle(n *yaml.Node) error {
+	if n.Style = 0; n.Kind == yaml.ScalarNode && n.ShortTag() == "!!str" {
+		return n.Encode(n.Value)
+	}
+	for _, child := range n.Content {
+		if err := blockStyle(child); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validateNodeConfigImport checks required config fields per node type.
