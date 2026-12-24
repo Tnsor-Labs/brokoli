@@ -1259,46 +1259,33 @@ func schedulerStatusHandler(sched *engine.Scheduler, s store.Store) http.Handler
 
 // connectionUsedByHandler handles GET /connections/{connId}/used-by.
 func connectionUsedByHandler(s store.Store) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		connID := chi.URLParam(r, "connId")
-		pipelines, _ := listPipelinesForRequest(s, r)
-		var usedBy []map[string]string
-		for _, p := range pipelines {
-			for _, n := range p.Nodes {
-				if cid, ok := n.Config["conn_id"].(string); ok && cid == connID {
-					usedBy = append(usedBy, map[string]string{"pipeline_id": p.ID, "pipeline_name": p.Name, "node_id": n.ID, "node_name": n.Name})
-				}
-			}
-		}
-		if usedBy == nil {
-			usedBy = []map[string]string{}
-		}
-		writeJSON(w, http.StatusOK, usedBy)
-	}
+	return usedByHandler(s, "connId", engine.NodeUsesConnection)
 }
 
 // variableUsedByHandler handles GET /variables/{key}/used-by.
 func variableUsedByHandler(s store.Store) http.HandlerFunc {
+	return usedByHandler(s, "key", engine.NodeUsesVariable)
+}
+
+// usedByHandler lists the nodes, of the pipelines the caller sees, that use
+// what the URL parameter names.
+func usedByHandler(s store.Store, param string, uses func(models.Node, string) bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		varKey := chi.URLParam(r, "key")
-		pipelines, _ := listPipelinesForRequest(s, r)
-		pattern := "${var." + varKey + "}"
-		var usedBy []map[string]string
+		// An empty list says it is safe to delete, so a failure must not look
+		// like one.
+		pipelines, err := listPipelinesForRequest(s, r)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		name := chi.URLParam(r, param)
+		usedBy := []map[string]string{}
 		for _, p := range pipelines {
 			for _, n := range p.Nodes {
-				// Check all config values for variable references
-				for _, v := range n.Config {
-					if str, ok := v.(string); ok && len(str) > 0 {
-						if strings.Contains(str, pattern) || strings.Contains(str, "{{ var."+varKey+" }}") {
-							usedBy = append(usedBy, map[string]string{"pipeline_id": p.ID, "pipeline_name": p.Name, "node_id": n.ID, "node_name": n.Name})
-							break
-						}
-					}
+				if uses(n, name) {
+					usedBy = append(usedBy, map[string]string{"pipeline_id": p.ID, "pipeline_name": p.Name, "node_id": n.ID, "node_name": n.Name})
 				}
 			}
-		}
-		if usedBy == nil {
-			usedBy = []map[string]string{}
 		}
 		writeJSON(w, http.StatusOK, usedBy)
 	}
