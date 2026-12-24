@@ -45,6 +45,9 @@ reconstruct from git archaeology.
 - **Dependents go on the job queue** on a server that has one, as every other run does. They
   used to run inside the worker that finished the upstream run, beyond its limit of runs. A
   generator that already waits on the queue is not queued again for a later write. _hc12r_
+- **A plugin that does not read its settings no longer fails at random** with `broken pipe`.
+  Its exit status decides. One that ends before it has read the records it was to write
+  still fails. _hc12r_
 - **A plugin no longer sees the server's environment.** It gets `PATH`, `HOME`, `LANG`,
   `LC_*`, `TZ`, `TMPDIR`, the proxy and certificate variables, and what
   `BROKOLI_PLUGIN_PASS_ENV` lists, as code nodes and dbt already do. **After upgrading**, list
