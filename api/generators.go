@@ -132,6 +132,33 @@ func (h *PipelineHandler) noteGenerator(r *http.Request, before, p *models.Pipel
 	}
 }
 
+// SetGeneratorAuthor makes the generator p, as it was just stored, act for the
+// person userID. A distribution calls it after saving a pipeline itself, such
+// as one deployed from a repository, for whoever answers for that. e is the
+// API server's engine. A pipeline that is no generator is left alone.
+//
+// The person's access is checked on every run, not here.
+func SetGeneratorAuthor(e *engine.Engine, p *models.Pipeline, userID string) error {
+	if !engine.IsGenerator(p) {
+		return nil
+	}
+	g, ok := e.PipelineApplier.(*generators)
+	if !ok {
+		return errors.New("this process does not apply generators' results")
+	}
+	digest, err := definitionDigest(p)
+	if err != nil {
+		return err
+	}
+	author := generatorAuthor{UserID: userID, Kind: UserKindPerson, Definition: digest}
+	if g.users != nil {
+		if user, err := g.users.GetUserByID(userID); err == nil {
+			author.Name = user.Username
+		}
+	}
+	return g.gs.setAuthor(p.ID, author)
+}
+
 // managedByGenerator says that p is a generator's to change, or "" when it
 // is not.
 func (h *PipelineHandler) managedByGenerator(p *models.Pipeline) string {
