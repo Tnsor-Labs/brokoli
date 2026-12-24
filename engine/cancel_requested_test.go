@@ -32,7 +32,7 @@ func (s flagReader) RunCancelRequested(id string) (bool, error) {
 	return s.reader.RunCancelRequested(id)
 }
 
-// A running run checks its cancel flag every wave and every few seconds.
+// A running run checks its cancel flag before each node and every few seconds.
 // GetRun also loaded every node run for it; a store that can read the
 // flag alone is asked for that, and any other store still answers.
 func TestTheCancelCheckReadsOnlyTheFlagWhenTheStoreCan(t *testing.T) {

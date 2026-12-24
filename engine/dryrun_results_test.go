@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The nodes of a wave run at once and each records its preview result.
+// Nodes run at once and each records its preview result.
 // The map was written with no lock: a data race, and concurrent map writes
 // end the process. Run under -race, which CI does.
 func TestDryRunResultsAreRecordedConcurrently(t *testing.T) {

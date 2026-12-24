@@ -522,7 +522,7 @@ func (e *Engine) CancelRun(runID string) error {
 	// all be lost (this process can die after the local ctx-cancel but
 	// before the runner finalizes; a relay broadcast is fire-and-forget),
 	// but this conditional row write cannot. The Runner re-checks the flag
-	// at every wave boundary and recovery honors it when closing out a run
+	// before it starts a node, and recovery honors it when closing out a run
 	// with no recoverable path, so a cancel that gets this far always
 	// converges to cancelled. Returns false (nothing written) for terminal
 	// or missing runs — the error paths below still report those.
@@ -624,7 +624,7 @@ func (e *Engine) CancelRun(runID string) error {
 				return nil
 			}
 			// It woke: record the intent now that it is running, so its
-			// Runner stops at the next wave boundary.
+			// Runner starts no more nodes.
 			if requester, ok := e.store.(store.RunCancelRequester); ok {
 				if persisted, rErr := requester.RequestRunCancel(runID); rErr == nil && persisted {
 					intentPersisted = true
@@ -648,7 +648,7 @@ func (e *Engine) CancelRun(runID string) error {
 		return nil
 	}
 	// No broadcaster, but the durable intent is persisted: the owning
-	// Runner picks it up at its next wave boundary, so the cancel succeeds
+	// Runner picks it up before its next node, so the cancel succeeds
 	// — with node-boundary latency instead of the broadcaster's immediacy.
 	if intentPersisted {
 		return nil

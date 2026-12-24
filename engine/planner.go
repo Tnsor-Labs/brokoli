@@ -4,8 +4,8 @@ package engine
 // the physical plan the engine would schedule. This slice produces the
 // plan on demand for explanation before execution — it does not persist
 // instances or drive dispatch. It mirrors the runner's real semantics
-// so the explanation is truthful: stages are the same Kahn waves the
-// runner executes in, and each node's work-unit shape is read from the
+// so the explanation is truthful: a node is in the first stage that comes
+// after every node it waits for, and its work-unit shape is read from the
 // same config the handlers read (pagination execution policy, expansion
 // blocks).
 
@@ -258,9 +258,8 @@ func TopoOrderedNodes(nodes []models.Node, edges []models.Edge) []models.Node {
 }
 
 // topoWaves groups nodes into dependency waves (Kahn by level): every
-// node in wave i has all its predecessors in waves < i. This is the same
-// wave structure the runner schedules in, so stage boundaries in the
-// plan match real execution order.
+// node in wave i has all its predecessors in waves < i. The runner does not
+// wait for a whole wave: a node starts when its own predecessors have ended.
 func topoWaves(nodes []models.Node, edges []models.Edge) ([][]models.Node, error) {
 	byID := make(map[string]models.Node, len(nodes))
 	indeg := make(map[string]int, len(nodes))

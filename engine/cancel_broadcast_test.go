@@ -264,7 +264,7 @@ func (x *tallyExecutor) count() int {
 // TestCancelRun_DurableIntent_NoRelay proves a cancel for a run executing
 // in another process succeeds WITHOUT a broadcaster, via the durable
 // cancel_requested flag: intent is persisted, CancelRun reports success,
-// and the owning Runner converges at its next wave boundary (proven
+// and the owning Runner converges before its next node (proven
 // separately below). Before the flag existed this path was a hard error.
 func TestCancelRun_DurableIntent_NoRelay(t *testing.T) {
 	eng, s := newExecCtxTestEngine(t)
@@ -292,12 +292,12 @@ func TestCancelRun_DurableIntent_NoRelay(t *testing.T) {
 	}
 }
 
-// TestRunner_HonorsDurableCancelIntentAtWaveBoundary proves the
+// TestRunner_HonorsDurableCancelIntentBeforeTheNextNode proves the
 // convergence half: a Runner whose run has cancel_requested set — a lost
 // broadcast, or a cancel issued while no process owned the run —
-// cancels at the next wave boundary. The downstream node never executes
+// cancels before the next node. The downstream node never executes
 // and the run finalizes as cancelled.
-func TestRunner_HonorsDurableCancelIntentAtWaveBoundary(t *testing.T) {
+func TestRunner_HonorsDurableCancelIntentBeforeTheNextNode(t *testing.T) {
 	eng, s := newExecCtxTestEngine(t)
 
 	gate := &gateExecutor{nodeType: "gate", startedCh: make(chan struct{}), proceed: make(chan struct{})}
@@ -305,7 +305,7 @@ func TestRunner_HonorsDurableCancelIntentAtWaveBoundary(t *testing.T) {
 	eng.Executors = []extensions.NodeExecutor{gate, tail}
 
 	pipe := &models.Pipeline{
-		ID: "p-wave-intent", Name: "Wave Intent", Enabled: true,
+		ID: "p-next-node-intent", Name: "Next Node Intent", Enabled: true,
 		Nodes: []models.Node{
 			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": execCtxSourceCSV(t), "format": "csv"}},
 			{ID: "gate", Type: models.NodeType("gate"), Name: "Gate"},
@@ -346,7 +346,7 @@ func TestRunner_HonorsDurableCancelIntentAtWaveBoundary(t *testing.T) {
 			t.Fatalf("run finalized as %s, want cancelled", stored.Status)
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("run stuck in %s; wave-boundary intent check never fired", stored.Status)
+			t.Fatalf("run stuck in %s; the check before each node never fired", stored.Status)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -490,7 +490,7 @@ func TestRunnerCancelBeforeExecuteIsDurable(t *testing.T) {
 }
 
 // TestRunner_CancelIntentWatcherFiresMidNode is the live-found regression:
-// a single-node pipeline mid-execution has no wave boundary, so when the
+// a single-node pipeline mid-execution has no next node, so when the
 // broadcaster transport is down (a Redis restart used to kill every subscriber
 // permanently), a durably-recorded cancel was never observed and the run
 // completed. The watcher polls the flag DURING execution: the gate node
