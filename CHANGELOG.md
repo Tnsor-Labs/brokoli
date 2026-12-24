@@ -64,6 +64,11 @@ reconstruct from git archaeology.
   first and reported success. It now reads the tables and columns from both databases and
   copies in one transaction, so a failure leaves the target as it was. A target that is in
   use is refused unless `--overwrite` is given. _hc12r_
+- **"Used by" finds every use of a connection or variable.** The list that is shown before you
+  delete one missed the source and destination of a `migrate` step, a `pool`, the steps of a
+  group, values inside lists and objects, and references with a filter such as
+  `${var.name|date:YYYY}`. If the pipelines could not be read, it said that nothing used it.
+  _hc12r_
 - **Dependents go on the job queue** on a server that has one, as every other run does. They
   used to run inside the worker that finished the upstream run, beyond its limit of runs. A
   generator that already waits on the queue is not queued again for a later write. _hc12r_
