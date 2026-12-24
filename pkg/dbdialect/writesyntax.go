@@ -54,6 +54,10 @@ type WriteSyntax struct {
 	// generator instead. The generic dialect stays plain, since nothing is
 	// known about the server it speaks to.
 	CreateIfNotExists bool
+	// KeyTextType is the type of a text column in a primary key, where the
+	// plain one cannot be in an index. MySQL refuses TEXT there, and
+	// rejects a value longer than the column rather than cutting it.
+	KeyTextType string
 }
 
 // StatementWriter is the write-vocabulary capability. Every registered
@@ -84,7 +88,7 @@ func (mysqld) WriteSyntax() WriteSyntax {
 			"INTEGER": "INT", "BIGINT": "BIGINT", "FLOAT": "DOUBLE", "BOOLEAN": "BOOLEAN",
 			"TEXT": "TEXT", "TIMESTAMP": "DATETIME"},
 		TSLayout: "2006-01-02 15:04:05.999999", TSUTC: true,
-		CreateIfNotExists: true,
+		CreateIfNotExists: true, KeyTextType: "VARCHAR(255)",
 	}
 }
 

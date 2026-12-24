@@ -302,9 +302,11 @@ func TestCanonicalTypeRoundTrip(t *testing.T) {
 		{"BOOL", 0, 0, false, dbdialect.TypeBool, 0, "BOOLEAN", true},
 		{"TEXT", 0, 0, false, dbdialect.TypeText, 0, "TEXT", true},
 		{"TIMESTAMP", 0, 0, false, dbdialect.TypeTimestamp, 0, "DATETIME(6)", true},
-		// The two that must refuse rather than degrade.
+		// No precision declared: the widest there is. pgx says 65535.
+		{"NUMERIC", 0, 0, false, dbdialect.TypeDecimal, 0, "DECIMAL(65,30)", true},
+		{"NUMERIC", 65535, 65531, true, dbdialect.TypeDecimal, 0, "DECIMAL(65,30)", true},
+		// This one must refuse rather than degrade.
 		{"TIMESTAMPTZ", 0, 0, false, dbdialect.TypeTimestampTZ, 0, "", false},
-		{"NUMERIC", 0, 0, false, dbdialect.TypeDecimal, 0, "", false},
 	}
 	for _, c := range cases {
 		got := pgr.CanonicalType(c.srcName, c.precision, c.scale, c.precisionOK, 0, false, true)

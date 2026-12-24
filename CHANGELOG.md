@@ -91,6 +91,11 @@ reconstruct from git archaeology.
   than most callers wait, and answered a failed run with a 500 and the run's error. It
   answers 202 with the `run_id` now, as starting a run does, and the run goes to the job
   queue where there is one. _hc12r_
+- **`create_table` works in more cases.** A PostgreSQL `numeric` without a precision asked
+  for a precision of 65535. `migrate` could not create a table in SQLite, SQL Server and
+  other databases without a type mapping, where `sink_db` could; it now infers the types
+  from the values too. An upsert into MySQL failed if the table did not exist yet, or if a
+  key was text, which now becomes `VARCHAR(255)`. _hc12r_
 - **Revoking a webhook token in the editor revokes it.** After Revoke and Save the
   old token still started runs. In the API, `"webhook_token": null` on a save removes the
   token; leaving it out still keeps it. _hc12r_

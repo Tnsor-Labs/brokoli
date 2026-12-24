@@ -25,7 +25,9 @@ func (postgres) CanonicalType(name string, precision, scale int64, precisionOK b
 		c.Class, c.Bits = TypeFloat, 64
 	case "NUMERIC", "DECIMAL", "MONEY":
 		c.Class = TypeDecimal
-		if precisionOK {
+		// A numeric declared without a precision has none to report, and pgx
+		// answers with 65535. Postgres allows 1000 at most.
+		if precisionOK && precision <= 1000 {
 			c.Precision, c.Scale = int(precision), int(scale)
 		}
 	case "TEXT", "VARCHAR", "CHAR", "BPCHAR", "NAME", "CITEXT":
