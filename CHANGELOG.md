@@ -55,6 +55,12 @@ reconstruct from git archaeology.
 - **`lz4` is at a version that its author stands by.** The one before could lose data when a
   stream was read in part and then copied. Brokoli and its drivers do not read that way, so
   no run was affected. _hc12r_
+- **The health check and the recovery sweep cost the same however much history there is.**
+  `/health` loaded every pipeline on the server for each probe: 0.6 seconds with 2,000 of
+  them, and 2 ms now. When the database does not answer, the reason is in the log and no
+  longer in the response, which anyone can read. The sweep for interrupted runs, every 20
+  seconds, read the whole run history, and now reads a small index of the unfinished runs.
+  The index is made on the first start after the upgrade. _hc12r_
 - **A dependency can name its upstream by `pipeline_id`**, in `depends_on` and in
   `dependency_rules`. Only the server's own id was accepted, which a pipeline in a file does not
   know, and the SDKs' examples were refused. _hc12r_

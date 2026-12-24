@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -39,13 +40,18 @@ func MetricsMiddleware(m *Metrics) func(http.Handler) http.Handler {
 }
 
 // HealthHandler returns 200 if the server is alive and DB is reachable.
+//
+// Anyone may call it, and probes do every few seconds, so it asks the
+// database for one row: it used to load every pipeline on the server. The
+// reason of a failure is logged and not answered, because a database error
+// can name hosts and users.
 func HealthHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		_, err := s.ListPipelines()
-		if err != nil {
+		if err := s.Ping(r.Context()); err != nil {
+			log.Printf("health: the database does not answer: %v", err)
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 				"status": "unhealthy",
-				"error":  err.Error(),
+				"error":  "database unavailable",
 			})
 			return
 		}

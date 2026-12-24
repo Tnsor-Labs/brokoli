@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"math"
@@ -870,6 +871,9 @@ type TemplateStore interface {
 
 // LifecycleStore is process-level store lifecycle.
 type LifecycleStore interface {
+	// Ping reports whether the store answers. It reads one row, so a probe
+	// can call it every few seconds.
+	Ping(ctx context.Context) error
 	Close() error
 	RawDB() any // returns *sql.DB for extensions
 }

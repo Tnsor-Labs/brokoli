@@ -47,8 +47,6 @@ var rawTenantCallAllowlist = map[string]int{
 	"agent_trigger_dispatch.go: match: GetRun":                       1,
 	"agent_trigger_raise.go: raise: GetPipeline":                     1,
 	"agent_trigger_raise.go: raise: GetRun":                          1,
-	// Health probe: a store round trip; no tenant data is returned.
-	"observability.go: HealthHandler: ListPipelines": 1,
 	// A webhook is authenticated by the pipeline's own token, not a
 	// person, so there is no request scope.
 	"handlers_misc.go: webhookTriggerHandler: GetPipeline": 1,
