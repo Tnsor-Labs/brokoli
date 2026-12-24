@@ -16,6 +16,8 @@ reconstruct from git archaeology.
 - **`lz4` is at a version that its author stands by.** The one before could lose data when a
   stream was read in part and then copied. Brokoli and its drivers do not read that way, so
   no run was affected. _hc12r_
+- **`chi` 5.5.0**, for GHSA-rjr7-jggh-pgcp. The advisory is about its `RealIP` middleware,
+  which Brokoli does not use. _hc12r_
 
 ## [0.31.0] - 2026-12-24
 
