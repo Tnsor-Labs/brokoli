@@ -118,6 +118,7 @@ func TestRunner_Cancel_KillsPluginThatIgnoresSIGTERM(t *testing.T) {
 func TestRunner_Spec_KillsPluginThatIgnoresSIGTERM(t *testing.T) {
 	const grace = 300 * time.Millisecond
 	t.Setenv("SLOW_SPEC_HANG", "1") // make `spec` ignore SIGTERM and hold
+	t.Setenv("BROKOLI_PLUGIN_PASS_ENV", "SLOW_SPEC_HANG")
 
 	runner := NewRunner(slowPlugin(t), 30*time.Second)
 	runner.terminationGrace = grace

@@ -45,6 +45,11 @@ reconstruct from git archaeology.
 - **Dependents go on the job queue** on a server that has one, as every other run does. They
   used to run inside the worker that finished the upstream run, beyond its limit of runs. A
   generator that already waits on the queue is not queued again for a later write. _hc12r_
+- **A plugin no longer sees the server's environment.** It gets `PATH`, `HOME`, `LANG`,
+  `LC_*`, `TZ`, `TMPDIR`, the proxy and certificate variables, and what
+  `BROKOLI_PLUGIN_PASS_ENV` lists, as code nodes and dbt already do. **After upgrading**, list
+  there any other variable a plugin reads, such as `AWS_PROFILE`; `*` passes all. The
+  server's encryption key, signing secret and database URL are never passed. _hc12r_
 - **A run put back on the queue** after a lost delivery or a crash goes to a worker that has
   the drivers it needs, as it did the first time. _hc12r_
 - **Moving a file in S3 after reading it** (`after_read`) no longer deletes a newer version

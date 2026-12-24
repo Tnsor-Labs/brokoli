@@ -7,17 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"sync"
 	"time"
-)
 
-// osEnviron wraps os.Environ to keep the single-line stub visible in
-// runner source without importing "os" at the top of the file just
-// for this one use. Tests can't stub this out today — if we need
-// that later, promote it to a package-level variable.
-func osEnviron() []string { return os.Environ() }
+	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
+)
 
 // pluginTerminationGrace bounds how long a plugin has to shut down
 // cleanly after the host asks it to stop. On cancellation or timeout the
@@ -181,7 +176,7 @@ func (r *Runner) Run(ctx context.Context, cmd Command, stdinJSON []byte, extraSt
 	proc := exec.CommandContext(ctx, r.manifest.BinaryPath(), args...)
 	// Preserve PATH etc. but don't leak the host's entire environment —
 	// we'll need to revisit this once we add secret injection.
-	proc.Env = minimalEnv()
+	proc.Env = pluginEnv()
 	// Run from the plugin's own directory: interpreted payloads reference
 	// their entrypoint and vendored modules relative to it, and nothing
 	// in the protocol ever promised the host's working directory.
@@ -525,7 +520,7 @@ func (r *Runner) Spec(ctx context.Context) ([]byte, error) {
 	args := append([]string{}, r.manifest.Args...)
 	args = append(args, string(CmdSpec))
 	proc := exec.CommandContext(ctx, r.manifest.BinaryPath(), args...)
-	proc.Env = minimalEnv()
+	proc.Env = pluginEnv()
 	// Run from the plugin's own directory: interpreted payloads reference
 	// their entrypoint and vendored modules relative to it, and nothing
 	// in the protocol ever promised the host's working directory.
@@ -546,18 +541,18 @@ func (r *Runner) Spec(ctx context.Context) ([]byte, error) {
 	return out, nil
 }
 
-// minimalEnv returns the env vars we pass to plugins. Keeping this
-// centralized so secret-injection changes (a planned EE feature) land
-// in exactly one place.
+// pluginEnv is the environment a plugin starts with. A plugin is third-party
+// code, so it gets what other such code gets (codeexec.AllowlistedEnv): a
+// baseline that finds an interpreter, the network settings below, and the
+// names the operator lists in BROKOLI_PLUGIN_PASS_ENV. The server's own keys
+// never reach it.
 //
-// Phase 1: inherit the parent process's environment so plugins can
-// find python3, node, tools in PATH, etc. This is the "trust the
-// local box" mode — fine for OSS single-binary deployments.
-//
-// Phase 2 (EE): filter to an allowlist (PATH, HOME, LANG, TZ) plus
-// plugin-specific injections from Vault / Secrets Manager. Plugins
-// that need more will have to declare it in the manifest and go
-// through the secret provider.
-func minimalEnv() []string {
-	return osEnviron()
+// A plugin talks to the outside, so it also gets the variables that say how:
+// without them it fails behind a proxy or a private certificate authority.
+func pluginEnv() []string {
+	return codeexec.AllowlistedEnv("BROKOLI_PLUGIN_PASS_ENV",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+		"http_proxy", "https_proxy", "no_proxy", "all_proxy",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+		"PYTHONIOENCODING")
 }
