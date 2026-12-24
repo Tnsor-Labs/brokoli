@@ -45,13 +45,6 @@ reconstruct from git archaeology.
   runs, keeps the parameters that the pipeline declares, and says who asked for it. _hc12r_
 - **A run request that cannot be read is refused** with a 400. The run started without the
   parameters in it. _hc12r_
-- **A webhook call answers at once.** It held the connection until the run had ended, longer
-  than most callers wait, and answered a failed run with a 500 and the run's error. It
-  answers 202 with the `run_id` now, as starting a run does, and the run goes to the job
-  queue where there is one. _hc12r_
-- **Revoking a webhook token in the editor revokes it.** After Revoke and Save the
-  old token still started runs. In the API, `"webhook_token": null` on a save removes the
-  token; leaving it out still keeps it. _hc12r_
 - **More runs start what depends on them.** A pipeline that triggers on another's failure or
   completion did not start when the other run was cancelled while it waited or was queued,
   was refused by a worker, or was finished by recovery after a crash. _hc12r_
@@ -72,6 +65,13 @@ reconstruct from git archaeology.
   `BROKOLI_PLUGIN_PASS_ENV` lists, as code nodes and dbt already do. **After upgrading**, list
   there any other variable a plugin reads, such as `AWS_PROFILE`; `*` passes all. The
   server's encryption key, signing secret and database URL are never passed. _hc12r_
+- **A webhook call answers at once.** It held the connection until the run had ended, longer
+  than most callers wait, and answered a failed run with a 500 and the run's error. It
+  answers 202 with the `run_id` now, as starting a run does, and the run goes to the job
+  queue where there is one. _hc12r_
+- **Revoking a webhook token in the editor revokes it.** After Revoke and Save the
+  old token still started runs. In the API, `"webhook_token": null` on a save removes the
+  token; leaving it out still keeps it. _hc12r_
 - **A run put back on the queue** after a lost delivery or a crash goes to a worker that has
   the drivers it needs, as it did the first time. _hc12r_
 - **Moving a file in S3 after reading it** (`after_read`) no longer deletes a newer version
