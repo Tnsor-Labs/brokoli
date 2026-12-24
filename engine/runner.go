@@ -75,7 +75,7 @@ type Runner struct {
 	dryRun               bool
 	dryRunMaxRows        int
 	// dryRunResults is written through recordDryRun, under dryRunMu:
-	// the nodes of a wave run at once.
+	// nodes run at once.
 	dryRunResults map[string]*DryRunNodeResult
 	dryRunMu      sync.Mutex
 	// logs batches the log lines nodes write concurrently (logBatcher).
@@ -230,23 +230,6 @@ type Runner struct {
 	// is done with it, whatever its status then is. Nil for a preview.
 	onStart, onEnd func(*models.Pipeline, *models.Run)
 }
-
-type edgeResolution uint8
-
-const (
-	edgeUnresolved edgeResolution = iota
-	edgeInactive
-	edgeActive
-)
-
-type nodeScheduleState uint8
-
-const (
-	nodePending nodeScheduleState = iota
-	nodeQueued
-	nodeExecuted
-	nodeSkipped
-)
 
 type nodeExecutionResult struct {
 	output    *common.DataSet
@@ -441,262 +424,40 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 	r.varCtx = runVariableContext(r.pipe, r.run, r.params, r.varStore, now)
 	r.varCtx.onSecret = func(value string) { addRunSecret(r.run.ID, value) }
 
-	// Build the runtime graph. Edges resolve active or inactive; data
-	// emptiness never stands in for control flow.
-	incoming := make(map[string][]int)
-	outgoing := make(map[string][]int)
-	unresolvedInputs := make(map[string]int)
-	activeInputs := make(map[string]int)
-	nodeStates := make(map[string]nodeScheduleState)
-	for _, n := range r.pipe.Nodes {
-		nodeStates[n.ID] = nodePending
-	}
-	for i, e := range r.pipe.Edges {
-		incoming[e.To] = append(incoming[e.To], i)
-		outgoing[e.From] = append(outgoing[e.From], i)
-		unresolvedInputs[e.To]++
-	}
-	edgeStates := make([]edgeResolution, len(r.pipe.Edges))
-	routingEnabled := models.IRVersionAtLeast(r.pipe.IRVersion, models.ConditionalEdgesIRVersion)
+	// The watcher sees a cancel that is asked for while nodes run;
+	// runNodes sees one before it starts more.
+	defer r.startCancelIntentWatcher()()
 
-	// Outputs map (thread-safe)
-	// Node results for the rest of the run. Large outputs are written to
-	// the artifact store and read back on demand rather than held for the
-	// whole run — see nodeOutputs and Tnsor-Labs/brokoli#38.
-	outputs := r.newOutputs()
-
-	maxParallel := defaultMaxParallelNodes(r)
-	sem := make(chan struct{}, maxParallel)
-
-	var runErr error
-	terminalNodes := 0
-
-	resolveEdge := func(edgeIndex int, active bool) error {
-		if edgeIndex < 0 || edgeIndex >= len(edgeStates) {
-			return fmt.Errorf("scheduler resolved invalid edge index %d", edgeIndex)
-		}
-		if edgeStates[edgeIndex] != edgeUnresolved {
-			return fmt.Errorf("scheduler resolved edge %d more than once", edgeIndex)
-		}
-		edge := r.pipe.Edges[edgeIndex]
-		if active {
-			edgeStates[edgeIndex] = edgeActive
-			activeInputs[edge.To]++
-		} else {
-			edgeStates[edgeIndex] = edgeInactive
-		}
-		unresolvedInputs[edge.To]--
-		if unresolvedInputs[edge.To] < 0 {
-			return fmt.Errorf("scheduler input count underflow for node %s", edge.To)
-		}
-		return nil
-	}
-
-	// Watch the durable cancel flag while nodes execute — see
-	// startCancelIntentWatcher for why the wave-boundary check below is
-	// not enough on its own.
-	stopIntentWatcher := r.startCancelIntentWatcher()
-	defer stopIntentWatcher()
-
-	for terminalNodes < len(r.pipe.Nodes) {
-		// Durable cancel intent (store.RunCancelRequester): a cancel whose
-		// delivery was lost — relay message dropped, or requested while no
-		// process owned the run — still lands here, at the next wave
-		// boundary. One cheap primary-key read per wave; a read failure is
-		// ignored (the relay and local paths remain the fast, primary
-		// mechanisms — this is the convergence backstop).
-		if r.run != nil && r.cancelRequested(r.run.ID) {
-			r.Cancel()
-		}
-
-		// Check if cancelled
-		if r.ctx.Err() != nil {
-			runErr = ErrRunCancelled
-			break
-		}
-
-		// Resolve skip chains before each execution wave. A node runs only
-		// after every incoming edge resolves and at least one is active.
-		var ready []models.Node
-		for {
-			madeProgress := false
-			for _, node := range r.pipe.Nodes {
-				if nodeStates[node.ID] != nodePending {
-					continue
-				}
-				inputCount := len(incoming[node.ID])
-				if inputCount == 0 || (unresolvedInputs[node.ID] == 0 && activeInputs[node.ID] > 0) {
-					if node.Type == models.NodeTypeJoin && inputCount > 0 && activeInputs[node.ID] != inputCount {
-						runErr = fmt.Errorf("join node %s (%s) has an inactive required input: %d of %d inputs active", node.Name, node.ID, activeInputs[node.ID], inputCount)
-						break
-					}
-					nodeStates[node.ID] = nodeQueued
-					ready = append(ready, node)
-					madeProgress = true
-					continue
-				}
-				if inputCount > 0 && unresolvedInputs[node.ID] == 0 {
-					readyAt := time.Now().UTC()
-					if err := r.persistSkippedNode(node, readyAt); err != nil {
-						runErr = err
-						break
-					}
-					nodeStates[node.ID] = nodeSkipped
-					terminalNodes++
-					for _, edgeIndex := range outgoing[node.ID] {
-						if err := resolveEdge(edgeIndex, false); err != nil {
-							runErr = err
-							break
-						}
-					}
-					if runErr != nil {
-						break
-					}
-					madeProgress = true
-				}
-			}
-			if runErr != nil || !madeProgress {
-				break
-			}
-		}
-		if runErr != nil {
-			if r.ctx.Err() != nil {
-				break
-			}
-			return r.run, r.failRun(runErr)
-		}
-		if len(ready) == 0 {
-			var unresolved []string
-			for _, node := range r.pipe.Nodes {
-				if nodeStates[node.ID] == nodePending || nodeStates[node.ID] == nodeQueued {
-					unresolved = append(unresolved, fmt.Sprintf("%s(unresolved=%d,active=%d)", node.ID, unresolvedInputs[node.ID], activeInputs[node.ID]))
-				}
-			}
-			runErr = fmt.Errorf("scheduler stalled with unresolved nodes: %s", strings.Join(unresolved, ", "))
-			return r.run, r.failRun(runErr)
-		}
-
-		// Execute ready nodes in parallel
-		var wg sync.WaitGroup
-		type completedNode struct {
-			node      models.Node
-			condition *bool
-			err       error
-		}
-		completedCh := make(chan completedNode, len(ready))
-		readyAt := time.Now().UTC() // all nodes in this wave became ready at this moment
-
-		for _, node := range ready {
-			wg.Add(1)
-			sem <- struct{}{} // acquire semaphore
-			go func(n models.Node) {
-				defer wg.Done()
-				defer func() { <-sem }() // release semaphore
-				var decision *bool
-				var nodeErr error
-				defer func() {
-					if rec := recover(); rec != nil {
-						r.log(n.ID, models.LogLevelError, "PANIC in node %s: %v", n.Name, rec)
-						nodeErr = fmt.Errorf("node %s panicked: %v", n.Name, rec)
-					}
-					completedCh <- completedNode{node: n, condition: decision, err: nodeErr}
-				}()
-
-				// Check cancellation before starting node
-				if r.ctx.Err() != nil {
-					nodeErr = ErrRunCancelled
-					return
-				}
-
-				decision, nodeErr = r.executeNode(n, outputs, edgeStates, readyAt)
-			}(node)
-		}
-
-		wg.Wait()
-		close(completedCh)
-
-		var completed []completedNode
-		for result := range completedCh {
-			completed = append(completed, result)
-			if result.err != nil && runErr == nil {
-				runErr = result.err
-				break
-			}
-		}
-		if runErr != nil {
-			if park, ok := errors.AsType[*WaitParkError](runErr); ok {
-				return r.run, r.parkRun(park)
-			}
-			return r.run, r.failRun(runErr)
-		}
-
-		// Release outgoing edges only after the whole wave succeeds.
-		for _, result := range completed {
-			nodeStates[result.node.ID] = nodeExecuted
-			terminalNodes++
-			for _, edgeIndex := range outgoing[result.node.ID] {
-				edge := r.pipe.Edges[edgeIndex]
-				active := true
-				if routingEnabled && edge.Condition != nil {
-					if result.node.Type != models.NodeTypeCondition {
-						runErr = fmt.Errorf("conditional edge %s -> %s originates from non-condition node", edge.From, edge.To)
-						break
-					}
-					if result.condition == nil {
-						runErr = fmt.Errorf("condition node %s (%s) completed without a routing decision", result.node.Name, result.node.ID)
-						break
-					}
-					active = *edge.Condition == *result.condition
-				}
-				if err := resolveEdge(edgeIndex, active); err != nil {
-					runErr = err
-					break
-				}
-			}
-			if runErr != nil {
-				break
-			}
-		}
-		if runErr != nil {
-			return r.run, r.failRun(runErr)
-		}
-	}
-
-	finishTime := time.Now().UTC()
-
-	// Check if already cancelled (by CancelRun)
-	if r.ctx.Err() != nil {
+	// Large outputs are written to the artifact store and read back when a
+	// node needs them, not held for the whole run (Tnsor-Labs/brokoli#38).
+	err = r.runNodes(r.newOutputs())
+	switch parked, isParked := errors.AsType[*WaitParkError](err); {
+	case r.ctx.Err() != nil:
 		return r.run, r.finalizeCancelled()
+	case isParked:
+		return r.run, r.parkRun(parked)
+	case err != nil:
+		return r.run, r.failRun(err)
+	default:
+		return r.run, r.succeedRun()
 	}
+}
 
-	// The loop leaves with an error only once the run is cancelled, which
-	// returned above; every failure returns through failRun inside it.
-	// This keeps that true should a later change add an exit: a failure
-	// has one way out, so what a failed run does is decided in one place.
-	if runErr != nil {
-		if park, ok := errors.AsType[*WaitParkError](runErr); ok {
-			return r.run, r.parkRun(park)
-		}
-		return r.run, r.failRun(runErr)
-	}
-
+func (r *Runner) succeedRun() error {
+	finishTime := time.Now().UTC()
 	// Before the run is marked successful, so the next one does not find the
 	// files still there.
 	r.archiveFiles(r.ctx)
 	r.flushLogs()
 	r.run.Status = models.RunStatusSuccess
 	r.run.FinishedAt = &finishTime
-	// A run put back on the queue by recovery carries that explanation in
-	// run.Error (see recovery_requeue.go). It describes the execution that
-	// was interrupted, not this one, so leaving it here makes a successful
-	// run render with a recovery error against it -- which is how a healthy
-	// re-queued run came to look broken in the run view. The audit trail is
-	// not lost: the run.recovery_requeued event keeps it, timestamped, and
-	// a run that fails still records its own error below.
+	// Recovery writes why it put a run back on the queue into run.Error (see
+	// recovery_requeue.go). That is about the execution that was
+	// interrupted, not this one; the run.recovery_requeued event keeps it.
 	r.run.Error = ""
 	crashAt(crashPointBeforeRunTerminalPersist, "")
 	if err := r.store.UpdateRun(r.run); err != nil {
-		return r.run, fmt.Errorf("persist successful run: %w", err)
+		return fmt.Errorf("persist successful run: %w", err)
 	}
 	r.appendEvent(models.RunEvent{
 		RunID:     r.run.ID,
@@ -714,7 +475,7 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 	NotifyPipelineEvent(r.pipe, r.run, "run.completed", "")
 	common.SLog().Info("run finished", common.RunAttr(r.run.ID), common.PipelineAttr(r.pipe.ID),
 		"status", models.RunStatusSuccess)
-	return r.run, nil
+	return nil
 }
 
 // executeNode runs one node to its end: it reuses, retries and records it,
@@ -1272,17 +1033,10 @@ var cancelIntentPollInterval = 5 * time.Second
 // WHILE nodes execute, cancelling the run context the moment it appears.
 // Returns a stop func for the caller to defer.
 //
-// This is the mid-node half of the durable-intent design. The wave-
-// boundary check catches a lost cancel between nodes, but a single-node
-// pipeline mid-execution has no boundary — found live when a Redis
-// restart killed every pod's relay subscription (see brokoli-ee's relay
-// resilience fix): cancels returned 200, intent was durably recorded,
-// and a 45-second single-node run still completed because nothing looked
-// at the flag until the run was already over. With the watcher, ANY run
-// converges within cancelIntentPollInterval of the intent landing, no
-// matter what the relay transport is doing and no matter the pipeline's
-// shape — the relay becomes a latency optimization, not a correctness
-// dependency.
+// runNodes looks at the flag before it starts a node, which is not enough
+// while one node runs for a long time: a message that was lost then left a
+// cancelled run going to its end. With this a run converges within
+// cancelIntentPollInterval, whatever happens to the message.
 func (r *Runner) startCancelIntentWatcher() func() {
 	if r.run == nil || r.store == nil {
 		return func() {}
@@ -1383,7 +1137,7 @@ func (r *Runner) finalizeCancelled() error {
 func (r *Runner) failRun(err error) error {
 	// Cancellation wins over failure, no matter which exit path noticed the
 	// node error first. When CancelRun fires while a node is in flight, the
-	// node fails with "pipeline cancelled" and the wave loop exits through
+	// node fails with "pipeline cancelled" and the run exits through
 	// here — without this guard the run would be persisted as FAILED (plus
 	// DLQ entry, failure alert, and critical notification) whenever this
 	// goroutine won the UpdateRun race against CancelRun's own cancelled
@@ -1397,8 +1151,8 @@ func (r *Runner) failRun(err error) error {
 	finishTime := time.Now().UTC()
 	r.run.Status = models.RunStatusFailed
 	r.run.FinishedAt = &finishTime
-	// Same reason as the wave-loop exit above: the run carries why, so a
-	// reader of the run does not have to go to the event log for it.
+	// The run carries why, so a reader of it does not have to go to the
+	// event log.
 	// Everything below leaves the run as text -- the run row, events,
 	// alerts, notifications, the DLQ -- so it is the redacted message.
 	msg := r.redact(err.Error())
@@ -1417,9 +1171,7 @@ func (r *Runner) failRun(err error) error {
 	})
 	r.emit(models.Event{Type: models.EventRunFailed, RunID: r.run.ID, PipelineID: r.pipe.ID, Error: msg})
 	r.raiseFailureAlert(errors.New(msg))
-	// on_failure was fired only from a block after the wave loop that no
-	// failure reached, so a failed run never called it. The URL is the
-	// pipeline author's, outside Brokoli: it gets the redacted message.
+	// The URL is the pipeline author's, outside Brokoli: it gets the redacted message.
 	r.fireHook("on_failure", map[string]string{"error": msg})
 	r.sendNotification("run.failed", "critical", fmt.Sprintf("Pipeline \"%s\" failed", r.pipe.Name), msg)
 	NotifyPipelineEvent(r.pipe, r.run, "run.failed", msg)

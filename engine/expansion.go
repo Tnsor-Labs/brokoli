@@ -4,7 +4,7 @@
 // ── The architectural tension, and how it's resolved here ──────────────
 //
 // engine/runner.go's Execute schedules the pipeline as a STATIC DAG: Kahn's-
-// algorithm wave scheduling over pipe.Edges, where every node produces
+// algorithm over pipe.Edges, where every node produces
 // exactly one *common.DataSet consumed by its statically-known downstream
 // edges. `.expand()`'s fan-out count is only known at RUNTIME (it depends on
 // the size of an upstream collection) — a real mismatch with that model, not

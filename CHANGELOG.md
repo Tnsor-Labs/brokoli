@@ -35,6 +35,10 @@ reconstruct from git archaeology.
   proxy that you trust. What the header said is in the entry's metadata, as
   `forwarded_for`. If Brokoli runs behind a proxy, set `BROKOLI_TRUSTED_PROXIES` when you
   upgrade. #1196. _hc12r_
+- **A node starts as soon as the nodes before it have ended.** It waited for every node that
+  was running at the time, so a short branch went at the pace of the longest one beside it.
+  When a node fails, nodes on other branches may have got further than before; no new ones
+  start. _hc12r_
 - **The rate limit counts an IPv6 /64 network as one caller**, since one caller usually has
   that many addresses. _hc12r_
 

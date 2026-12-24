@@ -426,9 +426,8 @@ func (e *Engine) recoverRun(run *models.Run, attemptStore store.ExecutionAttempt
 		outcome, ferr := e.finalizeRecoveredRun(run, models.RunStatusSuccess, "")
 		return outcome, reclaimed, ferr
 	case ambiguousNode == "" && failedNode != nil:
-		// A definite node failure explains why any later-wave nodes never
-		// started (Runner.Execute aborts the whole run on the first node
-		// error within a wave) — that's the normal, expected shape of a
+		// A definite node failure explains why other nodes never started
+		// (Runner.runNodes starts none after the first error) — that's the normal, expected shape of a
 		// fail-fast abort, not ambiguity, so a never-started downstream
 		// node does not block resolving this as the same failed outcome
 		// Runner.failRun would have persisted.

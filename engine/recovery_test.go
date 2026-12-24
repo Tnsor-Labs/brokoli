@@ -259,7 +259,7 @@ func TestRecoverNonTerminalRunsFinalizesFailedNodeAsFailed(t *testing.T) {
 		Payload: models.RunEventPayload{Status: models.RunStatusFailed, NodeRunID: "source-nr", Error: "boom: source unreadable"},
 	})
 	// "sink" never started — the Runner aborts the whole DAG on the first
-	// node error within a wave, so this is expected, not ambiguous.
+	// node error, so this is expected, not ambiguous.
 
 	summary, err := eng.RecoverNonTerminalRuns()
 	if err != nil {
