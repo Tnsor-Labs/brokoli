@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,18 @@ func TestListNonTerminalRunsFindsEachUnfinishedStatus(t *testing.T) {
 }
 
 func TestPingNeedsTheDatabaseAndItsSchema(t *testing.T) {
+	empty, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = empty.Close() }()
+	if err := empty.PingContext(context.Background()); err != nil {
+		t.Fatalf("the empty database must be reachable, or this proves nothing: %v", err)
+	}
+	if err := pingSchema(context.Background(), empty); err == nil {
+		t.Error("a database without the tables passes")
+	}
+
 	recentRunsStores(t, func(t *testing.T, s Store, _ string) {
 		if err := s.Ping(context.Background()); err != nil {
 			t.Errorf("a working store: %v", err)
