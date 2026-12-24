@@ -11,6 +11,13 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A pipeline can start with a `task` node that takes no input.** Saving refused it with
+  "Pipeline must start with a node that needs no input" when the node declared its
+  capabilities, as the JVM SDK writes every `task`, although such a task runs. A task with
+  an input port still cannot be the first step. _hc12r_
+
 ## [0.32.0] - 2026-12-24
 
 ### Added

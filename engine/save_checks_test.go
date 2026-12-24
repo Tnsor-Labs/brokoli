@@ -40,6 +40,35 @@ func TestAPipelineCanStartWithoutASource(t *testing.T) {
 	}
 }
 
+// The SDKs declare every task as compute, so its interface tells whether it can
+// be the first step.
+func TestAPipelineCanStartWithATaskThatTakesNoInput(t *testing.T) {
+	dataset := map[string]any{"value": map[string]any{"kind": "dataset", "row": map[string]any{"kind": "unknown"}}}
+	for _, tc := range []struct {
+		name      string
+		iface     map[string]any
+		fed, want bool
+	}{
+		{"no interface", nil, false, true},
+		{"no input port", map[string]any{"inputs": map[string]any{}, "outputs": map[string]any{"result": dataset}}, false, true},
+		{"an input port and no edge", map[string]any{"inputs": map[string]any{"input": dataset}}, false, false},
+		{"an input port and an edge", map[string]any{"inputs": map[string]any{"input": dataset}}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &models.Pipeline{Name: "p", Nodes: []models.Node{{ID: "t", Name: "T", Type: models.NodeTypeTask,
+				Capabilities: []string{models.CapabilityCompute}, Interface: tc.iface,
+				Config: map[string]any{"task_bundle": map[string]any{"digest": "sha256:" + strings.Repeat("0", 64), "format": "brokoli.task-bundle/v2"}}}}}
+			if tc.fed {
+				p.Nodes = append(p.Nodes, models.Node{ID: "c", Name: "C", Type: models.NodeTypeBash, Config: map[string]any{"command": "echo 1"}})
+				p.Edges = []models.Edge{{From: "c", To: "t"}}
+			}
+			if ve := ValidatePipeline(p); ve.HasErrors() == tc.want {
+				t.Fatalf("errors = %v", ve.Errors)
+			}
+		})
+	}
+}
+
 // A save refuses an option that no run could use. When the option holds a
 // reference, only the run knows it.
 func TestAnOptionWithAReferenceIsCheckedWhenItRuns(t *testing.T) {
