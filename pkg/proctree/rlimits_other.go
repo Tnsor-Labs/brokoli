@@ -14,13 +14,8 @@ type Rlimits struct {
 
 func ApplyRlimits(_ int, _ Rlimits) error { return nil }
 
-// ApplyAddressSpaceLimit is Linux-only.
-func ApplyAddressSpaceLimit(_ int, _ uint64) error {
-	return errors.New("address-space limits are Linux-only")
-}
-
-// ShellLimitPrelude sets no limits on other platforms, as ApplyRlimits; an
-// address-space limit is refused, as ApplyAddressSpaceLimit refuses it.
+// ShellLimitPrelude sets no limits on other platforms, as ApplyRlimits. An
+// address-space limit, which a caller asks for explicitly, is refused.
 func ShellLimitPrelude(_ Rlimits, addressSpaceBytes uint64) (string, error) {
 	if addressSpaceBytes > 0 {
 		return "", errors.New("address-space limits are Linux-only")

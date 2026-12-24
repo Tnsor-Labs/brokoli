@@ -18,12 +18,10 @@ const (
 
 // Session represents one authenticated WebSocket connection.
 type Session struct {
-	ID     string
-	OrgID  string         // tenant isolation — set at connect, immutable after auth
-	Sub    string         // JWT subject claim
-	Claims map[string]any // all JWT claims
-	Send   chan []byte    // outbound pre-encoded frames
-	Done   chan struct{}  // closed on disconnect
+	ID    string
+	OrgID string        // tenant isolation — set at connect, immutable after auth
+	Send  chan []byte   // outbound pre-encoded frames
+	Done  chan struct{} // closed on disconnect
 
 	// Scope is the tenancy scope of the request that opened the
 	// connection, when the server was given one (Server.ScopeFor). It
@@ -62,7 +60,6 @@ func NewSession(id, orgID string) *Session {
 	s := &Session{
 		ID:         id,
 		OrgID:      orgID,
-		Claims:     make(map[string]any),
 		Send:       make(chan []byte, defaultSessionBuffer),
 		Done:       make(chan struct{}),
 		watches:    make(map[uint32]string),
@@ -98,13 +95,6 @@ func (s *Session) RemoveWatch(streamID uint32) (string, bool) {
 		delete(s.watches, streamID)
 	}
 	return key, ok
-}
-
-// WatchCount returns the number of active watches.
-func (s *Session) WatchCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.watches)
 }
 
 // Watches returns a copy of active watches.
@@ -174,20 +164,4 @@ func (s *Session) Close() {
 	default:
 		close(s.Done)
 	}
-}
-
-// SetAuth stores authentication details on the session.
-// OrgID is only updated on the first auth call — subsequent calls cannot change it.
-func (s *Session) SetAuth(sub string, claims map[string]any) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.Sub = sub
-	s.Claims = claims
-	// Only set OrgID if this is the first authentication (prevent tenant escape)
-	if !s.authed {
-		if orgID, ok := claims["org_id"].(string); ok && orgID != "" {
-			s.OrgID = orgID
-		}
-	}
-	s.authed = true
 }

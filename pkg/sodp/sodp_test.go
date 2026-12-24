@@ -436,19 +436,19 @@ func TestSessionRateLimit(t *testing.T) {
 	}
 }
 
-func TestSessionAuthPreventsOrgEscape(t *testing.T) {
-	sess := NewSession("s1", "default")
-
-	// First auth sets org
-	sess.SetAuth("user1", map[string]any{"org_id": "org1"})
+// Who a session is was decided before the upgrade. An AUTH frame, with
+// whatever token, changes nothing.
+func TestAnAuthFrameDoesNotChangeTheSession(t *testing.T) {
+	srv := NewServer()
+	sess := NewSession("s1", "org1")
+	sess.MarkAuthenticated()
+	srv.dispatch(sess, Frame{Type: FrameAuth, Body: map[string]any{"token": "another.token", "org_id": "org2"}})
 	if sess.OrgID != "org1" {
-		t.Errorf("expected org1, got %s", sess.OrgID)
+		t.Errorf("the session is now of %s", sess.OrgID)
 	}
-
-	// Second auth cannot change org
-	sess.SetAuth("user1", map[string]any{"org_id": "org2"})
-	if sess.OrgID != "org1" {
-		t.Errorf("org should still be org1, got %s", sess.OrgID)
+	answer, err := DecodeFrame(<-sess.Send)
+	if err != nil || answer.Type != FrameError {
+		t.Errorf("answered %+v (%v), want an error", answer, err)
 	}
 }
 
@@ -798,24 +798,6 @@ func TestDecodeCallBody(t *testing.T) {
 	}
 	if cb.Args["state"] != "runs.abc" {
 		t.Errorf("args.state: %v", cb.Args["state"])
-	}
-}
-
-func TestDecodeAuthBody(t *testing.T) {
-	body := map[string]any{"token": "jwt.token.here"}
-	ab, err := decodeAuthBody(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ab.Token != "jwt.token.here" {
-		t.Errorf("unexpected: %+v", ab)
-	}
-}
-
-func TestDecodeAuthBodyEmpty(t *testing.T) {
-	_, err := decodeAuthBody(map[string]any{})
-	if err == nil {
-		t.Error("expected error on missing token")
 	}
 }
 
