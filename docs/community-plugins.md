@@ -395,7 +395,11 @@ against the manifest, the same drift check install performs.
 - **Build from pinned source.** The catalog builds from a commit a reviewer
   approved; authors upload no binaries and hold no signing key.
 - **Process isolation.** A plugin runs as a short-lived subprocess, one per
-  invocation, with a minimal environment. A faulty or slow plugin can fail its
+  invocation. It sees `PATH`, `HOME`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, the proxy
+  and certificate variables, and what the server's operator lists in
+  `BROKOLI_PLUGIN_PASS_ENV` (names separated by commas, or `*` for all). It
+  never sees the server's encryption key, signing secret or database URL, nor
+  the server's other settings unless they are listed. A faulty or slow plugin can fail its
   node but is terminated with the run; it is not loaded into the server.
 
 ## References

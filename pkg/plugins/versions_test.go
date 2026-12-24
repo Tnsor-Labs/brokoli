@@ -228,6 +228,7 @@ func TestUpgradeOfAHandCopiedPlugin(t *testing.T) {
 func TestARunningPluginKeepsItsFiles(t *testing.T) {
 	root, signals := t.TempDir(), t.TempDir()
 	t.Setenv("PLUGIN_TEST_DIR", signals)
+	t.Setenv("BROKOLI_PLUGIN_PASS_ENV", "PLUGIN_TEST_DIR")
 	mustInstall(t, root, "1")
 	mgr := loadManager(t, root)
 	read := func() (string, error) {
