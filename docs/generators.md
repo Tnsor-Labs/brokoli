@@ -99,7 +99,9 @@ lists what is wrong with each, and changes nothing. Then, for each key:
 | is back | resumes the pipeline | keeps it paused, for someone to enable |
 
 - **Retiring pauses a pipeline** and marks it. Its runs and versions are
-  kept, and nothing is deleted.
+  kept, and nothing is deleted. Like any paused pipeline, it is not started
+  by its schedule or by a pipeline that it depends on, unless a dependency
+  has `when_paused`.
 - **Pausing by hand lasts.** Whether a pipeline is enabled is taken from its
   definition when it is created. After that it is yours: a generator does not
   resume what a person paused.

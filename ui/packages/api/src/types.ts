@@ -121,6 +121,8 @@ export interface DependencyRule {
   state?: DependencyState
   within_seconds?: number
   mode?: DependencyMode
+  /** For a trigger: start the pipeline while it is paused as well. */
+  when_paused?: boolean
 }
 
 export interface Pipeline {

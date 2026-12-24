@@ -33,6 +33,11 @@ reconstruct from git archaeology.
   does this, a generator that would go to a worker is refused when it starts, not when it
   gets there. See [Where generators run](docs/generators.md#where-generators-run). Part of
   #1149. _hc12r_
+- **A paused pipeline is not started by a dependency.** A trigger dependency started it each time
+  its upstream ended, although it was paused. **Before you upgrade:** a pipeline that you paused
+  because it has no schedule, and that should go on starting after another, needs to be enabled, or
+  its dependency needs `when_paused: true` ("Also when this pipeline is paused" in the editor).
+  Starting it by hand, through the API, by its webhook or from a `call` works as before. _hc12r_
 - **A secret variable that cannot be decrypted fails the step that uses it**, by name. The step
   ran with an empty value in its place. A variable that does not exist is still empty. _hc12r_
 - **`call` and `wait` find a pipeline by its `pipeline_id`**, not only by its internal id. A

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -8,13 +9,33 @@ import (
 )
 
 func TestListPipelineDepsByOrg_ScopedAndProjected(t *testing.T) {
-	s := newTestStore(t)
+	t.Run("sqlite", func(t *testing.T) { testListPipelineDepsByOrg(t, newTestStore(t)) })
+	t.Run("postgres", func(t *testing.T) {
+		url := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
+		if url == "" {
+			t.Skip("BROKOLI_TEST_POSTGRES_URL not set")
+		}
+		s, err := NewPostgresStore(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			for _, id := range []string{"a1", "a2", "b1"} {
+				_ = s.DeletePipeline(id)
+			}
+			_ = s.Close()
+		})
+		testListPipelineDepsByOrg(t, s)
+	})
+}
+
+func testListPipelineDepsByOrg(t *testing.T, s Store) {
 	now := time.Now().UTC()
 
 	pipelines := []*models.Pipeline{
 		{ID: "a1", Name: "A1", OrgID: "org-a", Nodes: []models.Node{}, Edges: []models.Edge{},
 			DependencyRules: []models.DependencyRule{}, CreatedAt: now, UpdatedAt: now},
-		{ID: "a2", Name: "A2", OrgID: "org-a", Nodes: []models.Node{}, Edges: []models.Edge{},
+		{ID: "a2", Name: "A2", OrgID: "org-a", Enabled: true, Nodes: []models.Node{}, Edges: []models.Edge{},
 			DependencyRules: []models.DependencyRule{{PipelineID: "a1", State: models.DepStateSucceeded, Mode: models.DepModeGate}},
 			DependsOn:       []string{"legacy-ignored"},
 			CreatedAt:       now, UpdatedAt: now},
@@ -52,6 +73,9 @@ func TestListPipelineDepsByOrg_ScopedAndProjected(t *testing.T) {
 	}
 	// Cross-org leakage check.
 	for _, sum := range summaries {
+		if sum.Enabled != (sum.ID == "a2") {
+			t.Errorf("%s: enabled is %v", sum.ID, sum.Enabled)
+		}
 		if sum.OrgID != "org-a" {
 			t.Errorf("leaked org-b pipeline %s", sum.ID)
 		}

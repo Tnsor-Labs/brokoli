@@ -1192,12 +1192,12 @@ func (s *SQLiteStore) ListPipelineDepsByOrg(orgID string) ([]models.PipelineDepS
 	)
 	if orgID != "" {
 		rows, err = s.db.Query(
-			`SELECT id, name, org_id, depends_on, dependency_rules FROM pipelines WHERE org_id = ?`,
+			`SELECT id, name, org_id, enabled, depends_on, dependency_rules FROM pipelines WHERE org_id = ?`,
 			orgID,
 		)
 	} else {
 		rows, err = s.db.Query(
-			`SELECT id, name, org_id, depends_on, dependency_rules FROM pipelines`,
+			`SELECT id, name, org_id, enabled, depends_on, dependency_rules FROM pipelines`,
 		)
 	}
 	if err != nil {
@@ -1212,7 +1212,7 @@ func (s *SQLiteStore) ListPipelineDepsByOrg(orgID string) ([]models.PipelineDepS
 			depsJSON     string
 			depRulesJSON string
 		)
-		if err := rows.Scan(&s.ID, &s.Name, &s.OrgID, &depsJSON, &depRulesJSON); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.OrgID, &s.Enabled, &depsJSON, &depRulesJSON); err != nil {
 			return nil, wrapStoreErr("ListPipelineDepsByOrg", orgID, err)
 		}
 		if depsJSON != "" && depsJSON != "null" {
