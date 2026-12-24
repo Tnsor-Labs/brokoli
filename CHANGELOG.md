@@ -33,6 +33,12 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A node inside a group can use a connection.** `conn_id` and `${...}` references were not
+  resolved there, so a `source_db` in a group failed with `requires 'uri' config` and
+  `${param.day}` stayed as text. The nodes of a group also count against their connection's
+  `max_concurrent`, and their settings are checked when the pipeline is saved, not only when
+  it runs. `GET /api/capabilities` lists `group` and `call` in `node_type_capabilities`.
+  _hc12r_
 - **More runs start what depends on them.** A pipeline that triggers on another's failure or
   completion did not start when the other run was cancelled while it waited or was queued,
   was refused by a worker, or was finished by recovery after a crash. _hc12r_

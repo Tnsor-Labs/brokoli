@@ -220,7 +220,13 @@ func (p *connectionPools) renewShared(pool, holder string) (stop func()) {
 //   - an EXPLICIT pool: naming no connection is an error, because a
 //     budget that silently doesn't limit is a disabled control, and this
 //     codebase has been bitten by exactly that shape before.
-func (r *Runner) acquireConnectionSlot(node models.Node, pool string, explicit bool, attempt int) (func(), error) {
+//
+// ctx bounds the wait.
+func (r *Runner) acquireConnectionSlot(ctx context.Context, node preparedNode) (func(), error) {
+	pool := node.pool
+	if pool == "" || r.connResolver == nil || r.connResolver.pools == nil || poolHeld(ctx, pool) {
+		return func() {}, nil
+	}
 	// The pool is a connection of this pipeline's workspace, and its budget
 	// is that connection's: keyed by name alone, two tenants' connections
 	// of the same name shared one budget, and one read the other's limit.
@@ -230,7 +236,7 @@ func (r *Runner) acquireConnectionSlot(node models.Node, pool string, explicit b
 	}
 	conn, err := r.connResolver.lookup(pool, workspaceID)
 	if err != nil {
-		if explicit {
+		if node.explicitPool {
 			return nil, fmt.Errorf(
 				"node %s (%s) names pool %q, which matches no connection: %w -- a budget that "+
 					"cannot be enforced must fail loudly, not silently not limit", node.Name, node.ID, pool, err)
@@ -241,7 +247,7 @@ func (r *Runner) acquireConnectionSlot(node models.Node, pool string, explicit b
 		return func() {}, nil
 	}
 	key := workspaceID + "/" + pool
-	release, err := r.connResolver.pools.Take(r.ctx, key, conn.MaxConcurrent, func(inUse, limit int) {
+	release, err := r.connResolver.pools.Take(ctx, key, conn.MaxConcurrent, func(inUse, limit int) {
 		r.log(node.ID, models.LogLevelInfo,
 			"waiting for connection pool %q (%d/%d in use)", pool, inUse, limit)
 	})
@@ -252,7 +258,7 @@ func (r *Runner) acquireConnectionSlot(node models.Node, pool string, explicit b
 		return nil, ErrRunCancelled
 	}
 	if err != nil {
-		return nil, fmt.Errorf("wait for connection pool %q (attempt %d): %w", pool, attempt, err)
+		return nil, fmt.Errorf("wait for connection pool %q: %w", pool, err)
 	}
 	return release, nil
 }

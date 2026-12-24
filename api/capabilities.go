@@ -42,6 +42,8 @@ var nodeTypeCapabilities = map[models.NodeType][]string{
 	models.NodeTypeDatasetFilter: {models.CapabilityCompute, models.CapabilityDatasetOutput},
 
 	models.NodeTypeApplyPipelines: {models.CapabilityCompute, models.CapabilityDatasetOutput},
+	models.NodeTypeCall:           {models.CapabilityCompute, models.CapabilityDatasetOutput},
+	models.NodeTypeGroup:          {models.CapabilityCompute, models.CapabilityDatasetOutput},
 }
 
 var codeRuntimeState = struct {
