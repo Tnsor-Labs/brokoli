@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -159,11 +160,25 @@ type fileWrite struct {
 	skipped bool
 }
 
+// gzipped is write with its output compressed.
+func gzipped(write func(io.Writer) error) func(io.Writer) error {
+	return func(w io.Writer) error {
+		zw := gzip.NewWriter(w)
+		if err := write(zw); err != nil {
+			return err // unclosed, so that what was written is not a whole file
+		}
+		return zw.Close()
+	}
+}
+
 // writeFileOutput is the one place a sink_file's output goes, for the
 // batch and the streamed path alike. write receives the destination; on a
 // remote destination its bytes land under a temporary name and appear at
 // path only once write has returned without error.
 func (r *Runner) writeFileOutput(ctx context.Context, node models.Node, path string, write func(io.Writer) error) (fileWrite, error) {
+	if sinkFileGzips(node) {
+		write = gzipped(write)
+	}
 	if connID := fileConnID(node); connID != "" {
 		return r.deliverRemote(ctx, node, connID, path, write)
 	}
