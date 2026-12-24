@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/engine"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -52,7 +52,7 @@ func TestJWTSecretFirstUseIsSafeConcurrently(t *testing.T) {
 // the same fields plainly: a scrape during a run was a data race (go test
 // -race reports it). The handler now reads a snapshot taken atomically.
 func TestMetricsScrapeDuringRunsIsRaceFree(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "metrics.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "metrics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

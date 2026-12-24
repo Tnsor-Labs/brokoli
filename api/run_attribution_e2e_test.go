@@ -14,6 +14,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -24,7 +25,7 @@ import (
 
 func attributionE2E(t *testing.T) (store.Store, *chi.Mux, string) {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "attr-e2e.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "attr-e2e.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +258,7 @@ func TestScheduledRunsAreAttributedToTheSchedule(t *testing.T) {
 // organization the request is made in, or the list leaks the existence
 // and names of pipelines in another tenant.
 func TestRunsStartedByMeStaysInTheCallersOrganization(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "attr-org.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "attr-org.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

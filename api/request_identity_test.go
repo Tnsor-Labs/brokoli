@@ -11,7 +11,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -22,7 +22,7 @@ import (
 // middleware sits.
 func identityServer(t *testing.T) (*Server, string) {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "identity.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "identity.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestRequestIdentityPermissionsReplaceTheRoleLookup(t *testing.T) {
 // PermissionChecker.HasPermission reads resolved permissions too, so an
 // application checking through it sees the same answer as the gates.
 func TestPermissionCheckerReadsResolvedPermissions(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "checker.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "checker.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

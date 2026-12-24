@@ -14,7 +14,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -26,7 +26,7 @@ import (
 // creating a run.
 func runParametersTestEnv(t *testing.T) (*RunHandler, *chi.Mux, string) {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "trigger-params.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "trigger-params.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestTriggerRun_MissingRequiredTypedParameter_Returns400(t *testing.T) {
 // server's item ceiling was lowered after it was saved, is refused with a
 // 400 naming the reason, as saving it would be, not a 500.
 func TestTriggerRun_PipelineInvalidUnderCurrentLimits_Returns400(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "trigger-invalid.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "trigger-invalid.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

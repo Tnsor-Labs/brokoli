@@ -20,11 +20,12 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/drivers"
 	"github.com/Tnsor-Labs/brokoli/pkg/sodp"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 func newDriverTestStore(t *testing.T) *store.SQLiteStore {
 	t.Helper()
-	s, err := store.NewSQLiteStore(t.TempDir() + "/brokoli.db")
+	s, err := storetest.NewSQLiteStore(t.TempDir() + "/brokoli.db")
 	if err != nil {
 		t.Fatal(err)
 	}

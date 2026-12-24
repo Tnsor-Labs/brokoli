@@ -5,14 +5,14 @@ import (
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/crypto"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // TestKeyProviderFactoryIsUsed proves enableEnvelopeEncryption routes through an
 // installed KeyProviderFactory (the seam an external KEK plugs into) and still
 // wires a working envelope config.
 func TestKeyProviderFactoryIsUsed(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "kp.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "kp.db"))
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}

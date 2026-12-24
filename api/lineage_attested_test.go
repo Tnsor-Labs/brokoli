@@ -12,7 +12,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // GET /api/lineage attests an edge that a real run proved (ADR-039).
@@ -38,7 +38,7 @@ func attestsWhatARunProved(t *testing.T, codec string) {
 	dir := t.TempDir()
 	t.Setenv("BROKOLI_ARTIFACT_DIR", filepath.Join(dir, "artifacts"))
 
-	s, err := store.NewSQLiteStore(filepath.Join(dir, "lineage.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(dir, "lineage.db"))
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}

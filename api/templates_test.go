@@ -15,6 +15,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/templates"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // newTemplateTestEngine sets up a real store + engine pinned entirely to
@@ -24,7 +25,7 @@ import (
 func newTemplateTestEngine(t *testing.T) (*engine.Engine, store.Store) {
 	t.Helper()
 	dir := t.TempDir()
-	s, err := store.NewSQLiteStore(filepath.Join(dir, "templates.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(dir, "templates.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

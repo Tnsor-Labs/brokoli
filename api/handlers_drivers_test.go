@@ -17,7 +17,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/drivers"
 	"github.com/Tnsor-Labs/brokoli/pkg/netguard"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // driverTestArchive builds a minimal installable driver archive in a
@@ -135,7 +135,7 @@ func TestDriverRemoveRefusesWhileConnectionsArePinned(t *testing.T) {
 	t.Setenv("BROKOLI_DRIVER_DIR", driverDir)
 
 	pinned := installed.Identity()
-	connections, err := store.NewSQLiteStore(t.TempDir() + "/connections.db")
+	connections, err := storetest.NewSQLiteStore(t.TempDir() + "/connections.db")
 	if err != nil {
 		t.Fatal(err)
 	}

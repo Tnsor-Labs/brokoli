@@ -10,6 +10,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // watchBed has a generator "gen" that watches the file `watched`.
@@ -25,7 +26,7 @@ type watchBed struct {
 func newWatchBed(t *testing.T) *watchBed {
 	t.Helper()
 	dir := t.TempDir()
-	s, err := store.NewSQLiteStore(filepath.Join(dir, "w.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(dir, "w.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

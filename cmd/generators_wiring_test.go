@@ -9,11 +9,11 @@ import (
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 func TestOnlyAWorkerSendsGeneratorsToTheServer(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "w.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "w.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

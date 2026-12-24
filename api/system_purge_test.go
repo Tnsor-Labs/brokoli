@@ -15,7 +15,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/fetchers"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // TestSystemPurge_DeletesArtifactsAndCheckpointsForPurgedRuns is the
@@ -24,7 +24,7 @@ import (
 // same runs it deletes from the database, not just the DB rows.
 func TestSystemPurge_DeletesArtifactsAndCheckpointsForPurgedRuns(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.NewSQLiteStore(filepath.Join(dir, "purge.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(dir, "purge.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestSystemPurge_DeletesArtifactsAndCheckpointsForPurgedRuns(t *testing.T) {
 // no-op, not a nil-pointer panic.
 func TestSystemPurge_NilEngineDoesNotPanic(t *testing.T) {
 	dir := t.TempDir()
-	s, err := store.NewSQLiteStore(filepath.Join(dir, "purge.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(dir, "purge.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

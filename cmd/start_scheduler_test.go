@@ -11,6 +11,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 type listFailsStore struct{ store.Store }
@@ -23,7 +24,7 @@ func (listFailsStore) ListPipelines() ([]models.Pipeline, error) {
 // carried on without one, so nothing ran on a schedule. Starting it now
 // returns the error, which serve returns, so the process exits.
 func TestStartSchedulerFailsWhenTheSchedulerCannotStart(t *testing.T) {
-	st, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "s.db"))
+	st, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "s.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

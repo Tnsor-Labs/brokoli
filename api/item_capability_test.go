@@ -21,6 +21,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // The grants of a mapped node's items (#977): each item stores its files
@@ -121,7 +122,7 @@ func TestARemoteMappedTaskStoresEveryItemsFile(t *testing.T) {
 	}
 	const org = "org-1"
 	dir := t.TempDir()
-	s, err := store.NewSQLiteStore(filepath.Join(dir, "brokoli.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(dir, "brokoli.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -32,7 +33,7 @@ func (f *fakeLeaderElector) ElectionFailures() int64       { return 0 }
 func newLeaderReadOnlyTestStore(t *testing.T) store.Store {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "leader-readonly.db")
-	s, err := store.NewSQLiteStore(dbPath)
+	s, err := storetest.NewSQLiteStore(dbPath)
 	if err != nil {
 		t.Fatalf("NewSQLiteStore: %v", err)
 	}

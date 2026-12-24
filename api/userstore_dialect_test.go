@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	_ "modernc.org/sqlite"
@@ -77,7 +78,7 @@ func TestAccountLockoutWorksOnBothDialects(t *testing.T) {
 
 	t.Run("sqlite", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "u.db")
-		st, err := store.NewSQLiteStore(path)
+		st, err := storetest.NewSQLiteStore(path)
 		if err != nil {
 			t.Fatal(err)
 		}

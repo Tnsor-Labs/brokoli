@@ -14,11 +14,12 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 func newRunPagingStore(t *testing.T) store.Store {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "runs.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "runs.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

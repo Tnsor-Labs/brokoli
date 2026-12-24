@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/netguard"
@@ -71,25 +72,26 @@ func TestS3ConnectionTestHonoursOutboundPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	restore := netguard.SetOutboundForTesting(netguard.Policy{
-		AllowedCIDRs: []*net.IPNet{private},
-	})
-	defer restore()
-
-	result := testS3(context.Background(), map[string]any{
-		"bucket":     "customer-bucket",
-		"region":     "us-east-1",
-		"access_key": "test-key",
-		"secret_key": "test-secret",
-		"endpoint":   "http://10.20.0.1:9",
-	})
-
-	errMsg, _ := result["error"].(string)
-	if strings.Contains(errMsg, "blocked") {
-		t.Errorf(
-			"an explicitly allowed CIDR was still refused by the S3 connection test: %s",
-			errMsg,
-		)
+	errorUnder := func(p netguard.Policy) string {
+		defer netguard.SetOutboundForTesting(p)()
+		// The client repeats a refused request for up to three seconds, and
+		// one that nothing answers for half a minute.
+		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		defer cancel()
+		result := testS3(ctx, map[string]any{
+			"bucket":     "customer-bucket",
+			"region":     "us-east-1",
+			"access_key": "test-key",
+			"secret_key": "test-secret",
+			"endpoint":   "http://10.20.0.1:9",
+		})
+		msg, _ := result["error"].(string)
+		return msg
+	}
+	if msg := errorUnder(netguard.Policy{}); !strings.Contains(msg, "blocked") {
+		t.Errorf("a private address was not refused: %s", msg)
+	}
+	if msg := errorUnder(netguard.Policy{AllowedCIDRs: []*net.IPNet{private}}); strings.Contains(msg, "blocked") {
+		t.Errorf("an explicitly allowed CIDR was still refused by the S3 connection test: %s", msg)
 	}
 }

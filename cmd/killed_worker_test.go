@@ -19,7 +19,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // The proof ADR-015 and ADR-017 ask for (#267): a real `brokoli serve
@@ -206,7 +206,7 @@ func TestAKilledWorkersItemIsFinishedByAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, err := store.NewSQLiteStore(filepath.Join(dir, "brokoli.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(dir, "brokoli.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

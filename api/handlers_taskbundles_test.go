@@ -14,12 +14,12 @@ import (
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundle"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 func newTaskBundleTestHandler(t *testing.T) *TaskBundleHandler {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "taskbundles.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "taskbundles.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

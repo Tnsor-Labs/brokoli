@@ -12,13 +12,14 @@ import (
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // newWebhookPipeline builds a store, an engine, and one runnable
 // pipeline with a webhook token, and clears any limiter state for it.
 func newWebhookPipeline(t *testing.T, pipelineID, token string) (store.Store, *engine.Engine) {
 	t.Helper()
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "wh.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "wh.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

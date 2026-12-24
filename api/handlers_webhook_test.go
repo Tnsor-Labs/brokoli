@@ -15,7 +15,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // TestWebhookTrigger_UsesConstantTimeTokenCompare pins the fix for
@@ -29,7 +29,7 @@ import (
 // token of the same length is still rejected, and a pipeline with no
 // webhook configured is never triggerable via an empty token.
 func TestWebhookTrigger_UsesConstantTimeTokenCompare(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestWebhookTrigger_UsesConstantTimeTokenCompare(t *testing.T) {
 // same status and body so an unauthenticated caller cannot tell them apart.
 // The real reason stays in the server log only.
 func TestWebhookTrigger_HidesExistenceOracle(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-oracle.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-oracle.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestWebhookTrigger_HidesExistenceOracle(t *testing.T) {
 }
 
 func TestWebhookTrigger_PassesTypedParametersFromJSONBody(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-params.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-params.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -259,7 +259,7 @@ func TestWebhookTrigger_PassesTypedParametersFromJSONBody(t *testing.T) {
 }
 
 func TestWebhookTrigger_EmptyBodyStillWorks(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-empty.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-empty.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestWebhookTrigger_EmptyBodyStillWorks(t *testing.T) {
 }
 
 func TestWebhookTrigger_InvalidJSONBodyRejected(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-badjson.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-badjson.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -340,7 +340,7 @@ func TestWebhookTrigger_InvalidJSONBodyRejected(t *testing.T) {
 }
 
 func TestWebhookTrigger_NonJSONContentTypeIgnoresBody(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-plain.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-plain.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestWebhookTrigger_NonJSONContentTypeIgnoresBody(t *testing.T) {
 }
 
 func TestWebhookTrigger_OversizedBodyRejected(t *testing.T) {
-	s, err := store.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-big.db"))
+	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "webhook-big.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
