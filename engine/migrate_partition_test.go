@@ -250,211 +250,126 @@ func TestMigratePartitionsPostgresEndToEnd(t *testing.T) {
 	assertPartitionDestination(t, db, destTable, 1000)
 }
 
-func TestMigratePartitionsPostgresBenchmark(t *testing.T) {
+// The rows of every partition arrive when the two tables are in different
+// databases, which is the path that reads and writes them here.
+func TestMigratePartitionsPostgresCrossDatabase(t *testing.T) {
+	m := newPartitionedMigration(t, 2000, true)
+	for _, partitions := range []int{1, 4} {
+		m.run(t, partitions)
+	}
+}
+
+func BenchmarkMigratePartitionsPostgres(b *testing.B) {
+	for _, c := range []struct {
+		name          string
+		rows          int
+		crossDatabase bool
+	}{{"one database", 250_000, false}, {"two databases", 100_000, true}} {
+		b.Run(c.name, func(b *testing.B) {
+			m := newPartitionedMigration(b, c.rows, c.crossDatabase)
+			for _, partitions := range []int{1, 2, 4, 8, 16} {
+				b.Run(fmt.Sprint(partitions, " partitions"), func(b *testing.B) {
+					for b.Loop() {
+						m.run(b, partitions)
+					}
+					b.ReportMetric(float64(c.rows*b.N)/b.Elapsed().Seconds(), "rows/s")
+				})
+			}
+		})
+	}
+}
+
+// partitionedMigration copies a table of rows rows, with ids from 1.
+type partitionedMigration struct {
+	rows               int
+	sourceURI, destURI string
+	dest               *sql.DB
+}
+
+func newPartitionedMigration(tb testing.TB, rows int, crossDatabase bool) partitionedMigration {
+	tb.Helper()
 	uri := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
 	if uri == "" {
-		t.Skip("BROKOLI_TEST_POSTGRES_URL not set")
+		tb.Skip("BROKOLI_TEST_POSTGRES_URL not set")
 	}
-	const rowCount = 250000
+	admin := openPostgres(tb, uri)
+	tag := fmt.Sprint(time.Now().UnixNano())
+	database := func(name string) string {
+		if _, err := admin.Exec(`CREATE DATABASE ` + name); err != nil {
+			tb.Fatalf("create database %s: %v", name, err)
+		}
+		tb.Cleanup(func() { _, _ = admin.Exec(`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`) })
+		return postgresURIForDatabase(tb, uri, name)
+	}
+	m := partitionedMigration{rows: rows, sourceURI: database("brokoli_partition_src_" + tag)}
+	m.destURI = m.sourceURI
+	if crossDatabase {
+		m.destURI = database("brokoli_partition_dst_" + tag)
+	}
+	if same := canMigratePostgresSameServer(m.sourceURI, m.destURI, "postgres", ModeUpsert, "SELECT 1"); same == crossDatabase {
+		tb.Fatalf("copied within the server: %v, across databases: %v", same, crossDatabase)
+	}
+	m.dest = openPostgres(tb, m.destURI)
+	source := openPostgres(tb, m.sourceURI)
+	if _, err := source.Exec(`CREATE TABLE source_rows (id bigint PRIMARY KEY, payload text)`); err != nil {
+		tb.Fatal(err)
+	}
+	if _, err := source.Exec(`INSERT INTO source_rows (id, payload) SELECT id, 'row-' || id::text FROM generate_series(1, $1) AS id`, rows); err != nil {
+		tb.Fatal(err)
+	}
+	return m
+}
+
+func openPostgres(tb testing.TB, uri string) *sql.DB {
+	tb.Helper()
 	db, err := sql.Open("pgx", uri)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
-	defer db.Close()
-
-	tag := fmt.Sprintf("%d", time.Now().UnixNano())
-	sourceTable := "brokoli_partition_bench_src_" + tag
-	if _, err := db.Exec(`CREATE TABLE ` + sourceTable + ` (id bigint PRIMARY KEY, payload text)`); err != nil {
-		t.Fatalf("create benchmark source: %v", err)
-	}
-	if _, err := db.Exec(`INSERT INTO `+sourceTable+` (id, payload) SELECT id, 'row-' || id::text FROM generate_series(1, $1) AS id`, rowCount); err != nil {
-		t.Fatalf("populate benchmark source: %v", err)
-	}
-	t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE IF EXISTS ` + sourceTable) })
-
-	type result struct {
-		name       string
-		partitions int
-		parallel   int
-		elapsed    time.Duration
-	}
-	results := make([]result, 0, 5)
-	for _, tc := range []struct {
-		name       string
-		partitions int
-		parallel   int
-	}{
-		{name: "single", partitions: 1, parallel: 1},
-		{name: "2 partitions", partitions: 2, parallel: 2},
-		{name: "4 partitions", partitions: 4, parallel: 4},
-		{name: "8 partitions", partitions: 8, parallel: 8},
-		{name: "16 partitions", partitions: 16, parallel: 16},
-	} {
-		destTable := "brokoli_partition_bench_dst_" + tag + "_" + fmt.Sprint(tc.partitions)
-		if _, err := db.Exec(`CREATE TABLE ` + destTable + ` (id bigint PRIMARY KEY, payload text)`); err != nil {
-			t.Fatalf("create benchmark destination %s: %v", destTable, err)
-		}
-		t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE IF EXISTS ` + destTable) })
-
-		config := map[string]any{
-			"source_uri": uri, "source_query": "SELECT id, payload FROM " + sourceTable,
-			"dest_uri": uri, "dest_table": destTable, "mode": "upsert",
-			"key_columns": []any{"id"}, "create_table": false, "chunk_size": 1000,
-		}
-		if tc.partitions > 1 {
-			boundaries := make([]any, tc.partitions+1)
-			for i := range boundaries {
-				boundaries[i] = float64(i * (rowCount / tc.partitions))
-			}
-			boundaries[len(boundaries)-1] = float64(rowCount + 1)
-			config["partition"] = map[string]any{
-				"column": "id", "strategy": "numeric", "boundaries": boundaries,
-				"max_parallel": float64(tc.parallel),
-			}
-		}
-
-		meta, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "meta.db"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		pipeline := &models.Pipeline{
-			ID: "partition-benchmark-" + tag + "-" + fmt.Sprint(tc.partitions), Name: "partition migration benchmark",
-			Nodes:     []models.Node{{ID: "migrate", Type: models.NodeTypeMigrate, Name: "Migrate", Config: config}},
-			CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-		}
-		if err := meta.CreatePipeline(pipeline); err != nil {
-			meta.Close()
-			t.Fatal(err)
-		}
-		engine := NewEngine(meta)
-		started := time.Now()
-		run, runErr := engine.RunPipeline(pipeline.ID)
-		elapsed := time.Since(started)
-		engine.Close(context.Background())
-		meta.Close()
-		if runErr != nil || run == nil || run.Status != models.RunStatusSuccess {
-			t.Fatalf("benchmark %s failed: run=%+v err=%v", tc.name, run, runErr)
-		}
-		assertPartitionDestination(t, db, destTable, rowCount)
-		results = append(results, result{name: tc.name, partitions: tc.partitions, parallel: tc.parallel, elapsed: elapsed})
-	}
-
-	t.Log("benchmark: end-to-end PostgreSQL migration")
-	t.Log("case | partitions | max_parallel | elapsed | rows/sec | speedup")
-	base := results[0].elapsed.Seconds()
-	for _, got := range results {
-		seconds := got.elapsed.Seconds()
-		t.Logf("%s | %d | %d | %s | %.0f | %.2fx", got.name, got.partitions, got.parallel, got.elapsed.Round(time.Millisecond), float64(rowCount)/seconds, base/seconds)
-	}
+	tb.Cleanup(func() { _ = db.Close() })
+	return db
 }
 
-func TestMigratePartitionsPostgresCrossDatabaseBenchmark(t *testing.T) {
-	uri := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
-	if uri == "" {
-		t.Skip("BROKOLI_TEST_POSTGRES_URL not set")
+// run copies the table in partitions and checks the copy.
+func (m partitionedMigration) run(tb testing.TB, partitions int) {
+	tb.Helper()
+	if _, err := m.dest.Exec(`DROP TABLE IF EXISTS copied; CREATE TABLE copied (id bigint PRIMARY KEY, payload text)`); err != nil {
+		tb.Fatal(err)
 	}
-	const rowCount = 100000
-	admin, err := sql.Open("pgx", uri)
+	config := map[string]any{
+		"source_uri": m.sourceURI, "source_query": "SELECT id, payload FROM source_rows",
+		"dest_uri": m.destURI, "dest_table": "copied", "mode": "upsert",
+		"key_columns": []any{"id"}, "create_table": false, "chunk_size": 1000,
+	}
+	if partitions > 1 {
+		boundaries := make([]any, partitions+1)
+		for i := range boundaries {
+			boundaries[i] = float64(i * (m.rows / partitions))
+		}
+		boundaries[partitions] = float64(m.rows + 1)
+		config["partition"] = map[string]any{
+			"column": "id", "strategy": "numeric", "boundaries": boundaries, "max_parallel": float64(partitions),
+		}
+	}
+	meta, err := storetest.NewSQLiteStore(filepath.Join(tb.TempDir(), "meta.db"))
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
-	defer admin.Close()
-	tag := fmt.Sprintf("%d", time.Now().UnixNano())
-	sourceDBName := "brokoli_partition_src_" + tag
-	destDBName := "brokoli_partition_dst_" + tag
-	for _, name := range []string{sourceDBName, destDBName} {
-		if _, err := admin.Exec(`CREATE DATABASE ` + name); err != nil {
-			t.Fatalf("create database %s: %v", name, err)
-		}
+	defer meta.Close()
+	pipeline := &models.Pipeline{ID: "partitioned", Name: "Partitioned",
+		Nodes: []models.Node{{ID: "migrate", Type: models.NodeTypeMigrate, Name: "Migrate", Config: config}}}
+	if err := meta.CreatePipeline(pipeline); err != nil {
+		tb.Fatal(err)
 	}
-	t.Cleanup(func() {
-		for _, name := range []string{sourceDBName, destDBName} {
-			_, _ = admin.Exec(`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`)
-		}
-	})
-	sourceURI := postgresURIForDatabase(t, uri, sourceDBName)
-	destURI := postgresURIForDatabase(t, uri, destDBName)
-	if canMigratePostgresSameServer(sourceURI, destURI, "postgres", ModeUpsert, "SELECT 1") {
-		t.Fatal("cross-database benchmark must use the portable migration path")
+	eng := NewEngine(meta)
+	defer func() { _ = eng.Close(context.Background()) }()
+	if run, err := eng.RunPipeline(pipeline.ID); err != nil || run == nil || run.Status != models.RunStatusSuccess {
+		tb.Fatalf("%d partitions: run=%+v err=%v", partitions, run, err)
 	}
-	sourceDB, err := sql.Open("pgx", sourceURI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sourceDB.Close()
-	destDB, err := sql.Open("pgx", destURI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer destDB.Close()
-	if _, err := sourceDB.Exec(`CREATE TABLE source_rows (id bigint PRIMARY KEY, payload text)`); err != nil {
-		t.Fatalf("create cross-database source: %v", err)
-	}
-	if _, err := sourceDB.Exec(`INSERT INTO source_rows (id, payload) SELECT id, 'row-' || id::text FROM generate_series(1, $1) AS id`, rowCount); err != nil {
-		t.Fatalf("populate cross-database source: %v", err)
-	}
-
-	type result struct {
-		partitions int
-		elapsed    time.Duration
-	}
-	var results []result
-	for _, partitions := range []int{1, 2, 4, 8} {
-		table := "destination_" + fmt.Sprint(partitions)
-		if _, err := destDB.Exec(`CREATE TABLE ` + table + ` (id bigint PRIMARY KEY, payload text)`); err != nil {
-			t.Fatal(err)
-		}
-		config := map[string]any{
-			"source_uri": sourceURI, "source_query": "SELECT id, payload FROM source_rows",
-			"dest_uri": destURI, "dest_table": table, "mode": "upsert",
-			"key_columns": []any{"id"}, "create_table": false, "chunk_size": 1000,
-		}
-		if partitions > 1 {
-			boundaries := make([]any, partitions+1)
-			for i := range boundaries {
-				boundaries[i] = float64(i * (rowCount / partitions))
-			}
-			boundaries[len(boundaries)-1] = float64(rowCount + 1)
-			config["partition"] = map[string]any{
-				"column": "id", "strategy": "numeric", "boundaries": boundaries,
-				"max_parallel": float64(partitions),
-			}
-		}
-		meta, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "meta.db"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		pipeline := &models.Pipeline{
-			ID: "cross-db-benchmark-" + tag + "-" + fmt.Sprint(partitions), Name: "cross database partition benchmark",
-			Nodes:     []models.Node{{ID: "migrate", Type: models.NodeTypeMigrate, Name: "Migrate", Config: config}},
-			CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-		}
-		if err := meta.CreatePipeline(pipeline); err != nil {
-			meta.Close()
-			t.Fatal(err)
-		}
-		engine := NewEngine(meta)
-		started := time.Now()
-		run, runErr := engine.RunPipeline(pipeline.ID)
-		elapsed := time.Since(started)
-		engine.Close(context.Background())
-		meta.Close()
-		if runErr != nil || run == nil || run.Status != models.RunStatusSuccess {
-			t.Fatalf("cross-database benchmark %d partitions failed: run=%+v err=%v", partitions, run, runErr)
-		}
-		assertPartitionDestination(t, destDB, table, rowCount)
-		results = append(results, result{partitions: partitions, elapsed: elapsed})
-	}
-	t.Log("benchmark: cross-database PostgreSQL migration using portable Go row transport")
-	t.Log("partitions | elapsed | rows/sec | speedup")
-	base := results[0].elapsed.Seconds()
-	for _, got := range results {
-		seconds := got.elapsed.Seconds()
-		t.Logf("%d | %s | %.0f | %.2fx", got.partitions, got.elapsed.Round(time.Millisecond), float64(rowCount)/seconds, base/seconds)
-	}
+	assertPartitionDestination(tb, m.dest, "copied", m.rows)
 }
 
-func postgresURIForDatabase(t *testing.T, raw, database string) string {
+func postgresURIForDatabase(t testing.TB, raw, database string) string {
 	t.Helper()
 	parsed, err := url.Parse(raw)
 	if err != nil {
@@ -465,7 +380,7 @@ func postgresURIForDatabase(t *testing.T, raw, database string) string {
 	return parsed.String()
 }
 
-func assertPartitionDestination(t *testing.T, db *sql.DB, table string, want int) {
+func assertPartitionDestination(t testing.TB, db *sql.DB, table string, want int) {
 	t.Helper()
 	var count, distinct, minID, maxID int
 	if err := db.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT id), MIN(id), MAX(id) FROM `+table).Scan(&count, &distinct, &minID, &maxID); err != nil {

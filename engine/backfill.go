@@ -105,7 +105,7 @@ func (e *Engine) Backfill(pipelineID string, req BackfillRequest) (*BackfillPlan
 		First:       intervals[0][0],
 		Last:        intervals[len(intervals)-1][1],
 		Concurrency: 1,
-		Note:        "runs dispatch sequentially, oldest interval first; concurrency rises when pools (#398) exist",
+		Note:        "one run at a time, oldest interval first",
 	}
 
 	e.bg.Go(func() {
