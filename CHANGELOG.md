@@ -74,6 +74,9 @@ reconstruct from git archaeology.
   longer in the response, which anyone can read. The sweep for interrupted runs, every 20
   seconds, read the whole run history, and now reads a small index of the unfinished runs.
   The index is made on the first start after the upgrade. _hc12r_
+- **The run calendar takes a little over half the time on PostgreSQL**: 0.46 seconds
+  against 0.79 for 300,000 runs. It wrote out the date of every run to count them by day,
+  and does that once per day now. _hc12r_
 - **A dependency can name its upstream by `pipeline_id`**, in `depends_on` and in
   `dependency_rules`. Only the server's own id was accepted, which a pipeline in a file does not
   know, and the SDKs' examples were refused. _hc12r_
