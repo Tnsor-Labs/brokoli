@@ -11,6 +11,9 @@ package engine
 // ParentRunID/ParentNodeID, so they keep their own history and retries, and
 // cancelling the parent cancels them (Engine.CancelRun).
 //
+// A call takes no data. A node before it only orders it: the call starts when
+// that node has succeeded, so calls can follow one another.
+//
 // This first slice runs the pipeline's CURRENT version; a pinned version is
 // recognised in config but refused, pending the follow-up that runs a
 // pinned snapshot through async dispatch. `map` over a call (one child run
