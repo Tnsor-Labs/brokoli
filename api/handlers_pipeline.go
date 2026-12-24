@@ -351,7 +351,7 @@ func (h *PipelineHandler) checkNew(r *http.Request, p *models.Pipeline) (int, st
 	// Set before cycle detection, so its traversal is org-scoped.
 	p.OrgID = orgID
 	p.WorkspaceID = GetWorkspaceID(r)
-	if err := validateDependencyOrgScope(h.store, r, p, nil); err != nil {
+	if err := resolveDependencies(h.store, r, p, nil); err != nil {
 		return http.StatusBadRequest, err.Error()
 	}
 	if err := engine.DetectDependencyCycle(h.store, p); err != nil {
@@ -575,7 +575,7 @@ func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.
 		return nil, http.StatusBadRequest, err.Error()
 	}
 
-	if err := validateDependencyOrgScope(h.store, r, &p, existing); err != nil {
+	if err := resolveDependencies(h.store, r, &p, existing); err != nil {
 		return nil, http.StatusBadRequest, err.Error()
 	}
 
@@ -860,22 +860,20 @@ func transitiveDependents(summaries []models.PipelineDepSummary, targetID string
 	return order
 }
 
-// validateDependencyOrgScope rejects any dependency rule that references a pipeline
-// outside the caller's org. Prevents cross-tenant side channels via trigger-mode auto-firing
-// or blocked-run reason leaks. Must be called after p.OrgID has been set.
+// resolveDependencies replaces each upstream that is named by its pipeline_id
+// with its server id, which is what is stored, and refuses one that the
+// pipeline may not depend on. p.OrgID must be set.
 //
-// A dependency the pipeline did not already have (existing is the saved
-// pipeline, nil for a new one) must also be on a pipeline the caller may
-// see (ADR-049): checking the organization alone let a member of one
-// workspace make their pipeline fire on, and report the status of, a
-// pipeline in a workspace they do not belong to. Dependencies already
-// saved are left alone, so editing a pipeline someone else linked across
-// workspaces does not refuse the save.
-//
-// Uses a single ListPipelineDepsByOrg query for all rules (was N GetPipeline round-trips).
-func validateDependencyOrgScope(s store.Store, r *http.Request, p, existing *models.Pipeline) error {
-	rules := p.EffectiveDependencies()
-	if len(rules) == 0 {
+// An upstream must be in the organization, or a trigger could fire across
+// tenants and a blocked run's reason could name what is there. One that the
+// pipeline did not already have (existing is the saved pipeline, nil for a new
+// one) must also be visible to the caller (ADR-049): with the organization
+// alone, a member of one workspace could make their pipeline fire on, and
+// report the status of, a pipeline in a workspace they do not belong to.
+// Those already saved are left alone, so editing a pipeline that someone else
+// linked across workspaces is not refused.
+func resolveDependencies(s store.Store, r *http.Request, p, existing *models.Pipeline) error {
+	if len(p.EffectiveDependencies()) == 0 {
 		return nil
 	}
 	summaries, err := s.ListPipelineDepsByOrg(p.OrgID)
@@ -893,16 +891,30 @@ func validateDependencyOrgScope(s store.Store, r *http.Request, p, existing *mod
 		}
 	}
 	scoped := scopedStore(s, r)
-	for _, rule := range rules {
-		if rule.PipelineID == p.ID {
-			// Self-dep is rejected by Pipeline.Validate(), but guard here too.
-			continue
+	resolve := func(ref string) (string, error) {
+		// A dependency on itself is for DetectDependencyCycle to refuse.
+		if ref == "" || ref == p.ID || (sameOrg[ref] && (had[ref] || scoped.Visible("pipelines", ref))) {
+			return ref, nil
 		}
-		// Treat missing, cross-org and another workspace's identically --
-		// the error message never reveals whether the pipeline ID exists
-		// elsewhere.
-		if !sameOrg[rule.PipelineID] || (!had[rule.PipelineID] && !scoped.Visible("pipelines", rule.PipelineID)) {
-			return fmt.Errorf("dependency pipeline not found: %s", rule.PipelineID)
+		upstream, err := scoped.PipelineInWorkspace(ref)
+		if errors.Is(err, store.ErrNotVisible) {
+			// The same for one that does not exist and one that is
+			// elsewhere, so the answer does not say which.
+			return "", fmt.Errorf("dependency pipeline not found: %s", ref)
+		}
+		if err != nil {
+			return "", fmt.Errorf("load dependency pipeline %s: %w", ref, err)
+		}
+		return upstream.ID, nil
+	}
+	for i, ref := range p.DependsOn {
+		if p.DependsOn[i], err = resolve(ref); err != nil {
+			return err
+		}
+	}
+	for i := range p.DependencyRules {
+		if p.DependencyRules[i].PipelineID, err = resolve(p.DependencyRules[i].PipelineID); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -1019,7 +1031,7 @@ func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := validateDependencyOrgScope(h.store, r, &p, existing); err != nil {
+	if err := resolveDependencies(h.store, r, &p, existing); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
