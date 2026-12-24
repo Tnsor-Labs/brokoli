@@ -114,7 +114,7 @@ func TestPingNeedsTheDatabaseAndItsSchema(t *testing.T) {
 	if err := empty.PingContext(context.Background()); err != nil {
 		t.Fatalf("the empty database must be reachable, or this proves nothing: %v", err)
 	}
-	if err := pingSchema(context.Background(), empty); err == nil {
+	if err := (sqlStore{db: empty}).Ping(context.Background()); err == nil {
 		t.Error("a database without the tables passes")
 	}
 
