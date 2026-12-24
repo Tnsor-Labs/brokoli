@@ -112,8 +112,13 @@ func TestDBTModelComposesWithASinkOnTheSameConnection(t *testing.T) {
 			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink", Config: map[string]any{
 				"conn_id": "wh", "table": schema + ".sink", "mode": "append",
 			}},
+			// A file cannot be written inside the database: this one reads
+			// the model's rows.
+			{ID: "file", Type: models.NodeTypeSinkFile, Name: "File", Config: map[string]any{
+				"path": filepath.Join(dir, "out.csv"), "format": "csv",
+			}},
 		},
-		Edges: []models.Edge{{From: "dbt", To: "sink"}},
+		Edges: []models.Edge{{From: "dbt", To: "sink"}, {From: "dbt", To: "file"}},
 	}
 	if err := st.CreatePipeline(p); err != nil {
 		t.Fatal(err)
@@ -146,6 +151,14 @@ func TestDBTModelComposesWithASinkOnTheSameConnection(t *testing.T) {
 	}
 	if len(rows) != 3 || rows[1] != "alice" || rows[3] != "carol" {
 		t.Fatalf("sink contents = %v, want the model's three rows", rows)
+	}
+
+	file, err := os.ReadFile(filepath.Join(dir, "out.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(file), "\n"); n != 4 || !strings.Contains(string(file), "carol") {
+		t.Errorf("the file after the same model holds %q, want a header and three rows", file)
 	}
 
 	// And the engine never carried them. This is the assertion that
