@@ -1937,7 +1937,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		affected, err := w(ctx, destURI, writeCfg, sourceDS.Columns, next)
 		if err == nil {
 			if writeCfg.CreateDDL != "" {
-				r.log(node.ID, models.LogLevelInfo, "Created %s from the source's column types", destTable)
+				r.log(node.ID, models.LogLevelInfo, "Created %s from the source's column types, unless it was there", destTable)
 			}
 			r.log(node.ID, models.LogLevelInfo,
 				"Migration complete: %d rows migrated to %s in %d chunks (bulk)", affected, destTable, chunkNum)
@@ -1960,7 +1960,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		if _, err := ExecuteSQLContext(ctx, destURI, writeCfg.CreateDDL); err != nil {
 			return nil, fmt.Errorf("migrate: create %s: %w", destTable, err)
 		}
-		r.log(node.ID, models.LogLevelInfo, "Created %s from the source's column types", destTable)
+		r.log(node.ID, models.LogLevelInfo, "Created %s from the source's column types, unless it was there", destTable)
 		createTable = false
 		tableCreated = true
 	}
