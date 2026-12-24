@@ -122,47 +122,45 @@ func (e *Engine) sendLineage(runID, what string, after <-chan struct{}, done fun
 func (e *Engine) endedWithoutRunner(run *models.Run) {
 	e.startDependents(run)
 	e.goBG(func() {
-		pipe, ended := e.runForLineage(run.ID)
-		if pipe != nil && ended.StartedAt != nil { // or the catalogue has not heard of it
-			e.reportRunEnd(pipe, ended)
-		}
-	})
-}
-
-// ReportRemoteRun tells the lineage catalogue, in the background, that a run
-// which another process executes has begun or ended, by its stored status.
-// The host of remote workers calls it once for each of the two.
-func (e *Engine) ReportRemoteRun(runID string) {
-	e.goBG(func() {
-		pipe, run := e.runForLineage(runID)
-		if pipe == nil {
+		if e.Lineage == nil {
 			return
 		}
-		if run.Status == models.RunStatusRunning {
-			e.reportRunStart(pipe, run)
-		} else {
-			e.reportRunEnd(pipe, run)
+		ended, err := e.store.GetRun(run.ID)
+		if err != nil {
+			log.Printf("lineage: read run %s to report it: %v", run.ID, err)
+		} else if ended.StartedAt != nil { // or the catalogue has not heard of it
+			e.reportRunEnd(e.pipelineForLineage(ended), ended)
 		}
 	})
 }
 
-// runForLineage reads a run and the pipeline it runs. It answers nil when
-// there is no catalogue to tell, or they cannot be read.
-func (e *Engine) runForLineage(runID string) (*models.Pipeline, *models.Run) {
+// ReportRemoteRun tells the lineage catalogue that a run which another process
+// executes has begun or ended, by run.Status. The host of remote workers calls
+// it once for each of the two, with the run as it was just stored.
+//
+// The event is queued when this returns, so that a run which ends right after
+// it began is still heard to begin first. Only sending it is left to the
+// background.
+func (e *Engine) ReportRemoteRun(run *models.Run) {
 	if e.Lineage == nil {
-		return nil, nil
+		return
 	}
-	run, err := e.store.GetRun(runID)
-	if err != nil {
-		log.Printf("lineage: read run %s to report it: %v", runID, err)
-		return nil, nil
+	pipe := e.pipelineForLineage(run)
+	if run.Status == models.RunStatusRunning {
+		e.reportRunStart(pipe, run)
+	} else {
+		e.reportRunEnd(pipe, run)
 	}
+}
+
+// pipelineForLineage reads the pipeline that run runs, or answers nil.
+func (e *Engine) pipelineForLineage(run *models.Run) *models.Pipeline {
 	pipe, err := e.resolvePipelineForRun(run.PipelineID, run.PipelineVersion)
 	if err != nil {
-		log.Printf("lineage: read the pipeline of run %s to report it: %v", runID, err)
-		return nil, nil
+		log.Printf("lineage: read the pipeline of run %s to report it: %v", run.ID, err)
+		return nil
 	}
-	return pipe, run
+	return pipe
 }
 
 // lineageDatasets converts the pipeline's assets into the wire shape.
