@@ -451,6 +451,8 @@ type dialect struct {
 	createTableSuffix string
 	// createIfNotExists: see dbdialect.WriteSyntax.CreateIfNotExists.
 	createIfNotExists bool
+	// keyTextType: see dbdialect.WriteSyntax.KeyTextType.
+	keyTextType string
 }
 
 func getDialect(name string) dialect {
@@ -486,7 +488,7 @@ func getDialect(name string) dialect {
 		terminator: ws.Terminator, boolTrue: ws.BoolTrue, boolFalse: ws.BoolFalse,
 		typeMap: ws.TypeMap, tsLayout: ws.TSLayout, tsUTC: ws.TSUTC,
 		backslashEscapes: ws.BackslashEscapes, createTableSuffix: ws.CreateTableSuffix,
-		createIfNotExists: ws.CreateIfNotExists,
+		createIfNotExists: ws.CreateIfNotExists, keyTextType: ws.KeyTextType,
 	}
 }
 
@@ -650,30 +652,50 @@ func (d dialect) createTableHead(table string) string {
 }
 
 func (d dialect) createTable(table string, columns []string, types map[string]string, keyColumns []string) string {
-	var sb strings.Builder
-	sb.WriteString(d.createTableHead(table) + " (\n")
+	defs := make([]columnDef, len(columns))
 	for i, col := range columns {
-		sqlType := d.typeMap[types[col]]
-		if sqlType == "" {
-			sqlType = "TEXT"
-		}
-		sb.WriteString(fmt.Sprintf("  %s %s", d.quoteIdent(col), sqlType))
-		if i < len(columns)-1 || len(keyColumns) > 0 {
-			sb.WriteString(",")
-		}
-		sb.WriteString("\n")
+		defs[i] = d.inferredColumn(col, types)
 	}
-	// A key makes the table upsertable: an ON CONFLICT / ON DUPLICATE KEY
-	// write needs a PRIMARY KEY or UNIQUE on these columns to merge on.
+	return d.createTableFrom(d.createTableHead(table), defs, keyColumns)
+}
+
+// columnDef is one column of a CREATE TABLE.
+type columnDef struct {
+	name, sqlType string
+	notNull       bool
+}
+
+func (d dialect) inferredColumn(col string, inferred map[string]string) columnDef {
+	sqlType := d.typeMap[inferred[col]]
+	if sqlType == "" {
+		sqlType = "TEXT"
+	}
+	return columnDef{name: col, sqlType: sqlType}
+}
+
+// createTableFrom completes the CREATE TABLE that head opens. A key makes the
+// table upsertable: an ON CONFLICT / ON DUPLICATE KEY write needs a PRIMARY
+// KEY or UNIQUE on these columns to merge on.
+func (d dialect) createTableFrom(head string, columns []columnDef, keyColumns []string) string {
+	lines := make([]string, 0, len(columns)+1)
+	for _, c := range columns {
+		if c.sqlType == "TEXT" && d.keyTextType != "" && slices.Contains(keyColumns, c.name) {
+			c.sqlType = d.keyTextType
+		}
+		line := "  " + d.quoteIdent(c.name) + " " + c.sqlType
+		if c.notNull {
+			line += " NOT NULL"
+		}
+		lines = append(lines, line)
+	}
 	if len(keyColumns) > 0 {
 		quoted := make([]string, len(keyColumns))
 		for i, k := range keyColumns {
 			quoted[i] = d.quoteIdent(k)
 		}
-		sb.WriteString("  PRIMARY KEY (" + strings.Join(quoted, ", ") + ")\n")
+		lines = append(lines, "  PRIMARY KEY ("+strings.Join(quoted, ", ")+")")
 	}
-	sb.WriteString(")" + d.createTableSuffix + d.terminator)
-	return sb.String()
+	return head + " (\n" + strings.Join(lines, ",\n") + "\n)" + d.createTableSuffix + d.terminator
 }
 
 func (d dialect) insertBatch(table string, columns []string, rows []common.DataRow) string {

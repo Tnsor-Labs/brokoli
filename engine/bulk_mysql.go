@@ -95,6 +95,19 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 	mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
 	upsert := mode == ModeUpsert
 
+	// #376: create the table here rather than in a separate statement
+	// before the load, so a create-and-load can use LOAD DATA. Unlike
+	// Postgres this buys no atomicity -- MySQL commits DDL implicitly, so
+	// the table survives a failed load either way, which is what
+	// SQLGenConfig.CreateTable already documents. What it buys is the
+	// fast path.
+	// It comes first, so that an upsert finds the key it merges on.
+	if cfg.CreateDDL != "" {
+		if _, err := conn.ExecContext(ctx, cfg.CreateDDL); err != nil {
+			return 0, fmt.Errorf("create %s: %w", cfg.Table, err)
+		}
+	}
+
 	if upsert {
 		for _, k := range cfg.KeyColumns {
 			if err := validateIdentifier(k); err != nil {
@@ -133,18 +146,6 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 			tx.Rollback() //nolint:errcheck // best-effort on the error path
 		}
 	}()
-
-	// #376: create the table here rather than in a separate statement
-	// before the load, so a create-and-load can use LOAD DATA. Unlike
-	// Postgres this buys no atomicity -- MySQL commits DDL implicitly, so
-	// the table survives a failed load either way, which is what
-	// SQLGenConfig.CreateTable already documents. What it buys is the
-	// fast path.
-	if cfg.CreateDDL != "" {
-		if _, err := tx.ExecContext(ctx, cfg.CreateDDL); err != nil {
-			return 0, fmt.Errorf("create %s: %w", cfg.Table, err)
-		}
-	}
 
 	if mode == ModeOverwrite || mode == "replace" {
 		// Serialize concurrent overwrites of the same table, as the

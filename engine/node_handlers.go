@@ -1366,16 +1366,8 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 			"No column types reached this sink, so %s will be created from sampled values -- "+
 				"widths and precision may not match the source", table)
 	}
-	if cfg.Dialect == "mysql" && strings.EqualFold(cfg.Mode, ModeUpsert) {
-		others, err := validateMySQLUpsertKey(ctx, uri, table, cfg.KeyColumns)
-		if err != nil {
-			return nil, fmt.Errorf("sink_db: %w", err)
-		}
-		if len(others) > 0 {
-			r.log(node.ID, models.LogLevelWarning,
-				"MySQL merges on any unique index collision, not only key_columns: %s also has %s",
-				table, strings.Join(others, "; "))
-		}
+	if err := r.checkMySQLUpsertKey(ctx, node.ID, uri, cfg); err != nil {
+		return nil, fmt.Errorf("sink_db: %w", err)
 	}
 	// #376: a table that has to be created no longer costs the fast path.
 	// The DDL moves into the writer's own transaction instead of being
@@ -1818,16 +1810,10 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		addDeletedAtColumn(sourceDS)
 	}
 
-	if dialect == "mysql" && strings.EqualFold(mode, ModeUpsert) {
-		others, err := validateMySQLUpsertKey(ctx, destURI, destTable, keyColumns)
-		if err != nil {
-			return nil, fmt.Errorf("migrate: %w", err)
-		}
-		if len(others) > 0 {
-			r.log(node.ID, models.LogLevelWarning,
-				"MySQL merges on any unique index collision, not only key_columns: %s also has %s",
-				destTable, strings.Join(others, "; "))
-		}
+	if err := r.checkMySQLUpsertKey(ctx, node.ID, destURI, SQLGenConfig{
+		Dialect: dialect, Table: destTable, Mode: mode, KeyColumns: keyColumns, CreateTable: createTable,
+	}); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
 	}
 
 	tableCreated := false
@@ -1872,7 +1858,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 				delete(srcTypes, c)
 			}
 		}
-		if haveTypes {
+		if haveTypes && rendersColumnTypes(dialect) {
 			tableEngine, _ := node.Config["table_engine"].(string)
 			// Create the table with a key when the write upserts, so the
 			// merge has a PRIMARY KEY to conflict on.
@@ -1887,8 +1873,8 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 			typedDDL = ddl
 		} else {
 			r.log(node.ID, models.LogLevelWarning,
-				"the source did not report column types, so %s will be created from sampled values -- "+
-					"widths and precision may not match the source", destTable)
+				"%s is created with column types inferred from the values: the source's own types cannot be carried to %s, "+
+					"so widths and precision may not match", destTable, dialect)
 		}
 	}
 

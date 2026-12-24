@@ -120,9 +120,8 @@ func createTableFromSourceTypes(
 		return "", fmt.Errorf("dialect %q cannot render DDL types", destDialect)
 	}
 
-	var sb strings.Builder
-	sb.WriteString(createTableHeadFor(d, table) + " (\n")
-	for i, col := range columns {
+	defs := make([]columnDef, 0, len(columns))
+	for _, col := range columns {
 		ct, known := types[col]
 		if !known {
 			return "", fmt.Errorf(
@@ -135,30 +134,25 @@ func createTableFromSourceTypes(
 					"create the destination table yourself and choose how to store it",
 				col, ct, destDialect)
 		}
-		sb.WriteString("  " + d.QuoteIdent(col) + " " + sqlType)
-		if !ct.Nullable {
-			sb.WriteString(" NOT NULL")
-		}
-		if i < len(columns)-1 || len(keyColumns) > 0 {
-			sb.WriteString(",")
-		}
-		sb.WriteString("\n")
+		defs = append(defs, columnDef{name: col, sqlType: sqlType, notNull: !ct.Nullable})
 	}
-	// A key makes the table upsertable: an ON CONFLICT / ON DUPLICATE KEY
-	// write needs a PRIMARY KEY or UNIQUE on these columns to merge on.
-	if len(keyColumns) > 0 {
-		quoted := make([]string, len(keyColumns))
-		for i, k := range keyColumns {
-			quoted[i] = d.QuoteIdent(k)
-		}
-		sb.WriteString("  PRIMARY KEY (" + strings.Join(quoted, ", ") + ")\n")
+	dd := getDialect(destDialect)
+	if tableEngine != "" && dd.createTableSuffix != "" {
+		dd.createTableSuffix = " ENGINE = " + tableEngine
 	}
-	dd2 := getDialect(destDialect)
-	if tableEngine != "" && dd2.createTableSuffix != "" {
-		dd2.createTableSuffix = " ENGINE = " + tableEngine
+	return dd.createTableFrom(createTableHeadFor(d, table), defs, keyColumns), nil
+}
+
+// rendersColumnTypes reports whether a destination can be created from the
+// source's column types. Elsewhere they are inferred from the values, as for
+// a sink.
+func rendersColumnTypes(destDialect string) bool {
+	d, ok := dbdialect.For(destDialect)
+	if !ok {
+		return false
 	}
-	sb.WriteString(")" + dd2.createTableSuffix + ";")
-	return sb.String(), nil
+	_, ok = d.(dbdialect.TypeRenderer)
+	return ok
 }
 
 // createTableDDL renders a sink's CREATE TABLE, preferring each column's
@@ -204,49 +198,25 @@ func createTableDDL(d dialect, cfg SQLGenConfig, ds *common.DataSet) (string, er
 		return d.createTable(cfg.Table, ds.Columns, inferred, keys), nil
 	}
 
-	var sb strings.Builder
-	sb.WriteString(d.createTableHead(cfg.Table) + " (\n")
-	for i, col := range ds.Columns {
-		sqlType := ""
-		notNull := false
-
-		if ct, known := cfg.ColumnTypes.known(col); known {
-			rendered, renderable := renderer.DDLType(ct)
-			if !renderable {
-				// The one refusal worth keeping. Inferring here would
-				// substitute something lossy for a type we actually know
-				// -- silently, and after the table exists. #360 is the
-				// record of what that costs.
-				return "", fmt.Errorf(
-					"column %q is %s upstream and %s has no type that holds it without losing "+
-						"information; create %s yourself and choose how to store it",
-					col, ct, cfg.Dialect, cfg.Table)
-			}
-			sqlType = rendered
-			notNull = !ct.Nullable
-		} else {
-			sqlType = d.typeMap[inferred[col]]
-			if sqlType == "" {
-				sqlType = "TEXT"
-			}
+	defs := make([]columnDef, 0, len(ds.Columns))
+	for _, col := range ds.Columns {
+		ct, known := cfg.ColumnTypes.known(col)
+		if !known {
+			defs = append(defs, d.inferredColumn(col, inferred))
+			continue
 		}
-
-		sb.WriteString("  " + d.quoteIdent(col) + " " + sqlType)
-		if notNull {
-			sb.WriteString(" NOT NULL")
+		sqlType, renderable := renderer.DDLType(ct)
+		if !renderable {
+			// The one refusal worth keeping. Inferring here would
+			// substitute something lossy for a type we actually know
+			// -- silently, and after the table exists. #360 is the
+			// record of what that costs.
+			return "", fmt.Errorf(
+				"column %q is %s upstream and %s has no type that holds it without losing "+
+					"information; create %s yourself and choose how to store it",
+				col, ct, cfg.Dialect, cfg.Table)
 		}
-		if i < len(ds.Columns)-1 || len(keys) > 0 {
-			sb.WriteString(",")
-		}
-		sb.WriteString("\n")
+		defs = append(defs, columnDef{name: col, sqlType: sqlType, notNull: !ct.Nullable})
 	}
-	if len(keys) > 0 {
-		quoted := make([]string, len(keys))
-		for i, k := range keys {
-			quoted[i] = d.quoteIdent(k)
-		}
-		sb.WriteString("  PRIMARY KEY (" + strings.Join(quoted, ", ") + ")\n")
-	}
-	sb.WriteString(")" + d.createTableSuffix + d.terminator)
-	return sb.String(), nil
+	return d.createTableFrom(d.createTableHead(cfg.Table), defs, keys), nil
 }

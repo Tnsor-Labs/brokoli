@@ -84,26 +84,15 @@ func (mysqld) DDLType(c ColumnType) (string, bool) {
 		}
 		return "DOUBLE", true
 	case TypeDecimal:
+		// MySQL allows 65 digits, 30 of them after the point. A source that
+		// declares no precision gets all of it: DECIMAL alone would mean
+		// DECIMAL(10,0) and drop the fraction.
+		p, s := 65, 30
 		if c.Precision > 0 {
-			// MySQL caps DECIMAL at 65 digits total and 30 of scale.
-			p, s := c.Precision, c.Scale
-			if p > 65 {
-				p = 65
-			}
-			if s > 30 {
-				s = 30
-			}
-			if s > p {
-				s = p
-			}
-			return fmt.Sprintf("DECIMAL(%d,%d)", p, s), true
+			p = min(c.Precision, 65)
+			s = min(c.Scale, 30, p)
 		}
-		// MySQL has no unconstrained exact numeric: DECIMAL without
-		// precision means DECIMAL(10,0), which silently truncates a scale
-		// the source had. Refuse instead -- the caller names the column,
-		// and the operator picks a precision rather than discovering the
-		// truncation in the data.
-		return "", false
+		return fmt.Sprintf("DECIMAL(%d,%d)", p, s), true
 	case TypeText:
 		if c.Length > 0 && c.Length <= 65535 {
 			return fmt.Sprintf("VARCHAR(%d)", c.Length), true

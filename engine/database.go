@@ -16,6 +16,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 
+	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -314,6 +315,31 @@ func ExecuteSQLContext(ctx context.Context, uri, sqlStatements string) (int64, e
 	return totalAffected, nil
 }
 
+// errMySQLNoTable is what validateMySQLUpsertKey says of a table that does
+// not exist, which is no fault if the node is about to create it.
+var errMySQLNoTable = errors.New("the table does not exist")
+
+// checkMySQLUpsertKey runs validateMySQLUpsertKey for an upsert into MySQL,
+// and warns about the other unique indexes a row could merge on.
+func (r *Runner) checkMySQLUpsertKey(ctx context.Context, nodeID, uri string, cfg SQLGenConfig) error {
+	if cfg.Dialect != "mysql" || !strings.EqualFold(cfg.Mode, ModeUpsert) {
+		return nil
+	}
+	others, err := validateMySQLUpsertKey(ctx, uri, cfg.Table, cfg.KeyColumns)
+	if cfg.CreateTable && errors.Is(err, errMySQLNoTable) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if len(others) > 0 {
+		r.log(nodeID, models.LogLevelWarning,
+			"MySQL merges on any unique index collision, not only key_columns: %s also has %s",
+			cfg.Table, strings.Join(others, "; "))
+	}
+	return nil
+}
+
 // validateMySQLUpsertKey checks that key_columns names a unique index of the
 // target table before an upsert runs.
 //
@@ -381,6 +407,17 @@ func validateMySQLUpsertKey(ctx context.Context, uri, table string, keyCols []st
 		return nil, err
 	}
 	if len(indexCols) == 0 {
+		var n int
+		exists := `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?`
+		if schema != "" {
+			exists = strings.Replace(exists, "DATABASE()", "?", 1)
+		}
+		if err := db.QueryRowContext(ctx, exists, args...).Scan(&n); err != nil {
+			return nil, fmt.Errorf("look for %s: %w", table, err)
+		}
+		if n == 0 {
+			return nil, fmt.Errorf("upsert into %s: %w", table, errMySQLNoTable)
+		}
 		return nil, fmt.Errorf(
 			"upsert into %s: the table has no unique index, so MySQL's ON DUPLICATE KEY UPDATE can never merge -- every row would insert",
 			table)
