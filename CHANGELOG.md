@@ -18,6 +18,11 @@ reconstruct from git archaeology.
   your proxies in this setting, each caller has their own limit, and the audit log records
   the caller. See [Behind a proxy](docs/behind-a-proxy.md). #1196. _hc12r_
 
+- **`call` nodes can follow one another, or stand side by side.** An edge into a `call`
+  makes it start when the node before it has succeeded, so one pipeline can run others in
+  order. The input is not passed on. A `call` without edges is accepted too: it had to be
+  joined to another node that nobody needed. #1201. _hc12r_
+
 ### Changed
 
 - **The audit log no longer takes an address from `X-Forwarded-For` as a fact.** Anyone can

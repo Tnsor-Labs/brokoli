@@ -165,8 +165,8 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 	}
 	if len(p.Nodes) > 1 {
 		for _, n := range p.Nodes {
-			if n.Type == models.NodeTypeMigrate {
-				continue // migrate is intentionally standalone with no edges
+			if n.Type == models.NodeTypeMigrate || n.Type == models.NodeTypeCall {
+				continue // complete on its own: it needs no input and nothing has to read its output
 			}
 			if !connected[n.ID] {
 				ve.Add(fmt.Sprintf("Node %q (%s) is disconnected", n.Name, n.ID))
@@ -441,7 +441,11 @@ func functionRefConfigError(cfg map[string]any, kind string) string {
 // runsWithoutInput reports whether a node of this type can run with or without
 // an input. It is not a source, which refuses one.
 func runsWithoutInput(t models.NodeType) bool {
-	return t == models.NodeTypeCode || t == models.NodeTypeBash || t == models.NodeTypeWait
+	switch t {
+	case models.NodeTypeCode, models.NodeTypeBash, models.NodeTypeWait, models.NodeTypeCall:
+		return true
+	}
+	return false
 }
 
 // withoutReferences returns the node without the settings whose value is known
@@ -469,6 +473,11 @@ func withoutReferences(n models.Node) models.Node {
 // to the hardcoded type list so pre-Phase-0 pipelines validate exactly
 // as before.
 func nodeIsSourceCapable(n models.Node, executors []extensions.NodeExecutor) bool {
+	if n.Type == models.NodeTypeCall {
+		// An edge into a call only orders it. The type decides, because the
+		// SDKs declare a call as a source: it was one when they were released.
+		return false
+	}
 	if len(n.Capabilities) > 0 {
 		return slices.Contains(n.Capabilities, models.CapabilitySource)
 	}
@@ -502,12 +511,6 @@ func nodeIsSourceCapable(n models.Node, executors []extensions.NodeExecutor) boo
 		return !declaresInput
 	case models.NodeTypeSourceFile, models.NodeTypeSourceAPI, models.NodeTypeSourceDB,
 		models.NodeTypeDBT, models.NodeTypeMigrate:
-		return true
-	case models.NodeTypeCall:
-		// A call produces data from scratch -- the child run's result -- with
-		// no pipeline input, exactly like dbt/migrate, so it counts as a
-		// source and (like them) takes no incoming edge in this first slice.
-		// An ordering input, and a mapped call, come with map support.
 		return true
 	}
 	return false

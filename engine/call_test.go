@@ -271,3 +271,78 @@ func TestCallParamsAreTheTextThatWasWritten(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+// callsPipeline has one call for each id, in the order given by edges.
+func callsPipeline(ids []string, edges ...models.Edge) *models.Pipeline {
+	p := &models.Pipeline{ID: "parent", Name: "parent", Enabled: true, Edges: edges, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	for _, id := range ids {
+		p.Nodes = append(p.Nodes, models.Node{
+			ID: "call-" + id, Type: models.NodeTypeCall, Name: id,
+			Config: map[string]any{"pipeline_id": id},
+			// What the SDKs declare for a call.
+			Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput},
+		})
+	}
+	return p
+}
+
+func TestACallStartsWhenTheCallBeforeItHasSucceeded(t *testing.T) {
+	fastCallPoll(t)
+	st, eng, dir := waitTestEngine(t)
+	mkChildPipeline(t, st, dir, "first")
+	mkChildPipeline(t, st, dir, "second")
+	p := callsPipeline([]string{"first", "second"}, models.Edge{From: "call-first", To: "call-second"})
+	if ve := ValidatePipeline(p); ve.HasErrors() {
+		t.Fatalf("a call after a call is refused: %v", ve)
+	}
+	if err := st.CreatePipeline(p); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := eng.RunPipeline("parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := awaitChild(t, st, run.ID, "call-first", true)
+	if early, err := st.ChildRun(run.ID, "call-second"); err != nil || early != nil {
+		t.Fatalf("the second call started before the first was seen to succeed (child %v, err %v)", early, err)
+	}
+	if got := drainUntilTerminal(t, eng, st, run.ID); got.Status != models.RunStatusSuccess {
+		t.Fatalf("parent finished %s: %s", got.Status, got.Error)
+	}
+	second := awaitChild(t, st, run.ID, "call-second", true)
+	for _, child := range []**models.Run{&first, &second} { // ChildRun reads the id and the status only
+		if *child, err = st.GetRun((*child).ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if second.StartedAt.Before(*first.FinishedAt) {
+		t.Errorf("the second child started at %v, before the first finished at %v", second.StartedAt, first.FinishedAt)
+	}
+}
+
+func TestCallsNeedNoEdges(t *testing.T) {
+	fastCallPoll(t)
+	st, eng, dir := waitTestEngine(t)
+	mkChildPipeline(t, st, dir, "first")
+	mkChildPipeline(t, st, dir, "second")
+	p := callsPipeline([]string{"first", "second"})
+	if ve := ValidatePipeline(p); ve.HasErrors() {
+		t.Fatalf("two calls side by side are refused: %v", ve)
+	}
+	if err := st.CreatePipeline(p); err != nil {
+		t.Fatal(err)
+	}
+	run, err := eng.RunPipeline("parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := drainUntilTerminal(t, eng, st, run.ID); got.Status != models.RunStatusSuccess {
+		t.Fatalf("parent finished %s: %s", got.Status, got.Error)
+	}
+	for _, id := range []string{"call-first", "call-second"} {
+		if child := awaitChild(t, st, run.ID, id, true); child.Status != models.RunStatusSuccess {
+			t.Errorf("%s: child finished %s", id, child.Status)
+		}
+	}
+}

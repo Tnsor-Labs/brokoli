@@ -445,6 +445,14 @@ than reporting its outcome (the orchestration case -- "run B, then continue"
 child run per item), which arrives with the shared `fanOut` the other
 mappable nodes use. No SDK emits a `call` yet, so nothing is stranded.
 
+## Update (2026-12-24): a `call` can be ordered
+
+An edge into a `call` is accepted, and says only when it starts: after the node
+before it has succeeded. Nothing is passed on. A `call` without edges is accepted in
+a pipeline of several nodes, as a `migrate` is. The node type decides this and not the
+declared capabilities, because the SDKs released before declare a `call` as a source.
+#1201.
+
 ## Update (2026-12-24): which pipelines a `call` may start
 
 The permission seam of the first slice is gone. `Engine.CallAuthorizer` was
