@@ -23,6 +23,9 @@ reconstruct from git archaeology.
 - **`lz4` is at a version that its author stands by.** The one before could lose data when a
   stream was read in part and then copied. Brokoli and its drivers do not read that way, so
   no run was affected. _hc12r_
+- **A dependency can name its upstream by `pipeline_id`**, in `depends_on` and in
+  `dependency_rules`. Only the server's own id was accepted, which a pipeline in a file does not
+  know, and the SDKs' examples were refused. _hc12r_
 - **`chi` 5.5.0**, for GHSA-rjr7-jggh-pgcp. The advisory is about its `RealIP` middleware,
   which Brokoli does not use. _hc12r_
 

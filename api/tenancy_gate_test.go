@@ -67,11 +67,11 @@ var rawTenantCallAllowlist = map[string]int{
 	// Deleting with resolve=decouple then edits those dependents, and the
 	// whole delete is one transaction. Delete has already checked the
 	// pipeline, and that every pipeline a cascade deletes may be changed.
-	"handlers_pipeline.go: commitDelete: DeletePipelineTx":                    2,
-	"handlers_pipeline.go: commitDelete: GetPipeline":                         1,
-	"handlers_pipeline.go: commitDelete: UpdatePipelineTx":                    1,
-	"handlers_pipeline.go: dependentsOf: ListPipelineDepsByOrg":               1,
-	"handlers_pipeline.go: validateDependencyOrgScope: ListPipelineDepsByOrg": 1,
+	"handlers_pipeline.go: commitDelete: DeletePipelineTx":             2,
+	"handlers_pipeline.go: commitDelete: GetPipeline":                  1,
+	"handlers_pipeline.go: commitDelete: UpdatePipelineTx":             1,
+	"handlers_pipeline.go: dependentsOf: ListPipelineDepsByOrg":        1,
+	"handlers_pipeline.go: resolveDependencies: ListPipelineDepsByOrg": 1,
 }
 
 func TestHandlersReachTenantDataThroughTheScope(t *testing.T) {
