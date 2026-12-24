@@ -94,6 +94,11 @@ reconstruct from git archaeology.
 - **Revoking a webhook token in the editor revokes it.** After Revoke and Save the
   old token still started runs. In the API, `"webhook_token": null` on a save removes the
   token; leaving it out still keeps it. _hc12r_
+- **A partitioned `migrate` works with connections.** It failed with `source_conn_id`, and
+  could not run on workers at all. A `${param.x}` in its query was replaced by a boundary of
+  the range, which could copy the wrong rows. A worker wrote in the source's SQL dialect. A
+  partitioned `migrate` with `cdc` or `delete_policy: soft_delete` is refused, because its
+  ranges would overwrite each other's state. _hc12r_
 - **A run put back on the queue** after a lost delivery or a crash goes to a worker that has
   the drivers it needs, as it did the first time. _hc12r_
 - **`migrate` respects `max_concurrent`.** It takes a slot of its source and of its

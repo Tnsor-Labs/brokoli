@@ -75,11 +75,11 @@ func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrd
 		return nil, fmt.Errorf("execute migrate work order: migrate payload is required")
 	}
 	m := wo.Migrate
-	sourceURI, err := resolveMigrateWorkOrderURI(cr, wo.WorkspaceID, wo.RunID, m.SourceConnID, m.SourceURI, models.NodeTypeSourceDB)
+	sourceURI, err := resolveMigrateWorkOrderURI(cr, wo.WorkspaceID, wo.RunID, m.SourceConnID, models.NodeTypeSourceDB)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
-	destURI, err := resolveMigrateWorkOrderURI(cr, wo.WorkspaceID, wo.RunID, m.DestConnID, m.DestURI, models.NodeTypeSinkDB)
+	destURI, err := resolveMigrateWorkOrderURI(cr, wo.WorkspaceID, wo.RunID, m.DestConnID, models.NodeTypeSinkDB)
 	if err != nil {
 		return nil, fmt.Errorf("destination: %w", err)
 	}
@@ -90,11 +90,11 @@ func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrd
 	if m.PartitionIndex < 0 || m.PartitionIndex >= len(ranges) {
 		return nil, fmt.Errorf("partition index %d is out of range", m.PartitionIndex)
 	}
-	dialect := m.Dialect
-	if dialect == "" {
-		dialect = dialectForURI(sourceURI)
+	bound, args, err := bindSQLParams(m.Query, sqlParamDialectFor(sourceURI), func(key string) string { return m.QueryValues[key] })
+	if err != nil {
+		return nil, fmt.Errorf("source query: %w", err)
 	}
-	query, args, err := migratePartitionQuery(m.SourceQuery, dialect, partition, ranges[m.PartitionIndex])
+	query, args, err := migratePartitionQuery(bound, args, sourceURI, partition, ranges[m.PartitionIndex])
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,8 @@ func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrd
 		"source_query":        query,
 		"_partition_args":     args,
 		"dest_table":          m.DestTable,
-		"dialect":             dialect,
+		"dialect":             m.Dialect,
+		"dedup_policy":        m.DedupPolicy,
 		"mode":                m.Mode,
 		"key_columns":         m.KeyColumns,
 		"chunk_size":          m.ChunkSize,
@@ -115,12 +116,9 @@ func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrd
 	return runner.runMigrateSingle(ctx, models.Node{ID: wo.NodeType, Type: models.NodeTypeMigrate, Config: config}, 0)
 }
 
-func resolveMigrateWorkOrderURI(cr *ConnectionResolver, workspaceID, runID, connID, directURI string, nodeType models.NodeType) (string, error) {
+func resolveMigrateWorkOrderURI(cr *ConnectionResolver, workspaceID, runID, connID string, nodeType models.NodeType) (string, error) {
 	if connID == "" {
-		if directURI == "" {
-			return "", fmt.Errorf("connection reference is required")
-		}
-		return directURI, nil
+		return "", fmt.Errorf("connection reference is required")
 	}
 	if cr == nil {
 		return "", fmt.Errorf("connection resolver is required for %q", connID)

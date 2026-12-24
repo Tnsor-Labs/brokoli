@@ -48,7 +48,12 @@ func (q *recordingPageQueue) Enqueue(job extensions.RunJob) error {
 	q.mu.Lock()
 	q.sent = append(q.sent, string(wire))
 	q.mu.Unlock()
-	go func() { _ = ExecuteInstanceJobResolving(q.store, q.artifacts, q.resolver, job) }()
+	// The worker has only what crossed the queue.
+	var received extensions.RunJob
+	if err := json.Unmarshal(wire, &received); err != nil {
+		return err
+	}
+	go func() { _ = ExecuteInstanceJobResolving(q.store, q.artifacts, q.resolver, received) }()
 	return nil
 }
 func (q *recordingPageQueue) Dequeue() (extensions.RunJob, error) {

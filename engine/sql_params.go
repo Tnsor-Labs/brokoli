@@ -323,6 +323,13 @@ func sqlParamPositionErrors(query string) []string {
 // bindNodeSQL binds a node's query against this run's parameters for the
 // database at uri.
 func (r *Runner) bindNodeSQL(ctx context.Context, uri, query string) (string, []any, error) {
+	return r.bindNodeSQLRecording(ctx, uri, query, nil)
+}
+
+// bindNodeSQLRecording is bindNodeSQL that also notes in values, when it is
+// not nil, what each reference stood for. A worker without this run's
+// parameters binds the same query from them.
+func (r *Runner) bindNodeSQLRecording(ctx context.Context, uri, query string, values map[string]string) (string, []any, error) {
 	resolve := func(key string) string { return "" }
 	if r.varCtx != nil {
 		resolve = r.varCtx.resolveKey
@@ -345,7 +352,13 @@ func (r *Runner) bindNodeSQL(ctx context.Context, uri, query string) (string, []
 			return params(key)
 		}
 	}
-	return bindSQLParams(query, sqlParamDialectFor(uri), resolve)
+	return bindSQLParams(query, sqlParamDialectFor(uri), func(key string) string {
+		value := resolve(key)
+		if values != nil {
+			values[key] = value
+		}
+		return value
+	})
 }
 
 // itemReferenceErrors refuses an ${item.x} reference whose column the item

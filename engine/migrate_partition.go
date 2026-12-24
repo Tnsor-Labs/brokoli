@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -156,29 +157,43 @@ func migratePartitionErrors(config map[string]any) []string {
 	if !ok || raw == nil {
 		return nil
 	}
-	_, _, err := parseMigratePartitionConfig(raw)
-	if err == nil {
-		return nil
+	partition, _, err := parseMigratePartitionConfig(raw)
+	if err != nil {
+		return []string{err.Error()}
 	}
-	return []string{err.Error()}
+	var errs []string
+	refuse := func(when bool, message string) {
+		if when {
+			errs = append(errs, message)
+		}
+	}
+	keys := configStringSlice(config["key_columns"])
+	refuse(!strings.EqualFold(getStr(config, "mode"), ModeUpsert), "a partitioned migrate requires mode=upsert, so that a retried partition cannot duplicate rows")
+	refuse(!containsStringFold(keys, partition.Column), fmt.Sprintf("partition column %q must be included in key_columns", partition.Column))
+	refuse(boolConfig(config["create_table"]), "a partitioned migrate requires an existing destination table; create_table must be false")
+	// Each of these keeps one state for the whole table, which partitions
+	// that run side by side would overwrite for each other.
+	refuse(boolConfig(config["incremental"]), "a partitioned migrate cannot be incremental")
+	refuse(boolConfig(config["cdc"]), "a partitioned migrate cannot use cdc")
+	refuse(strings.EqualFold(strings.TrimSpace(getStr(config, "delete_policy")), "soft_delete"), "a partitioned migrate cannot use delete_policy soft_delete")
+	return errs
 }
 
-func migratePartitionQuery(sourceQuery, dialect string, partition migratePartitionConfig, bounds migratePartitionRange) (string, []any, error) {
-	if strings.Contains(sourceQuery, ";") {
+// migratePartitionQuery limits a bound query to one range. The arguments of
+// the query come first, because databases with plain ? placeholders take
+// arguments in the order of the text.
+func migratePartitionQuery(query string, args []any, uri string, partition migratePartitionConfig, bounds migratePartitionRange) (string, []any, error) {
+	if strings.Contains(query, ";") {
 		return "", nil, fmt.Errorf("partitioned source_query must not contain a semicolon")
 	}
-	column, err := quoteMigratePartitionIdentifier(dialect, partition.Column)
+	column, err := quoteMigratePartitionIdentifier(dialectForURI(uri), partition.Column)
 	if err != nil {
 		return "", nil, err
 	}
-	left, right := "?", "?"
-	switch strings.ToLower(dialect) {
-	case "postgres":
-		left, right = "$1", "$2"
-	case "sqlserver", "mssql":
-		left, right = "@p1", "@p2"
-	}
-	return fmt.Sprintf("SELECT * FROM (%s) AS brokoli_partition_source WHERE %s >= %s AND %s < %s", sourceQuery, column, left, column, right), []any{bounds.Lower, bounds.Upper}, nil
+	style := sqlParamDialectFor(uri).style
+	args = append(slices.Clone(args), bounds.Lower, bounds.Upper)
+	return fmt.Sprintf("SELECT * FROM (%s) brokoli_partition_source WHERE %s >= %s AND %s < %s",
+		query, column, style.render(len(args)-1), column, style.render(len(args))), args, nil
 }
 
 func quoteMigratePartitionIdentifier(dialect, column string) (string, error) {
