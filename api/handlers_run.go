@@ -562,7 +562,7 @@ func (h *RunHandler) ResumeRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	run, err := h.store.GetRun(id)
+	run, err := scopedStore(h.store, r).Run(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "run "+id+" started, and could not be read back")
 		return

@@ -77,8 +77,8 @@ var rawTenantCallAllowlist = map[string]int{
 func TestHandlersReachTenantDataThroughTheScope(t *testing.T) {
 	// A static check of the source: the race detector has nothing to find
 	// in it, and type-checking the module inside a race-instrumented
-	// binary took a minute and a half of the race run's budget. CI's
-	// coverage pass runs it without -race.
+	// binary took a minute and a half of the race run's budget. CI has a
+	// step of its own for it.
 	if raceEnabled {
 		t.Skip("static source check; runs in the non-race pass")
 	}

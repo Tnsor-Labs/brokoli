@@ -302,6 +302,13 @@ jobs:
         # the total cost about 280s of the job (#329).
         run: go test -v -race -timeout 18m -coverprofile=coverage.out $(go list ./... | grep -v '/engine$')
 
+      # It skips itself under -race, which is how every other test here runs.
+      # A skipped or renamed test passes too, so look for the pass.
+      - name: Handlers reach data through the request's scope
+        run: |
+          go test -v -count=1 -run '^TestHandlersReachTenantDataThroughTheScope$' ./api | tee gate.log
+          grep -q '^--- PASS: TestHandlersReachTenantDataThroughTheScope ' gate.log
+
       - name: Coverage
         run: |
           echo "=== Coverage ==="
