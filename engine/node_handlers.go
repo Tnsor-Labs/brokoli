@@ -1087,7 +1087,8 @@ func uncompressedPath(node models.Node) string {
 }
 
 // sinkFileErrors refuses a format or a compression that sink_file does not
-// have, which it would otherwise replace with another or ignore.
+// have, which it would otherwise replace with another or ignore. A save checks
+// what is already known (withoutReferences), a run the resolved values.
 func sinkFileErrors(node models.Node) []string {
 	var errs []string
 	switch format := getStr(node.Config, "format"); format {
@@ -1179,6 +1180,9 @@ func (r *Runner) runSinkFile(ctx context.Context, node models.Node, input *commo
 		}
 	}
 
+	if errs := sinkFileErrors(node); len(errs) > 0 {
+		return nil, errors.New(errs[0])
+	}
 	format := sinkFileFormat(node)
 
 	var content []byte

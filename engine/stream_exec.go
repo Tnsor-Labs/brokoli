@@ -1020,6 +1020,9 @@ func (r *Runner) runSinkFileStreamed(ctx context.Context, node models.Node, inpu
 			return nodeExecutionResult{}, fmt.Errorf("sink_file: %w", err)
 		}
 	}
+	if errs := sinkFileErrors(node); len(errs) > 0 {
+		return nodeExecutionResult{}, errors.New(errs[0])
+	}
 	format := sinkFileFormat(node)
 	if !sinkFileFormatStreams(format) {
 		return nodeExecutionResult{}, fmt.Errorf("sink_file format %q is not streamable (dispatch bug: eligibility should have caught this)", format)

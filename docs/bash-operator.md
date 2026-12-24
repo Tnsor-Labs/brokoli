@@ -211,9 +211,10 @@ so without `BROKOLI_BASH_CGROUP` it falls back.
 
 ## Data flow and lineage
 
-The node's output is its input, unchanged. It sits after another node, as a
-side effect between two steps or at the end of a branch; a pipeline still
-needs a source node. Column lineage passes through. The command cannot read or change the dataset; use a code
+The node's output is its input, unchanged. It can be the first step of a
+pipeline, or its only one, and its output is then empty. After another node it
+is a side effect between two steps or at the end of a branch. Column lineage
+passes through. The command cannot read or change the dataset; use a code
 node for that.
 
 ## Examples

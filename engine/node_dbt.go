@@ -27,6 +27,13 @@ var dbtCommands = map[string]bool{
 	"snapshot": true, "compile": true, "ls": true,
 }
 
+func dbtCommandError(command string) error {
+	if command == "" || dbtCommands[command] {
+		return nil
+	}
+	return fmt.Errorf("dbt: unsupported command %q (allowed: run, test, build, seed, snapshot, compile, ls)", command)
+}
+
 // runDBT executes a dbt command against an existing dbt project and returns
 // its per-model results.
 //
@@ -49,8 +56,8 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionRes
 	if command == "" {
 		command = "run"
 	}
-	if !dbtCommands[command] {
-		return nodeExecutionResult{}, fmt.Errorf("dbt: unsupported command %q (allowed: run, test, build, seed, snapshot, compile, ls)", command)
+	if err := dbtCommandError(command); err != nil {
+		return nodeExecutionResult{}, err
 	}
 	if projectDir == "" {
 		projectDir = "."
