@@ -160,6 +160,9 @@ jobs:
           # audited, self-expiring exceptions in security/vuln-allowlist.json.
           bash scripts/check-vulns.sh
 
+      - name: Withdrawn dependencies
+        run: bash scripts/check-retracted.sh
+
   license-compliance:
     name: License Compliance
     needs: changes
