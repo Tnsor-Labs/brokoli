@@ -45,6 +45,7 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 	cases := []struct {
 		name        string
 		rules       []TransformRule
+		filter      map[string]any // a filter node in place of the transform
 		wantPushed  bool
 		destColumns string
 	}{
@@ -57,6 +58,20 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 			name:        "with a compilable filter",
 			rules:       []TransformRule{{Type: "filter_rows", Condition: "city != city3"}},
 			wantPushed:  true,
+			destColumns: "id bigint, city text, amount numeric, note text",
+		},
+		{
+			name:        "with a filter node",
+			filter:      map[string]any{"op": "gte", "left": nativeColumn("id"), "right": nativeLiteralExpr(4000)},
+			wantPushed:  true,
+			destColumns: "id bigint, city text, amount numeric, note text",
+		},
+		{
+			// The compiler refuses a not.
+			name: "a filter node that does not compile falls back and still works",
+			filter: map[string]any{"op": "not",
+				"arg": map[string]any{"op": "gte", "left": nativeColumn("id"), "right": nativeLiteralExpr(4000)}},
+			wantPushed:  false,
 			destColumns: "id bigint, city text, amount numeric, note text",
 		},
 		{
@@ -137,6 +152,12 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 						Config: map[string]any{"rules": raw}})
 					edges = append(edges, models.Edge{From: "src", To: "xf"})
 					last = "xf"
+				}
+				if tc.filter != nil {
+					nodes = append(nodes, models.Node{ID: "f", Type: models.NodeTypeFilter, Name: "F",
+						Config: map[string]any{"expression_version": 1, "predicate": tc.filter}})
+					edges = append(edges, models.Edge{From: "src", To: "f"})
+					last = "f"
 				}
 				nodes = append(nodes, models.Node{ID: "dst", Type: models.NodeTypeSinkDB, Name: "Dst",
 					Config: map[string]any{"uri": uri, "table": dest, "mode": "append"}})

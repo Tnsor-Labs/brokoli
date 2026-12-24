@@ -43,6 +43,14 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A `filter` node between a database source and a sink on the same server wrote nothing,
+  and the run succeeded.** The source left its rows in the database for the sink to copy
+  there, and the filter in between did not know how to pass that on. It has been so since
+  0.12.0. If you have such a pipeline, run it again after the upgrade. With
+  `mode: overwrite` the table still holds the rows from before. _hc12r_
+- **Any node can come after a `dbt` node with an `output_model`.** One that cannot work on the
+  model inside the database, such as a `code` node, a quality check or a sink on another
+  server, was given no rows. It reads them now. _hc12r_
 - **A pipeline can start with a plain Python task, a sensor, a shell command or a `wait`.**
   Saving one was refused with "must have at least one source node", although it runs. _hc12r_
 - **`format` and `compress` of a `sink_file` can hold a reference again**, such as
