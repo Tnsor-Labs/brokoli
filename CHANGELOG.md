@@ -13,6 +13,13 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A pipeline can start with a plain Python task, a sensor, a shell command or a `wait`.**
+  Saving one was refused with "must have at least one source node", although it runs. _hc12r_
+- **`format` and `compress` of a `sink_file` can hold a reference again**, such as
+  `${param.format}`. v0.31.0 refused it on save. The value is checked when the run knows it.
+  _hc12r_
+- **A `dbt` command that the node cannot run, such as `debug`, is refused on save** and not
+  only by the run. _hc12r_
 - **`lz4` is at a version that its author stands by.** The one before could lose data when a
   stream was read in part and then copied. Brokoli and its drivers do not read that way, so
   no run was affected. _hc12r_

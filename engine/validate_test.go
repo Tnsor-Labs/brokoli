@@ -532,28 +532,25 @@ func TestValidate_CapabilitySourceNode_CodeType(t *testing.T) {
 	}
 }
 
-// TestValidate_NoCapabilitySource_Rejected covers both old- and new-style
-// pipelines that have no source-capable node at all: a plain compute-only
-// "code" node explicitly tagged only "compute" (new style) must still be
-// rejected for lacking a source.
+// A node that declares what it is, and declares no source, does not start a
+// pipeline when it needs an input.
 func TestValidate_NoCapabilitySource_Rejected(t *testing.T) {
 	p := &models.Pipeline{
 		Name: "test",
 		Nodes: []models.Node{
 			{
-				ID:           "c1",
-				Type:         models.NodeTypeCode,
+				ID:           "f1",
+				Type:         models.NodeTypeFilter,
 				Name:         "Compute",
-				Config:       map[string]any{"script": "x"},
+				Config:       map[string]any{"condition": "a > 1"},
 				Capabilities: []string{models.CapabilityCompute},
 			},
 			{ID: "s1", Type: models.NodeTypeSinkFile, Name: "Out", Config: map[string]any{"path": "/out.csv"}},
 		},
-		Edges: []models.Edge{{From: "c1", To: "s1"}},
+		Edges: []models.Edge{{From: "f1", To: "s1"}},
 	}
-	ve := ValidatePipeline(p)
-	if !ve.HasErrors() {
-		t.Error("expected error: no source-capable node (new-style, capabilities set but no 'source')")
+	if ve := ValidatePipeline(p); !strings.Contains(ve.Error(), "must start with a node that needs no input") {
+		t.Errorf("errors = %v", ve.Errors)
 	}
 }
 

@@ -147,16 +147,14 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 		ve.Add("Pipeline contains a cycle")
 	}
 
-	// Check at least one source node (dbt, migrate, and task also produce/handle data without pipeline inputs)
-	hasSource := false
-	for _, n := range p.Nodes {
-		if nodeIsSourceCapable(n, executors) {
-			hasSource = true
-			break
-		}
+	hasInput := make(map[string]bool, len(p.Edges))
+	for _, e := range p.Edges {
+		hasInput[e.To] = true
 	}
-	if !hasSource {
-		ve.Add("Pipeline must have at least one source node (source_file, source_api, source_db, dbt, migrate, or task)")
+	if !slices.ContainsFunc(p.Nodes, func(n models.Node) bool {
+		return nodeIsSourceCapable(n, executors) || runsWithoutInput(n.Type) && !hasInput[n.ID]
+	}) {
+		ve.Add("Pipeline must start with a node that needs no input (source_file, source_api, source_db, dbt, migrate, call, task, code, bash or wait)")
 	}
 
 	// Check disconnected nodes
@@ -440,6 +438,25 @@ func functionRefConfigError(cfg map[string]any, kind string) string {
 	return ""
 }
 
+// runsWithoutInput reports whether a node of this type can run with or without
+// an input. It is not a source, which refuses one.
+func runsWithoutInput(t models.NodeType) bool {
+	return t == models.NodeTypeCode || t == models.NodeTypeBash || t == models.NodeTypeWait
+}
+
+// withoutReferences returns the node without the settings whose value is known
+// only when it runs, so that a save checks the others.
+func withoutReferences(n models.Node) models.Node {
+	config := make(map[string]any, len(n.Config))
+	for key, value := range n.Config {
+		if s, ok := value.(string); !ok || !strings.Contains(s, "${") {
+			config[key] = value
+		}
+	}
+	n.Config = config
+	return n
+}
+
 // nodeIsSourceCapable reports whether a node can act as a pipeline source
 // (i.e. it may have no incoming edges and satisfies the "must have a
 // source" structural rule). IR v2 pipelines declare this explicitly via
@@ -542,6 +559,10 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 		for _, msg := range mappedTaskErrors(n) {
 			ve.Add(msg)
 		}
+	case models.NodeTypeDBT:
+		if err := dbtCommandError(getStr(withoutReferences(n).Config, "command")); err != nil {
+			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
+		}
 	case models.NodeTypeCall:
 		for _, msg := range callNodeErrors(n) {
 			ve.Add(msg)
@@ -576,7 +597,7 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 		if getStr(n.Config, "path") == "" {
 			ve.Add(fmt.Sprintf("Node %q: 'path' is required for sink_file", n.Name))
 		}
-		for _, msg := range slices.Concat(sinkFileErrors(n), mappedSinkErrors(n)) {
+		for _, msg := range slices.Concat(sinkFileErrors(withoutReferences(n)), mappedSinkErrors(n)) {
 			ve.Add(msg)
 		}
 	case models.NodeTypeSinkDB:
@@ -1098,7 +1119,7 @@ func validateNodeConfigDetailed(n models.Node, r *NodeValidationResult) {
 		if getStr(n.Config, "path") == "" {
 			r.Errors = append(r.Errors, "'path' is required")
 		}
-		r.Errors = append(r.Errors, sinkFileErrors(n)...)
+		r.Errors = append(r.Errors, sinkFileErrors(withoutReferences(n))...)
 		r.Errors = append(r.Errors, mappedSinkErrors(n)...)
 	case models.NodeTypeSinkDB:
 		if getStr(n.Config, "uri") == "" && getStr(n.Config, "conn_id") == "" {
@@ -1120,6 +1141,10 @@ func validateNodeConfigDetailed(n models.Node, r *NodeValidationResult) {
 		}
 	case models.NodeTypeMigrate:
 		r.Errors = append(r.Errors, migratePartitionErrors(n.Config)...)
+	case models.NodeTypeDBT:
+		if err := dbtCommandError(getStr(withoutReferences(n).Config, "command")); err != nil {
+			r.Errors = append(r.Errors, err.Error())
+		}
 	case models.NodeTypeBash:
 		r.Errors = append(r.Errors, bashConfigErrors(n.Config)...)
 	case models.NodeTypeTransform:
