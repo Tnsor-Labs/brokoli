@@ -62,14 +62,13 @@ func TestPartitionedMigrateRequiresPartitionColumnInKey(t *testing.T) {
 			"boundaries": []any{"2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"},
 		},
 	}}
-	result := NodeValidationResult{}
-	validateNodeConfigDetailed(node, &result)
-	for _, issue := range result.Errors {
+	issues := nodeErrors(t, node)
+	for _, issue := range issues {
 		if strings.Contains(issue, "must be included in key_columns") {
 			return
 		}
 	}
-	t.Fatalf("validation errors=%v, want partition key safety error", result.Errors)
+	t.Fatalf("validation errors=%v, want partition key safety error", issues)
 }
 
 func TestMigratePartitionQuery(t *testing.T) {
