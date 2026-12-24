@@ -2,6 +2,7 @@ package api
 
 import (
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -73,6 +74,36 @@ func TestAccountLockoutWorksOnBothDialects(t *testing.T) {
 		us.ClearAttempts("lockme")
 		if us.IsLocked("lockme") {
 			t.Error("clearing attempts should unlock the account")
+		}
+
+		// So does an administrator who sets a new password.
+		if _, err := db.Exec("DELETE FROM users WHERE username = 'lockme'"); err != nil {
+			t.Fatal(err)
+		}
+		u, err := us.CreateUser("lockme", "Old-Password-1", RoleEditor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := us.CreateUser("lockme", "Old-Password-1", RoleEditor); !errors.Is(err, ErrUserExists) {
+			t.Errorf("the same name twice: %v", err)
+		}
+		for range lockoutThreshold {
+			us.RecordLoginAttempt("lockme", "10.0.0.1", false)
+		}
+		if err := us.AdminResetPassword(u.ID, "New-Password-1"); err != nil {
+			t.Fatal(err)
+		}
+		if us.IsLocked("lockme") {
+			t.Error("a reset password should unlock the account")
+		}
+		if _, err := us.Authenticate("lockme", "New-Password-1"); err != nil {
+			t.Error(err)
+		}
+		if got, err := us.GetUserByID(u.ID); err != nil || got.Username != "lockme" {
+			t.Errorf("GetUserByID: %+v, %v", got, err)
+		}
+		if err := us.AdminResetPassword("nobody", "New-Password-1"); err == nil || err.Error() != "user not found" {
+			t.Errorf("a user who does not exist: %v", err)
 		}
 	}
 

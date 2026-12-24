@@ -45,6 +45,10 @@ reconstruct from git archaeology.
   runs, keeps the parameters that the pipeline declares, and says who asked for it. _hc12r_
 - **A run request that cannot be read is refused** with a 400. The run started without the
   parameters in it. _hc12r_
+- **Setting a new password for somebody unlocks their account.** After five wrong passwords
+  they still had to wait 15 minutes, with the right one in hand. _hc12r_
+- **Creating a user with a role that does not exist is refused.** `POST /api/auth/users` made
+  the person a viewer and said nothing. Without a role it is still a viewer. _hc12r_
 - **More runs start what depends on them.** A pipeline that triggers on another's failure or
   completion did not start when the other run was cancelled while it waited or was queued,
   was refused by a worker, or was finished by recovery after a crash. _hc12r_
