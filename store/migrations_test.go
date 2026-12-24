@@ -271,9 +271,9 @@ func TestBaselineIsFrozen(t *testing.T) {
 				name = c.Sel.Name
 			}
 			switch name {
-			case "Close", "Commit", "Rollback":
-				// rows.Close(), tx.Commit() and the like, not the methods
-				// of this package with those names.
+			case "Close", "Commit", "Rollback", "Scan":
+				// rows.Close(), tx.Commit(), rows.Scan() and the like, not
+				// the methods of this package with those names.
 				return true
 			}
 			for _, callee := range funcs[name] {
