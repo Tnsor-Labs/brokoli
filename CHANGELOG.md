@@ -11,14 +11,10 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-24
+
 ### Added
 
-- **`create_table` picks a type that holds every value.** It went by four fifths of them, so
-  one `7.5` or one word in a column of whole numbers created an `INTEGER` column, and the
-  load failed on it. _hc12r_
-- **`sink_file` refuses a `format` it does not write.** `format: "parquet"` was accepted, and
-  wrote JSON. It writes `csv`, `json` and `sql`. A pipeline with another format has to be
-  corrected before it runs again. _hc12r_
 - **`Engine.StartDependents` for a host of remote workers.** It starts what depends on a run
   that a worker finished, and calling it again for the same run starts nothing more.
   `Engine.StartRun` lets the host place those runs, and `Engine.NoFanOut` keeps a worker's
@@ -33,33 +29,33 @@ reconstruct from git archaeology.
   does this, a generator that would go to a worker is refused when it starts, not when it
   gets there. See [Where generators run](docs/generators.md#where-generators-run). Part of
   #1149. _hc12r_
+- **`api.SetGeneratorAuthor`** lets a distribution that saves pipelines itself, such as from a
+  repository, say which person a generator acts for. Without it the generator's runs are
+  refused. Part of #1149. _hc12r_
+
+### Changed
+
 - **A paused pipeline is not started by a dependency.** A trigger dependency started it each time
   its upstream ended, although it was paused. **Before you upgrade:** a pipeline that you paused
   because it has no schedule, and that should go on starting after another, needs to be enabled, or
   its dependency needs `when_paused: true` ("Also when this pipeline is paused" in the editor).
   Starting it by hand, through the API, by its webhook or from a `call` works as before. _hc12r_
+- **A plugin no longer sees the server's environment.** It gets `PATH`, `HOME`, `LANG`,
+  `LC_*`, `TZ`, `TMPDIR`, the proxy and certificate variables, and what
+  `BROKOLI_PLUGIN_PASS_ENV` lists, as code nodes and dbt already do. **After upgrading**, list
+  there any other variable a plugin reads, such as `AWS_PROFILE`; `*` passes all. The
+  server's encryption key, signing secret and database URL are never passed. _hc12r_
+- **`create_table` picks a type that holds every value.** It went by four fifths of them, so
+  one `7.5` or one word in a column of whole numbers created an `INTEGER` column, and the
+  load failed on it. _hc12r_
+- **`sink_file` refuses a `format` it does not write.** `format: "parquet"` was accepted, and
+  wrote JSON. It writes `csv`, `json` and `sql`. A pipeline with another format has to be
+  corrected before it runs again. _hc12r_
 - **A secret variable that cannot be decrypted fails the step that uses it**, by name. The step
   ran with an empty value in its place. A variable that does not exist is still empty. _hc12r_
 - **`call` and `wait` find a pipeline by its `pipeline_id`**, not only by its internal id. A
   `call` starts pipelines of its own workspace, and a `wait` sees those of its organization;
   any other is "not found". The hook `Engine.CallAuthorizer` is gone. _hc12r_
-- **A run records no secret that a reference resolves to.** Recorded SQL masked encrypted
-  variables, and `${secret.name}` only for the old `BROKED_SECRET_` spelling: the value of
-  a `BROKOLI_SECRET_` variable was written out. Errors and logs of a run masked neither, and
-  the steps of a group were missed. All of them are masked now, as credentials from a
-  connection are. If a run may have recorded such a secret, replace it. _hc12r_
-- **`api.SetGeneratorAuthor`** lets a distribution that saves pipelines itself, such as from a
-  repository, say which person a generator acts for. Without it the generator's runs are
-  refused. Part of #1149. _hc12r_
-
-### Fixed
-
-- **A node inside a group can use a connection.** `conn_id` and `${...}` references were not
-  resolved there, so a `source_db` in a group failed with `requires 'uri' config` and
-  `${param.day}` stayed as text. The nodes of a group also count against their connection's
-  `max_concurrent`, and their settings are checked when the pipeline is saved, not only when
-  it runs. `GET /api/capabilities` lists `group` and `call` in `node_type_capabilities`.
-  _hc12r_
 - **Resuming a run does not wait for it to end.** `POST /api/runs/{id}/resume` answered when
   the new run had ended, and with a 400 if it had failed, so `brokoli retry` timed out. It
   answers with 202 and the new run at once. The run counts against the limit of concurrent
@@ -72,19 +68,40 @@ reconstruct from git archaeology.
   of an older version returns the job to the queue instead of running every node again. A host that
   sets `Engine.StartRun` says with `Engine.QueuesResumed` which resumed runs its queue takes.
   _hc12r_
-- **Setting a new password for somebody unlocks their account.** After five wrong passwords
-  they still had to wait 15 minutes, with the right one in hand. _hc12r_
 - **Creating a user with a role that does not exist is refused.** `POST /api/auth/users` made
   the person a viewer and said nothing. Without a role it is still a viewer. _hc12r_
 - **A run request that cannot be read is refused** with a 400. The run started without the
   parameters in it. _hc12r_
-- **More runs start what depends on them.** A pipeline that triggers on another's failure or
-  completion did not start when the other run was cancelled while it waited or was queued,
-  was refused by a worker, or was finished by recovery after a crash. _hc12r_
 - **An exported pipeline has all its fields.** The YAML lost the time zone, parameters, hooks,
   SLA, dependencies, `pipeline_id`, ports, extensions and the steps inside a group. An import
   refuses a field it does not know, where it dropped it. Since the `pipeline_id` is in the
   file, importing it where the pipeline still exists is a conflict. _hc12r_
+- **A connection that cannot work is refused when it is saved**: an unknown type, no host where
+  one is needed, a port out of range, or `extra` that is not a JSON object. The last was
+  ignored, so a mistyped `sslmode` setting was not used. _hc12r_
+- **A webhook call answers at once.** It held the connection until the run had ended, longer
+  than most callers wait, and answered a failed run with a 500 and the run's error. It
+  answers 202 with the `run_id` now, as starting a run does, and the run goes to the job
+  queue where there is one. _hc12r_
+
+### Fixed
+
+- **A run records no secret that a reference resolves to.** Recorded SQL masked encrypted
+  variables, and `${secret.name}` only for the old `BROKED_SECRET_` spelling: the value of
+  a `BROKOLI_SECRET_` variable was written out. Errors and logs of a run masked neither, and
+  the steps of a group were missed. All of them are masked now, as credentials from a
+  connection are. If a run may have recorded such a secret, replace it. _hc12r_
+- **A node inside a group can use a connection.** `conn_id` and `${...}` references were not
+  resolved there, so a `source_db` in a group failed with `requires 'uri' config` and
+  `${param.day}` stayed as text. The nodes of a group also count against their connection's
+  `max_concurrent`, and their settings are checked when the pipeline is saved, not only when
+  it runs. `GET /api/capabilities` lists `group` and `call` in `node_type_capabilities`.
+  _hc12r_
+- **Setting a new password for somebody unlocks their account.** After five wrong passwords
+  they still had to wait 15 minutes, with the right one in hand. _hc12r_
+- **More runs start what depends on them.** A pipeline that triggers on another's failure or
+  completion did not start when the other run was cancelled while it waited or was queued,
+  was refused by a worker, or was finished by recovery after a crash. _hc12r_
 - **`brokoli import` and `brokoli export` have `--db`**, and `export` takes a `pipeline_id`. An
   imported pipeline goes to the default workspace, or `--workspace`; the server did not list
   it before. _hc12r_
@@ -119,20 +136,8 @@ reconstruct from git archaeology.
   partitioned one. One bad row failed the whole node there. _hc12r_
 - **A failed `quality_check` names only the checks that failed the node.** It counted and
   listed those with `on_failure: warn` as well. They are still in the log. _hc12r_
-- **A connection that cannot work is refused when it is saved**: an unknown type, no host where
-  one is needed, a port out of range, or `extra` that is not a JSON object. The last was
-  ignored, so a mistyped `sslmode` setting was not used. _hc12r_
 - **A plugin can be uploaded with curl's default content type.** The archive arrived empty.
   _hc12r_
-- **A plugin no longer sees the server's environment.** It gets `PATH`, `HOME`, `LANG`,
-  `LC_*`, `TZ`, `TMPDIR`, the proxy and certificate variables, and what
-  `BROKOLI_PLUGIN_PASS_ENV` lists, as code nodes and dbt already do. **After upgrading**, list
-  there any other variable a plugin reads, such as `AWS_PROFILE`; `*` passes all. The
-  server's encryption key, signing secret and database URL are never passed. _hc12r_
-- **A webhook call answers at once.** It held the connection until the run had ended, longer
-  than most callers wait, and answered a failed run with a 500 and the run's error. It
-  answers 202 with the `run_id` now, as starting a run does, and the run goes to the job
-  queue where there is one. _hc12r_
 - **`create_table` works in more cases.** A PostgreSQL `numeric` without a precision asked
   for a precision of 65535. `migrate` could not create a table in SQLite, SQL Server and
   other databases without a type mapping, where `sink_db` could; it now infers the types
