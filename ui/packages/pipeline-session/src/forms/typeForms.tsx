@@ -621,7 +621,8 @@ function inferFileFormat(path: string) {
 
 function SinkFile({ ctx }: TypeFormProps) {
   const path = str(ctx.get('path'))
-  const inferred = inferFileFormat(path)
+  const gzip = str(ctx.get('compress')) === 'gzip'
+  const inferred = inferFileFormat(gzip ? path.replace(/\.gz$/, '') : path)
   const effective = str(ctx.get('format')) || inferred
   const connId = str(ctx.get('conn_id'))
   const remote = !!connId
@@ -655,6 +656,18 @@ function SinkFile({ ctx }: TypeFormProps) {
         label="Format"
         options={['csv', 'json', 'sql']}
         defaultLabel={`from the extension (${inferred})`}
+      />
+      <SelectField
+        ctx={ctx}
+        name="compress"
+        label="Compression"
+        options={['gzip']}
+        defaultLabel="none"
+        hint={
+          gzip && !path.endsWith('.gz')
+            ? 'The path is used as written: end it with .gz, so that readers unpack it.'
+            : undefined
+        }
       />
       {path.toLowerCase().endsWith('.tsv') && (
         <p className="ps-form-warning">.tsv files are written comma-separated.</p>

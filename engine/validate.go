@@ -576,7 +576,7 @@ func validateNodeConfig(n models.Node, ve *ValidationError) {
 		if getStr(n.Config, "path") == "" {
 			ve.Add(fmt.Sprintf("Node %q: 'path' is required for sink_file", n.Name))
 		}
-		for _, msg := range slices.Concat(sinkFileFormatErrors(n), mappedSinkErrors(n)) {
+		for _, msg := range slices.Concat(sinkFileErrors(n), mappedSinkErrors(n)) {
 			ve.Add(msg)
 		}
 	case models.NodeTypeSinkDB:
@@ -1098,7 +1098,7 @@ func validateNodeConfigDetailed(n models.Node, r *NodeValidationResult) {
 		if getStr(n.Config, "path") == "" {
 			r.Errors = append(r.Errors, "'path' is required")
 		}
-		r.Errors = append(r.Errors, sinkFileFormatErrors(n)...)
+		r.Errors = append(r.Errors, sinkFileErrors(n)...)
 		r.Errors = append(r.Errors, mappedSinkErrors(n)...)
 	case models.NodeTypeSinkDB:
 		if getStr(n.Config, "uri") == "" && getStr(n.Config, "conn_id") == "" {

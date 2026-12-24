@@ -56,6 +56,9 @@ reconstruct from git archaeology.
   the new run had ended, and with a 400 if it had failed, so `brokoli retry` timed out. It
   answers with 202 and the new run at once. The run counts against the limit of concurrent
   runs, keeps the parameters that the pipeline declares, and says who asked for it. _hc12r_
+- **`sink_file` compresses with `compress: gzip`.** The SDKs offered the option and the server
+  ignored it, so a pipeline that already sets it now writes gzip. The path is used as
+  written; `orders.csv.gz` holds a CSV. Any other value is refused. _hc12r_
 - **Setting a new password for somebody unlocks their account.** After five wrong passwords
   they still had to wait 15 minutes, with the right one in hand. _hc12r_
 - **Creating a user with a role that does not exist is refused.** `POST /api/auth/users` made

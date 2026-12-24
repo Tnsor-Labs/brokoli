@@ -1062,7 +1062,7 @@ func sinkFileFormat(node models.Node) string {
 	if format, _ := node.Config["format"].(string); format != "" {
 		return format
 	}
-	path, _ := node.Config["path"].(string)
+	path := uncompressedPath(node)
 	switch {
 	case strings.HasSuffix(path, ".csv") || strings.HasSuffix(path, ".tsv"):
 		return "csv"
@@ -1073,15 +1073,36 @@ func sinkFileFormat(node models.Node) string {
 	}
 }
 
-// sinkFileFormatErrors refuses a format that sink_file does not write. It
-// wrote JSON instead, whatever the name of the file promised.
-func sinkFileFormatErrors(node models.Node) []string {
+// sinkFileGzips reports whether a sink_file node compresses what it writes.
+func sinkFileGzips(node models.Node) bool {
+	return getStr(node.Config, "compress") == "gzip"
+}
+
+// uncompressedPath is the path of a sink_file node, without the ".gz" of a
+// compressed one: what is left says what is inside.
+func uncompressedPath(node models.Node) string {
+	path := getStr(node.Config, "path")
+	if sinkFileGzips(node) {
+		path = strings.TrimSuffix(path, ".gz")
+	}
+	return path
+}
+
+// sinkFileErrors refuses a format or a compression that sink_file does not
+// have, which it would otherwise replace with another or ignore.
+func sinkFileErrors(node models.Node) []string {
+	var errs []string
 	switch format := getStr(node.Config, "format"); format {
 	case "", "csv", "json", "sql":
-		return nil
 	default:
-		return []string{fmt.Sprintf("Node %q: sink_file cannot write the format %q; use csv, json or sql", node.Name, format)}
+		errs = append(errs, fmt.Sprintf("Node %q: sink_file cannot write the format %q; use csv, json or sql", node.Name, format))
 	}
+	switch compress := node.Config["compress"]; compress {
+	case nil, "", "gzip":
+	default:
+		errs = append(errs, fmt.Sprintf("Node %q: sink_file cannot compress with %v; use gzip, or leave compress out", node.Name, compress))
+	}
+	return errs
 }
 
 // sinkFileSQLConfig reads the SQL options off a sink_file node.
@@ -1097,7 +1118,7 @@ func sinkFileFormatErrors(node models.Node) []string {
 // default of "data" still applies when the stem is not a usable
 // identifier, and runSinkFile logs whichever name was used so the
 // choice is visible rather than guessed at.
-func sinkFileSQLConfig(node models.Node, path string) SQLGenConfig {
+func sinkFileSQLConfig(node models.Node) SQLGenConfig {
 	cfg := SQLGenConfig{
 		Dialect:     getStr(node.Config, "dialect"),
 		Table:       getStr(node.Config, "table"),
@@ -1107,7 +1128,7 @@ func sinkFileSQLConfig(node models.Node, path string) SQLGenConfig {
 		cfg.BatchSize = int(bs)
 	}
 	if cfg.Table == "" {
-		cfg.Table = tableNameFromPath(path)
+		cfg.Table = tableNameFromPath(uncompressedPath(node))
 	}
 	return cfg
 }
@@ -1187,7 +1208,7 @@ func (r *Runner) runSinkFile(ctx context.Context, node models.Node, input *commo
 		// come from the one table ADR-024 exists to keep singular. A
 		// hand-rolled escaper here would be the third copy.
 		var sqlText string
-		sqlText, err = GenerateSQL(sinkFileSQLConfig(node, path), input)
+		sqlText, err = GenerateSQL(sinkFileSQLConfig(node), input)
 		content = []byte(sqlText)
 	default: // json
 		content, err = json.MarshalIndent(input.Rows, "", "  ")
@@ -1208,17 +1229,17 @@ func (r *Runner) runSinkFile(ctx context.Context, node models.Node, input *commo
 		return nil, nil
 	}
 
-	mb := float64(len(content)) / 1024 / 1024
+	mb := float64(out.bytes) / 1024 / 1024
 	if mb >= 1 {
 		r.log(node.ID, models.LogLevelInfo, "Wrote %s to %s (%.1f MB, %d rows)", format, filepath.Base(path), mb, len(input.Rows))
 	} else {
-		r.log(node.ID, models.LogLevelInfo, "Wrote %s to %s (%.0f KB, %d rows)", format, filepath.Base(path), float64(len(content))/1024, len(input.Rows))
+		r.log(node.ID, models.LogLevelInfo, "Wrote %s to %s (%.0f KB, %d rows)", format, filepath.Base(path), float64(out.bytes)/1024, len(input.Rows))
 	}
 	if format == "sql" {
 		// Say which table and dialect the script was written for. Both
 		// have defaults, and a default nobody can see is the thing that
 		// turns "why does this not load" into an afternoon.
-		cfg := sinkFileSQLConfig(node, path)
+		cfg := sinkFileSQLConfig(node)
 		table := cfg.Table
 		if table == "" {
 			table = "data" // GenerateSQL's own fallback
