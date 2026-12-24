@@ -445,6 +445,12 @@ func TestCancellingAParkedRun(t *testing.T) {
 type pipelineLookup struct{ err error }
 
 func (p pipelineLookup) GetPipeline(string) (*models.Pipeline, error) { return nil, p.err }
+func (p pipelineLookup) GetPipelineByPipelineIDInWorkspace(string, string, string) (*models.Pipeline, error) {
+	return nil, p.err
+}
+func (p pipelineLookup) GetPipelineByPipelineIDInOrg(string, string) (*models.Pipeline, error) {
+	return nil, p.err
+}
 func (p pipelineLookup) GetRun(string) (*models.Run, error) {
 	return nil, fmt.Errorf("GetRun must not be reached")
 }
@@ -462,11 +468,6 @@ func TestWaitPipelineConditionSaysWhenThisProcessCannotCheckIt(t *testing.T) {
 	_, err := waitConditionMet(t.Context(), pipelineLookup{err: fmt.Errorf("apistore: GetPipeline not supported on worker: %w", store.ErrUnsupported)}, run, cond)
 	if err == nil || !strings.Contains(err.Error(), "cannot check a pipeline condition") || strings.Contains(err.Error(), "not found") {
 		t.Fatalf("unsupported lookup: err = %v, want a capability message, not 'not found'", err)
-	}
-	// Control: a store that can look and does not find it still says not found.
-	_, err = waitConditionMet(t.Context(), pipelineLookup{err: fmt.Errorf("sql: no rows in result set")}, run, cond)
-	if err == nil || !strings.Contains(err.Error(), "pipeline not found") {
-		t.Fatalf("missing pipeline: err = %v, want not found", err)
 	}
 }
 

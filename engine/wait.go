@@ -12,6 +12,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/netguard"
+	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
@@ -193,17 +194,17 @@ func waitConditionMet(ctx context.Context, st waitStore, run *models.Run, c wait
 			}
 			return met, nil
 		}
-		target, err := st.GetPipeline(c.PipelineID)
+		target, err := waitedPipeline(st, run, c.PipelineID)
 		if errors.Is(err, store.ErrUnsupported) {
 			// A store that cannot look pipelines up says nothing about
 			// whether this one exists, so saying so leaks nothing; calling
 			// it "not found" sent the author to check an ID that was fine.
-			return false, fmt.Errorf("wait pipeline %q: this process cannot check a pipeline condition: %w", c.PipelineID, err)
+			return false, fmt.Errorf("wait %w: this process cannot check a pipeline condition", err)
 		}
-		if err != nil || target == nil || run == nil || !sameOrg(target.OrgID, run.OrgID) {
-			return false, fmt.Errorf("wait pipeline %q: pipeline not found", c.PipelineID)
+		if err != nil {
+			return false, fmt.Errorf("wait %w", err)
 		}
-		runs, err := st.ListRunsByPipeline(c.PipelineID, 1)
+		runs, err := st.ListRunsByPipeline(target.ID, 1)
 		if err != nil {
 			return false, fmt.Errorf("wait pipeline %q: %w", c.PipelineID, err)
 		}
@@ -225,10 +226,24 @@ func waitConditionMet(ctx context.Context, st waitStore, run *models.Run, c wait
 	}
 }
 
+// waitedPipeline is the pipeline a wait of this run names. A wait only looks,
+// so any pipeline of the run's organization will do.
+func waitedPipeline(st pipelineFinder, run *models.Run, ref string) (*models.Pipeline, error) {
+	if run == nil {
+		return nil, fmt.Errorf("pipeline %q: %w", ref, errPipelineNotFound)
+	}
+	caller, err := st.GetPipeline(run.PipelineID)
+	if err != nil {
+		return nil, fmt.Errorf("pipeline %q: find the workspace of the waiting run: %w", ref, err)
+	}
+	scope := tenancy.OrgOnly(orgOrDefault(caller.OrgID), caller.WorkspaceID, tenancy.ActorPerson)
+	return findPipeline(st, caller, ref, scope.Sees)
+}
+
 // waitStore is the sliver of store.Store wait evaluation needs.
 type waitStore interface {
+	pipelineFinder
 	ListRunsByPipeline(pipelineID string, limit int) ([]models.Run, error)
-	GetPipeline(id string) (*models.Pipeline, error)
 	GetRun(id string) (*models.Run, error)
 }
 
@@ -488,16 +503,4 @@ func (e *Engine) TimeoutParkedRun(w models.ParkedWait, now time.Time) {
 	e.eventCh <- timedOut
 	e.endedWithoutRunner(&models.Run{ID: w.RunID, PipelineID: w.PipelineID, Status: models.RunStatusFailed})
 	common.SLog().Warn("parked run timed out", common.RunAttr(w.RunID), "node", w.NodeID, "error", msg)
-}
-
-// sameOrg compares organization IDs, treating the empty ID and "default"
-// as the single-tenant default organization they both mean.
-func sameOrg(a, b string) bool {
-	norm := func(s string) string {
-		if s == "" {
-			return "default"
-		}
-		return s
-	}
-	return norm(a) == norm(b)
 }
