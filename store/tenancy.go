@@ -22,53 +22,6 @@ func init() {
 	tenancy.Register("dead_letter_queue", tenancy.Via("dead_letter_queue", "pipeline_id", "pipelines"))
 }
 
-// listDLQIn is ListDLQByOrg kept to the pipelines the scope lists: the
-// current workspace's dead-letter entries.
-func listDLQIn(db *sql.DB, dialect string, scope tenancy.Scope, includeResolved bool, limit int) ([]DLQEntry, error) {
-	if limit <= 0 {
-		limit = 100
-	}
-	filter, args, err := scope.ListFilter("pipelines", "p")
-	if err != nil {
-		return nil, err
-	}
-	resolvedAt, unresolved := "COALESCE(d.resolved_at,'')", " AND d.resolved = 0"
-	if dialect == "postgres" {
-		resolvedAt, unresolved = "COALESCE(d.resolved_at::text,'')", " AND d.resolved = FALSE"
-	}
-	query := `SELECT d.id, d.pipeline_id, d.run_id, d.error, d.node_id, d.node_name, d.payload,
-		d.created_at, d.resolved, ` + resolvedAt + `, COALESCE(p.name,'')
-		FROM dead_letter_queue d JOIN pipelines p ON p.id = d.pipeline_id
-		WHERE ` + filter
-	if !includeResolved {
-		query += unresolved
-	}
-	query += " ORDER BY d.created_at DESC LIMIT ?"
-	rows, err := db.Query(rewritePlaceholders(dialect, query), append(args, limit)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	entries := []DLQEntry{}
-	for rows.Next() {
-		var e DLQEntry
-		if err := rows.Scan(&e.ID, &e.PipelineID, &e.RunID, &e.Error, &e.NodeID, &e.NodeName,
-			&e.Payload, &e.CreatedAt, &e.Resolved, &e.ResolvedAt, &e.PipelineName); err != nil {
-			return nil, err
-		}
-		entries = append(entries, e)
-	}
-	return entries, rows.Err()
-}
-
-func (s *SQLiteStore) ListDLQIn(scope tenancy.Scope, includeResolved bool, limit int) ([]DLQEntry, error) {
-	return listDLQIn(s.db, "sqlite", scope, includeResolved, limit)
-}
-
-func (s *PostgresStore) ListDLQIn(scope tenancy.Scope, includeResolved bool, limit int) ([]DLQEntry, error) {
-	return listDLQIn(s.db, "postgres", scope, includeResolved, limit)
-}
-
 // ErrNotVisible is what the scoped store answers for a row that does not
 // exist or that the scope does not see; the two are deliberately the same
 // answer, so a caller cannot learn that an id exists elsewhere.

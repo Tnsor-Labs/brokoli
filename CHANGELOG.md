@@ -56,6 +56,14 @@ reconstruct from git archaeology.
 - **Any node can come after a `dbt` node with an `output_model`.** One that cannot work on the
   model inside the database, such as a `code` node, a quality check or a sink on another
   server, was given no rows. It reads them now. _hc12r_
+- **SQLite and PostgreSQL answer the same.** Each had its own copy of most queries, and the
+  copies had come apart. On PostgreSQL the default workspace could be deleted, together
+  with its tokens; deleting a workspace that does not exist, or updating a node run that
+  does not exist, succeeded; a list of API tokens never said when one was last used; and
+  members and workspaces came in no order. On SQLite, giving a member another role cleared
+  their username and changed the date they joined. On both, a row that could not be read
+  came back empty and a setting that could not be read came back as not set, and both are
+  errors now. _hc12r_
 - **A pipeline can start with a plain Python task, a sensor, a shell command or a `wait`.**
   Saving one was refused with "must have at least one source node", although it runs. _hc12r_
 - **`format` and `compress` of a `sink_file` can hold a reference again**, such as

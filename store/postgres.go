@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundle"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskruntime"
@@ -59,8 +58,7 @@ func ensureMetadataSSLMode(uri string) string {
 
 // PostgresStore implements Store using PostgreSQL.
 type PostgresStore struct {
-	pipelineLists
-	db *sql.DB
+	sqlStore
 }
 
 // NewPostgresStore connects to Postgres and runs migrations.
@@ -76,7 +74,7 @@ func NewPostgresStore(uri string) (*PostgresStore, error) {
 
 	keepIdleConnections(db)
 
-	s := &PostgresStore{db: db, pipelineLists: pipelineLists{db: db, dialect: "postgres", scan: scanPipelineRowPG}}
+	s := &PostgresStore{sqlStore{db: db, dialect: "postgres", scanPipeline: scanPipelineRowPG}}
 	if err := s.migrateExclusively(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
@@ -846,93 +844,6 @@ func (s *PostgresStore) seedPipelineTemplates() error {
 	return seedBuiltinTemplates(s.GetSetting, s.SetSetting, s.ListPipelineTemplates, s.CreatePipelineTemplate)
 }
 
-// --- Login Attempts ---
-
-func (s *PostgresStore) RecordLoginAttempt(username, ip string, success bool) error {
-	_, err := s.db.Exec(
-		`INSERT INTO login_attempts (username, ip, success, attempted_at) VALUES ($1, $2, $3, NOW())`,
-		username, ip, success,
-	)
-	return err
-}
-
-func (s *PostgresStore) GetRecentFailedAttempts(username string, since time.Time) (int, error) {
-	var count int
-	err := s.db.QueryRow(
-		`SELECT COUNT(*) FROM login_attempts WHERE username = $1 AND success = false AND attempted_at > $2`,
-		username, since,
-	).Scan(&count)
-	return count, err
-}
-
-func (s *PostgresStore) ClearLoginAttempts(username string) error {
-	_, err := s.db.Exec(`DELETE FROM login_attempts WHERE username = $1`, username)
-	return err
-}
-
-// WithTx executes a function within a database transaction.
-func (s *PostgresStore) WithTx(fn func(*sql.Tx) error) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
-	}
-	// Deferred so a panic in fn rolls back too: it used to leave the
-	// transaction open, and on SQLite every later write then failed with
-	// "database is locked". After Commit this is a no-op.
-	defer func() { _ = tx.Rollback() }()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// --- Dead Letter Queue ---
-
-func (s *PostgresStore) AddToDLQ(pipelineID, runID, nodeID, nodeName, errMsg, payload string) error {
-	id := common.NewID()
-	_, err := s.db.Exec(
-		`INSERT INTO dead_letter_queue (id, pipeline_id, run_id, error, node_id, node_name, payload, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		id, pipelineID, runID, errMsg, nodeID, nodeName, payload, time.Now(),
-	)
-	return err
-}
-
-func (s *PostgresStore) ListDLQ(pipelineID string, includeResolved bool, limit int) ([]DLQEntry, error) {
-	query := `SELECT id, pipeline_id, run_id, error, node_id, node_name, payload, created_at, resolved, COALESCE(resolved_at::text,'') FROM dead_letter_queue WHERE pipeline_id = $1`
-	if !includeResolved {
-		query += " AND resolved = false"
-	}
-	query += " ORDER BY created_at DESC LIMIT $2"
-	rows, err := s.db.Query(query, pipelineID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var entries []DLQEntry
-	for rows.Next() {
-		var e DLQEntry
-		if err := rows.Scan(&e.ID, &e.PipelineID, &e.RunID, &e.Error, &e.NodeID, &e.NodeName, &e.Payload, &e.CreatedAt, &e.Resolved, &e.ResolvedAt); err != nil {
-			return nil, err
-		}
-		entries = append(entries, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return entries, nil
-}
-
-func (s *PostgresStore) ResolveDLQ(id string) error {
-	_, err := s.db.Exec(`UPDATE dead_letter_queue SET resolved = true, resolved_at = NOW() WHERE id = $1`, id)
-	return err
-}
-
-func (s *PostgresStore) Close() error { return s.db.Close() }
-
-// Ping is one round trip that also needs the schema to be there.
-func (s *PostgresStore) Ping(ctx context.Context) error { return pingSchema(ctx, s.db) }
-func (s *PostgresStore) RawDB() any                     { return s.db }
-
 // --- Pipelines ---
 
 func (s *PostgresStore) CreatePipeline(p *models.Pipeline) error {
@@ -1632,12 +1543,15 @@ func (s *PostgresStore) CreateNodeRunTx(tx *sql.Tx, nr *models.NodeRun) error {
 }
 
 func (s *PostgresStore) UpdateNodeRun(nr *models.NodeRun) error {
-	_, err := s.db.Exec(
+	result, err := s.db.Exec(
 		`UPDATE node_runs SET status=$1, row_count=$2, started_at=$3, duration_ms=$4, error=$5, attempt=$6, ready_at=$7, queue_ms=$8, rows_per_sec=$9, trace_id=$10, span_id=$11 WHERE id=$12`,
 		string(nr.Status), nr.RowCount, nr.StartedAt, nr.DurationMs, nr.Error,
 		nr.Attempt, nr.ReadyAt, nr.QueueMs, nr.RowsPerSec, nr.TraceID, nr.SpanID, nr.ID,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	return checkRowsAffected(result, "node_run", nr.ID)
 }
 
 func (s *PostgresStore) UpdateNodeRunTx(tx *sql.Tx, nr *models.NodeRun) error {
@@ -1649,14 +1563,7 @@ func (s *PostgresStore) UpdateNodeRunTx(tx *sql.Tx, nr *models.NodeRun) error {
 	if err != nil {
 		return err
 	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return fmt.Errorf("node run not found: %s", nr.ID)
-	}
-	return nil
+	return checkRowsAffected(result, "node_run", nr.ID)
 }
 
 func (s *PostgresStore) ListNodeRunsByRun(runID string) ([]models.NodeRun, error) {
@@ -2198,83 +2105,11 @@ func (s *PostgresStore) GetNodePreview(runID, nodeID string) (NodePreview, error
 	return out, nil
 }
 
-// --- Versioning ---
-
-// SavePipelineVersion — see the doc comment on SQLiteStore.SavePipelineVersion
-// (store/sqlite.go) for why the retry loop exists: the compute-then-insert
-// isn't atomic, and issue #8 made concurrent callers for a pipeline with no
-// saved version yet a real possibility, not just a manual-edit edge case.
-func (s *PostgresStore) SavePipelineVersion(pipelineID string, snapshot string, message string) (int, error) {
-	const maxAttempts = 100
-	var lastErr error
-	for range maxAttempts {
-		var maxVer sql.NullInt64
-		s.db.QueryRow(`SELECT MAX(version) FROM pipeline_versions WHERE pipeline_id = $1`, pipelineID).Scan(&maxVer)
-		nextVer := 1
-		if maxVer.Valid {
-			nextVer = int(maxVer.Int64) + 1
-		}
-		_, err := s.db.Exec(
-			`INSERT INTO pipeline_versions (pipeline_id, version, snapshot, message, created_at) VALUES ($1,$2,$3,$4,$5)`,
-			pipelineID, nextVer, snapshot, message, time.Now(),
-		)
-		if err == nil {
-			return nextVer, nil
-		}
-		lastErr = err
-	}
-	return 0, fmt.Errorf("save pipeline version for %s after %d attempts (likely concurrent version creation): %w", pipelineID, maxAttempts, lastErr)
-}
-
-func (s *PostgresStore) ListPipelineVersions(pipelineID string) ([]PipelineVersion, error) {
-	rows, err := s.db.Query(
-		`SELECT version, message, created_at FROM pipeline_versions WHERE pipeline_id = $1 ORDER BY version DESC LIMIT 50`,
-		pipelineID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var versions []PipelineVersion
-	for rows.Next() {
-		var v PipelineVersion
-		var ts time.Time
-		if err := rows.Scan(&v.Version, &v.Message, &ts); err != nil {
-			return nil, err
-		}
-		v.CreatedAt = ts.Format(time.RFC3339)
-		versions = append(versions, v)
-	}
-	return versions, rows.Err()
-}
-
-func (s *PostgresStore) GetPipelineVersion(pipelineID string, version int) (string, error) {
-	var snapshot string
-	err := s.db.QueryRow(
-		`SELECT snapshot FROM pipeline_versions WHERE pipeline_id = $1 AND version = $2`,
-		pipelineID, version,
-	).Scan(&snapshot)
-	return snapshot, err
-}
-
 // --- Pagination Counts ---
 
 func (s *PostgresStore) CountPipelines(workspaceID string) (int, error) {
 	var count int
 	err := s.db.QueryRow("SELECT COUNT(*) FROM pipelines WHERE workspace_id = $1", workspaceID).Scan(&count)
-	return count, err
-}
-
-func (s *PostgresStore) CountConnections(workspaceID string) (int, error) {
-	var count int
-	err := s.db.QueryRow("SELECT COUNT(*) FROM connections WHERE workspace_id = $1", workspaceID).Scan(&count)
-	return count, err
-}
-
-func (s *PostgresStore) CountVariables(workspaceID string) (int, error) {
-	var count int
-	err := s.db.QueryRow("SELECT COUNT(*) FROM variables WHERE workspace_id = $1", workspaceID).Scan(&count)
 	return count, err
 }
 
@@ -2342,177 +2177,6 @@ func (s *PostgresStore) GetDBSize() (int64, error) {
 	var size int64
 	err := s.db.QueryRow(`SELECT pg_database_size(current_database())`).Scan(&size)
 	return size, err
-}
-
-// ── Connections (same implementation as SQLite, Postgres-compatible) ──
-
-func (s *PostgresStore) CreateConnection(c *models.Connection) error {
-	wsID := c.WorkspaceID
-	if wsID == "" {
-		wsID = "default"
-	}
-	passRef := c.PasswordRef
-	passEnc := c.Password
-	if passRef == "" && passEnc != "" {
-		passRef = "encrypted://" + passEnc
-	}
-	extraRef := c.ExtraRef
-	extraEnc := c.Extra
-	if extraRef == "" && extraEnc != "" {
-		extraRef = "encrypted://" + extraEnc
-	}
-	driverIdentity, err := connectionDriverIdentity(c)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(
-		`INSERT INTO connections (id, conn_id, type, description, host, port, schema_name, login, password_enc, extra_enc, password_ref, extra_ref, workspace_id, created_at, updated_at, max_concurrent, driver_identity, host_key, insecure_skip_host_key_check)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
-		c.ID, c.ConnID, c.Type, c.Description, c.Host, c.Port, c.Schema, c.Login,
-		passEnc, extraEnc, passRef, extraRef, wsID, c.CreatedAt, c.UpdatedAt, c.MaxConcurrent, driverIdentity, c.HostKey, c.SkipHostKeyCheck,
-	)
-	return err
-}
-
-func (s *PostgresStore) GetConnection(connID string) (*models.Connection, error) {
-	return scanConnection(s.db.QueryRow(`SELECT `+connectionColumns+` FROM connections WHERE conn_id = $1`, connID).Scan)
-}
-
-// GetConnectionIn finds a connection by conn_id within one workspace, where
-// conn_id is unique.
-func (s *PostgresStore) GetConnectionIn(workspaceID, connID string) (*models.Connection, error) {
-	return scanConnection(s.db.QueryRow(`SELECT `+connectionColumns+` FROM connections WHERE workspace_id = $1 AND conn_id = $2`, workspaceID, connID).Scan)
-}
-
-func (s *PostgresStore) ListConnections() ([]models.Connection, error) {
-	rows, err := s.db.Query(`SELECT ` + connectionColumns + ` FROM connections ORDER BY conn_id`)
-	if err != nil {
-		return nil, err
-	}
-	return scanConnections(rows)
-}
-
-func (s *PostgresStore) UpdateConnection(c *models.Connection) error {
-	passRef := c.PasswordRef
-	passEnc := c.Password
-	if passRef == "" && passEnc != "" {
-		passRef = "encrypted://" + passEnc
-	}
-	extraRef := c.ExtraRef
-	extraEnc := c.Extra
-	if extraRef == "" && extraEnc != "" {
-		extraRef = "encrypted://" + extraEnc
-	}
-	driverIdentity, err := connectionDriverIdentity(c)
-	if err != nil {
-		return err
-	}
-	result, err := s.db.Exec(
-		`UPDATE connections SET type=$1, description=$2, host=$3, port=$4, schema_name=$5, login=$6, password_enc=$7, extra_enc=$8, password_ref=$9, extra_ref=$10, updated_at=$11, max_concurrent=$13, driver_identity=$14, host_key=$16, insecure_skip_host_key_check=$17
-		 WHERE conn_id = $12 AND ($15 = '' OR workspace_id = $15)`,
-		c.Type, c.Description, c.Host, c.Port, c.Schema, c.Login,
-		passEnc, extraEnc, passRef, extraRef, c.UpdatedAt, c.ConnID, c.MaxConcurrent, driverIdentity, c.WorkspaceID, c.HostKey, c.SkipHostKeyCheck,
-	)
-	if err != nil {
-		return err
-	}
-	n, _ := result.RowsAffected()
-	if n == 0 {
-		return fmt.Errorf("connection not found: %s", c.ConnID)
-	}
-	return nil
-}
-
-// DeleteConnectionIn removes one workspace's connection.
-func (s *PostgresStore) DeleteConnectionIn(workspaceID, connID string) error {
-	result, err := s.db.Exec(`DELETE FROM connections WHERE workspace_id = $1 AND conn_id = $2`, workspaceID, connID)
-	if err != nil {
-		return err
-	}
-	n, _ := result.RowsAffected()
-	if n == 0 {
-		return fmt.Errorf("connection not found: %s", connID)
-	}
-	return nil
-}
-
-func (s *PostgresStore) DeleteConnection(connID string) error {
-	result, err := s.db.Exec(`DELETE FROM connections WHERE conn_id = $1`, connID)
-	if err != nil {
-		return err
-	}
-	n, _ := result.RowsAffected()
-	if n == 0 {
-		return fmt.Errorf("connection not found: %s", connID)
-	}
-	return nil
-}
-
-// ── Variables ──
-
-func (s *PostgresStore) SetVariable(v *models.Variable) error {
-	wsID := v.WorkspaceID
-	if wsID == "" {
-		wsID = "default"
-	}
-	_, err := s.db.Exec(
-		`INSERT INTO variables (key, value, type, description, workspace_id, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)
-		 ON CONFLICT(workspace_id, key) DO UPDATE SET value=EXCLUDED.value, type=EXCLUDED.type, description=EXCLUDED.description, updated_at=EXCLUDED.updated_at`,
-		v.Key, v.Value, v.Type, v.Description, wsID, v.CreatedAt, v.UpdatedAt,
-	)
-	return err
-}
-
-func (s *PostgresStore) GetVariable(workspaceID, key string) (*models.Variable, error) {
-	if workspaceID == "" {
-		workspaceID = "default"
-	}
-	var v models.Variable
-	err := s.db.QueryRow(
-		`SELECT key, value, type, description, created_at, updated_at FROM variables WHERE workspace_id = $1 AND key = $2`, workspaceID, key,
-	).Scan(&v.Key, &v.Value, &v.Type, &v.Description, &v.CreatedAt, &v.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &v, nil
-}
-
-func (s *PostgresStore) ListVariables() ([]models.Variable, error) {
-	rows, err := s.db.Query(
-		`SELECT key, value, type, description, created_at, updated_at FROM variables ORDER BY key`,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var vars []models.Variable
-	for rows.Next() {
-		var v models.Variable
-		if err := rows.Scan(&v.Key, &v.Value, &v.Type, &v.Description, &v.CreatedAt, &v.UpdatedAt); err != nil {
-			return nil, err
-		}
-		vars = append(vars, v)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return vars, nil
-}
-
-func (s *PostgresStore) DeleteVariable(workspaceID, key string) error {
-	if workspaceID == "" {
-		workspaceID = "default"
-	}
-	result, err := s.db.Exec(`DELETE FROM variables WHERE workspace_id = $1 AND key = $2`, workspaceID, key)
-	if err != nil {
-		return err
-	}
-	n, _ := result.RowsAffected()
-	if n == 0 {
-		return fmt.Errorf("variable not found: %s", key)
-	}
-	return nil
 }
 
 // --- Alerts ---
@@ -2751,39 +2415,6 @@ func (s *PostgresStore) DismissAlert(orgID, id string) error {
 	return nil
 }
 
-// ListDLQByOrg — see the matching SQLite method for why scope is derived by
-// joining through the owning pipeline.
-func (s *PostgresStore) ListDLQByOrg(orgID string, includeResolved bool, limit int) ([]DLQEntry, error) {
-	if limit <= 0 {
-		limit = 100
-	}
-	query := `SELECT d.id, d.pipeline_id, d.run_id, d.error, d.node_id, d.node_name, d.payload,
-		d.created_at, d.resolved, COALESCE(d.resolved_at::text,''), COALESCE(p.name,'')
-		FROM dead_letter_queue d JOIN pipelines p ON p.id = d.pipeline_id
-		WHERE p.org_id = $1`
-	if !includeResolved {
-		query += " AND d.resolved = FALSE"
-	}
-	query += " ORDER BY d.created_at DESC LIMIT $2"
-
-	rows, err := s.db.Query(query, orgID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var entries []DLQEntry
-	for rows.Next() {
-		var e DLQEntry
-		if err := rows.Scan(&e.ID, &e.PipelineID, &e.RunID, &e.Error, &e.NodeID, &e.NodeName,
-			&e.Payload, &e.CreatedAt, &e.Resolved, &e.ResolvedAt, &e.PipelineName); err != nil {
-			return nil, err
-		}
-		entries = append(entries, e)
-	}
-	return entries, rows.Err()
-}
-
 // --- Pipeline Templates ---
 
 func (s *PostgresStore) CreatePipelineTemplate(t *models.PipelineTemplate) error {
@@ -2881,182 +2512,6 @@ func (s *PostgresStore) DeletePipelineTemplate(id string) error {
 		return fmt.Errorf("template not found: %s", id)
 	}
 	return nil
-}
-
-// ── Workspaces (Postgres) ──
-
-func (s *PostgresStore) CreateWorkspace(w *models.Workspace) error {
-	_, err := s.db.Exec(`INSERT INTO workspaces (id, name, slug, description, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6)`,
-		w.ID, w.Name, w.Slug, w.Description, w.CreatedAt, w.UpdatedAt)
-	return err
-}
-func (s *PostgresStore) GetWorkspace(id string) (*models.Workspace, error) {
-	var w models.Workspace
-	err := s.db.QueryRow(`SELECT id,name,slug,description,created_at,updated_at FROM workspaces WHERE id=$1`, id).
-		Scan(&w.ID, &w.Name, &w.Slug, &w.Description, &w.CreatedAt, &w.UpdatedAt)
-	return &w, err
-}
-func (s *PostgresStore) ListWorkspaces() ([]models.Workspace, error) {
-	rows, err := s.db.Query(`SELECT id,name,slug,description,created_at,updated_at FROM workspaces ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ws []models.Workspace
-	for rows.Next() {
-		var w models.Workspace
-		rows.Scan(&w.ID, &w.Name, &w.Slug, &w.Description, &w.CreatedAt, &w.UpdatedAt)
-		ws = append(ws, w)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return ws, nil
-}
-func (s *PostgresStore) DeleteWorkspace(id string) error {
-	_, err := s.db.Exec(`DELETE FROM workspaces WHERE id=$1`, id)
-	return err
-}
-func (s *PostgresStore) AddWorkspaceMember(m *models.WorkspaceMember) error {
-	_, err := s.db.Exec(`INSERT INTO workspace_members (workspace_id,user_id,username,role,joined_at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT(workspace_id,user_id) DO UPDATE SET role=EXCLUDED.role`,
-		m.WorkspaceID, m.UserID, m.Username, m.Role, m.JoinedAt)
-	return err
-}
-func (s *PostgresStore) RemoveWorkspaceMember(workspaceID, userID string) error {
-	_, err := s.db.Exec(`DELETE FROM workspace_members WHERE workspace_id=$1 AND user_id=$2`, workspaceID, userID)
-	return err
-}
-func (s *PostgresStore) ListWorkspaceMembers(workspaceID string) ([]models.WorkspaceMember, error) {
-	rows, err := s.db.Query(`SELECT workspace_id,user_id,username,role,joined_at FROM workspace_members WHERE workspace_id=$1`, workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ms []models.WorkspaceMember
-	for rows.Next() {
-		var m models.WorkspaceMember
-		rows.Scan(&m.WorkspaceID, &m.UserID, &m.Username, &m.Role, &m.JoinedAt)
-		ms = append(ms, m)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return ms, nil
-}
-func (s *PostgresStore) GetUserWorkspaces(userID string) ([]models.Workspace, error) {
-	rows, err := s.db.Query(`SELECT w.id,w.name,w.slug,w.description,w.created_at,w.updated_at FROM workspaces w JOIN workspace_members wm ON w.id=wm.workspace_id WHERE wm.user_id=$1`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ws []models.Workspace
-	for rows.Next() {
-		var w models.Workspace
-		rows.Scan(&w.ID, &w.Name, &w.Slug, &w.Description, &w.CreatedAt, &w.UpdatedAt)
-		ws = append(ws, w)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return ws, nil
-}
-func (s *PostgresStore) CreateAPIToken(t *models.APIToken) error {
-	_, err := s.db.Exec(`INSERT INTO api_tokens (id,name,token_hash,workspace_id,user_id,role,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		t.ID, t.Name, t.TokenHash, t.WorkspaceID, t.UserID, t.Role, t.ExpiresAt, t.CreatedAt)
-	return err
-}
-func (s *PostgresStore) GetAPITokenByHash(hash string) (*models.APIToken, error) {
-	var t models.APIToken
-	// last_used_at is NULL until the token is first used, and the first
-	// use is the first lookup: scanning it straight into a time.Time
-	// failed there, so no token ever authenticated.
-	var lastUsed sql.NullTime
-	err := s.db.QueryRow(`SELECT id,name,token_hash,workspace_id,user_id,role,expires_at,created_at,last_used_at FROM api_tokens WHERE token_hash=$1`, hash).
-		Scan(&t.ID, &t.Name, &t.TokenHash, &t.WorkspaceID, &t.UserID, &t.Role, &t.ExpiresAt, &t.CreatedAt, &lastUsed)
-	if lastUsed.Valid {
-		t.LastUsedAt = lastUsed.Time
-	}
-	return &t, err
-}
-func (s *PostgresStore) ListAPITokens(workspaceID string) ([]models.APIToken, error) {
-	rows, err := s.db.Query(`SELECT id,name,workspace_id,user_id,role,expires_at,created_at FROM api_tokens WHERE workspace_id=$1 ORDER BY created_at DESC`, workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ts []models.APIToken
-	for rows.Next() {
-		var t models.APIToken
-		rows.Scan(&t.ID, &t.Name, &t.WorkspaceID, &t.UserID, &t.Role, &t.ExpiresAt, &t.CreatedAt)
-		ts = append(ts, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return ts, nil
-}
-func (s *PostgresStore) DeleteAPIToken(id string) error {
-	_, err := s.db.Exec(`DELETE FROM api_tokens WHERE id=$1`, id)
-	return err
-}
-
-func (s *PostgresStore) ListConnectionsByWorkspacePaged(workspaceID string, limit, offset int) ([]models.Connection, int, error) {
-	var total int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM connections WHERE workspace_id = $1`, workspaceID).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	rows, err := s.db.Query(`SELECT `+connectionColumns+` FROM connections WHERE workspace_id = $1 ORDER BY conn_id LIMIT $2 OFFSET $3`, workspaceID, limit, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	conns, err := scanConnections(rows)
-	return conns, total, err
-}
-
-func (s *PostgresStore) ListVariablesByWorkspacePaged(workspaceID string, limit, offset int) ([]models.Variable, int, error) {
-	var total int
-	s.db.QueryRow(`SELECT COUNT(*) FROM variables WHERE workspace_id = $1`, workspaceID).Scan(&total)
-	rows, err := s.db.Query(
-		`SELECT key, value, type, description, created_at, updated_at FROM variables WHERE workspace_id = $1 ORDER BY key LIMIT $2 OFFSET $3`, workspaceID, limit, offset,
-	)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	var vars []models.Variable
-	for rows.Next() {
-		var v models.Variable
-		rows.Scan(&v.Key, &v.Value, &v.Type, &v.Description, &v.CreatedAt, &v.UpdatedAt)
-		vars = append(vars, v)
-	}
-	return vars, total, rows.Err()
-}
-
-func (s *PostgresStore) ListConnectionsByWorkspace(workspaceID string) ([]models.Connection, error) {
-	rows, err := s.db.Query(`SELECT `+connectionColumns+` FROM connections WHERE workspace_id = $1 ORDER BY conn_id`, workspaceID)
-	if err != nil {
-		return nil, err
-	}
-	return scanConnections(rows)
-}
-
-func (s *PostgresStore) ListVariablesByWorkspace(workspaceID string) ([]models.Variable, error) {
-	rows, err := s.db.Query(
-		`SELECT key, value, type, description, created_at, updated_at FROM variables WHERE workspace_id = $1 ORDER BY key`, workspaceID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var vars []models.Variable
-	for rows.Next() {
-		var v models.Variable
-		if err := rows.Scan(&v.Key, &v.Value, &v.Type, &v.Description, &v.CreatedAt, &v.UpdatedAt); err != nil {
-			return nil, err
-		}
-		vars = append(vars, v)
-	}
-	return vars, rows.Err()
 }
 
 // --- Node Profiles ---
@@ -3186,114 +2641,6 @@ func (s *PostgresStore) GetLatestNodeProfilesForPipelines(pipelineIDs []string) 
 		}
 	}
 	return out, rows.Err()
-}
-
-// --- Settings ---
-
-func (s *PostgresStore) GetSetting(key string) (string, error) {
-	var val string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE key=$1`, key).Scan(&val)
-	if err != nil {
-		return "", nil
-	}
-	return val, nil
-}
-
-func (s *PostgresStore) SetSetting(key, value string) error {
-	_, err := s.db.Exec(
-		`INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT(key) DO UPDATE SET value=$2`,
-		key, value,
-	)
-	return err
-}
-
-// --- Roles ---
-
-func (s *PostgresStore) CreateRole(r *models.Role) error {
-	permsJSON, err := json.Marshal(r.Permissions)
-	if err != nil {
-		return fmt.Errorf("marshal permissions: %w", err)
-	}
-	_, err = s.db.Exec(
-		`INSERT INTO roles (id, name, description, permissions, is_system, created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
-		r.ID, r.Name, r.Description, string(permsJSON), r.IsSystem, r.CreatedAt,
-	)
-	return err
-}
-
-func (s *PostgresStore) GetRole(id string) (*models.Role, error) {
-	var r models.Role
-	var permsJSON string
-	err := s.db.QueryRow(
-		`SELECT id, name, description, permissions, is_system, created_at FROM roles WHERE id=$1`, id,
-	).Scan(&r.ID, &r.Name, &r.Description, &permsJSON, &r.IsSystem, &r.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(permsJSON), &r.Permissions); err != nil {
-		return nil, fmt.Errorf("unmarshal permissions: %w", err)
-	}
-	return &r, nil
-}
-
-func (s *PostgresStore) ListRoles() ([]models.Role, error) {
-	rows, err := s.db.Query(`SELECT id, name, description, permissions, is_system, created_at FROM roles ORDER BY is_system DESC, name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var roles []models.Role
-	for rows.Next() {
-		var r models.Role
-		var permsJSON string
-		if err := rows.Scan(&r.ID, &r.Name, &r.Description, &permsJSON, &r.IsSystem, &r.CreatedAt); err != nil {
-			return nil, err
-		}
-		json.Unmarshal([]byte(permsJSON), &r.Permissions)
-		roles = append(roles, r)
-	}
-	return roles, rows.Err()
-}
-
-func (s *PostgresStore) UpdateRole(r *models.Role) error {
-	permsJSON, err := json.Marshal(r.Permissions)
-	if err != nil {
-		return fmt.Errorf("marshal permissions: %w", err)
-	}
-	result, err := s.db.Exec(
-		`UPDATE roles SET name=$1, description=$2, permissions=$3 WHERE id=$4 AND is_system=false`,
-		r.Name, r.Description, string(permsJSON), r.ID,
-	)
-	if err != nil {
-		return err
-	}
-	n, _ := result.RowsAffected()
-	if n == 0 {
-		var exists int
-		s.db.QueryRow("SELECT COUNT(*) FROM roles WHERE id=$1", r.ID).Scan(&exists)
-		if exists > 0 {
-			return fmt.Errorf("cannot modify system role")
-		}
-		return fmt.Errorf("role not found: %s", r.ID)
-	}
-	return nil
-}
-
-func (s *PostgresStore) DeleteRole(id string) error {
-	result, err := s.db.Exec("DELETE FROM roles WHERE id=$1 AND is_system=false", id)
-	if err != nil {
-		return err
-	}
-	n, _ := result.RowsAffected()
-	if n == 0 {
-		var exists int
-		s.db.QueryRow("SELECT COUNT(*) FROM roles WHERE id=$1", id).Scan(&exists)
-		if exists > 0 {
-			return fmt.Errorf("cannot delete system role")
-		}
-		return fmt.Errorf("role not found: %s", id)
-	}
-	return nil
 }
 
 // --- Physical plans (ADR-015, #90 M2) ---
