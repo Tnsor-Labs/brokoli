@@ -180,3 +180,26 @@ func TestDependentRunID(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A paused pipeline waits for somebody to enable it, unless its dependency
+// says otherwise.
+func TestAPausedDependentIsStartedOnlyIfItsRuleSaysSo(t *testing.T) {
+	b := newWatchBed(t)
+	b.add(b.copier("writer", b.scratch, b.watched))
+	for id, set := range map[string]func(p *models.Pipeline){
+		"active":      func(*models.Pipeline) {},
+		"paused":      func(p *models.Pipeline) { p.Enabled = false },
+		"when-paused": func(p *models.Pipeline) { p.Enabled, p.DependencyRules[0].WhenPaused = false, true },
+	} {
+		p := b.dependsOn(id, "writer")
+		set(p)
+		b.add(p)
+	}
+	b.e.StartDependents(&models.Run{ID: common.NewID(), PipelineID: "writer", Status: models.RunStatusSuccess})
+	b.e.bg.Wait()
+	for id, want := range map[string]int{"active": 1, "paused": 0, "when-paused": 1} {
+		if n := len(b.runs(id)); n != want {
+			t.Errorf("%s ran %d times, want %d", id, n, want)
+		}
+	}
+}

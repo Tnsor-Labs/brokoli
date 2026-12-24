@@ -143,10 +143,8 @@ func (e *Engine) withCallers(run *models.Run) map[string]bool {
 func (e *Engine) startsAny(generatorID string, targets map[string]bool, deps []models.PipelineDepSummary, watchers map[string]assetSet) (bool, error) {
 	startedBy := make(map[string][]string)
 	for i := range deps {
-		for _, rule := range deps[i].EffectiveDependencies() {
-			if rule.Mode == models.DepModeTrigger {
-				startedBy[rule.PipelineID] = append(startedBy[rule.PipelineID], deps[i].ID)
-			}
+		for _, rule := range deps[i].Triggers() {
+			startedBy[rule.PipelineID] = append(startedBy[rule.PipelineID], deps[i].ID)
 		}
 	}
 	seen := map[string]bool{generatorID: true}

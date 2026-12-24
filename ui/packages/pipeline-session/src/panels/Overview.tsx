@@ -34,7 +34,13 @@ export function Overview({
       <dl className="ps-overview-facts">
         <div>
           <dt>State</dt>
-          <dd>{pipeline.draft ? 'Draft: saved, not runnable until published' : pipeline.enabled === false ? 'Published, schedule paused' : 'Published'}</dd>
+          <dd>
+            {pipeline.draft
+              ? 'Draft: saved, not runnable until published'
+              : pipeline.enabled === false
+                ? 'Published, paused'
+                : 'Published'}
+          </dd>
         </div>
         <div>
           <dt>Schedule</dt>
@@ -43,7 +49,8 @@ export function Overview({
         <div>
           <dt>Graph</dt>
           <dd>
-            {nodes.length} node{nodes.length === 1 ? '' : 's'}, {edges.length} connection{edges.length === 1 ? '' : 's'}
+            {nodes.length} node{nodes.length === 1 ? '' : 's'}, {edges.length} connection
+            {edges.length === 1 ? '' : 's'}
           </dd>
         </div>
         {issues > 0 && (
@@ -79,7 +86,9 @@ export function Overview({
           ))}
         </ul>
       </section>
-      <p className="ps-overview-hint">Select a node to configure it. Select a connection to remove it.</p>
+      <p className="ps-overview-hint">
+        Select a node to configure it. Select a connection to remove it.
+      </p>
     </div>
   )
 }

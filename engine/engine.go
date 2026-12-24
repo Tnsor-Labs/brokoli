@@ -1026,8 +1026,8 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 // fire after the upstream fails. This is the same matchesState check gate mode
 // applies (engine/dependencies.go).
 func hasTriggerOn(sum *models.PipelineDepSummary, upstreamID string, status models.RunStatus) bool {
-	for _, rule := range sum.EffectiveDependencies() {
-		if rule.PipelineID == upstreamID && rule.Mode == models.DepModeTrigger && matchesState(status, rule.State) {
+	for _, rule := range sum.Triggers() {
+		if rule.PipelineID == upstreamID && matchesState(status, rule.State) {
 			return true
 		}
 	}

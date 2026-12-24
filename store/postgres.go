@@ -1121,12 +1121,12 @@ func (s *PostgresStore) ListPipelineDepsByOrg(orgID string) ([]models.PipelineDe
 	)
 	if orgID != "" {
 		rows, err = s.db.Query(
-			`SELECT id, name, org_id, depends_on, dependency_rules FROM pipelines WHERE org_id = $1`,
+			`SELECT id, name, org_id, enabled, depends_on, dependency_rules FROM pipelines WHERE org_id = $1`,
 			orgID,
 		)
 	} else {
 		rows, err = s.db.Query(
-			`SELECT id, name, org_id, depends_on, dependency_rules FROM pipelines`,
+			`SELECT id, name, org_id, enabled, depends_on, dependency_rules FROM pipelines`,
 		)
 	}
 	if err != nil {
@@ -1141,7 +1141,7 @@ func (s *PostgresStore) ListPipelineDepsByOrg(orgID string) ([]models.PipelineDe
 			depsJSON     []byte
 			depRulesJSON []byte
 		)
-		if err := rows.Scan(&summary.ID, &summary.Name, &summary.OrgID, &depsJSON, &depRulesJSON); err != nil {
+		if err := rows.Scan(&summary.ID, &summary.Name, &summary.OrgID, &summary.Enabled, &depsJSON, &depRulesJSON); err != nil {
 			return nil, err
 		}
 		if len(depsJSON) > 0 {

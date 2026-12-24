@@ -8,7 +8,7 @@ import (
 
 func triggerSummary(state models.DependencyState) *models.PipelineDepSummary {
 	return &models.PipelineDepSummary{
-		ID: "down",
+		ID: "down", Enabled: true,
 		DependencyRules: []models.DependencyRule{
 			{PipelineID: "up", Mode: models.DepModeTrigger, State: state},
 		},

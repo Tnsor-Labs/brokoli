@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -33,6 +34,9 @@ type DependencyRule struct {
 	State      DependencyState `json:"state,omitempty"`          // default: succeeded
 	WithinSec  int64           `json:"within_seconds,omitempty"` // 0 = no freshness requirement
 	Mode       DependencyMode  `json:"mode,omitempty"`           // default: gate
+	// WhenPaused lets a trigger start the pipeline while it is paused, that is
+	// not enabled. Without it a paused pipeline stays paused.
+	WhenPaused bool `json:"when_paused,omitempty"`
 }
 
 // Normalize fills in defaults so callers can assume non-empty State/Mode.
@@ -80,6 +84,9 @@ func (d *DependencyRule) Validate() error {
 	default:
 		return fmt.Errorf("dependency rule: invalid mode %q", d.Mode)
 	}
+	if d.WhenPaused && m != DepModeTrigger {
+		return fmt.Errorf("dependency rule: when_paused is for mode %q, which starts the pipeline", DepModeTrigger)
+	}
 	if d.WithinSec < 0 {
 		return fmt.Errorf("dependency rule: within_seconds must be >= 0")
 	}
@@ -98,6 +105,7 @@ type PipelineDepSummary struct {
 	ID              string           `json:"id"`
 	Name            string           `json:"name"`
 	OrgID           string           `json:"org_id"`
+	Enabled         bool             `json:"enabled"`
 	DependsOn       []string         `json:"depends_on,omitempty"`
 	DependencyRules []DependencyRule `json:"dependency_rules,omitempty"`
 }
@@ -127,6 +135,14 @@ func EffectiveDependencies(rules []DependencyRule, legacy []string) []Dependency
 		out = append(out, DependencyRule{PipelineID: id, State: DepStateSucceeded, Mode: DepModeGate})
 	}
 	return out
+}
+
+// Triggers returns the rules by which the end of another pipeline's run starts
+// this one, as it is now: a paused pipeline has only those with WhenPaused.
+func (s *PipelineDepSummary) Triggers() []DependencyRule {
+	return slices.DeleteFunc(s.EffectiveDependencies(), func(r DependencyRule) bool {
+		return r.Mode != DepModeTrigger || (!s.Enabled && !r.WhenPaused)
+	})
 }
 
 // EffectiveDependencies returns normalized dependency rules for the summary.
