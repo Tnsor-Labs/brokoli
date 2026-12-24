@@ -168,6 +168,11 @@ func (o *nodeOutputs) putInline(nodeID string, ds *common.DataSet) {
 }
 
 // spill writes the dataset to the artifact store and returns a reference.
+func (o *nodeOutputs) spill(ds *common.DataSet, preferred string) (*artifact.DatasetRef, error) {
+	return putDataset(o.blobs, o.namespace, ds, preferred)
+}
+
+// putDataset streams ds into a blob and returns the reference to it.
 //
 // Arrow when the dataset is exactly representable as typed columns,
 // NDJSON otherwise. The choice is per dataset and recorded on the ref,
@@ -178,7 +183,7 @@ func (o *nodeOutputs) putInline(nodeID string, ds *common.DataSet) {
 // Worth the branch because the read side is where datasets are paid
 // for: a spilled dataset is written once and may be read many times,
 // and Arrow decodes 6-8x faster with a quarter of the allocations.
-func (o *nodeOutputs) spill(ds *common.DataSet, preferred string) (*artifact.DatasetRef, error) {
+func putDataset(blobs artifact.Store, namespace string, ds *common.DataSet, preferred string) (*artifact.DatasetRef, error) {
 	format := artifact.FormatNDJSON
 	mediaType := artifact.MediaTypeNDJSON
 	encode := func(w io.Writer) error { return EncodeNDJSON(w, ds) }
@@ -192,12 +197,15 @@ func (o *nodeOutputs) spill(ds *common.DataSet, preferred string) (*artifact.Dat
 		}
 	}
 
+	// io.Pipe so the encoder and the store run concurrently and neither
+	// holds the encoded form. CloseWithError(nil) behaves as Close, and a
+	// failed encode surfaces as a failed Put and not as a truncated blob.
 	pr, pw := io.Pipe()
 	go func() {
 		pw.CloseWithError(encode(pw))
 	}()
 
-	ref, err := o.blobs.Put(context.Background(), o.namespace, pr, artifact.PutOptions{
+	ref, err := blobs.Put(context.Background(), namespace, pr, artifact.PutOptions{
 		MediaType: mediaType,
 	})
 	if err != nil {
@@ -205,15 +213,19 @@ func (o *nodeOutputs) spill(ds *common.DataSet, preferred string) (*artifact.Dat
 		return nil, err
 	}
 
-	cols := []string{}
-	if ds.Columns != nil {
-		cols = ds.Columns
+	// Recorded because NDJSON rows do not preserve the order of columns.
+	cols, rowCount := []string{}, 0
+	if ds != nil {
+		if ds.Columns != nil {
+			cols = ds.Columns
+		}
+		rowCount = len(ds.Rows)
 	}
 	return &artifact.DatasetRef{
 		ArtifactRef: *ref,
 		Format:      format,
 		Columns:     cols,
-		RowCount:    int64(len(ds.Rows)),
+		RowCount:    int64(rowCount),
 	}, nil
 }
 

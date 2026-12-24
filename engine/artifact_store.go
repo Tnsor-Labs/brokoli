@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -238,55 +237,17 @@ func sha256Sum(s string) []byte {
 	return sum[:]
 }
 
-// WriteArtifact implements ArtifactStore.
-//
-// The rows are streamed into the blob store and a manifest recording the
-// resulting reference is written beside them. Streaming rather than staging
-// the encoded bytes in memory or in a second file is the point: the datasets
-// worth persisting are the large ones.
+// WriteArtifact implements ArtifactStore: the rows go into the blob store
+// and a manifest with the resulting reference is written beside them.
 func (l *LocalDiskArtifactStore) WriteArtifact(runID, nodeID, instanceKey string, ds *common.DataSet) error {
 	if runID == "" || nodeID == "" {
 		return fmt.Errorf("write artifact: runID and nodeID are required")
 	}
-
-	// io.Pipe so the encoder and the store run concurrently and neither
-	// materializes the encoded form. A pipe write blocks until the store
-	// reads, so this is bounded by the store's read buffer, not by the size
-	// of the dataset.
-	pr, pw := io.Pipe()
-	go func() {
-		// CloseWithError(nil) behaves as Close, so the reader sees a clean
-		// EOF on success and the encoder's error otherwise — which is what
-		// makes a failed encode surface as a failed Put rather than a
-		// silently truncated artifact.
-		pw.CloseWithError(EncodeNDJSON(pw, ds))
-	}()
-
-	ref, err := l.blobs.Put(context.Background(), runID, pr, artifact.PutOptions{
-		MediaType: artifact.MediaTypeNDJSON,
-	})
+	ref, err := putDataset(l.blobs, runID, ds, "")
 	if err != nil {
-		_ = pr.CloseWithError(err)
 		return fmt.Errorf("write artifact: %w", err)
 	}
-
-	// Columns are recorded here because the NDJSON rows do not preserve
-	// their order — DecodeNDJSON would otherwise have to recover them by
-	// iterating a map, which returns them in an arbitrary order.
-	cols := []string{}
-	rowCount := 0
-	if ds != nil {
-		if ds.Columns != nil {
-			cols = ds.Columns
-		}
-		rowCount = len(ds.Rows)
-	}
-	return l.writeDatasetManifest(runID, nodeID, instanceKey, &artifact.DatasetRef{
-		ArtifactRef: *ref,
-		Format:      artifact.FormatNDJSON,
-		Columns:     cols,
-		RowCount:    int64(rowCount),
-	})
+	return l.writeDatasetManifest(runID, nodeID, instanceKey, ref)
 }
 
 // writeDatasetManifest records dsRef as the artifact for (runID, nodeID,
@@ -328,6 +289,17 @@ func (l *LocalDiskArtifactStore) writeDatasetManifest(runID, nodeID, instanceKey
 // fallback — exactly today's memory cost, only for those stores.
 type RefArtifactWriter interface {
 	WriteArtifactRef(runID, nodeID, instanceKey string, ref *artifact.DatasetRef) error
+}
+
+// keepsArtifactsAsBlobs reports a store whose WriteArtifactRef moves no
+// bytes, because the blob it is given is the artifact. A store that is also
+// a TransientBlobJanitor keeps its artifacts elsewhere (that is what the
+// interface promises), so there a reference has to be read back and
+// converted, and writing the rows already in memory is cheaper.
+func keepsArtifactsAsBlobs(store ArtifactStore) bool {
+	_, takesRefs := store.(RefArtifactWriter)
+	_, blobsAreScratch := store.(TransientBlobJanitor)
+	return takesRefs && !blobsAreScratch
 }
 
 // FencedArtifactWriter is the optional capability an ArtifactStore may
