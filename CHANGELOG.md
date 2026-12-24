@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-24
+
 ### Added
 
 - **`BROKOLI_TRUSTED_PROXIES`: the caller's own address behind a proxy.** Everyone behind a
