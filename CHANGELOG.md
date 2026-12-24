@@ -68,6 +68,13 @@ reconstruct from git archaeology.
 - **More runs start what depends on them.** A pipeline that triggers on another's failure or
   completion did not start when the other run was cancelled while it waited or was queued,
   was refused by a worker, or was finished by recovery after a crash. _hc12r_
+- **An exported pipeline has all its fields.** The YAML lost the time zone, parameters, hooks,
+  SLA, dependencies, `pipeline_id`, ports, extensions and the steps inside a group. An import
+  refuses a field it does not know, where it dropped it. Since the `pipeline_id` is in the
+  file, importing it where the pipeline still exists is a conflict. _hc12r_
+- **`brokoli import` and `brokoli export` have `--db`**, and `export` takes a `pipeline_id`. An
+  imported pipeline goes to the default workspace, or `--workspace`; the server did not list
+  it before. _hc12r_
 - **`brokoli migrate` copies everything, or fails.** It copied a fixed list of columns that had
   fallen behind the schema: from SQLite to PostgreSQL no connections, pipelines or runs
   arrived, and the keys that decrypt credentials were never copied. It cleared the target

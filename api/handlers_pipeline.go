@@ -272,7 +272,7 @@ func readPipeline(w http.ResponseWriter, r *http.Request) (p *models.Pipeline, w
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, webhookKeep, false
 	}
-	p, err = decodePipelineStrict(bytes.NewReader(body))
+	p, err = models.DecodePipelineStrict(bytes.NewReader(body))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, webhookKeep, false
@@ -422,29 +422,6 @@ func (h *PipelineHandler) syncSchedule(p *models.Pipeline) {
 	if h.sched != nil {
 		h.sched.SyncPipeline(p.ID, p.Name, p.Schedule, p.Enabled && !p.Draft, p.ScheduleTimezone)
 	}
-}
-
-// decodePipelineStrict decodes a pipeline payload refusing unknown
-// top-level fields (ADR-014 rule 8). Forward-compatible payloads belong
-// under the one open namespace, "extensions", which is persisted and
-// echoed verbatim without interpretation. Before this, unknown fields
-// vanished at decode — the client believed it sent them, the server never
-// saw them, and nothing said so.
-func decodePipelineStrict(r io.Reader) (*models.Pipeline, error) {
-	dec := json.NewDecoder(r)
-	dec.DisallowUnknownFields()
-	var p models.Pipeline
-	if err := dec.Decode(&p); err != nil {
-		if after, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
-			field := after
-			return nil, fmt.Errorf(
-				"unknown field %s: this server's IR contract is fail-closed; put forward-compatible data under \"extensions\"",
-				field,
-			)
-		}
-		return nil, fmt.Errorf("invalid JSON: %w", err)
-	}
-	return &p, nil
 }
 
 // webhookChange is what a request does to a pipeline's webhook token when it
@@ -1088,7 +1065,7 @@ func (h *PipelineHandler) Validate(w http.ResponseWriter, r *http.Request) {
 // persisting nothing. Until now the only way to learn whether a pipeline
 // was valid was to persist it first.
 func (h *PipelineHandler) ValidateDocument(w http.ResponseWriter, r *http.Request) {
-	p, err := decodePipelineStrict(io.LimitReader(r.Body, 1<<20))
+	p, err := models.DecodePipelineStrict(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1135,15 +1112,12 @@ func (h *PipelineHandler) Import(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A JSON body gets the JSON path, full stop. The old on-any-error
-	// fallback to YAML was lossy in the worst way: YAML 1.2 parses JSON,
-	// so a mere type mismatch fell through to the YAML struct — which
-	// lacks capabilities, params, hooks, SLA and dependency fields — and
-	// returned 201 with a silently mutilated pipeline.
+	// A JSON body gets the JSON path, full stop: YAML would parse it too, and
+	// report its mistakes as if it were YAML.
 	var p *models.Pipeline
 	contentType := r.Header.Get("Content-Type")
 	if strings.HasPrefix(contentType, "application/json") || data[0] == '{' || data[0] == '[' {
-		pipeline, jsonErr := decodePipelineStrict(bytes.NewReader(data))
+		pipeline, jsonErr := models.DecodePipelineStrict(bytes.NewReader(data))
 		if jsonErr != nil {
 			writeError(w, http.StatusBadRequest, jsonErr.Error())
 			return
@@ -1161,6 +1135,9 @@ func (h *PipelineHandler) Import(w http.ResponseWriter, r *http.Request) {
 	// an import collide with an existing pipeline anywhere on the server,
 	// and the store error that came back said whether that id existed.
 	p.ID = common.NewID()
+	if p.Source == "" {
+		p.Source = models.PipelineSourceUI
+	}
 	now := time.Now().UTC()
 	if p.CreatedAt.IsZero() {
 		p.CreatedAt = now
