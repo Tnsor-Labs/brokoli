@@ -49,8 +49,8 @@ reconstruct from git archaeology.
   than most callers wait, and answered a failed run with a 500 and the run's error. It
   answers 202 with the `run_id` now, as starting a run does, and the run goes to the job
   queue where there is one. _hc12r_
-- **Revoking a webhook token in the editor revokes it.** The button and the save both worked,
-  and the token too, from then on. In the API, `"webhook_token": null` on a save removes the
+- **Revoking a webhook token in the editor revokes it.** After Revoke and Save the
+  old token still started runs. In the API, `"webhook_token": null` on a save removes the
   token; leaving it out still keeps it. _hc12r_
 - **More runs start what depends on them.** A pipeline that triggers on another's failure or
   completion did not start when the other run was cancelled while it waited or was queued,
