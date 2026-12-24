@@ -164,6 +164,7 @@ Brokoli Cloud builds on the open-source core with team and governance features â
 | `BROKOLI_JWT_SECRET` | Persistent JWT signing secret, at least 32 bytes |
 | `BROKOLI_JWT_SECRET_ACCEPTED` | A second secret whose sessions are accepted, for [replacing the signing secret](docs/sessions.md#replacing-the-signing-secret) |
 | `BROKOLI_CORS_ORIGINS` | Allowed CORS origins (comma-separated) |
+| `BROKOLI_TRUSTED_PROXIES` | Addresses and CIDR ranges of your proxies (comma-separated), so that rate limits and the audit log see the caller. See [Behind a proxy](docs/behind-a-proxy.md) |
 | `BROKOLI_MAX_CONCURRENT_RUNS` | Max parallel pipeline runs (default: 4) |
 
 ---

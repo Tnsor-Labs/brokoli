@@ -21,6 +21,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 // maxResponseBytes bounds what a tool reads from one API response.
@@ -112,7 +114,7 @@ var forwardedHeaders = []string{"Authorization", "X-API-Key", "Cookie", "X-Works
 type RouterCaller struct {
 	Handler http.Handler
 	header  http.Header
-	remote  string
+	remote  string // the sender's address, already read from behind any proxy
 }
 
 // NewRouterCaller is a Caller for handler acting as the sender of r.
@@ -123,7 +125,11 @@ func NewRouterCaller(handler http.Handler, r *http.Request) *RouterCaller {
 			h.Add(k, v)
 		}
 	}
-	return &RouterCaller{Handler: handler, header: h, remote: r.RemoteAddr}
+	remote := middleware.GetClientIP(r.Context())
+	if remote == "" {
+		remote = r.RemoteAddr
+	}
+	return &RouterCaller{Handler: handler, header: h, remote: remote}
 }
 
 func (c *RouterCaller) Do(ctx context.Context, method, path string, body any) (int, []byte, error) {

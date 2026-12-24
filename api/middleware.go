@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -71,28 +72,27 @@ func CORS(next http.Handler) http.Handler {
 	})
 }
 
-// RateLimiter is a simple token-bucket rate limiter middleware.
-// rateLimitKey is the bucket key for RateLimiter: the caller's address
-// with its ephemeral source port removed.
+// RateLimitKey is what a limit per caller counts by: the caller's address
+// (see CallerIP), or its /64 network for IPv6, where one caller usually has
+// that many addresses to choose from.
 //
-// r.RemoteAddr is "IP:port", and the port is different on every TCP
-// connection. Keying on it whole gave each connection its own bucket,
-// which is not a rate limit: a caller that opened a new connection per
-// request was never slowed down, and the visitors map grew per
-// connection rather than per client.
-//
-// An address with no port is used as given rather than refused. An
-// address shape we do not recognise is a formatting surprise, not an
-// attack, and failing closed here would take the whole API down over
-// one.
-func rateLimitKey(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+// An address shape we do not recognise is used as given: it is a formatting
+// surprise, not an attack, and refusing it would take the whole API down.
+func RateLimitKey(r *http.Request) string {
+	caller := CallerIP(r)
+	addr, err := netip.ParseAddr(caller)
+	if err != nil || !addr.Is6() || addr.Is4In6() {
+		return caller
 	}
-	return host
+	network, err := addr.WithZone("").Prefix(64)
+	if err != nil {
+		return caller
+	}
+	return network.String()
 }
 
+// RateLimiter lets each caller make this many requests a second, and up to
+// twice as many in a burst.
 func RateLimiter(requestsPerSecond int) func(http.Handler) http.Handler {
 	return newRateLimiter(requestsPerSecond, time.Now).middleware
 }
@@ -133,7 +133,7 @@ func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		ip := rateLimitKey(r)
+		ip := RateLimitKey(r)
 		rl.mu.Lock()
 		now := rl.now()
 		if now.Sub(rl.lastSweep) >= time.Minute {
