@@ -48,7 +48,10 @@ async function importJSON(page: Page, pipeline: { name: string }) {
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(pipeline)),
   })
-  await expect(page.getByRole('status').filter({ hasText: 'Pipeline imported' })).toBeVisible()
+  // The message of an earlier import may still be there.
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Pipeline imported' }).last(),
+  ).toBeVisible()
 
   await page.getByRole('switch', { name: `Enable ${pipeline.name}` }).click()
   await expect(page.getByRole('switch', { name: `Pause ${pipeline.name}` })).toBeChecked()
@@ -184,4 +187,66 @@ test('a revoked webhook token stops working', async ({ page, request }) => {
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByText('Saved just now')).toBeVisible()
   expect(await call()).toBe(404)
+})
+
+test('a paused pipeline starts after another only if its dependency says so', async ({
+  page,
+  request,
+}, info) => {
+  await writeFile(info.outputPath('in.csv'), 'id\n1\n')
+  const read = { id: 'read', type: 'source_file', name: 'Read' }
+  const pipeline = (name: string) => ({
+    name,
+    nodes: [{ ...read, config: { path: info.outputPath('in.csv') } }],
+    edges: [],
+  })
+  await importJSON(page, pipeline('Goes first'))
+  await importJSON(page, pipeline('Follows'))
+  await page.getByRole('switch', { name: 'Pause Follows' }).click()
+  await expect(page.getByRole('switch', { name: 'Enable Follows' })).not.toBeChecked()
+
+  await page.getByRole('link', { name: 'Follows' }).click()
+  await page.getByRole('button', { name: 'Open editor' }).click()
+  const id = /pipelines\/([^/]+)/.exec(page.url())![1]
+  const openSettings = async () => {
+    await page.getByRole('button', { name: 'More actions' }).click()
+    await page.getByRole('menuitem', { name: 'Pipeline settings' }).click()
+  }
+  const save = async () => {
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByText('Saved just now')).toBeVisible()
+  }
+  const rules = async () =>
+    (await (await request.get(`/api/pipelines/${id}`)).json()).dependency_rules
+
+  await openSettings()
+  await page.getByRole('button', { name: 'Add dependency' }).click()
+  await page.getByLabel('Upstream pipeline').selectOption('Goes first')
+  await page.getByLabel('Mode').selectOption('trigger')
+  await page.getByRole('button', { name: 'Add dependency' }).click()
+  const whenPaused = page.getByRole('checkbox', { name: /Also when this pipeline is paused/ })
+  await expect(whenPaused).not.toBeChecked()
+  await whenPaused.check()
+  await save()
+  expect(await rules()).toMatchObject([{ mode: 'trigger', when_paused: true }])
+
+  // A gate starts nothing, so it does not keep the setting.
+  await openSettings()
+  await page.getByLabel('Mode').selectOption('gate')
+  await expect(whenPaused).toBeHidden()
+  await page.getByLabel('Mode').selectOption('trigger')
+  await expect(whenPaused).not.toBeChecked()
+  await whenPaused.check()
+  await save()
+
+  await page.getByRole('link', { name: 'Pipelines', exact: true }).first().click()
+  await page.getByRole('link', { name: 'Goes first' }).click()
+  await page.getByRole('button', { name: 'Run now' }).first().click()
+  await expect
+    .poll(async () => {
+      const body = await (await request.get(`/api/pipelines/${id}/runs`)).json()
+      return (Array.isArray(body) ? body : body.runs).map((r: { status: string }) => r.status)
+    })
+    .toEqual(['success'])
 })
