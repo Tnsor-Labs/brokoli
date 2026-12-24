@@ -151,9 +151,9 @@ func TestRecentRunsReadFromAnIndexOnPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback() //nolint:errcheck // read only
-		// The test table is small, where reading all of it is the better
-		// plan. What matters is that the index can answer the query.
-		if _, err := tx.Exec(`SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off`); err != nil {
+		// The test table is small, where reading and sorting all of it is
+		// as good a plan. What matters is that the index can answer the query.
+		if _, err := tx.Exec(`SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off; SET LOCAL enable_sort = off`); err != nil {
 			t.Fatal(err)
 		}
 		rows, err := tx.Query("EXPLAIN "+query, args...)
