@@ -1073,6 +1073,17 @@ func sinkFileFormat(node models.Node) string {
 	}
 }
 
+// sinkFileFormatErrors refuses a format that sink_file does not write. It
+// wrote JSON instead, whatever the name of the file promised.
+func sinkFileFormatErrors(node models.Node) []string {
+	switch format := getStr(node.Config, "format"); format {
+	case "", "csv", "json", "sql":
+		return nil
+	default:
+		return []string{fmt.Sprintf("Node %q: sink_file cannot write the format %q; use csv, json or sql", node.Name, format)}
+	}
+}
+
 // sinkFileSQLConfig reads the SQL options off a sink_file node.
 //
 // The keys are the ones sql_generate already uses -- table, dialect,

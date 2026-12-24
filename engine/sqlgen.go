@@ -227,6 +227,8 @@ func inferTypes(columns []string, rows []common.DataRow) map[string]string {
 	return types
 }
 
+// inferColumnType returns a type that holds every value of the column in rows.
+// A type that only fits most of them creates a table which refuses the rest.
 func inferColumnType(col string, rows []common.DataRow) string {
 	var intCount, floatCount, boolCount, dateCount, total int
 	// wide records that at least one integer does not fit in 32 bits.
@@ -257,30 +259,19 @@ func inferColumnType(col string, rows []common.DataRow) string {
 		}
 	}
 
-	if total == 0 {
+	switch total {
+	case 0:
 		return "TEXT"
-	}
-
-	// At least four fifths of the values, and never fewer than one actual
-	// match. Without the floor, a single-row dataset gives
-	// int(1 * 0.8) == 0, so the first test below reads "intCount >= 0" and
-	// every column of a one-row load was declared INTEGER -- including a
-	// text one, which then failed to insert its own rows. A threshold of
-	// zero cannot mean "everything qualifies".
-	threshold := max(int(float64(total)*0.8), 1)
-	if intCount >= threshold {
+	case intCount:
 		if wide {
 			return "BIGINT"
 		}
 		return "INTEGER"
-	}
-	if floatCount+intCount >= threshold {
+	case intCount + floatCount:
 		return "FLOAT"
-	}
-	if boolCount >= threshold {
+	case boolCount:
 		return "BOOLEAN"
-	}
-	if dateCount >= threshold {
+	case dateCount:
 		return "TIMESTAMP"
 	}
 	return "TEXT"

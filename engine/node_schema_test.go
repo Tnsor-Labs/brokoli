@@ -317,13 +317,6 @@ func TestInferenceNeedsAtLeastOneMatchingValue(t *testing.T) {
 	if got := inferColumnType("missing", one); got != "TEXT" {
 		t.Errorf("an absent column inferred as %s, want TEXT", got)
 	}
-	// And the majority rule is untouched where there is a majority.
-	mixed := []common.DataRow{
-		{"c": "1"}, {"c": "2"}, {"c": "3"}, {"c": "4"}, {"c": "nope"},
-	}
-	if got := inferColumnType("c", mixed); got != "INTEGER" {
-		t.Errorf("four integers in five inferred as %s, want INTEGER", got)
-	}
 }
 
 // pgx answers Length() with math.MaxInt64 for an unbounded `text` column, and

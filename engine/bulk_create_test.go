@@ -157,14 +157,11 @@ func TestAFailedBulkLoadRollsBackTheCreatedTable(t *testing.T) {
 	db.Exec("DROP TABLE IF EXISTS rollback_dst")
 	t.Cleanup(func() { db.Exec("DROP TABLE IF EXISTS rollback_dst") })
 
-	// Inference reads four fifths of the sample: four integers and one
-	// word means the column is created INTEGER and the word then fails
-	// the load, which is a failure that happens after the DDL succeeded.
+	// PostgreSQL text cannot hold a zero byte, so the load fails after the
+	// DDL succeeded.
 	ds := &common.DataSet{
 		Columns: []string{"n"},
-		Rows: []common.DataRow{
-			{"n": "1"}, {"n": "2"}, {"n": "3"}, {"n": "4"}, {"n": "not-a-number"},
-		},
+		Rows:    []common.DataRow{{"n": "one"}, {"n": "t\x00wo"}},
 	}
 	cfg, err := bulkCreateReady(SQLGenConfig{
 		Dialect: "postgres", Table: "rollback_dst", Mode: "append",
@@ -181,7 +178,7 @@ func TestAFailedBulkLoadRollsBackTheCreatedTable(t *testing.T) {
 		t.Fatal("no bulk writer")
 	}
 	if _, err := bulkWriteRows(w, pg, cfg, ds); err == nil {
-		t.Fatal("the load should have failed on the non-numeric value")
+		t.Fatal("the load should have failed on the zero byte")
 	}
 	if pgTableExists(t, pg, "rollback_dst") {
 		t.Error("a failed load left the created table behind; the creation must roll back with it")
