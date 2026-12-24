@@ -733,15 +733,15 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 			return nil, err
 		}
 		if restored {
+			if err := outputs.Put(node.ID, ds); err != nil {
+				r.log(node.ID, models.LogLevelWarning, "Could not spill restored output, keeping it in memory: %v", err)
+			}
 			// Carry the artifact into this run so a resume-of-a-resume can
 			// restore from its immediate parent without losing lineage.
 			if r.artifactStore != nil {
-				if err := r.artifactStore.WriteArtifact(r.run.ID, node.ID, "", ds); err != nil {
+				if err := r.writeOutputArtifact(node.ID, ds, outputs); err != nil {
 					return nil, fmt.Errorf("carry resumed artifact for node %s: %w", node.Name, err)
 				}
-			}
-			if err := outputs.Put(node.ID, ds); err != nil {
-				r.log(node.ID, models.LogLevelWarning, "Could not spill restored output, keeping it in memory: %v", err)
 			}
 			rowCount := 0
 			if ds != nil {
@@ -1488,7 +1488,7 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 					// Node types in nonResumableNodeTypes never get an
 					// artifact even on success — see that var's doc comment.
 					if r.artifactStore != nil && !nonResumableNodeTypes[node.Type] {
-						if err := r.artifactStore.WriteArtifact(r.run.ID, node.ID, "", output); err != nil {
+						if err := r.writeOutputArtifact(node.ID, output, outputs); err != nil {
 							// Not fatal to this node's success — mirrors
 							// AppendLog's "log, don't abort" policy below —
 							// but it does mean a future resume that needs
@@ -1857,6 +1857,17 @@ func (r *Runner) restoreSkippedNodeOutput(node models.Node) (ds *common.DataSet,
 		return nil, false, fmt.Errorf("resume: node %s (%s) is non-resumable — no durable output artifact from run %s (%v); refusing to feed downstream nodes an empty or synthesized dataset", node.Name, node.ID, sourceRunID, readErr)
 	}
 	return ds, true, nil
+}
+
+// writeOutputArtifact records ds, which outputs already holds, as the node's
+// durable output. When ds was spilled to the store that keeps artifacts,
+// the artifact is a reference to that blob, and the rows are not encoded
+// and written a second time.
+func (r *Runner) writeOutputArtifact(nodeID string, ds *common.DataSet, outputs *nodeOutputs) error {
+	if ref, spilled := outputs.GetRef(nodeID); spilled && keepsArtifactsAsBlobs(r.artifactStore) {
+		return r.artifactStore.(RefArtifactWriter).WriteArtifactRef(r.run.ID, nodeID, "", ref)
+	}
+	return r.artifactStore.WriteArtifact(r.run.ID, nodeID, "", ds)
 }
 
 // nodeAttemptIdempotencyKey derives a stable identifier for one (run, node,
