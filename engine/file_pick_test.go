@@ -94,14 +94,9 @@ func TestValidationOfPick(t *testing.T) {
 		{"in/orders_[.csv", "newest", "not a valid pattern"},
 	} {
 		node := fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": tc.path, "pick": tc.pick})
-		var brief ValidationError
-		validateNodeConfig(node, &brief)
-		var detailed NodeValidationResult
-		validateNodeConfigDetailed(node, &detailed)
-		for _, got := range [][]string{brief.Errors, detailed.Errors} {
-			if tc.want == "" && len(got) > 0 || tc.want != "" && (len(got) != 1 || !strings.Contains(got[0], tc.want)) {
-				t.Errorf("path %q, pick %v: %q, want %q", tc.path, tc.pick, got, tc.want)
-			}
+		got := nodeErrors(t, node)
+		if tc.want == "" && len(got) > 0 || tc.want != "" && (len(got) != 1 || !strings.Contains(got[0], tc.want)) {
+			t.Errorf("path %q, pick %v: %q, want %q", tc.path, tc.pick, got, tc.want)
 		}
 	}
 }

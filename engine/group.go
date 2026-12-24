@@ -89,23 +89,15 @@ func mappedGroupErrors(n models.Node) []string {
 			errs = append(errs, fmt.Sprintf("Node %q: duplicate inner node id %q", n.Name, inner.ID))
 		}
 		ids[inner.ID] = true
+		// An inner group is checked by the same rules. The messages carry the
+		// inner node's name, so the author sees which one is at fault
+		// however deep it is.
 		ve := &ValidationError{}
-		if err := nodeTypeDisabledError(inner.Type); err != nil {
-			ve.Add(fmt.Sprintf("Node %q: %v", inner.Name, err))
-		}
-		if inner.Type != models.NodeTypeGroup {
-			validateNodeConfig(inner, ve)
-		}
+		checkNode(inner).addTo(ve)
 		for _, msg := range ve.Errors {
 			errs = append(errs, fmt.Sprintf("Node %q > %s", n.Name, msg))
 		}
 		if inner.Type == models.NodeTypeGroup {
-			// Nested mapping: the inner group is validated by the same rules,
-			// recursively. Its own messages carry its name, so the author
-			// sees which group is at fault however deep it is.
-			for _, msg := range mappedGroupErrors(inner) {
-				errs = append(errs, fmt.Sprintf("Node %q > %s", n.Name, msg))
-			}
 			continue
 		}
 		if readsAndArchives(inner) {

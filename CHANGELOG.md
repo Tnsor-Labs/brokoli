@@ -68,6 +68,12 @@ reconstruct from git archaeology.
   their username and changed the date they joined. On both, a row that could not be read
   came back empty and a setting that could not be read came back as not set, and both are
   errors now. _hc12r_
+- **The check of a single node finds what saving refuses.** The two had a list of checks
+  each, so a node could look sound and then be refused: an unknown `source_type`, a
+  `body_template` without the rows, a `call` without a pipeline, a `group` with nothing in
+  it, a `task` without a bundle, an incremental `migrate` without its cursor or `upsert`,
+  and a schema that is not one. Saving now also refuses a `code` node without a script,
+  which always failed the run. _hc12r_
 - **A pipeline can start with a plain Python task, a sensor, a shell command or a `wait`.**
   Saving one was refused with "must have at least one source node", although it runs. _hc12r_
 - **`format` and `compress` of a `sink_file` can hold a reference again**, such as

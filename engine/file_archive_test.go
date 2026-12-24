@@ -459,14 +459,9 @@ func TestValidationOfAfterRead(t *testing.T) {
 		{"in/a.csv", map[string]any{"move_to": "./in/"}, "is the directory the file is read from"},
 	} {
 		node := fileNode("src", models.NodeTypeSourceFile, map[string]any{"path": tc.path, "after_read": tc.after})
-		var brief ValidationError
-		validateNodeConfig(node, &brief)
-		var detailed NodeValidationResult
-		validateNodeConfigDetailed(node, &detailed)
-		for _, got := range [][]string{brief.Errors, detailed.Errors} {
-			if tc.want == "" && len(got) > 0 || tc.want != "" && (len(got) != 1 || !strings.Contains(got[0], tc.want)) {
-				t.Errorf("path %q, after_read %v: %q, want %q", tc.path, tc.after, got, tc.want)
-			}
+		got := nodeErrors(t, node)
+		if tc.want == "" && len(got) > 0 || tc.want != "" && (len(got) != 1 || !strings.Contains(got[0], tc.want)) {
+			t.Errorf("path %q, after_read %v: %q, want %q", tc.path, tc.after, got, tc.want)
 		}
 	}
 

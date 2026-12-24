@@ -283,14 +283,9 @@ func TestValidationOfAMappedSink(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node := fileNode("out", tc.typ, tc.config)
-			var brief ValidationError
-			validateNodeConfig(node, &brief)
-			var detailed NodeValidationResult
-			validateNodeConfigDetailed(node, &detailed)
-			for _, got := range []string{strings.Join(brief.Errors, "; "), strings.Join(detailed.Errors, "; ")} {
-				if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
-					t.Errorf("%q, want %q", got, tc.want)
-				}
+			got := strings.Join(nodeErrors(t, node), "; ")
+			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+				t.Errorf("%q, want %q", got, tc.want)
 			}
 		})
 	}

@@ -9,11 +9,9 @@ import (
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
-	"github.com/Tnsor-Labs/brokoli/pkg/fetchers"
 	"github.com/Tnsor-Labs/brokoli/pkg/plugins"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundle"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
-	"github.com/Tnsor-Labs/brokoli/quality/contractgate"
 )
 
 // ValidationError holds all issues found during validation.
@@ -86,19 +84,7 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 			nodeIDs[n.ID] = true
 			nodeTypes[n.ID] = n.Type
 		}
-		// ADR-033 rollout phase 2b (#439 step 5): a 'task' node has a real
-		// local execution path now (Runner.runTask), gated on its own
-		// task_bundle config being well-formed -- the same "re-verify at
-		// validate time, not just at run time" discipline the code-node
-		// task_bundle check below already uses. Remote/distributed
-		// dispatch of task nodes remains unbuilt (a later phase; see
-		// engine/task.go's doc comment), but that is a dispatch-routing
-		// concern, not something this structural check gates on.
-		if n.Type == models.NodeTypeTask {
-			if _, err := taskBundleV2Reference(n.Config); err != nil {
-				ve.Add(fmt.Sprintf("Node %q (%s): %s", n.Name, n.ID, err))
-			}
-		} else if !IsBuiltInNodeType(n.Type) && !executorCanHandle(n.Type, executors) {
+		if !IsBuiltInNodeType(n.Type) && !executorCanHandle(n.Type, executors) {
 			ve.Add(fmt.Sprintf("Node %q (%s) has unsupported type %q", n.Name, n.ID, n.Type))
 		}
 	}
@@ -176,19 +162,13 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 
 	// Check required config per node type
 	for _, n := range p.Nodes {
-		if err := nodeTypeDisabledError(n.Type); err != nil {
-			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
-		}
-		validateNodeConfig(n, ve)
+		checkNode(n).addTo(ve)
 		if n.Type == models.NodeTypeGroup {
 			// A group's 'map'/'collect'/subgraph is a 2.3 construct; a
 			// pipeline carrying one must declare at least that version, the
 			// same way a conditional edge must declare at least 2.1.
 			if !models.IRVersionAtLeast(p.IRVersion, models.IRGroupsVersion) {
 				ve.Add(fmt.Sprintf("Node %q is a group, which requires pipeline IR %s or later", n.Name, models.IRGroupsVersion))
-			}
-			for _, msg := range mappedGroupErrors(n) {
-				ve.Add(msg)
 			}
 		}
 	}
@@ -516,183 +496,6 @@ func nodeIsSourceCapable(n models.Node, executors []extensions.NodeExecutor) boo
 	return false
 }
 
-func validateNodeConfig(n models.Node, ve *ValidationError) {
-	if err := mapUnsupportedError(n); err != nil {
-		ve.Add(err.Error())
-	}
-	if raw, present := n.Config["schema"]; present && raw != nil {
-		for _, message := range datasetSchemaConfigErrors(raw) {
-			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, message))
-		}
-	}
-	switch n.Type {
-	case models.NodeTypeSourceFile:
-		if getStr(n.Config, "path") == "" {
-			ve.Add(fmt.Sprintf("Node %q: 'path' is required for source_file", n.Name))
-		}
-		for _, msg := range append(filePickErrors(n), fileArchiveErrors(n)...) {
-			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, msg))
-		}
-	case models.NodeTypeSourceAPI:
-		if getStr(n.Config, "url") == "" {
-			ve.Add(fmt.Sprintf("Node %q: 'url' is required for source_api", n.Name))
-		}
-		// An empty source_type defaults to "rest" at run time; a non-empty one
-		// must name a registered fetcher, caught here rather than mid-run.
-		if st := getStr(n.Config, "source_type"); st != "" && !fetchers.SourceTypeSupported(st) {
-			ve.Add(fmt.Sprintf("Node %q: source_type %q is not supported; supported source types: %s",
-				n.Name, st, strings.Join(fetchers.SupportedSourceTypes(), ", ")))
-		}
-		for _, message := range executionProfileErrors(n.Config) {
-			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, message))
-		}
-		for _, msg := range mappedAPIErrors(n) {
-			ve.Add(msg)
-		}
-	case models.NodeTypeSinkAPI:
-		// A body_template that never names the rows placeholder would send the
-		// template without the rows -- the silent drop this guards against.
-		if bt, ok := n.Config["body_template"]; ok && bt != nil && !templateReferencesRows(bt) {
-			ve.Add(fmt.Sprintf("Node %q: body_template does not reference %s, so every row would be dropped; put %s where the batch rows should go", n.Name, sinkRowsPlaceholder, sinkRowsPlaceholder))
-		}
-		for _, msg := range mappedSinkErrors(n) {
-			ve.Add(msg)
-		}
-	case models.NodeTypeTask:
-		for _, msg := range mappedTaskErrors(n) {
-			ve.Add(msg)
-		}
-	case models.NodeTypeDBT:
-		if err := dbtCommandError(getStr(withoutReferences(n).Config, "command")); err != nil {
-			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
-		}
-	case models.NodeTypeCall:
-		for _, msg := range callNodeErrors(n) {
-			ve.Add(msg)
-		}
-	case models.NodeTypeSourceDB:
-		if getStr(n.Config, "uri") == "" && getStr(n.Config, "conn_id") == "" {
-			ve.Add(fmt.Sprintf("Node %q: 'uri' or 'conn_id' is required for source_db", n.Name))
-		}
-		if getStr(n.Config, "query") == "" {
-			ve.Add(fmt.Sprintf("Node %q: 'query' is required for source_db", n.Name))
-		}
-		for _, msg := range mappedSourceErrors(n) {
-			ve.Add(msg)
-		}
-		for _, msg := range sqlParamPositionErrors(getStr(n.Config, "query")) {
-			ve.Add(fmt.Sprintf("Node %q: 'query': %s", n.Name, msg))
-		}
-	case models.NodeTypeSQLGenerate:
-		if getStr(n.Config, "table") == "" {
-			ve.Add(fmt.Sprintf("Node %q: 'table' is required for sql_generate", n.Name))
-		}
-	case models.NodeTypeJoin:
-		for _, message := range joinCollisionPolicyErrors(n.Config) {
-			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, message))
-		}
-		if raw, present := n.Config["schema"]; present {
-			for _, message := range datasetSchemaConfigErrors(raw) {
-				ve.Add(fmt.Sprintf("Node %q: schema: %s", n.Name, message))
-			}
-		}
-	case models.NodeTypeSinkFile:
-		if getStr(n.Config, "path") == "" {
-			ve.Add(fmt.Sprintf("Node %q: 'path' is required for sink_file", n.Name))
-		}
-		for _, msg := range slices.Concat(sinkFileErrors(withoutReferences(n)), mappedSinkErrors(n)) {
-			ve.Add(msg)
-		}
-	case models.NodeTypeSinkDB:
-		if getStr(n.Config, "uri") == "" && getStr(n.Config, "conn_id") == "" {
-			ve.Add(fmt.Sprintf("Node %q: 'uri' or 'conn_id' is required for sink_db", n.Name))
-		}
-		if err := earlyWriteRefusal(n); err != nil {
-			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
-		}
-		for _, msg := range mappedSinkErrors(n) {
-			ve.Add(msg)
-		}
-	case models.NodeTypeMigrate:
-		if err := earlyWriteRefusal(n); err != nil {
-			ve.Add(fmt.Sprintf("Node %q: %v", n.Name, err))
-		}
-		for _, msg := range sqlParamPositionErrors(getStr(n.Config, "source_query")) {
-			ve.Add(fmt.Sprintf("Node %q: 'source_query': %s", n.Name, msg))
-		}
-		for _, msg := range migratePartitionErrors(n.Config) {
-			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, msg))
-		}
-		if boolConfig(n.Config["incremental"]) {
-			cursor := getStr(n.Config, "cursor_column")
-			if cursor == "" {
-				ve.Add(fmt.Sprintf("Node %q: incremental migrate requires 'cursor_column'", n.Name))
-			} else if !cursorIdentifier.MatchString(cursor) {
-				ve.Add(fmt.Sprintf("Node %q: cursor_column %q must be a simple column name", n.Name, cursor))
-			}
-			if !strings.EqualFold(getStr(n.Config, "mode"), ModeUpsert) {
-				ve.Add(fmt.Sprintf("Node %q: incremental migrate requires mode=upsert so re-read rows are not duplicated", n.Name))
-			}
-			if len(configStringSlice(n.Config["key_columns"])) == 0 {
-				ve.Add(fmt.Sprintf("Node %q: incremental migrate requires key_columns", n.Name))
-			}
-		}
-	case models.NodeTypeUnion:
-		if mode := getStr(n.Config, "mode"); mode != "" && mode != "union" {
-			ve.Add(fmt.Sprintf("Node %q: union only supports mode=\"union\" (got %q)", n.Name, mode))
-		}
-	case models.NodeTypeDatasetMap:
-		if msg := functionRefConfigError(n.Config, "dataset_map"); msg != "" {
-			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, msg))
-		}
-	case models.NodeTypeDatasetFilter:
-		if msg := functionRefConfigError(n.Config, "dataset_filter"); msg != "" {
-			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, msg))
-		}
-	case models.NodeTypeTransform:
-		// The rule requirements must be checked HERE, on the path every
-		// save takes (ValidatePipeline). v0.13.0 wired them only into
-		// validateNodeConfigDetailed, the per-node detail path, so the
-		// release that promised "refused on save" saved them anyway --
-		// found by a live test that created the pipeline through the API.
-		// The two validators are parallel switches; a check added to one
-		// is not in the other.
-		for _, msg := range transformRuleErrors(n) {
-			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, msg))
-		}
-	case models.NodeTypeContractGate:
-		if _, ok := n.Config["contract"]; !ok {
-			ve.Add(fmt.Sprintf("Node %q: 'contract' is required for contract_gate", n.Name))
-		} else if _, err := contractgate.DecodeContract(n.Config["contract"]); err != nil {
-			ve.Add(fmt.Sprintf("Node %q: invalid contract_gate contract: %s", n.Name, err))
-		}
-	case models.NodeTypeCode:
-		for _, msg := range codeExecutionKeyErrors(n.Config) {
-			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, msg))
-		}
-		if msg := codeScriptParamError(n.Config); msg != "" {
-			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, msg))
-		}
-		if raw, present := n.Config["output_schema"]; present {
-			for _, msg := range datasetSchemaConfigErrors(raw) {
-				ve.Add(fmt.Sprintf("Node %q: output_schema: %s", n.Name, msg))
-			}
-		}
-		if nodeHasExpansion(n) {
-			// parseExpansionConfig's errors already name the node
-			// (Name/ID) themselves — see engine/expansion.go — so append
-			// as-is rather than re-wrapping with another "Node %q:" prefix.
-			if _, err := parseExpansionConfig(n); err != nil {
-				ve.Add(err.Error())
-			}
-		}
-	case models.NodeTypeBash:
-		for _, msg := range bashConfigErrors(n.Config) {
-			ve.Add(fmt.Sprintf("Node %q: %s", n.Name, msg))
-		}
-	}
-}
-
 var datasetSchemaKinds = map[string]bool{
 	"boolean": true, "int64": true, "float64": true, "decimal": true,
 	"string": true, "bytes": true, "date": true, "timestamp": true,
@@ -1007,31 +810,6 @@ func getStr(m map[string]any, key string) string {
 	return v
 }
 
-// NodeValidationResult holds per-node validation issues.
-type NodeValidationResult struct {
-	NodeID   string   `json:"node_id"`
-	NodeName string   `json:"node_name"`
-	Errors   []string `json:"errors"`
-	Warnings []string `json:"warnings"`
-}
-
-// ValidateNodes checks each node's config individually and returns per-node results.
-// Only nodes with issues are returned.
-func ValidateNodes(nodes []models.Node) []NodeValidationResult {
-	var results []NodeValidationResult
-
-	writtenHere := sinkFilePaths(nodes)
-	for _, n := range nodes {
-		r := NodeValidationResult{NodeID: n.ID, NodeName: n.Name}
-		validateNodeConfigDetailed(n, &r)
-		validateFileStorage(n, writtenHere, &r)
-		if len(r.Errors) > 0 || len(r.Warnings) > 0 {
-			results = append(results, r)
-		}
-	}
-	return results
-}
-
 // sinkFilePaths collects the paths this pipeline writes for itself.
 func sinkFilePaths(nodes []models.Node) map[string]bool {
 	paths := map[string]bool{}
@@ -1074,123 +852,4 @@ func validateFileStorage(n models.Node, writtenHere map[string]bool, r *NodeVali
 			"the run may land on a worker without the file, or read a stale copy left by an older run. "+
 			"Mount shared storage at the data directories and set BROKOLI_DATA_DIRS_SHARED=1, "+
 			"or produce the file within this pipeline")
-}
-
-func validateNodeConfigDetailed(n models.Node, r *NodeValidationResult) {
-	if err := mapUnsupportedError(n); err != nil {
-		r.Errors = append(r.Errors, err.Error())
-	}
-	if err := nodeTypeDisabledError(n.Type); err != nil {
-		r.Errors = append(r.Errors, err.Error())
-	}
-	switch n.Type {
-	case models.NodeTypeSourceFile:
-		if getStr(n.Config, "path") == "" {
-			r.Errors = append(r.Errors, "'path' is required")
-		}
-		r.Errors = append(r.Errors, filePickErrors(n)...)
-		r.Errors = append(r.Errors, fileArchiveErrors(n)...)
-	case models.NodeTypeSourceAPI:
-		if getStr(n.Config, "url") == "" {
-			r.Errors = append(r.Errors, "'url' is required")
-		}
-		if getStr(n.Config, "method") == "" {
-			r.Warnings = append(r.Warnings, "'method' not set, defaults to GET")
-		}
-		r.Errors = append(r.Errors, mappedAPIErrors(n)...)
-	case models.NodeTypeTask:
-		r.Errors = append(r.Errors, mappedTaskErrors(n)...)
-	case models.NodeTypeSourceDB:
-		if getStr(n.Config, "uri") == "" && getStr(n.Config, "conn_id") == "" {
-			r.Errors = append(r.Errors, "'uri' or 'conn_id' is required")
-		}
-		if getStr(n.Config, "query") == "" {
-			r.Errors = append(r.Errors, "'query' is required")
-		}
-		r.Errors = append(r.Errors, mappedSourceErrors(n)...)
-		r.Errors = append(r.Errors, sqlParamPositionErrors(getStr(n.Config, "query"))...)
-	case models.NodeTypeSQLGenerate:
-		if getStr(n.Config, "table") == "" {
-			r.Errors = append(r.Errors, "'table' is required")
-		}
-		if getStr(n.Config, "dialect") == "" {
-			r.Warnings = append(r.Warnings, "'dialect' not set, defaults to generic")
-		}
-	case models.NodeTypeSinkAPI:
-		r.Errors = append(r.Errors, mappedSinkErrors(n)...)
-	case models.NodeTypeSinkFile:
-		if getStr(n.Config, "path") == "" {
-			r.Errors = append(r.Errors, "'path' is required")
-		}
-		r.Errors = append(r.Errors, sinkFileErrors(withoutReferences(n))...)
-		r.Errors = append(r.Errors, mappedSinkErrors(n)...)
-	case models.NodeTypeSinkDB:
-		if getStr(n.Config, "uri") == "" && getStr(n.Config, "conn_id") == "" {
-			r.Errors = append(r.Errors, "'uri' or 'conn_id' is required")
-		}
-		r.Errors = append(r.Errors, mappedSinkErrors(n)...)
-	case models.NodeTypeCode:
-		if getStr(n.Config, "script") == "" && n.Config["task_bundle"] == nil {
-			r.Errors = append(r.Errors, "'script' is required")
-		}
-		r.Errors = append(r.Errors, codeExecutionKeyErrors(n.Config)...)
-		if msg := codeScriptParamError(n.Config); msg != "" {
-			r.Errors = append(r.Errors, msg)
-		}
-		if nodeHasExpansion(n) {
-			if _, err := parseExpansionConfig(n); err != nil {
-				r.Errors = append(r.Errors, err.Error())
-			}
-		}
-	case models.NodeTypeMigrate:
-		r.Errors = append(r.Errors, migratePartitionErrors(n.Config)...)
-	case models.NodeTypeDBT:
-		if err := dbtCommandError(getStr(withoutReferences(n).Config, "command")); err != nil {
-			r.Errors = append(r.Errors, err.Error())
-		}
-	case models.NodeTypeBash:
-		r.Errors = append(r.Errors, bashConfigErrors(n.Config)...)
-	case models.NodeTypeTransform:
-		// Check if rules exist
-		if rules, ok := n.Config["rules"]; ok {
-			if arr, ok := rules.([]any); ok && len(arr) == 0 {
-				r.Warnings = append(r.Warnings, "no transform rules defined")
-			}
-		} else {
-			r.Warnings = append(r.Warnings, "no transform rules defined")
-		}
-		// A rule that cannot run under any input is an error, not a
-		// warning: a warning leaves the pipeline saveable and the run
-		// still doomed. The requirements are declared once and shared
-		// with applyRule (transform_requirements.go), so this cannot
-		// promise something execution does not enforce.
-		r.Errors = append(r.Errors, transformRuleErrors(n)...)
-	case models.NodeTypeContractGate:
-		// Mirrors the save path (validateNodeConfig). Without it the
-		// per-node detail view showed nothing for an invalid contract that
-		// the save then refused -- the opposite drift from the transform
-		// check, found by the parity test on its first run.
-		if raw, ok := n.Config["contract"]; !ok {
-			r.Errors = append(r.Errors, "'contract' is required for contract_gate")
-		} else if _, err := contractgate.DecodeContract(raw); err != nil {
-			r.Errors = append(r.Errors, fmt.Sprintf("invalid contract_gate contract: %s", err))
-		}
-	case models.NodeTypeJoin:
-		if getStr(n.Config, "join_type") == "" {
-			r.Warnings = append(r.Warnings, "'join_type' not set, defaults to inner")
-		}
-		r.Errors = append(r.Errors, joinCollisionPolicyErrors(n.Config)...)
-	case models.NodeTypeUnion:
-		if mode := getStr(n.Config, "mode"); mode != "" && mode != "union" {
-			r.Errors = append(r.Errors, fmt.Sprintf("union only supports mode=\"union\" (got %q)", mode))
-		}
-	case models.NodeTypeDatasetMap:
-		if msg := functionRefConfigError(n.Config, "dataset_map"); msg != "" {
-			r.Errors = append(r.Errors, msg)
-		}
-	case models.NodeTypeDatasetFilter:
-		if msg := functionRefConfigError(n.Config, "dataset_filter"); msg != "" {
-			r.Errors = append(r.Errors, msg)
-		}
-	}
 }

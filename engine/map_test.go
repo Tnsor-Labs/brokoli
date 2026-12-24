@@ -123,15 +123,8 @@ func TestMapIsRefusedOnTypesThatCannotFanOut(t *testing.T) {
 	if err := mapUnsupportedError(n); err == nil || !strings.Contains(err.Error(), "sink_api, sink_db, sink_file, source_api, source_db, task nodes can map") {
 		t.Fatalf("mapUnsupportedError = %v", err)
 	}
-	ve := &ValidationError{}
-	validateNodeConfig(n, ve)
-	if !strings.Contains(ve.Error(), "'map' is not supported on join nodes") {
-		t.Fatalf("validation did not refuse map on join: %v", ve.Error())
-	}
-	r := &NodeValidationResult{}
-	validateNodeConfigDetailed(n, r)
-	if !strings.Contains(strings.Join(r.Errors, "\n"), "'map' is not supported on join nodes") {
-		t.Fatalf("detailed validation did not refuse map on join: %v", r.Errors)
+	if got := strings.Join(nodeErrors(t, n), "\n"); !strings.Contains(got, "'map' is not supported on join nodes") {
+		t.Fatalf("validation did not refuse map on join: %v", got)
 	}
 	if mapUnsupportedError(mapNode(map[string]any{"over": "up"})) != nil {
 		t.Fatal("map on a code node refused")

@@ -57,10 +57,8 @@ func TestDisabledNodeTypesFailValidation(t *testing.T) {
 		t.Fatalf("only bash is disabled: %v", ve)
 	}
 
-	detailed := &NodeValidationResult{}
-	validateNodeConfigDetailed(pipe.Nodes[1], detailed)
-	if len(detailed.Errors) == 0 || !strings.Contains(strings.Join(detailed.Errors, "\n"), "bash nodes are disabled") {
-		t.Fatalf("the editor's per-node validation = %v, want the refusal", detailed.Errors)
+	if got := strings.Join(nodeErrors(t, pipe.Nodes[1]), "\n"); !strings.Contains(got, "bash nodes are disabled") {
+		t.Fatalf("the per-node validation = %v, want the refusal", got)
 	}
 }
 
