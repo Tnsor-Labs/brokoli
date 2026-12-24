@@ -2,6 +2,7 @@ package engine
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -568,6 +569,8 @@ func (fakeVarStore) GetVariableValue(workspaceID, key string) (string, bool, err
 		return "an-encrypted-variable-value", true, nil
 	case "plain_one":
 		return "a-plain-variable-value", false, nil
+	case "sealed":
+		return "", true, errors.New("the key that sealed it is gone")
 	}
 	return "", false, fmt.Errorf("no such variable")
 }

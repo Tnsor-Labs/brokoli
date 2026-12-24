@@ -33,6 +33,8 @@ reconstruct from git archaeology.
   does this, a generator that would go to a worker is refused when it starts, not when it
   gets there. See [Where generators run](docs/generators.md#where-generators-run). Part of
   #1149. _hc12r_
+- **A secret variable that cannot be decrypted fails the step that uses it**, by name. The step
+  ran with an empty value in its place. A variable that does not exist is still empty. _hc12r_
 - **A run records no secret that a reference resolves to.** Recorded SQL masked encrypted
   variables, and `${secret.name}` only for the old `BROKED_SECRET_` spelling: the value of
   a `BROKOLI_SECRET_` variable was written out. Errors and logs of a run masked neither, and

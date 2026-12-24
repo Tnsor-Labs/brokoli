@@ -46,6 +46,9 @@ type VariableContext struct {
 	onSecret  func(string)
 	secretsMu sync.Mutex
 	secrets   []string // what onSecret was told, each once
+	// unreadable are the secret variables that exist and cannot be
+	// decrypted, by name.
+	unreadable map[string]error
 }
 
 // secretEnvPrefixes start the names of the environment variables behind
@@ -64,6 +67,24 @@ func (vc *VariableContext) noteSecret(value string) {
 	if vc.onSecret != nil {
 		vc.onSecret(value)
 	}
+}
+
+// unreadableIn is an error for a config with a reference to a secret variable
+// that could not be decrypted. A node must not run with nothing in its place.
+func (vc *VariableContext) unreadableIn(config map[string]any) error {
+	vc.secretsMu.Lock()
+	defer vc.secretsMu.Unlock()
+	if len(vc.unreadable) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	writeTemplateStrings(config, &b)
+	for _, name := range templateVarNames(b.String()) {
+		if err := vc.unreadable[name]; err != nil {
+			return fmt.Errorf("variable %q is a secret that cannot be decrypted: %w", name, err)
+		}
+	}
+	return nil
 }
 
 func (vc *VariableContext) resolvedSecrets() []string {
@@ -194,11 +215,20 @@ func (vc *VariableContext) resolveReference(key string) string {
 			// Scoped to the run's workspace. Reading by key alone
 			// returned whichever workspace had written that name last,
 			// and variables hold secrets.
-			if val, encrypted, err := vc.Vars.GetVariableValue(vc.WorkspaceID, name); err == nil {
-				if encrypted {
-					vc.noteSecret(val)
-				}
+			val, encrypted, err := vc.Vars.GetVariableValue(vc.WorkspaceID, name)
+			switch {
+			case err == nil && encrypted:
+				vc.noteSecret(val)
 				return val
+			case err == nil:
+				return val
+			case encrypted:
+				vc.secretsMu.Lock()
+				defer vc.secretsMu.Unlock()
+				if vc.unreadable == nil {
+					vc.unreadable = map[string]error{}
+				}
+				vc.unreadable[name] = err
 			}
 		}
 		return ""

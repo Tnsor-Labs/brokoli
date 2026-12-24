@@ -91,3 +91,19 @@ func everythingRecorded(t *testing.T, st store.Store, run *models.Run) string {
 	}
 	return b.String()
 }
+
+func TestAnUnreadableSecretVariableStopsTheNode(t *testing.T) {
+	node := func(path string) []models.Node {
+		return []models.Node{{ID: "in", Name: "In", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": path}}}
+	}
+	withVars := func(e *Engine) { e.VarStore = fakeVarStore{} }
+	run, _ := runSQLRecordPipeline(t, node("/data${var.sealed}/in.csv"), nil, withVars)
+	if want := `node In: variable "sealed" is a secret that cannot be decrypted: the key that sealed it is gone`; !strings.Contains(run.Error, want) {
+		t.Errorf("run error = %q, want %q", run.Error, want)
+	}
+	// One that does not exist is empty, as documented.
+	good := writeCSV(t, t.TempDir(), "in.csv", "n\n1\n")
+	if run, _ := runSQLRecordPipeline(t, node(good+"${var.nobody_made_it}"), nil, withVars); run.Status != models.RunStatusSuccess {
+		t.Errorf("a missing variable: %s, %s", run.Status, run.Error)
+	}
+}
