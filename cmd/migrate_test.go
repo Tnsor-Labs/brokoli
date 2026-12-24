@@ -82,6 +82,9 @@ func fillEveryColumn(t *testing.T, db *sql.DB) {
 		}
 		pending[table] = fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", table, columns, values)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	// A child waits for its parent.
 	for len(pending) > 0 {
 		var failed error
@@ -115,6 +118,9 @@ func contents(t *testing.T, db *sql.DB) map[string]string {
 			t.Fatal(err)
 		}
 		tables = append(tables, table)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	all := map[string]string{}
 	for _, table := range tables {
