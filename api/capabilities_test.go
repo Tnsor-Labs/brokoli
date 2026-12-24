@@ -250,7 +250,7 @@ func TestCapabilitiesRemainPublicThroughAuthMiddleware(t *testing.T) {
 	UserWorkspaceResolverFunc = func(string) []string { return []string{"workspace-1"} }
 	t.Cleanup(func() { UserWorkspaceResolverFunc = previousResolver })
 
-	handler := APIKeyAuth(auth)(JWTAuth(users)(WorkspaceMiddleware(
+	handler := APIKeyAuth(auth, users.mayHaveUsers)(JWTAuth(users)(WorkspaceMiddleware(
 		http.HandlerFunc(CapabilitiesHandler),
 	)))
 
@@ -277,7 +277,7 @@ func TestEachAuthLayerExemptsOnlyCapabilities(t *testing.T) {
 	t.Run("api key", func(t *testing.T) {
 		auth := NewAuthConfig()
 		auth.AddKey("brk_test", "test key")
-		assertCapabilitiesBypass(t, APIKeyAuth(auth)(pass), http.StatusUnauthorized)
+		assertCapabilitiesBypass(t, APIKeyAuth(auth, nil)(pass), http.StatusUnauthorized)
 	})
 
 	t.Run("JWT open mode", func(t *testing.T) {

@@ -258,6 +258,10 @@ func reseal(ctx context.Context, cfg *crypto.Config, scopeKey, v string) (string
 	}
 	switch {
 	case isEnv && curTenant == targetTenant:
+		// Its data key can be missing, and then it is not done.
+		if _, err := cfg.DecryptScoped(ctx, targetBinding, cipher); err != nil {
+			return "", actionUnreadable
+		}
 		return "", actionAlready
 	case isEnv && curTenant != crypto.DefaultTenant:
 		return "", actionForeign // sealed under another tenant; don't guess its binding

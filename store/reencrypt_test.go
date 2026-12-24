@@ -226,6 +226,51 @@ func TestReencryptLeavesUnreadableValuesAlone(t *testing.T) {
 	}
 }
 
+// A value in the new format is done only if it can be read: its data key may
+// be gone, after a restore that left the keys out, say.
+func TestReencryptReportsValuesWhoseDataKeyIsMissing(t *testing.T) {
+	s, env, _ := envelopeStore(t)
+	blob, err := env.Encrypt("s3cret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetVariable(&models.Variable{Key: "k", Value: blob, Type: models.VarTypeSecret, WorkspaceID: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := s.ReencryptSecrets(t.Context(), env, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := stats["variables.value"]; st.AlreadyNew != 1 || st.Unreadable != 0 {
+		t.Fatalf("with its key: %+v", *st)
+	}
+
+	// The key that sealed it is lost, and its id belongs to another one.
+	if _, err := s.RawDB().(*sql.DB).Exec("DELETE FROM data_keys"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RawDB().(*sql.DB).Exec("DELETE FROM sqlite_sequence WHERE name = 'data_keys'"); err != nil {
+		t.Fatal(err)
+	}
+	kek, err := crypto.NewSoftwareKeyProvider(env.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := crypto.NewDEKManager(s, kek)
+	if err := mgr.EnsureDefault(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	other := &crypto.Config{Key: env.Key}
+	other.UseDEKManager(mgr)
+	stats, err = s.ReencryptSecrets(t.Context(), other, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := stats["variables.value"]; st.AlreadyNew != 0 || st.Unreadable != 1 {
+		t.Errorf("without its key: %+v, want it unreadable", *st)
+	}
+}
+
 func TestReencryptSkipsMissingTable(t *testing.T) {
 	// A fresh store has no agent_triggers table (the api package creates it
 	// lazily). The sweep must skip it rather than fail.

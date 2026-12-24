@@ -1,14 +1,17 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -26,6 +29,9 @@ import (
 
 // Server is the main HTTP server for Brokoli.
 type Server struct {
+	// Host is the address to listen on; empty is every address.
+	Host string
+
 	router    *chi.Mux
 	port      int
 	sodp      *sodp.Server
@@ -46,7 +52,11 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 
 	// Auth layers
 	if auth != nil {
-		r.Use(APIKeyAuth(auth))
+		var hasUsers func() bool
+		if userStore != nil {
+			hasUsers = userStore.mayHaveUsers
+		}
+		r.Use(APIKeyAuth(auth, hasUsers))
 	}
 	if ext != nil && ext.Auth != nil && ext.Auth.Enabled() {
 		r.Use(withPublicAuthBypass(ext.Auth.Middleware()))
@@ -331,7 +341,7 @@ func NewMinimalServer(port int, s store.Store, e *engine.Engine, sched *engine.S
 
 // Start begins listening for HTTP requests with graceful shutdown.
 func (s *Server) Start() error {
-	addr := fmt.Sprintf(":%d", s.port)
+	addr := net.JoinHostPort(s.Host, strconv.Itoa(s.port))
 	srv := newHTTPServer(addr, s.router)
 
 	// Graceful shutdown on SIGINT/SIGTERM
@@ -340,7 +350,7 @@ func (s *Server) Start() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("Brokoli server listening on http://localhost%s", addr)
+		log.Printf("Brokoli server listening on http://%s", net.JoinHostPort(cmp.Or(s.Host, "localhost"), strconv.Itoa(s.port)))
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errCh <- err
 		}

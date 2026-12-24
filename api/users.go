@@ -469,6 +469,13 @@ func (us *UserStore) UserCountErr() (int, error) {
 	return count, nil
 }
 
+// mayHaveUsers reports whether somebody can sign in. When that cannot be
+// determined it says yes, and JWTAuth refuses the request.
+func (us *UserStore) mayHaveUsers() bool {
+	n, err := us.UserCountErr()
+	return err != nil || n > 0
+}
+
 // UserCount reports the number of users, or -1 if it cannot be determined.
 //
 // The sentinel is deliberately not 0: every guard in this package asks

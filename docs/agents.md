@@ -187,8 +187,7 @@ letter, and share the namespace of people's usernames.
 
 ## With the static API key
 
-A server started with `--api-key` authenticates every `/api` request with
-that one key, as an administrator; agent tokens, like people's sessions,
-are not accepted in that mode. Do not give an agent the static key: over
-MCP it would be offered everything, and `brokoli mcp` and the MCP server
+A server started with `--api-key` takes that key as an administrator. Agent
+tokens and people's sessions work beside it once the first user exists. Do
+not give an agent the static key: over MCP it would be offered everything, and `brokoli mcp` and the MCP server
 warn when it is used.

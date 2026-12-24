@@ -9,7 +9,7 @@ import (
 )
 
 // A static API key and JWTAuth are two independent, stacked middlewares
-// (see server.go: r.Use(APIKeyAuth(auth)); r.Use(JWTAuth(userStore))).
+// (see server.go: r.Use(APIKeyAuth(auth, nil)); r.Use(JWTAuth(userStore))).
 // A validated static key must be a complete identity on its own -- these
 // tests pin that down at the exact seam where it previously wasn't:
 // APIKeyAuth accepted the key but never told JWTAuth, which then still
@@ -28,7 +28,7 @@ func newAPIKeyChain(t *testing.T, key string, us *UserStore) http.Handler {
 		_, _ = w.Write([]byte(sawRole))
 	})
 
-	return APIKeyAuth(auth)(JWTAuth(us)(handler))
+	return APIKeyAuth(auth, us.mayHaveUsers)(JWTAuth(us)(handler))
 }
 
 func TestAPIKeyAuth_SatisfiesJWTAuth_ZeroUsers(t *testing.T) {
@@ -82,8 +82,8 @@ func TestAPIKeyAuth_WrongKey_StillRejectedByJWTAuth(t *testing.T) {
 	rec := httptest.NewRecorder()
 	chain.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for a wrong static key, got %d: %s", rec.Code, rec.Body)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for a wrong static key, got %d: %s", rec.Code, rec.Body)
 	}
 }
 
@@ -98,4 +98,51 @@ func TestAPIKeyAuth_NoAuth_StillRejected(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 with no credentials at all, got %d: %s", rec.Code, rec.Body)
 	}
+}
+
+// A server with an API key still has people who sign in. The key is one way
+// in, their session the other; until there is a user, only the key is.
+func TestAPIKeyAuth_PeopleSignInBesideTheKey(t *testing.T) {
+	us := newTestUserStore(t)
+	auth := NewAuthConfig()
+	auth.AddKey("brk_test123", "test key")
+	chain := APIKeyAuth(auth, us.mayHaveUsers)(JWTAuth(us)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+	status := func(method, path, bearer string) int {
+		req := httptest.NewRequest(method, path, nil)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		chain.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	check := func(when, method, path, bearer string, want int) {
+		t.Helper()
+		if got := status(method, path, bearer); got != want {
+			t.Errorf("%s: %s %s = %d, want %d", when, method, path, got, want)
+		}
+	}
+
+	const none = "before the first user"
+	check(none, http.MethodGet, "/api/auth/setup", "", http.StatusOK)
+	check(none, http.MethodPost, "/api/auth/users", "", http.StatusUnauthorized) // or anybody could become the admin
+	check(none, http.MethodPost, "/api/auth/users", "wrong", http.StatusForbidden)
+	check(none, http.MethodPost, "/api/auth/users", "brk_test123", http.StatusOK)
+
+	user, err := us.CreateUser("admin", "Correct-Horse-Battery-9", RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := GenerateToken(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const some = "with a user"
+	check(some, http.MethodPost, "/api/auth/login", "", http.StatusOK)
+	check(some, http.MethodGet, "/api/pipelines", session, http.StatusOK)
+	check(some, http.MethodGet, "/api/pipelines", "brk_test123", http.StatusOK)
+	check(some, http.MethodGet, "/api/pipelines", "", http.StatusUnauthorized)
+	check(some, http.MethodPost, "/api/auth/users", "", http.StatusUnauthorized)
 }

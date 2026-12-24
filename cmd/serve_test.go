@@ -48,7 +48,7 @@ func TestEncryptionKeyPathDoesNotContainDatabaseCredentials(t *testing.T) {
 func TestSyncPortEnvForSelfReferences_SetsPortWhenNeitherConfigured(t *testing.T) {
 	t.Setenv("PORT", "")
 	t.Setenv("BROKOLI_SERVER_URL", "")
-	syncPortEnvForSelfReferences(9091)
+	syncPortEnvForSelfReferences("", 9091)
 	if got := os.Getenv("PORT"); got != "9091" {
 		t.Fatalf("PORT = %q, want 9091", got)
 	}
@@ -57,7 +57,7 @@ func TestSyncPortEnvForSelfReferences_SetsPortWhenNeitherConfigured(t *testing.T
 func TestSyncPortEnvForSelfReferences_DoesNotOverrideExplicitPort(t *testing.T) {
 	t.Setenv("PORT", "7000")
 	t.Setenv("BROKOLI_SERVER_URL", "")
-	syncPortEnvForSelfReferences(9091)
+	syncPortEnvForSelfReferences("", 9091)
 	if got := os.Getenv("PORT"); got != "7000" {
 		t.Fatalf("PORT = %q, want unchanged 7000", got)
 	}
@@ -66,7 +66,7 @@ func TestSyncPortEnvForSelfReferences_DoesNotOverrideExplicitPort(t *testing.T) 
 func TestSyncPortEnvForSelfReferences_DoesNotOverrideExplicitServerURL(t *testing.T) {
 	t.Setenv("PORT", "")
 	t.Setenv("BROKOLI_SERVER_URL", "https://brokoli.example.com")
-	syncPortEnvForSelfReferences(9091)
+	syncPortEnvForSelfReferences("", 9091)
 	if got := os.Getenv("PORT"); got != "" {
 		t.Fatalf("PORT = %q, want left unset when BROKOLI_SERVER_URL is already configured", got)
 	}
@@ -95,5 +95,16 @@ func TestLoadEncryptionKeyRefusesToStartWithoutTheKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "BROKOLI_ENCRYPTION_KEY") {
 		t.Errorf("error = %q, want it to name the setting to fix", err)
+	}
+}
+
+func TestSyncPortEnvForSelfReferences_NamesAHostThatLoopbackDoesNotReach(t *testing.T) {
+	for host, want := range map[string]string{"10.0.0.5": "http://10.0.0.5:9091", "fd00::5": "http://[fd00::5]:9091", "127.0.0.1": "", "0.0.0.0": ""} {
+		t.Setenv("PORT", "")
+		t.Setenv("BROKOLI_SERVER_URL", "")
+		syncPortEnvForSelfReferences(host, 9091)
+		if got := os.Getenv("BROKOLI_SERVER_URL"); got != want {
+			t.Errorf("host %s: BROKOLI_SERVER_URL = %q, want %q", host, got, want)
+		}
 	}
 }

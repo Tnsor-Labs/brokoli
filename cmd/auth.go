@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -62,37 +63,38 @@ func saveConfig(cfg *cliConfig) error {
 	return os.WriteFile(filepath.Join(dir, "config.json"), data, 0o600)
 }
 
-// resolveAuth reads the server URL and token from flags, falling back to
-// ~/.brokoli/config.json when flags aren't explicitly set.
+// resolveAuth is the server a command talks to and the token it uses: those
+// of the flags, or else what 'brokoli login' stored. The stored token is for
+// the stored server, and is not sent to another.
 func resolveAuth(cmd *cobra.Command) (server, token string) {
 	server, _ = cmd.Flags().GetString("server")
+	server = strings.TrimRight(server, "/")
 	token, _ = cmd.Flags().GetString("api-key")
 
-	if cfg, err := loadConfig(); err == nil {
-		if server == "http://localhost:8080" || server == "" {
-			if cfg.Server != "" {
-				server = cfg.Server
-			}
-		}
-		if token == "" && cfg.Token != "" {
-			token = cfg.Token
-		}
+	cfg, err := loadConfig()
+	if err != nil || cfg.Server == "" {
+		return server, token
 	}
-	return
+	if !cmd.Flags().Changed("server") {
+		server = cfg.Server
+	}
+	if token == "" && server == cfg.Server {
+		token = cfg.Token
+	}
+	return server, token
 }
 
 var loginCmd = &cobra.Command{
 	Use:   "login",
 	Short: "Authenticate with a Brokoli server and store credentials",
 	Long: `Prompts for server URL, username, and password, then stores the session
-token in ~/.brokoli/config.json. Subsequent commands (run, import, export)
-will use these credentials automatically — no need to pass --api-key.`,
+token in ~/.brokoli/config.json. The commands that talk to a server (run,
+backfill, agents and mcp) use them, unless they are given --server or --api-key.
+import and export work on a database, and need no login.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		reader := bufio.NewReader(os.Stdin)
-		serverFlag, _ := cmd.Flags().GetString("server")
-
-		server := serverFlag
-		if server == "" || server == "http://localhost:8080" {
+		server, _ := cmd.Flags().GetString("server")
+		if server == "" {
 			fmt.Print("Server URL [http://localhost:8080]: ")
 			line, _ := reader.ReadString('\n')
 			line = strings.TrimSpace(line)
@@ -123,9 +125,12 @@ will use these credentials automatically — no need to pass --api-key.`,
 		}
 
 		// Authenticate via the API.
-		body := fmt.Sprintf(`{"username":%q,"password":%q}`, username, password)
+		body, err := json.Marshal(map[string]string{"username": username, "password": password})
+		if err != nil {
+			return fmt.Errorf("encode the request: %w", err)
+		}
 		//netguard:allow client-side CLI call to the user's configured Brokoli server
-		resp, err := http.Post(server+"/api/auth/login", "application/json", strings.NewReader(body))
+		resp, err := http.Post(server+"/api/auth/login", "application/json", bytes.NewReader(body))
 		if err != nil {
 			return fmt.Errorf("connect to %s: %w", server, err)
 		}
