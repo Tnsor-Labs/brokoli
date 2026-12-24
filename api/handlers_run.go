@@ -89,25 +89,7 @@ func (h *RunHandler) TriggerRun(w http.ResponseWriter, r *http.Request) {
 		TriggeredBy: runAttributionFromRequest(r),
 	})
 	if err != nil {
-		// A draft is a precondition failure, not a server fault. Returning
-		// 500 would make an ordinary "not finished yet" look like a bug in
-		// the server to anything watching error rates.
-		if errors.Is(err, engine.ErrPipelineIsDraft) {
-			writeError(w, http.StatusConflict, err.Error())
-			return
-		}
-		if errors.Is(err, engine.ErrParameterResolution) {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		// A stored pipeline the validator now refuses, for example one
-		// declaring more items than a ceiling lowered since it was saved,
-		// is the same 400 saving it would get, not a server fault.
-		if _, ok := errors.AsType[*engine.ValidationError](err); ok {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeStartError(w, err)
 		return
 	}
 	AuditLog(r, "run", "pipeline", pipelineID, nil, map[string]any{"run_id": runID})
@@ -116,6 +98,20 @@ func (h *RunHandler) TriggerRun(w http.ResponseWriter, r *http.Request) {
 		"pipeline_id": pipelineID,
 		"status":      "pending",
 	})
+}
+
+// writeStartError answers for a run that could not be started. What the
+// caller or the pipeline can put right is not a server fault, which is what
+// a 500 would look like to anything watching error rates: a draft, a missing
+// parameter, or a stored pipeline the validator now refuses.
+func writeStartError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	if errors.Is(err, engine.ErrPipelineIsDraft) {
+		status = http.StatusConflict
+	} else if _, invalid := errors.AsType[*engine.ValidationError](err); invalid || errors.Is(err, engine.ErrParameterResolution) {
+		status = http.StatusBadRequest
+	}
+	writeError(w, status, err.Error())
 }
 
 // defaultRunPageSize is what a caller gets when it asks for a listing

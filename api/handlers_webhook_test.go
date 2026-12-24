@@ -80,8 +80,8 @@ func TestWebhookTrigger_UsesConstantTimeTokenCompare(t *testing.T) {
 		return rec.Code, rec.Body.String()
 	}
 
-	if code, body := trigger("wh-pipe", token); code != http.StatusOK {
-		t.Errorf("correct token: status = %d, want 200, body: %s", code, body)
+	if code, body := trigger("wh-pipe", token); code != http.StatusAccepted {
+		t.Errorf("correct token: status = %d, want 202, body: %s", code, body)
 	}
 	// Same-length wrong token: this is exactly the case a `!=` vs.
 	// constant-time comparison distinguishes at the timing level, even
@@ -174,8 +174,8 @@ func TestWebhookTrigger_HidesExistenceOracle(t *testing.T) {
 		t.Fatalf("bodies differ:\n missing=%q\n nohook=%q\n wrong=%q", missingBody, nohookBody, wrongBody)
 	}
 
-	if code, body := trigger("wh-oracle", token); code != http.StatusOK {
-		t.Errorf("correct token: status = %d, want 200, body: %s", code, body)
+	if code, body := trigger("wh-oracle", token); code != http.StatusAccepted {
+		t.Errorf("correct token: status = %d, want 202, body: %s", code, body)
 	}
 
 	logs := logBuf.String()
@@ -199,10 +199,6 @@ func TestWebhookTrigger_PassesTypedParametersFromJSONBody(t *testing.T) {
 	e := engine.NewEngine(s)
 	t.Cleanup(func() { _ = e.Close(context.Background()) })
 
-	fixedPath := filepath.Join(t.TempDir(), "src.csv")
-	if err := os.WriteFile(fixedPath, []byte("id\n1\n"), 0o644); err != nil {
-		t.Fatalf("write source csv: %v", err)
-	}
 	const token = "whk_paramstoken0123456789abcdef012345678"
 	if err := s.CreatePipeline(&models.Pipeline{
 		ID: "wh-params", Name: "wh-params", Enabled: true,
@@ -210,7 +206,7 @@ func TestWebhookTrigger_PassesTypedParametersFromJSONBody(t *testing.T) {
 		WebhookToken: token,
 		Nodes: []models.Node{{
 			ID: "s1", Type: models.NodeTypeSourceFile, Name: "src",
-			Config: map[string]any{"path": fixedPath, "format": "csv"},
+			Config: map[string]any{"path": "no-such-file.csv", "format": "csv"},
 		}},
 		Parameters: map[string]any{
 			"region":    map[string]any{"type": map[string]any{"kind": "string"}, "required": true},
@@ -231,8 +227,8 @@ func TestWebhookTrigger_PassesTypedParametersFromJSONBody(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	req = withURLParam(req, "id", "wh-params")
 	webhookTriggerHandler(s, e)(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200, body: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202, body: %s", rec.Code, rec.Body.String())
 	}
 
 	var resp map[string]any
@@ -243,9 +239,18 @@ func TestWebhookTrigger_PassesTypedParametersFromJSONBody(t *testing.T) {
 	if runID == "" {
 		t.Fatalf("missing run_id in response: %s", rec.Body.String())
 	}
-	run, err := s.GetRun(runID)
-	if err != nil {
-		t.Fatalf("GetRun(%s): %v", runID, err)
+	if resp["status"] != "pending" {
+		t.Errorf("status = %v, want pending", resp["status"])
+	}
+	// The run fails, and the call had answered already.
+	var run *models.Run
+	for deadline := time.Now().Add(20 * time.Second); run == nil || run.FinishedAt == nil; time.Sleep(20 * time.Millisecond) {
+		if run, err = s.GetRun(runID); time.Now().After(deadline) {
+			t.Fatalf("the run did not end: %+v, %v", run, err)
+		}
+	}
+	if run.Status != models.RunStatusFailed {
+		t.Errorf("run status = %s, want failed", run.Status)
 	}
 	if run.Parameters["region"] != "us-east" {
 		t.Fatalf("run parameters[region] = %v, want us-east", run.Parameters["region"])
@@ -293,8 +298,8 @@ func TestWebhookTrigger_EmptyBodyStillWorks(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/pipelines/wh-empty/webhook?token="+token, nil)
 	req = withURLParam(req, "id", "wh-empty")
 	webhookTriggerHandler(s, e)(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("empty body status = %d, want 200, body: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("empty body status = %d, want 202, body: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -375,8 +380,8 @@ func TestWebhookTrigger_NonJSONContentTypeIgnoresBody(t *testing.T) {
 	req.Header.Set("Content-Type", "text/plain")
 	req = withURLParam(req, "id", "wh-plain")
 	webhookTriggerHandler(s, e)(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("non-JSON body status = %d, want 200 (ignored), body: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("non-JSON body status = %d, want 202 (ignored), body: %s", rec.Code, rec.Body.String())
 	}
 }
 

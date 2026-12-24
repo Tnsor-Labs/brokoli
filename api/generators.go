@@ -254,7 +254,7 @@ func (d *discardResponse) WriteHeader(int)             {}
 type plannedPipeline struct {
 	key      string
 	proposed *models.Pipeline
-	webhook  bool
+	webhook  webhookChange
 	output   string
 	existing *models.Pipeline   // nil when it must be created
 	record   *generatedPipeline // nil likewise
@@ -408,7 +408,7 @@ func (g *generators) plan(r *http.Request, req engine.ApplyPipelinesRequest, mad
 }
 
 func (g *generators) planOne(r *http.Request, req engine.ApplyPipelinesRequest, item engine.GeneratedPipeline, record *generatedPipeline) (plannedPipeline, error) {
-	p := plannedPipeline{key: item.Key, webhook: webhookRequested(item.Definition)}
+	p := plannedPipeline{key: item.Key, webhook: webhookChangeIn(item.Definition)}
 	doc, err := decodePipelineStrict(bytes.NewReader(item.Definition))
 	if err != nil {
 		return p, err

@@ -261,29 +261,29 @@ func pathParam(r *http.Request, name string) (string, error) {
 	return url.PathUnescape(v)
 }
 
-// readPipeline reads a request's pipeline, and whether it asks for a webhook
+// readPipeline reads a request's pipeline, and what it does to the webhook
 // token. When it cannot, it has answered the request and ok is false.
-func readPipeline(w http.ResponseWriter, r *http.Request) (p *models.Pipeline, webhook, ok bool) {
+func readPipeline(w http.ResponseWriter, r *http.Request) (p *models.Pipeline, webhook webhookChange, ok bool) {
 	limitBody(w, r)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		// Surface the reader's own message: an oversized body reports
 		// "request body too large", which callers (and tests) key on.
 		writeError(w, http.StatusBadRequest, err.Error())
-		return nil, false, false
+		return nil, webhookKeep, false
 	}
 	p, err = decodePipelineStrict(bytes.NewReader(body))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
-		return nil, false, false
+		return nil, webhookKeep, false
 	}
-	return p, webhookRequested(body), true
+	return p, webhookChangeIn(body), true
 }
 
 // saveNew stores p as a new pipeline of the request's organization and
 // workspace, and does what follows (afterCreate). It answers 201, or another
 // status and why: 409 when the workspace has a pipeline with its pipeline_id.
-func (h *PipelineHandler) saveNew(r *http.Request, p *models.Pipeline, webhook bool) (int, string) {
+func (h *PipelineHandler) saveNew(r *http.Request, p *models.Pipeline, webhook webhookChange) (int, string) {
 	if p.Source == models.PipelineSourceGenerated {
 		p.Source = models.PipelineSourceUI // only a generator makes those
 	}
@@ -292,7 +292,7 @@ func (h *PipelineHandler) saveNew(r *http.Request, p *models.Pipeline, webhook b
 
 // saveNewAs is saveNew with the first version's message, and with the
 // source the caller chose.
-func (h *PipelineHandler) saveNewAs(r *http.Request, p *models.Pipeline, webhook bool, message string) (int, string) {
+func (h *PipelineHandler) saveNewAs(r *http.Request, p *models.Pipeline, webhook webhookChange, message string) (int, string) {
 	// A pipeline built from code arrives without a layout.
 	engine.ArrangeStacked(p)
 	if p.Nodes == nil {
@@ -447,37 +447,47 @@ func decodePipelineStrict(r io.Reader) (*models.Pipeline, error) {
 	return &p, nil
 }
 
-// webhookRequested reports whether the raw payload carried an explicit,
-// empty webhook_token: the client asking the server to mint a webhook
-// secret. Decoding into a string cannot tell this apart from an absent
-// field (both land as ""), so it is probed from the raw body with a
-// pointer, where nil is "absent" and a pointer to "" is "present, empty".
-func webhookRequested(body []byte) bool {
+// webhookChange is what a request does to a pipeline's webhook token when it
+// does not carry one itself.
+type webhookChange int
+
+const (
+	webhookKeep   webhookChange = iota // webhook_token absent
+	webhookMint                        // "": make a token, unless there is one
+	webhookRevoke                      // null: remove it
+)
+
+// webhookChangeIn reads that from the raw body: decoded into a string, all
+// three are "".
+func webhookChangeIn(body []byte) webhookChange {
 	var probe struct {
-		WebhookToken *string `json:"webhook_token"`
+		WebhookToken json.RawMessage `json:"webhook_token"`
 	}
 	if err := json.Unmarshal(body, &probe); err != nil {
-		return false
+		return webhookKeep
 	}
-	return probe.WebhookToken != nil && *probe.WebhookToken == ""
+	switch string(probe.WebhookToken) {
+	case `""`:
+		return webhookMint
+	case "null":
+		return webhookRevoke
+	}
+	return webhookKeep
 }
 
-// resolveWebhookToken decides the token a pipeline is stored with (#128):
-//   - a non-empty token the caller sent is kept as-is;
-//   - otherwise an existing stored token is preserved, so a redeploy (whose
-//     IR carries no secret) does not silently disarm a configured webhook;
-//   - otherwise, only when the caller asked for one, a fresh token is minted.
-//
-// An absent/empty token on a pipeline that has none, and was not asked for,
-// stays empty: no webhook.
-func resolveWebhookToken(current, existing string, requested bool) (string, error) {
-	if current != "" {
-		return current, nil
-	}
-	if existing != "" {
-		return existing, nil
-	}
-	if requested {
+// resolveWebhookToken decides the token a pipeline is stored with (#128).
+// One the caller sent is kept as it is. Otherwise a stored token survives,
+// because a deploy does not know it and must not disarm the webhook; only an
+// explicit revoke removes it.
+func resolveWebhookToken(sent, stored string, change webhookChange) (string, error) {
+	switch {
+	case sent != "":
+		return sent, nil
+	case change == webhookRevoke:
+		return "", nil
+	case stored != "":
+		return stored, nil
+	case change == webhookMint:
 		return engine.GenerateWebhookToken()
 	}
 	return "", nil
@@ -528,7 +538,7 @@ func (h *PipelineHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 // replace answers a request that saves decoded over existing.
-func (h *PipelineHandler) replace(w http.ResponseWriter, r *http.Request, existing, decoded *models.Pipeline, webhook bool) {
+func (h *PipelineHandler) replace(w http.ResponseWriter, r *http.Request, existing, decoded *models.Pipeline, webhook webhookChange) {
 	if existing.Source == models.PipelineSourceGit {
 		writeError(w, http.StatusForbidden, "This pipeline is managed by Git. Push changes to your repository.")
 		return
@@ -556,7 +566,7 @@ func (h *PipelineHandler) replace(w http.ResponseWriter, r *http.Request, existi
 // the change audited. A change request applied (ADR-046) goes through here
 // too, so it is exactly a save. It answers the saved pipeline, or a status
 // other than 200 and why.
-func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.Pipeline, message string, webhookRequested bool) (*models.Pipeline, int, string) {
+func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.Pipeline, message string, webhook webhookChange) (*models.Pipeline, int, string) {
 	p := *decoded
 
 	p.ID = existing.ID
@@ -569,9 +579,8 @@ func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.
 	// A webhook token is a secret the authoring client does not hold, so an
 	// IR deploy carries it empty: preserve the stored one across redeploys
 	// rather than wiping it, and mint one if this save is the client arming
-	// the webhook (#128). Clearing a webhook is a deliberate action, not an
-	// incidental effect of a save.
-	tok, err := resolveWebhookToken(p.WebhookToken, existing.WebhookToken, webhookRequested)
+	// the webhook (#128). Only an explicit null clears it.
+	tok, err := resolveWebhookToken(p.WebhookToken, existing.WebhookToken, webhook)
 	if err != nil {
 		return nil, http.StatusInternalServerError, "could not generate webhook token"
 	}
