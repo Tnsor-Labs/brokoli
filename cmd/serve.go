@@ -717,7 +717,7 @@ var serveCmd = &cobra.Command{
 
 				// A job of a registered kind is not a pipeline run: its handler
 				// runs it, and the run checks below do not apply.
-				if job.Kind != "" {
+				if job.Kind != "" && job.Kind != engine.ResumedRunJob {
 					handler := Extensions.JobHandlers[job.Kind]
 					if handler == nil {
 						<-workerSlots

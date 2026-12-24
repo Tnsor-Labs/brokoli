@@ -100,7 +100,7 @@ func (e *Engine) redispatchPendingOnce(grace time.Duration) (int, error) {
 			if time.Since(attempt.CreatedAt) < grace {
 				continue
 			}
-			pipe, pErr := e.store.GetPipeline(run.PipelineID)
+			pipe, pErr := e.queuedPipeline(run)
 			if pErr != nil {
 				common.SLog().Warn("pending-run redispatch cannot read the pipeline",
 					common.RunAttr(run.ID), "error", pErr)
@@ -119,6 +119,15 @@ func (e *Engine) redispatchPendingOnce(grace time.Duration) (int, error) {
 		afterID = runs[len(runs)-1].ID
 	}
 	return redispatched, nil
+}
+
+// queuedPipeline is the pipeline that a worker will execute for run: the
+// version that a resumed run goes on with, or else the current one.
+func (e *Engine) queuedPipeline(run *models.Run) (*models.Pipeline, error) {
+	if run.ResumedFromRunID != "" {
+		return e.resolvePipelineForRun(run.PipelineID, run.PipelineVersion)
+	}
+	return e.store.GetPipeline(run.PipelineID)
 }
 
 // enqueueAgain puts a run back on the queue, for a worker that can run it.
@@ -142,8 +151,18 @@ func pipelineRunJob(run *models.Run, capabilities []string) extensions.RunJob {
 		IdempotencyKey:       run.ID,
 		RequiredCapabilities: capabilities,
 	}
+	if run.ResumedFromRunID != "" {
+		job.Kind = ResumedRunJob
+	}
 	if len(run.Params) > 0 {
 		job.Params = run.Params
 	}
 	return job
 }
+
+// ResumedRunJob is the kind of job that is a resumed run. A worker executes it
+// with ExecuteQueuedRun, like a run without a kind. The kind keeps it from a
+// worker of an older version, which would run every node again and with that
+// repeat the writes that had succeeded; that worker returns a job whose kind it
+// does not know to the queue.
+const ResumedRunJob = "resumed-run"
