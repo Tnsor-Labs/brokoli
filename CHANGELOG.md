@@ -85,6 +85,16 @@ reconstruct from git archaeology.
 - **Dependents go on the job queue** on a server that has one, as every other run does. They
   used to run inside the worker that finished the upstream run, beyond its limit of runs. A
   generator that already waits on the queue is not queued again for a later write. _hc12r_
+- **People can sign in to a server that has an `--api-key`.** Every request needed the key, the
+  login included. Creating the first user still needs it. A wrong key sent as a bearer token
+  gets 401, not 403, once there are users. _hc12r_
+- **`brokoli serve --host` sets the address to listen on.** The default is every address, as
+  before. _hc12r_
+- **The token stored by `brokoli login` goes only to the server it is for.** With `--server`,
+  commands sent it to that server as well, and `--server http://localhost:8080` was ignored.
+  _hc12r_
+- **`brokoli reencrypt` reports a value it cannot read**, where it counted one in the new format
+  as done without trying. _hc12r_
 - **A plugin that does not read its settings no longer fails at random** with `broken pipe`.
   Its exit status decides. One that ends before it has read the records it was to write
   still fails. _hc12r_

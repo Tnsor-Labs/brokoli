@@ -66,7 +66,7 @@ func TestAPIKeyAuthRefusesWebhookShapedBypass(t *testing.T) {
 
 	newRouter := func(reached *bool) http.Handler {
 		r := chi.NewRouter()
-		r.Use(APIKeyAuth(auth))
+		r.Use(APIKeyAuth(auth, nil))
 		handler := func(w http.ResponseWriter, _ *http.Request) {
 			*reached = true
 			w.WriteHeader(http.StatusOK)

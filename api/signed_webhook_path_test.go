@@ -49,7 +49,7 @@ func TestSignedWebhookReachesItsHandlerThroughAuth(t *testing.T) {
 	}
 
 	reached := map[string]bool{}
-	handler := APIKeyAuth(auth)(JWTAuth(users)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := APIKeyAuth(auth, users.mayHaveUsers)(JWTAuth(users)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached[r.Method+" "+r.URL.Path] = true
 		w.WriteHeader(http.StatusNoContent)
 	})))

@@ -176,7 +176,12 @@ func GenerateKey() (string, error) {
 
 // APIKeyAuth is middleware that enforces API key authentication.
 // Skips auth for UI routes (non-/api paths) and WebSocket upgrades.
-func APIKeyAuth(auth *AuthConfig) func(http.Handler) http.Handler {
+//
+// The key is one way in and a person's session is the other. Where hasUsers
+// reports that there are people who can sign in, a request without the key goes
+// on to JWTAuth, which decides. Until then the key is needed, also to create
+// the first user. hasUsers is nil on a server without user accounts.
+func APIKeyAuth(auth *AuthConfig, hasUsers func() bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isPublicCapabilitiesRequest(r) {
@@ -220,12 +225,15 @@ func APIKeyAuth(auth *AuthConfig) func(http.Handler) http.Handler {
 				key = r.Header.Get("X-API-Key")
 			}
 
-			if key == "" {
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "API key required"})
-				return
-			}
-
 			if !auth.ValidateKey(key) {
+				if hasUsers != nil && (hasUsers() || isSetupQuestion(r)) {
+					next.ServeHTTP(w, r)
+					return
+				}
+				if key == "" {
+					writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "API key required"})
+					return
+				}
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "invalid API key"})
 				return
 			}
@@ -253,6 +261,12 @@ func APIKeyAuth(auth *AuthConfig) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// isSetupQuestion reports whether r asks if this server has users yet. The UI
+// asks it before anybody can have signed in.
+func isSetupQuestion(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.Path == "/api/auth/setup"
 }
 
 // Signed webhook paths a distribution serves: POST routes whose request

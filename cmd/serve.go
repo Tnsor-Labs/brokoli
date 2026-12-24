@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"slices"
@@ -37,6 +38,7 @@ import (
 )
 
 var (
+	host   string
 	port   int
 	dbPath string
 	apiKey string
@@ -118,7 +120,7 @@ var serveCmd = &cobra.Command{
 			}
 		}()
 
-		syncPortEnvForSelfReferences(port)
+		syncPortEnvForSelfReferences(host, port)
 
 		// Initialize extensions (community defaults unless overridden by enterprise binary)
 		if Extensions == nil {
@@ -581,7 +583,9 @@ var serveCmd = &cobra.Command{
 			// is independent of the dequeue loop's below, and either one
 			// finishing is fine since main() exits once RunE returns.
 			go func() {
-				if err := api.NewMinimalServer(port, s, eng, nil).Start(); err != nil {
+				srv := api.NewMinimalServer(port, s, eng, nil)
+				srv.Host = host
+				if err := srv.Start(); err != nil {
 					log.Printf("Worker: health server error: %v", err)
 				}
 			}()
@@ -837,11 +841,14 @@ var serveCmd = &cobra.Command{
 		// has and returns once its own graceful HTTP shutdown completes.
 		if RunMode == "scheduler" {
 			log.Printf("Scheduler mode: starting HTTP server (health/metrics/leader) on port %d", port)
-			return api.NewMinimalServer(port, s, eng, sched).Start()
+			srv := api.NewMinimalServer(port, s, eng, sched)
+			srv.Host = host
+			return srv.Start()
 		}
 
 		// API or all mode: start HTTP server
 		srv := api.NewServer(port, s, eng, uiFS, auth, userStore, sched, Extensions, cryptoCfg)
+		srv.Host = host
 		return srv.Start()
 	},
 }
@@ -860,6 +867,7 @@ var generateKeyCmd = &cobra.Command{
 }
 
 func init() {
+	serveCmd.Flags().StringVar(&host, "host", "", "Address to listen on, such as 127.0.0.1 (default: every address)")
 	serveCmd.Flags().IntVarP(&port, "port", "p", 8080, "HTTP server port")
 	serveCmd.Flags().StringVar(&dbPath, "db", defaultDatabasePath(), "Database path or PostgreSQL URL")
 	serveCmd.Flags().StringVar(&apiKey, "api-key", "", "Enable auth with this API key")
@@ -1096,10 +1104,17 @@ func keyProviders(cfg *crypto.Config) (crypto.KeyProvider, []crypto.KeyProvider,
 // other than 8080 had every self-referencing fetch silently resolve
 // against the wrong port (or nothing at all) instead of this process.
 // Only sets PORT when the operator hasn't already configured either —
-// never overrides an explicit choice.
-func syncPortEnvForSelfReferences(port int) {
-	if os.Getenv("BROKOLI_SERVER_URL") == "" && os.Getenv("PORT") == "" {
+// never overrides an explicit choice. A host that 127.0.0.1 does not reach
+// needs the whole URL.
+func syncPortEnvForSelfReferences(host string, port int) {
+	if os.Getenv("BROKOLI_SERVER_URL") != "" || os.Getenv("PORT") != "" {
+		return
+	}
+	switch host {
+	case "", "0.0.0.0", "::", "127.0.0.1", "localhost":
 		_ = os.Setenv("PORT", strconv.Itoa(port))
+	default:
+		_ = os.Setenv("BROKOLI_SERVER_URL", "http://"+net.JoinHostPort(host, strconv.Itoa(port)))
 	}
 }
 
