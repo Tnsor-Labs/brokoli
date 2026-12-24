@@ -226,39 +226,28 @@ func TestTheHostReportsARemoteRun(t *testing.T) {
 	heard := &capturingLineage{}
 	e.Lineage = heard
 	began := time.Now().UTC()
+	ended := began.Add(time.Second)
 	run := &models.Run{ID: "remote", PipelineID: p.ID, Status: models.RunStatusPending, StartedAt: &began}
-	if err := s.CreateRun(run); err != nil {
-		t.Fatal(err)
+	e.ReportRemoteRun(run)
+	if got := heard.settled(e); got != "" {
+		t.Errorf("before it began, heard %q", got)
 	}
-	for _, step := range []struct {
-		status models.RunStatus
-		want   string
-	}{
-		{models.RunStatusPending, ""},
-		{models.RunStatusRunning, "START"},
-		{models.RunStatusFailed, "START FAIL"},
-	} {
-		run.Status = step.status
-		if step.status == models.RunStatusFailed {
-			ended := began.Add(time.Second)
-			run.FinishedAt, run.Error = &ended, "no route to the source"
-		}
-		if err := s.UpdateRun(run); err != nil {
-			t.Fatal(err)
-		}
-		e.ReportRemoteRun(run.ID)
-		if got := heard.settled(e); got != step.want {
-			t.Errorf("when %s, heard %q, want %q", step.status, got, step.want)
-		}
+	// It ends before anything had time to be sent.
+	run.Status = models.RunStatusRunning
+	e.ReportRemoteRun(run)
+	run.Status, run.FinishedAt, run.Error = models.RunStatusFailed, &ended, "no route to the source"
+	e.ReportRemoteRun(run)
+	if got := heard.settled(e); got != "START FAIL" {
+		t.Errorf("heard %q", got)
 	}
 	if fail, _ := heard.find("FAIL"); fail.errMsg != "no route to the source" || len(fail.inputs) != 1 {
 		t.Errorf("fail = %+v", fail)
 	}
-	e.ReportRemoteRun("no-such-run")
+	run.PipelineID = "no-such-pipeline"
+	e.ReportRemoteRun(run)
 	if got := heard.settled(e); got != "START FAIL" {
-		t.Errorf("then heard %q", got)
+		t.Errorf("of a pipeline that is gone, heard %q", got)
 	}
 	e.Lineage = nil // no catalogue
-	e.ReportRemoteRun(run.ID)
-	e.bg.Wait()
+	e.ReportRemoteRun(run)
 }
