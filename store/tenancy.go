@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
@@ -31,20 +30,6 @@ var ErrNotVisible = errors.New("not found")
 // the same, so it tells the caller nothing, but lets the server audit an
 // attempt on another tenant's data without auditing every stale link.
 var ErrOutsideScope = fmt.Errorf("%w", ErrNotVisible)
-
-// bindFilter numbers a tenancy filter's ? placeholders with ph, so it can
-// join a query that numbers its own (Postgres $n).
-func bindFilter(clause string, ph func() string) string {
-	var b strings.Builder
-	for _, r := range clause {
-		if r == '?' {
-			b.WriteString(ph())
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
 
 // tenancyOwner answers the organization and workspace of one row, from the
 // registry's declaration of how to find them.
