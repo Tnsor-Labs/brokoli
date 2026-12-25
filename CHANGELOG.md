@@ -29,6 +29,13 @@ reconstruct from git archaeology.
   does what this command promised, from the next version of the Python and TypeScript
   SDKs. #1175. _hc12r_
 
+### Fixed
+
+- **The unread alerts are found behind read ones.** With `unread=true` and a limit, only
+  the newest alerts up to the limit were looked at. When you had read those, the list came
+  back empty, although older alerts were unread and `unread_count` counted them. The limit
+  is now of the unread alerts. _hc12r_
+
 ## [0.32.1] - 2026-12-25
 
 ### Fixed

@@ -116,7 +116,7 @@ func TestAFailingPreviewRaisesNothing(t *testing.T) {
 	if pv.Error == "" || pv.Nodes[0].Status != string(models.RunStatusFailed) {
 		t.Fatalf("preview = %+v, want the source failed and the error reported", pv)
 	}
-	if alerts, _ := s.ListAlerts("", false, 10); len(alerts) != 0 {
+	if alerts, _ := s.QueryAlerts(store.AlertQuery{OrgID: ""}); len(alerts) != 0 {
 		t.Fatalf("a failing preview raised %d alerts", len(alerts))
 	}
 	if n := atomic.LoadInt32(hooks); n != 0 {

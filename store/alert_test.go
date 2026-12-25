@@ -1,176 +1,194 @@
 package store
 
 import (
-	"path/filepath"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
 )
 
-func newAlertTestStore(t *testing.T) *SQLiteStore {
-	t.Helper()
-	s, err := NewSQLiteStore(filepath.Join(t.TempDir(), "alerts.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	return s
+// alertInbox makes alerts in organizations of its own, and reads them back.
+type alertInbox struct {
+	t      *testing.T
+	s      Store
+	prefix string
 }
 
-func mkAlert(id, orgID, title string) *models.Alert {
-	return &models.Alert{
-		ID:        id,
-		OrgID:     orgID,
-		Kind:      models.AlertKindRunFailure,
-		Severity:  models.AlertSeverityCritical,
-		Title:     title,
-		Body:      "something broke",
-		CreatedAt: time.Now().UTC(),
-	}
+func onEachAlertStore(t *testing.T, test func(alertInbox)) {
+	recentRunsStores(t, func(t *testing.T, s Store, prefix string) {
+		t.Cleanup(func() { _, _ = sqlStoreOf(t, s).exec(`DELETE FROM alerts WHERE org_id LIKE ?`, prefix+"org-%") })
+		test(alertInbox{t, s, prefix})
+	})
 }
 
-func TestSQLiteStore_Alerts_CreateAndList(t *testing.T) {
-	s := newAlertTestStore(t)
-	if err := s.CreateAlert(mkAlert("a1", "org-1", "first")); err != nil {
-		t.Fatalf("create: %v", err)
-	}
+func (b alertInbox) org(name string) string { return b.prefix + "org-" + name }
 
-	list, err := s.ListAlerts("org-1", false, 0)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(list) != 1 || list[0].Title != "first" {
-		t.Fatalf("unexpected list: %+v", list)
-	}
-	if list[0].IsRead() || list[0].IsDismissed() {
-		t.Error("a new alert should be neither read nor dismissed")
+// create adds one alert for each id, each a minute newer than the last.
+func (b alertInbox) create(org string, ids ...string) {
+	b.t.Helper()
+	for i, id := range ids {
+		must(b.t, b.s.CreateAlert(&models.Alert{
+			ID: b.prefix + id, OrgID: b.org(org), Kind: models.AlertKindRunFailure, Severity: models.AlertSeverityCritical,
+			Title: id, Body: "something broke", PipelineName: "Pipe", RunID: "r",
+			CreatedAt: testTime.Add(time.Duration(i) * time.Minute),
+		}))
 	}
 }
 
-// Alerts are org-scoped. This is the test that matters most — a tenant must
-// never see, read, or dismiss another tenant's alerts.
-func TestSQLiteStore_Alerts_ScopedPerOrg(t *testing.T) {
-	s := newAlertTestStore(t)
-	if err := s.CreateAlert(mkAlert("a1", "org-a", "org a alert")); err != nil {
-		t.Fatal(err)
+// want fails unless q lists exactly these ids, in this order.
+func (b alertInbox) want(q AlertQuery, ids string) []models.Alert {
+	b.t.Helper()
+	q.OrgID = b.org(q.OrgID)
+	alerts, err := b.s.QueryAlerts(q)
+	must(b.t, err)
+	var got []string
+	for _, a := range alerts {
+		got = append(got, strings.TrimPrefix(a.ID, b.prefix))
 	}
-	if err := s.CreateAlert(mkAlert("a2", "org-b", "org b alert")); err != nil {
-		t.Fatal(err)
+	if strings.Join(got, " ") != ids {
+		b.t.Errorf("%+v lists %q, want %q", q, got, ids)
 	}
+	return alerts
+}
 
-	listA, _ := s.ListAlerts("org-a", false, 0)
-	if len(listA) != 1 || listA[0].ID != "a1" {
-		t.Fatalf("org-a should see exactly its own alert, got %+v", listA)
-	}
-
-	// org-a must not be able to mutate org-b's alert.
-	if err := s.MarkAlertRead("org-a", "a2"); err == nil {
-		t.Error("expected an error marking another org's alert read")
-	}
-	if err := s.DismissAlert("org-a", "a2"); err == nil {
-		t.Error("expected an error dismissing another org's alert")
-	}
-
-	listB, _ := s.ListAlerts("org-b", false, 0)
-	if len(listB) != 1 || listB[0].IsRead() || listB[0].IsDismissed() {
-		t.Errorf("org-b's alert must be untouched, got %+v", listB)
+func (b alertInbox) wantUnread(org string, want int) {
+	b.t.Helper()
+	if n, err := b.s.CountUnreadAlerts(b.org(org)); n != want || err != nil {
+		b.t.Errorf("%d unread (%v), want %d", n, err, want)
 	}
 }
 
-func TestSQLiteStore_Alerts_ReadAndUnreadCount(t *testing.T) {
-	s := newAlertTestStore(t)
-	for _, id := range []string{"a1", "a2", "a3"} {
-		if err := s.CreateAlert(mkAlert(id, "org-1", id)); err != nil {
-			t.Fatal(err)
+func (b alertInbox) wantNotFound(what string, err error) {
+	b.t.Helper()
+	if !errors.Is(err, ErrAlertNotFound) {
+		b.t.Errorf("%s: %v, want ErrAlertNotFound", what, err)
+	}
+}
+
+func TestAlertsAreListedNewestFirst(t *testing.T) {
+	onEachAlertStore(t, func(b alertInbox) {
+		b.create("a", "old", "mid", "new")
+		all := b.want(AlertQuery{OrgID: "a"}, "new mid old")
+		b.want(AlertQuery{OrgID: "a", Limit: 2}, "new mid")
+		if a := all[2]; !a.CreatedAt.Equal(testTime) || a.Title != "old" || a.Body != "something broke" || a.PipelineName != "Pipe" ||
+			a.IsRead() || a.IsDismissed() || a.AcknowledgedAt != nil || a.ResolvedAt != nil {
+			t.Errorf("read back %+v", a)
 		}
-	}
-
-	if n, _ := s.CountUnreadAlerts("org-1"); n != 3 {
-		t.Fatalf("unread = %d, want 3", n)
-	}
-	if err := s.MarkAlertRead("org-1", "a1"); err != nil {
-		t.Fatalf("mark read: %v", err)
-	}
-	if n, _ := s.CountUnreadAlerts("org-1"); n != 2 {
-		t.Fatalf("unread after one read = %d, want 2", n)
-	}
-
-	unread, _ := s.ListAlerts("org-1", true, 0)
-	if len(unread) != 2 {
-		t.Fatalf("unread-only list = %d, want 2", len(unread))
-	}
-
-	if err := s.MarkAllAlertsRead("org-1"); err != nil {
-		t.Fatalf("mark all read: %v", err)
-	}
-	if n, _ := s.CountUnreadAlerts("org-1"); n != 0 {
-		t.Fatalf("unread after read-all = %d, want 0", n)
-	}
-	// Marking an already-read alert again is benign, not an error.
-	if err := s.MarkAlertRead("org-1", "a1"); err != nil {
-		t.Errorf("re-marking a read alert should be a no-op, got: %v", err)
-	}
+	})
 }
 
-// Dismissal hides an alert from listings but retains the row, so the action
-// stays auditable.
-func TestSQLiteStore_Alerts_DismissHidesButRetains(t *testing.T) {
-	s := newAlertTestStore(t)
-	if err := s.CreateAlert(mkAlert("a1", "org-1", "noisy")); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.DismissAlert("org-1", "a1"); err != nil {
-		t.Fatalf("dismiss: %v", err)
-	}
+// An organization must never see, read or change another's alerts.
+func TestAlertsAreKeptToTheirOrganization(t *testing.T) {
+	onEachAlertStore(t, func(b alertInbox) {
+		b.create("a", "a1")
+		b.create("b", "b1")
+		org, id := b.org("a"), b.prefix+"b1"
+		b.wantNotFound("mark read", b.s.MarkAlertRead(org, id))
+		b.wantNotFound("mark read by", b.s.MarkAlertReadBy(org, id, "ana"))
+		b.wantNotFound("dismiss", b.s.DismissAlert(org, id))
+		b.wantNotFound("assign", b.s.SetAlertAssignee(org, id, "ana"))
+		b.wantNotFound("acknowledge", b.s.AcknowledgeAlert(org, id, "ana"))
+		b.wantNotFound("resolve", b.s.ResolveAlert(org, id, "ana"))
+		must(t, b.s.MarkAllAlertsRead(org))
 
-	list, _ := s.ListAlerts("org-1", false, 0)
-	if len(list) != 0 {
-		t.Errorf("dismissed alerts must not appear in the listing, got %+v", list)
-	}
-	if n, _ := s.CountUnreadAlerts("org-1"); n != 0 {
-		t.Errorf("a dismissed alert must not count as unread, got %d", n)
-	}
-
-	var retained int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM alerts WHERE id = 'a1'`).Scan(&retained); err != nil {
-		t.Fatal(err)
-	}
-	if retained != 1 {
-		t.Error("dismissal should retain the row, not delete it")
-	}
-	// Dismissing twice is an error, not a silent success.
-	if err := s.DismissAlert("org-1", "a1"); err == nil {
-		t.Error("expected an error dismissing an already-dismissed alert")
-	}
-}
-
-func TestSQLiteStore_Alerts_UnknownIDErrors(t *testing.T) {
-	s := newAlertTestStore(t)
-	if err := s.MarkAlertRead("org-1", "nope"); err == nil {
-		t.Error("expected an error for an unknown alert")
-	}
-	if err := s.DismissAlert("org-1", "nope"); err == nil {
-		t.Error("expected an error for an unknown alert")
-	}
-}
-
-func TestSQLiteStore_Alerts_NewestFirstAndLimited(t *testing.T) {
-	s := newAlertTestStore(t)
-	base := time.Now().UTC().Add(-time.Hour)
-	for i, id := range []string{"old", "mid", "new"} {
-		a := mkAlert(id, "org-1", id)
-		a.CreatedAt = base.Add(time.Duration(i) * time.Minute)
-		if err := s.CreateAlert(a); err != nil {
-			t.Fatal(err)
+		b.want(AlertQuery{OrgID: "a"}, "a1")
+		if a := b.want(AlertQuery{OrgID: "b", UserID: "ana"}, "b1")[0]; a.IsRead() || a.AssigneeUserID != "" || a.ResolvedAt != nil {
+			t.Errorf("the other organization's alert was changed: %+v", a)
 		}
-	}
+	})
+}
 
-	list, _ := s.ListAlerts("org-1", false, 0)
-	if len(list) != 3 || list[0].ID != "new" || list[2].ID != "old" {
-		t.Fatalf("expected newest-first ordering, got %+v", list)
-	}
-	if limited, _ := s.ListAlerts("org-1", false, 2); len(limited) != 2 {
-		t.Errorf("limit not honoured, got %d", len(limited))
-	}
+func TestAlertsReadByNobodyInParticular(t *testing.T) {
+	onEachAlertStore(t, func(b alertInbox) {
+		b.create("a", "a1", "a2", "a3")
+		b.wantUnread("a", 3)
+		must(t, b.s.MarkAlertRead(b.org("a"), b.prefix+"a1"))
+		b.wantUnread("a", 2)
+		b.want(AlertQuery{OrgID: "a", UnreadOnly: true}, "a3 a2")
+
+		first := b.want(AlertQuery{OrgID: "a"}, "a3 a2 a1")[2].ReadAt
+		must(t, b.s.MarkAlertRead(b.org("a"), b.prefix+"a1"))
+		if again := b.want(AlertQuery{OrgID: "a"}, "a3 a2 a1")[2].ReadAt; first == nil || again == nil || !again.Equal(*first) {
+			t.Errorf("read at %v, then %v", first, again)
+		}
+		must(t, b.s.MarkAllAlertsRead(b.org("a")))
+		b.wantUnread("a", 0)
+		b.wantNotFound("an alert that does not exist", b.s.MarkAlertRead(b.org("a"), "nope"))
+	})
+}
+
+func TestADismissedAlertIsHiddenAndKept(t *testing.T) {
+	onEachAlertStore(t, func(b alertInbox) {
+		b.create("a", "a1")
+		must(t, b.s.DismissAlert(b.org("a"), b.prefix+"a1"))
+		b.want(AlertQuery{OrgID: "a"}, "")
+		b.wantUnread("a", 0)
+		if n, err := sqlStoreOf(t, b.s).count(`SELECT COUNT(*) FROM alerts WHERE id = ?`, b.prefix+"a1"); n != 1 || err != nil {
+			t.Errorf("%d rows (%v), want the alert to be kept", n, err)
+		}
+		b.wantNotFound("dismissed twice", b.s.DismissAlert(b.org("a"), b.prefix+"a1"))
+	})
+}
+
+// Read state belongs to a person, and the limit counts what is listed: the
+// unread alerts were looked for among the newest ones only, so with those
+// read the list was empty while older ones were not.
+func TestAlertsReadByAPerson(t *testing.T) {
+	onEachAlertStore(t, func(b alertInbox) {
+		org := b.org("a")
+		b.create("a", "a1", "a2", "a3", "a4")
+		must(t, b.s.MarkAlertRead(org, b.prefix+"a1"))
+		must(t, b.s.MarkAlertReadBy(org, b.prefix+"a4", "ana"))
+		must(t, b.s.MarkAlertReadBy(org, b.prefix+"a4", "ana"))
+		b.want(AlertQuery{OrgID: "a", UserID: "ana", UnreadOnly: true}, "a3 a2")
+		b.want(AlertQuery{OrgID: "a", UserID: "ana", UnreadOnly: true, Limit: 1}, "a3")
+		b.want(AlertQuery{OrgID: "a", UserID: "abe", UnreadOnly: true, Limit: 1}, "a4")
+		if a := b.want(AlertQuery{OrgID: "a", UserID: "ana"}, "a4 a3 a2 a1"); !a[0].IsRead() || a[1].IsRead() || !a[3].IsRead() {
+			t.Errorf("ana sees %+v, want the first and the last read", a)
+		}
+		if a := b.want(AlertQuery{OrgID: "a", UserID: "abe"}, "a4 a3 a2 a1"); a[0].IsRead() || !a[3].IsRead() {
+			t.Errorf("abe sees %+v, want only the last read", a)
+		}
+		wantError(t, b.s.MarkAlertReadBy(org, b.prefix+"a3", ""), "no caller identity")
+
+		scope := tenancy.OrgOnly(org, "", tenancy.ActorPerson)
+		unread := func(person string, want int) {
+			t.Helper()
+			if n, err := b.s.CountUnreadAlertsIn(scope, person); n != want || err != nil {
+				t.Errorf("%s has %d unread (%v), want %d", person, n, err, want)
+			}
+		}
+		unread("ana", 2)
+		unread("abe", 3)
+		must(t, b.s.MarkAllAlertsReadIn(scope, "ana"))
+		unread("ana", 0)
+		unread("abe", 3)
+		wantError(t, b.s.MarkAllAlertsReadIn(scope, ""), "no caller identity")
+	})
+}
+
+func TestAnIncidentHasOneOwner(t *testing.T) {
+	onEachAlertStore(t, func(b alertInbox) {
+		org := b.org("a")
+		b.create("a", "a1", "a2", "a3")
+		must(t, b.s.SetAlertAssignee(org, b.prefix+"a1", "ana"))
+		must(t, b.s.AcknowledgeAlert(org, b.prefix+"a1", "ben"))
+		must(t, b.s.AcknowledgeAlert(org, b.prefix+"a2", "ben"))
+		must(t, b.s.ResolveAlert(org, b.prefix+"a2", "eva"))
+
+		b.want(AlertQuery{OrgID: "a", State: AlertStateOpen}, "a3")
+		if a := b.want(AlertQuery{OrgID: "a", State: AlertStateAcknowledged}, "a1")[0]; a.AssigneeUserID != "ana" || a.AcknowledgedBy != "ben" || a.AcknowledgedAt == nil {
+			t.Errorf("acknowledged %+v, want it still ana's", a)
+		}
+		if a := b.want(AlertQuery{OrgID: "a", State: AlertStateResolved}, "a2")[0]; a.AssigneeUserID != "ben" || a.ResolvedBy != "eva" || a.ResolvedAt == nil {
+			t.Errorf("resolved %+v, want it ben's", a)
+		}
+		b.want(AlertQuery{OrgID: "a", UserID: "ana", AssigneeIsCaller: true}, "a1")
+		b.want(AlertQuery{OrgID: "a", AssigneeUserIDs: []string{"ana", "ben"}}, "a2 a1")
+		must(t, b.s.SetAlertAssignee(org, b.prefix+"a1", ""))
+		b.want(AlertQuery{OrgID: "a", UserID: "ana", AssigneeIsCaller: true}, "")
+	})
 }

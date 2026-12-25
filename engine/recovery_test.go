@@ -860,7 +860,7 @@ func TestRecoveryFailedRunIsDeadLetteredAndAlertedOnce(t *testing.T) {
 	if len(entries) != 1 || entries[0].RunID != run.ID || !strings.HasPrefix(entries[0].Error, "recovery: ") {
 		t.Fatalf("dead-letter entries %+v, want one for %s with the recovery reason", entries, run.ID)
 	}
-	alerts, err := s.ListAlerts("", false, 10)
+	alerts, err := s.QueryAlerts(store.AlertQuery{OrgID: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
