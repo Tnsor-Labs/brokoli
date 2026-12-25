@@ -549,8 +549,7 @@ func (a *nodeAttempt) fail(cause error) error {
 // column, a rejected credential or a denied grant fails the same way each
 // time, so a retry only delays the message.
 func (a *nodeAttempt) mayRetry(cause error) bool {
-	var stillRunning *stillRunningError
-	if errors.As(cause, &stillRunning) {
+	if _, ok := errors.AsType[*stillRunningError](cause); ok {
 		return false
 	}
 	if isNonRetryableDBError(cause) {
