@@ -836,7 +836,6 @@ type MaintenanceStore interface {
 // an alert must never be readable or mutable across tenants.
 type AlertStore interface {
 	CreateAlert(a *models.Alert) error
-	ListAlerts(orgID string, unreadOnly bool, limit int) ([]models.Alert, error)
 	CountUnreadAlerts(orgID string) (int, error)
 	MarkAlertRead(orgID, id string) error
 	MarkAllAlertsRead(orgID string) error
@@ -848,9 +847,7 @@ type AlertStore interface {
 	// there is no caller identity, and they are what every alert written
 	// before this feature carries. These take the person asking.
 	QueryAlerts(q AlertQuery) ([]models.Alert, error)
-	CountUnreadAlertsFor(orgID, userID string) (int, error)
 	MarkAlertReadBy(orgID, alertID, userID string) error
-	MarkAllAlertsReadBy(orgID, userID string) error
 	SetAlertAssignee(orgID, alertID, userID string) error
 	AcknowledgeAlert(orgID, alertID, userID string) error
 	ResolveAlert(orgID, alertID, userID string) error

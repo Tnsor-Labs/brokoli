@@ -108,32 +108,6 @@ func (s *PostgresStore) ListRunIDsStartedByIn(scope tenancy.Scope, userID string
 	return listRunIDsStartedByIn(s.db, "postgres", scope, userID, limit)
 }
 
-// countUnreadAlertsIn is countUnreadAlertsFor kept to the alerts the scope
-// lists.
-func countUnreadAlertsIn(db *sql.DB, dialect string, scope tenancy.Scope, userID string) (int, error) {
-	filter, args, err := scope.ListFilter("alerts", "a")
-	if err != nil {
-		return 0, err
-	}
-	query := rewritePlaceholders(dialect, `SELECT COUNT(*) FROM alerts a
-		WHERE a.org_id = ? AND a.dismissed_at IS NULL AND a.read_at IS NULL
-		AND NOT EXISTS (SELECT 1 FROM alert_reads r WHERE r.alert_id = a.id AND r.user_id = ?)
-		AND `+filter)
-	var n int
-	if err := db.QueryRow(query, append([]any{scope.OrgID, userID}, args...)...).Scan(&n); err != nil {
-		return 0, fmt.Errorf("count unread alerts: %w", err)
-	}
-	return n, nil
-}
-
-func (s *SQLiteStore) CountUnreadAlertsIn(scope tenancy.Scope, userID string) (int, error) {
-	return countUnreadAlertsIn(s.db, "sqlite", scope, userID)
-}
-
-func (s *PostgresStore) CountUnreadAlertsIn(scope tenancy.Scope, userID string) (int, error) {
-	return countUnreadAlertsIn(s.db, "postgres", scope, userID)
-}
-
 // ScopedStore is the store as one request may use it (ADR-049): every
 // read through it is kept to what the request's scope sees.
 type ScopedStore struct {

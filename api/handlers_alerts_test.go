@@ -122,7 +122,7 @@ func TestAlertHandler_CrossOrgAccessIsRejected(t *testing.T) {
 	}
 
 	// org-b's alert must still be untouched.
-	list, _ := s.ListAlerts("org-b", false, 0)
+	list, _ := s.QueryAlerts(store.AlertQuery{OrgID: "org-b"})
 	if len(list) != 1 || list[0].IsRead() || list[0].IsDismissed() {
 		t.Errorf("org-b's alert was modified across the tenant boundary: %+v", list)
 	}
@@ -169,7 +169,7 @@ func TestAlertHandler_Dismiss(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204", rec.Code)
 	}
-	list, _ := s.ListAlerts("org-1", false, 0)
+	list, _ := s.QueryAlerts(store.AlertQuery{OrgID: "org-1"})
 	if len(list) != 0 {
 		t.Errorf("dismissed alert still listed: %+v", list)
 	}

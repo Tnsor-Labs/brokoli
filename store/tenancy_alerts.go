@@ -1,46 +1,11 @@
 package store
 
-import (
-	"database/sql"
-	"fmt"
-	"time"
-
-	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
-)
-
 // The alert actions as one request may take them (ADR-049). The store
 // methods they wrap check the organization only, so a member of one
 // workspace could dismiss, assign or resolve another workspace's alert by
 // id. Each action here first asks whether the scope sees the alert, and
 // answers ErrAlertNotFound when it does not: the same answer as an alert
 // that does not exist.
-
-// markAllAlertsReadIn marks every undismissed alert the scope lists read
-// for one person: the current workspace's, not the organization's.
-func markAllAlertsReadIn(db *sql.DB, dialect string, scope tenancy.Scope, userID string, at time.Time) error {
-	if userID == "" {
-		return fmt.Errorf("mark alerts read: no caller identity")
-	}
-	filter, args, err := scope.ListFilter("alerts", "a")
-	if err != nil {
-		return err
-	}
-	query := rewritePlaceholders(dialect, `INSERT INTO alert_reads (alert_id, user_id, read_at)
-		SELECT a.id, ?, ? FROM alerts a WHERE a.org_id = ? AND a.dismissed_at IS NULL AND `+filter+`
-		ON CONFLICT(alert_id, user_id) DO UPDATE SET read_at = excluded.read_at`)
-	if _, err := db.Exec(query, append([]any{userID, alertTimeArg(dialect, at), scope.OrgID}, args...)...); err != nil {
-		return fmt.Errorf("mark all alerts read: %w", err)
-	}
-	return nil
-}
-
-func (s *SQLiteStore) MarkAllAlertsReadIn(scope tenancy.Scope, userID string) error {
-	return markAllAlertsReadIn(s.db, "sqlite", scope, userID, time.Now().UTC())
-}
-
-func (s *PostgresStore) MarkAllAlertsReadIn(scope tenancy.Scope, userID string) error {
-	return markAllAlertsReadIn(s.db, "postgres", scope, userID, time.Now().UTC())
-}
 
 // alert answers ErrAlertNotFound unless the alert may be acted on: in the
 // current workspace, or the organization's own (ActsOn).
@@ -76,7 +41,7 @@ func (x ScopedStore) MarkAllAlertsRead(userID string) error {
 		return x.st.MarkAllAlertsReadIn(x.scope, userID)
 	}
 	if x.scope.ByWorkspace() {
-		return fmt.Errorf("mark alerts read: no caller identity")
+		return errNoAlertReader
 	}
 	return x.st.MarkAllAlertsRead(x.scope.OrgID)
 }

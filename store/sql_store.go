@@ -73,6 +73,14 @@ func (s sqlStore) at(t time.Time) any {
 	return formatTime(t)
 }
 
+// atOrNull is at for a time that may not be there.
+func (s sqlStore) atOrNull(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return s.at(*t)
+}
+
 // dbTime scans a time written by at. No value, or text that is no time,
 // reads as the zero time.
 type dbTime struct{ to *time.Time }
@@ -89,6 +97,21 @@ func (d dbTime) Scan(v any) error {
 		*d.to, _ = parseTime(string(v))
 	default:
 		return fmt.Errorf("a time cannot be read from %T", v)
+	}
+	return nil
+}
+
+// dbTimePtr is dbTime for a time that may not be there, which reads as nil.
+type dbTimePtr struct{ to **time.Time }
+
+func (d dbTimePtr) Scan(v any) error {
+	var t time.Time
+	if err := (dbTime{&t}).Scan(v); err != nil {
+		return err
+	}
+	*d.to = nil
+	if !t.IsZero() {
+		*d.to = &t
 	}
 	return nil
 }
