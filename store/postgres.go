@@ -210,6 +210,7 @@ func (s *PostgresStore) migrations() []migration {
 		{version: 9, name: "connection host key", apply: addConnectionHostKeyPostgres},
 		{version: 10, name: "connection slots", apply: addConnectionSlots},
 		{version: 11, name: "unfinished runs index", apply: addUnfinishedRunsIndex},
+		{version: 12, name: "row counts above 32 bits", apply: addRowCounts64Postgres},
 	}
 }
 

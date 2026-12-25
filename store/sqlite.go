@@ -95,6 +95,7 @@ func (s *SQLiteStore) migrations() []migration {
 		{version: 10, name: "connection host key", apply: addConnectionHostKeySQLite},
 		{version: 11, name: "connection slots", apply: addConnectionSlots},
 		{version: 12, name: "unfinished runs index", apply: addUnfinishedRunsIndex},
+		{version: 13, name: "row counts above 32 bits", apply: addRowCounts64SQLite},
 	}
 }
 

@@ -7,27 +7,27 @@ import (
 )
 
 // nodeRunColumns is what scanNodeRun reads, in its order.
-const nodeRunColumns = `id, run_id, node_id, status, row_count, started_at, duration_ms, error, attempt, ready_at, queue_ms, rows_per_sec, trace_id, span_id`
+const nodeRunColumns = `id, run_id, node_id, status, row_count, row_count_64, started_at, duration_ms, error, attempt, ready_at, queue_ms, rows_per_sec, trace_id, span_id`
 
 func scanNodeRun(row scanner) (*models.NodeRun, error) {
 	var nr models.NodeRun
-	err := row.Scan(&nr.ID, &nr.RunID, &nr.NodeID, &nr.Status, &nr.RowCount, dbTimePtr{&nr.StartedAt}, &nr.DurationMs, &nr.Error,
+	err := row.Scan(&nr.ID, &nr.RunID, &nr.NodeID, &nr.Status, &nr.RowCount, dbCount64{&nr.RowCount}, dbTimePtr{&nr.StartedAt}, &nr.DurationMs, &nr.Error,
 		&nr.Attempt, dbTimePtr{&nr.ReadyAt}, &nr.QueueMs, &nr.RowsPerSec, &nr.TraceID, &nr.SpanID)
 	return &nr, err
 }
 
 func (s sqlStore) createNodeRun(db execer, nr *models.NodeRun) error {
 	_, err := db.Exec(rewritePlaceholders(s.dialect, `INSERT INTO node_runs (`+nodeRunColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		nr.ID, nr.RunID, nr.NodeID, string(nr.Status), nr.RowCount, s.atOrNull(nr.StartedAt), nr.DurationMs, nr.Error,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		nr.ID, nr.RunID, nr.NodeID, string(nr.Status), count32(nr.RowCount), count64(nr.RowCount), s.atOrNull(nr.StartedAt), nr.DurationMs, nr.Error,
 		nr.Attempt, s.atOrNull(nr.ReadyAt), nr.QueueMs, nr.RowsPerSec, nr.TraceID, nr.SpanID)
 	return err
 }
 
 func (s sqlStore) updateNodeRun(db execer, nr *models.NodeRun) error {
-	result, err := db.Exec(rewritePlaceholders(s.dialect, `UPDATE node_runs SET status = ?, row_count = ?, started_at = ?, duration_ms = ?,
+	result, err := db.Exec(rewritePlaceholders(s.dialect, `UPDATE node_runs SET status = ?, row_count = ?, row_count_64 = ?, started_at = ?, duration_ms = ?,
 		error = ?, attempt = ?, ready_at = ?, queue_ms = ?, rows_per_sec = ?, trace_id = ?, span_id = ? WHERE id = ?`),
-		string(nr.Status), nr.RowCount, s.atOrNull(nr.StartedAt), nr.DurationMs,
+		string(nr.Status), count32(nr.RowCount), count64(nr.RowCount), s.atOrNull(nr.StartedAt), nr.DurationMs,
 		nr.Error, nr.Attempt, s.atOrNull(nr.ReadyAt), nr.QueueMs, nr.RowsPerSec, nr.TraceID, nr.SpanID, nr.ID)
 	if err != nil {
 		return err
