@@ -61,6 +61,7 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -852,13 +853,39 @@ func (r *Runner) fanOut(ctx context.Context, node models.Node, cfg *expansionCon
 	slots := make([]*common.DataSet, len(items))
 	present := make([]bool, len(items))
 	reused := 0
+	// stored are the items whose output is in the artifact store and not in
+	// slots, because they ended before this run was woken. It is read back
+	// when every item has ended: a run can be woken many times before that.
+	stored := make([]bool, len(items))
+	failures := make([]error, len(items))
 
 	// First pass, always sequential and cheap: resolve cache hits from a
 	// prior attempt of this same run (see the doc comment above) before
 	// deciding what actually needs dispatching.
 	var pending []int
 	for i := range items {
-		if cached, ok := r.reusedExpansionInstance(node.ID, keys[i]); ok {
+		earlier, err := r.earlierItem(node, keys[i])
+		if err != nil {
+			return nil, err
+		}
+		if earlier != nil && earlier.NodeAttempt == nodeAttempt {
+			switch earlier.Status {
+			case models.RunStatusSuccess:
+				stored[i] = true
+				continue
+			case models.RunStatusFailed:
+				failures[i] = errors.New(earlier.Error)
+				continue
+			}
+		}
+		cached, ok := r.reusedExpansionInstance(node.ID, keys[i])
+		if !ok && earlier != nil && earlier.Status == models.RunStatusSuccess {
+			if cached, err = r.artifactStore.ReadArtifact(r.run.ID, node.ID, keys[i]); err == nil {
+				ok = true
+				r.rememberExpansionInstance(node.ID, keys[i], cached)
+			}
+		}
+		if ok {
 			if err := r.recordReusedExpansionInstance(node, nodeAttempt, i, keys[i], len(items), cached); err != nil {
 				return nil, fmt.Errorf("node %s (%s): recording reused expansion instance %d/%d (key=%s): %w", node.Name, node.ID, i+1, len(items), keys[i], err)
 			}
@@ -888,26 +915,34 @@ func (r *Runner) fanOut(ctx context.Context, node models.Node, cfg *expansionCon
 	// With parallel == 1 this is the sequential loop `expansion` always
 	// had. Under the fail policy no new item starts after a failure, but
 	// items already running finish, so their results are remembered for a
-	// retry rather than thrown away.
-	failures := make([]error, len(items))
+	// retry rather than thrown away. An item that waits keeps its slot: false
+	// says that it is not free again.
 	var stopped atomic.Bool
-	sem := make(chan struct{}, parallel)
+	waiting := make([]*WaitParkError, len(items))
+	slotFree := make(chan bool, parallel)
+	for range parallel {
+		slotFree <- true
+	}
+	held := 0
 	var wg sync.WaitGroup
 	for _, i := range pending {
-		sem <- struct{}{}
-		if cfg.OnItemFailure == onItemFailureFail && stopped.Load() {
-			<-sem
+		for held < parallel && !<-slotFree {
+			held++
+		}
+		if held == parallel || cfg.OnItemFailure == onItemFailureFail && stopped.Load() {
 			break
 		}
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			if err := runInstance(idx); err != nil {
-				failures[idx] = err
+		wg.Go(func() {
+			err := runInstance(i)
+			parked, waits := errors.AsType[*WaitParkError](err)
+			if waits && !r.dryRun {
+				waiting[i] = parked
+			} else if err != nil {
+				failures[i] = err
 				stopped.Store(true)
 			}
-		}(i)
+			slotFree <- waiting[i] == nil
+		})
 	}
 	wg.Wait()
 
@@ -924,6 +959,19 @@ func (r *Runner) fanOut(ctx context.Context, node models.Node, cfg *expansionCon
 		if err != nil {
 			failed = append(failed, i)
 		}
+	}
+	parked := slices.DeleteFunc(waiting, func(p *WaitParkError) bool { return p == nil })
+	if len(parked) > 0 && (len(failed) == 0 || cfg.OnItemFailure != onItemFailureFail) {
+		for i := range items {
+			if !present[i] {
+				continue
+			}
+			if err := r.artifactStore.WriteArtifact(r.run.ID, node.ID, keys[i], slots[i]); err != nil {
+				return nil, fmt.Errorf("node %s (%s): keep the output of item %s while others wait: %w", node.Name, node.ID, keys[i], err)
+			}
+		}
+		r.log(node.ID, models.LogLevelInfo, "expansion: %d instance(s) wait, and the run goes on when one of them can", len(parked))
+		return nil, parkOnAny(node.ID, parked)
 	}
 	if len(failed) > 0 {
 		failedKeys := make([]string, 0, len(failed))
@@ -947,6 +995,12 @@ func (r *Runner) fanOut(ctx context.Context, node models.Node, cfg *expansionCon
 
 	results := make([]*common.DataSet, 0, len(items))
 	for i := range items {
+		if stored[i] {
+			if slots[i], err = r.artifactStore.ReadArtifact(r.run.ID, node.ID, keys[i]); err != nil {
+				return nil, fmt.Errorf("node %s (%s): read the output of item %s from before the wait: %w", node.Name, node.ID, keys[i], err)
+			}
+			present[i] = true
+		}
 		if present[i] {
 			results = append(results, slots[i])
 		}
@@ -966,6 +1020,22 @@ func (r *Runner) fanOut(ctx context.Context, node models.Node, cfg *expansionCon
 	r.log(node.ID, models.LogLevelInfo, "expansion: combined %d instance result(s) into %d rows (%d columns)",
 		len(results), len(combined.Rows), len(combined.Columns))
 	return combined, nil
+}
+
+// parkInstance records that an item waits, and lets go of its attempt, so that
+// the woken run can claim it at once.
+func (r *Runner) parkInstance(ei *models.ExpansionInstance, attempts store.ExecutionAttemptStore, fencingGen int64) error {
+	ei.Status = models.RunStatusWaiting
+	instances, ok := r.store.(store.ExpansionInstanceStore)
+	if !ok || attempts == nil {
+		return errors.New("this store cannot keep an item that waits")
+	}
+	if err := instances.UpdateExpansionInstance(ei); err != nil {
+		return err
+	}
+	r.parkedItems.Store(instanceRef{ei.NodeID, ei.InstanceKey}, ei)
+	_, err := attempts.RenewLease(r.run.ID, ei.NodeID, ei.InstanceKey, ei.NodeAttempt, r.instanceID, fencingGen, 0)
+	return err
 }
 
 // columnsOf returns row's keys as a column list — used to give each
@@ -1018,6 +1088,16 @@ func (r *Runner) executeMappedInstance(ctx context.Context, node models.Node, no
 		InstanceKey:   instanceKey,
 		Status:        models.RunStatusRunning,
 		StartedAt:     &startTime,
+	}
+	// An item that waits goes on under the record it has, also when the group
+	// was tried again meanwhile.
+	waited, err := r.earlierItem(node, instanceKey)
+	if err != nil {
+		return nil, err
+	}
+	if waited != nil && waited.Status == models.RunStatusWaiting {
+		ei.ID, ei.StartedAt = waited.ID, waited.StartedAt
+		waited.Status = models.RunStatusRunning
 	}
 	// A local item's bookkeeping in two transactions instead of six
 	// separate writes, when the store can (store.InstanceAttemptStore):
@@ -1115,7 +1195,6 @@ func (r *Runner) executeMappedInstance(ctx context.Context, node models.Node, no
 
 	var result *common.DataSet
 	var stderr string
-	var err error
 	result, stderr, err = exec(ctx, execFencingGen, execAttemptStore != nil && remote)
 	if stderr != "" {
 		for _, line := range splitLines(stderr) {
@@ -1128,6 +1207,16 @@ func (r *Runner) executeMappedInstance(ctx context.Context, node models.Node, no
 	duration := time.Since(startTime).Milliseconds()
 	ei.DurationMs = duration
 
+	if _, waits := errors.AsType[*WaitParkError](err); waits && !r.dryRun {
+		if parkErr := r.parkInstance(ei, execAttemptStore, execFencingGen); parkErr != nil {
+			err = fmt.Errorf("park expansion instance %d: %w", index, parkErr)
+		} else {
+			span.End()
+			r.logWithTrace(node.ID, models.LogLevelInfo, "", nodeAttempt, nil,
+				"expansion instance %d/%d (key=%s): waiting", index+1, total, instanceKey)
+			return nil, err
+		}
+	}
 	if err != nil {
 		ei.Status = models.RunStatusFailed
 		ei.Error = err.Error()

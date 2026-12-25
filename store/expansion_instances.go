@@ -15,7 +15,8 @@ func (s sqlStore) CreateExpansionInstance(ei *models.ExpansionInstance) error {
 
 func (s sqlStore) createExpansionInstance(db execer, ei *models.ExpansionInstance) error {
 	_, err := db.Exec(rewritePlaceholders(s.dialect, `INSERT INTO expansion_instances (`+expansionInstanceColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET node_attempt = excluded.node_attempt, status = excluded.status, error = excluded.error`),
 		ei.ID, ei.RunID, ei.NodeID, ei.NodeAttempt, ei.InstanceIndex, ei.InstanceKey,
 		string(ei.Status), count32(ei.RowCount), count64(ei.RowCount), s.atOrNull(ei.StartedAt), ei.DurationMs, ei.Error)
 	return wrapStoreErr("CreateExpansionInstance", ei.RunID, err)

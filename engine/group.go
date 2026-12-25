@@ -40,7 +40,9 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -206,9 +208,17 @@ func (r *Runner) runMappedGroup(ctx context.Context, node models.Node, edgeInput
 	// none returns an empty, and list wraps the output as one nested row so
 	// the union of N items is an N-row collection a later group can map over.
 	return r.fanOut(ctx, node, cfg, items, nodeAttempt, false, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
+		itemCtx := withItemScope(ctx, node.ID, key)
+		progress, err := r.loadProgress(itemCtx, node, key)
+		if err != nil {
+			return nil, err
+		}
+		if parked := r.stillWaits(itemCtx, prepare, progress); parked != nil {
+			return nil, parked
+		}
 		itemDS := &common.DataSet{Columns: columnsOf(items[i]), Rows: []common.DataRow{items[i]}}
 		out, err := r.executeMappedInstance(ctx, node, nodeAttempt, i, key, len(items), timeoutSec, false, func(ctx context.Context, fencingGen int64, dispatched bool) (*common.DataSet, string, error) {
-			ds, err := r.runGroupSubgraph(withItemScope(ctx, node.ID, key), node, prepare, itemDS, key, nodeAttempt)
+			ds, err := r.runGroupSubgraph(withItemScope(ctx, node.ID, key), node, prepare, itemDS, key, nodeAttempt, progress)
 			return ds, "", err
 		})
 		if err != nil {
@@ -281,7 +291,7 @@ func itemScope(ctx context.Context) string {
 // plan is deferred. mappedGroupErrors has already proved the subgraph is
 // acyclic with one entry, one terminal, and conditional edges only out of
 // condition nodes.
-func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, prepare map[string]func() (preparedNode, error), seed *common.DataSet, itemKey string, nodeAttempt int) (*common.DataSet, error) {
+func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, prepare map[string]func() (preparedNode, error), seed *common.DataSet, itemKey string, nodeAttempt int, progress *itemProgress) (*common.DataSet, error) {
 	order := TopoOrderedNodes(group.Nodes, group.Edges)
 	empty := func() *common.DataSet { return &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}} }
 
@@ -317,7 +327,7 @@ func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, prepar
 	}
 
 	innerOutputs := make(map[string]*common.DataSet, len(group.Nodes))
-	skipped := make(map[string]bool, len(group.Nodes))
+	results := make(map[string]nodeExecutionResult, len(group.Nodes))
 	var terminalOut *common.DataSet
 	terminalSkipped := false
 
@@ -328,7 +338,6 @@ func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, prepar
 		// Skip: every incoming edge resolved and none active. (The entry,
 		// with no incoming edge, never takes this branch.)
 		if len(froms) > 0 && unresolvedIn[inner.ID] == 0 && activeIn[inner.ID] == 0 {
-			skipped[inner.ID] = true
 			for _, ei := range outgoing[inner.ID] {
 				resolve(ei, false)
 			}
@@ -378,9 +387,19 @@ func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, prepar
 		// own rows.
 		idemKey := fmt.Sprintf("%s:%s:%s:%s", r.run.ID, group.ID, itemKey, inner.ID)
 		var res nodeExecutionResult
-		prepared, err := prepare[inner.ID]()
-		if err == nil {
-			res, err = r.runInnerNode(ctx, prepared, input, allInputs, innerOutputs, nodeAttempt, idemKey)
+		var err error
+		if done, ok := progress.nodeDone(inner.ID); ok {
+			res, err = r.restoreInnerNode(ctx, group, inner, done, progress)
+		} else {
+			var prepared preparedNode
+			if prepared, err = prepare[inner.ID](); err == nil {
+				res, err = r.runInnerNode(ctx, prepared, input, allInputs, innerOutputs, nodeAttempt, idemKey)
+			}
+		}
+		if _, waits := errors.AsType[*WaitParkError](err); waits {
+			if saveErr := r.saveProgress(ctx, group, progress, results, inner.ID); saveErr != nil {
+				err = saveErr
+			}
 		}
 		if err != nil {
 			return nil, fmt.Errorf("group %s (%s) item %s: inner node %q (%s): %w", group.Name, group.ID, itemKey, inner.Name, inner.ID, err)
@@ -390,6 +409,7 @@ func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, prepar
 			out = empty()
 		}
 		innerOutputs[inner.ID] = out
+		results[inner.ID] = res
 
 		// Resolve outgoing edges. A conditional edge is active only when its
 		// label matches the condition's decision; every other edge is active.
@@ -418,6 +438,24 @@ func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, prepar
 		return empty(), nil
 	}
 	return terminalOut, nil
+}
+
+// restoreInnerNode is the result a node had before the item waited. Its output
+// is read only if a node that has not run yet needs it.
+func (r *Runner) restoreInnerNode(ctx context.Context, group, inner models.Node, done doneNode, progress *itemProgress) (nodeExecutionResult, error) {
+	res := nodeExecutionResult{condition: done.condition}
+	needed := slices.ContainsFunc(group.Edges, func(e models.Edge) bool {
+		_, ran := progress.nodeDone(e.To)
+		return e.From == inner.ID && !ran
+	})
+	if !done.hasOutput || !needed {
+		return res, nil
+	}
+	var err error
+	if res.output, err = r.artifactStore.ReadArtifact(r.run.ID, inner.ID, itemScope(ctx)); err != nil {
+		return res, fmt.Errorf("read the output it had before the item waited: %w", err)
+	}
+	return res, nil
 }
 
 // runInnerNode runs one node of a group for one item, holding a slot of its

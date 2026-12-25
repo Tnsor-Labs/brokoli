@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -180,6 +181,7 @@ func (r *Runner) runNodes(outputs *nodeOutputs) error {
 		waiting []readyNode
 		running int
 		failure error
+		parked  []*WaitParkError
 	)
 	for {
 		if failure == nil {
@@ -211,15 +213,27 @@ func (r *Runner) runNodes(outputs *nodeOutputs) error {
 		switch {
 		case failure != nil:
 		case done.err != nil:
-			failure = done.err
+			// A node that waits holds back only what comes after it.
+			if p, waits := errors.AsType[*WaitParkError](done.err); waits && !r.dryRun {
+				parked = append(parked, p)
+			} else {
+				failure = done.err
+			}
 		default:
 			failure = schedule.finish(done.node, done.decision)
 		}
 	}
-	if failure == nil && schedule.left > 0 {
-		failure = schedule.stalled()
+	switch {
+	case failure != nil:
+		return failure
+	case len(parked) == 1:
+		return parked[0]
+	case len(parked) > 1:
+		return parkOnAny(parked[0].NodeID, parked)
+	case schedule.left > 0:
+		return schedule.stalled()
 	}
-	return failure
+	return nil
 }
 
 // checkCancelled is asked before nodes are started. A cancel whose message

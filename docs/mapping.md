@@ -442,5 +442,12 @@ connections and `${...}` references like any other node. A connection's
 the group itself names a `pool`, it holds one slot of that connection for all
 its items, and its nodes take no further slot of it.
 
+A `wait` or a `call` in a group makes its item wait, and the run gives back its slot when
+no item can go on. An item that waits still counts for `max_parallel`, so a group that
+calls a pipeline for each of 1,000 rows with `max_parallel` 4 has 4 of those runs going at
+a time. What the item's nodes did before the wait is kept and not done again. If the
+called pipeline fails, or the wait takes longer than its `timeout`, the item has failed,
+and [`on_item_failure`](#when-an-item-fails) applies.
+
 To have a separate pipeline for each item, with its own schedule and history,
 use a [generator](generators.md).

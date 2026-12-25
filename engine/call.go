@@ -134,12 +134,9 @@ func (r *Runner) runCall(ctx context.Context, node models.Node) (*common.DataSet
 	}
 
 	// Resume: a child already started for this (run, node)?
-	var child *models.Run
-	if cs, ok := r.store.(store.ChildRunStore); ok {
-		child, err = cs.ChildRun(r.run.ID, node.ID)
-		if err != nil {
-			return nil, fmt.Errorf("call node %q: finding the child run: %w", node.Name, err)
-		}
+	child, err := r.calledRun(ctx, node)
+	if err != nil {
+		return nil, err
 	}
 
 	if child == nil {
@@ -151,21 +148,21 @@ func (r *Runner) runCall(ctx context.Context, node models.Node) (*common.DataSet
 			PipelineID:   cfg.PipelineID,
 			Params:       cfg.Params,
 			ParentRunID:  r.run.ID,
-			ParentNodeID: node.ID,
+			ParentNodeID: callerID(ctx, node),
 			Caller:       r.pipe,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("call node %q: %w", node.Name, err)
 		}
 		r.log(node.ID, models.LogLevelInfo, "Started child run %s of pipeline %q; waiting for it to finish", childID, cfg.PipelineID)
-		return nil, r.parkOnChild(node, childID)
+		return nil, r.parkOnChild(ctx, node, childID)
 	}
 
 	if !isTerminalRunStatus(child.Status) {
 		// Woken while the child is still running -- re-park. The watcher
 		// only wakes a call when its child is terminal, so this is a rare
 		// defensive path (e.g. a status read racing a restart).
-		return nil, r.parkOnChild(node, child.ID)
+		return nil, r.parkOnChild(ctx, node, child.ID)
 	}
 	if child.Status != models.RunStatusSuccess {
 		return nil, fmt.Errorf("call node %q: child run %s finished %s", node.Name, child.ID, child.Status)
@@ -174,18 +171,26 @@ func (r *Runner) runCall(ctx context.Context, node models.Node) (*common.DataSet
 	return callResultDataset(child, cfg.PipelineID), nil
 }
 
-// parkOnChild builds the WaitParkError that parks the parent on a child run.
-func (r *Runner) parkOnChild(node models.Node, childRunID string) error {
-	deadline := time.Now().UTC().Add(callTimeoutDefault)
-	if first, loaded := r.waitDeadlines.LoadOrStore(node.ID, deadline); loaded {
-		deadline = first.(time.Time)
+// calledRun is the run that a call node has started, or nil.
+func (r *Runner) calledRun(ctx context.Context, node models.Node) (*models.Run, error) {
+	runs, ok := r.store.(store.ChildRunStore)
+	if !ok {
+		return nil, nil
 	}
-	return &WaitParkError{
-		NodeID:    node.ID,
-		Condition: waitCondition{Type: "child_run", ChildRunID: childRunID},
-		Poll:      callPollDefault,
-		Deadline:  deadline,
+	child, err := runs.ChildRun(r.run.ID, callerID(ctx, node))
+	if err != nil {
+		return nil, fmt.Errorf("call node %q: finding the child run: %w", node.Name, err)
 	}
+	return child, nil
+}
+
+// callerID is what a called run knows the call by. A node in a group runs once
+// per item under one id, so there the item is part of it.
+func callerID(ctx context.Context, node models.Node) string { return itemScope(ctx) + node.ID }
+
+// parkOnChild parks the parent on a child run.
+func (r *Runner) parkOnChild(ctx context.Context, node models.Node, childRunID string) error {
+	return r.park(ctx, node, waitCondition{Type: "child_run", ChildRunID: childRunID}, callPollDefault, callTimeoutDefault)
 }
 
 // callResultDataset is a call node's output: one row naming the child run it

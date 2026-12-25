@@ -747,13 +747,13 @@ func (s *Scheduler) pollParkedWaits() {
 			_, _ = s.store.DeleteParkedWait(w.RunID)
 			continue
 		}
-		if now.After(w.ExpiresAt) {
-			s.engine.TimeoutParkedRun(w, now)
-			continue
-		}
 		var cond waitCondition
 		if err := json.Unmarshal([]byte(w.Condition), &cond); err != nil {
 			s.engine.TimeoutParkedRun(w, now) // unparseable = unwakeable; fail it visibly
+			continue
+		}
+		if now.After(w.ExpiresAt) && cond.Type != waitsForAny {
+			s.engine.TimeoutParkedRun(w, now)
 			continue
 		}
 		met, err := waitConditionMet(context.Background(), s.store, run, cond)

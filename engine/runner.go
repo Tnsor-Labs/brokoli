@@ -178,11 +178,17 @@ type Runner struct {
 	artifactStore    ArtifactStore
 	nativeADBCWorker NativeADBCRunner
 
-	// waitInPlace and waitDeadlines: see Engine.WaitInPlace. The deadline
-	// is kept per node so a retried wait keeps the deadline its first
-	// attempt set instead of starting the clock again.
-	waitInPlace   bool
-	waitDeadlines sync.Map // node ID -> time.Time
+	// waitInPlace: see Engine.WaitInPlace. waitingSince: see waitDeadline.
+	waitInPlace  bool
+	waitingSince sync.Map // item scope and node ID -> time.Time
+
+	// What a woken run goes on with: the attempts that parked, by node, and
+	// the items of its mapped nodes (group_park.go). parkedItems has the
+	// records of the items that parked in this runner.
+	parkedAttempts map[string]models.NodeRun
+	earlierItems   func() (map[instanceRef]*models.ExpansionInstance, error)
+	parkedItems    sync.Map // instanceRef -> *models.ExpansionInstance
+	itemProgress   sync.Map // item scope -> *itemProgress
 
 	// callStarter starts the child run a `call` node needs (ADR-050 phase 3).
 	// The Engine sets it in configureRunner; nil in a process that cannot
@@ -507,7 +513,7 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 	policy := r.attemptPolicyOf(node)
 	r.emit(models.Event{Type: models.EventNodeStarted, RunID: r.run.ID, NodeID: node.ID})
 
-	for number := 0; ; number++ {
+	for number := r.parkedAttempts[node.ID].Attempt; ; number++ {
 		attempt, err := r.beginAttempt(prepared, number, readyAt)
 		if err != nil {
 			return nil, err

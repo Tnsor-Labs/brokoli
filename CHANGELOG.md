@@ -111,6 +111,14 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A `call` or a `wait` in a group works.** The run failed when it was woken, with "already
+  claimed or terminal". Each item now has a called run of its own, and at most `max_parallel`
+  of them run at once. What an item did before it waited is not done again. An item whose
+  called pipeline fails, or that waits too long, follows `on_item_failure`. #1241. _hc12r_
+- **A step that waits holds back only the steps after it.** With a `wait` or a `call` in one
+  branch, the steps of the other branches did not start until it was over, and an error in
+  one of them meanwhile was lost: the run waited, and then failed with "already claimed or
+  terminal". The same happened to a `wait` that had failed once before it waited. _hc12r_
 - **A node in a group with too many inputs is refused.** A `join` with three inputs, or a
   `contract_gate` with two, was refused outside a group only. In a group it was saved, the
   run used the first inputs, and the rows of the others were missing without an error. Such

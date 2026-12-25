@@ -119,13 +119,19 @@ func (r *Runner) beginAttempt(node preparedNode, number int, readyAt time.Time) 
 			TraceID: r.traceID, SpanID: common.NewID(),
 		},
 	}
-	if number == 0 {
+	parked, woken := r.parkedAttempts[node.ID]
+	switch woken = woken && parked.Attempt == number; {
+	case woken:
+		// The same attempt goes on, so its record does too.
+		a.record.ID, a.record.StartedAt = parked.ID, parked.StartedAt
+		a.record.ReadyAt, a.record.QueueMs = parked.ReadyAt, parked.QueueMs
+	case number == 0:
 		a.record.QueueMs = startedAt.Sub(readyAt).Milliseconds()
 	}
 
 	crashAt(crashPointBeforeNodeAttemptCreate, node.ID)
 	if !r.dryRun {
-		if err := a.persistStart(); err != nil {
+		if err := a.persistStart(woken); err != nil {
 			return nil, err
 		}
 	}
@@ -138,12 +144,14 @@ func (r *Runner) beginAttempt(node preparedNode, number int, readyAt time.Time) 
 				attribute.Int("attempt", number),
 			))
 		r.metrics.incrAttemptsStarted()
-		if number > 0 {
+		if number > 0 && !woken {
 			r.metrics.incrAttemptsRetried()
 		}
 	}
 
-	if number == 0 {
+	if woken {
+		a.log(models.LogLevelInfo, nil, "Going on with node: %s (%s)", node.Name, node.Type)
+	} else if number == 0 {
 		a.log(models.LogLevelInfo, map[string]string{"queue_ms": fmt.Sprint(a.record.QueueMs)},
 			"Starting node: %s (%s)", node.Name, node.Type)
 	} else {
@@ -169,16 +177,24 @@ func (r *Runner) beginAttempt(node preparedNode, number int, readyAt time.Time) 
 // The lease is short and is renewed while the attempt runs (execute). A
 // process that died stops renewing it, so recovery can take the attempt over
 // within seconds, whatever the node's own timeout is.
-func (a *nodeAttempt) persistStart() error {
+func (a *nodeAttempt) persistStart(woken bool) error {
 	r, node := a.r, a.node
 	leases, ok := r.store.(store.ExecutionAttemptStore)
 	if !ok {
-		if err := r.store.CreateNodeRun(a.record); err != nil {
+		store := r.store.CreateNodeRun
+		if woken {
+			store = r.store.UpdateNodeRun
+		}
+		if err := store(a.record); err != nil {
 			return fmt.Errorf("persist node attempt for %s (attempt %d): %w", node.Name, a.number, err)
 		}
 	} else {
 		if err := r.store.WithTx(func(tx *sql.Tx) error {
-			if err := r.store.CreateNodeRunTx(tx, a.record); err != nil {
+			store := r.store.CreateNodeRunTx
+			if woken {
+				store = r.store.UpdateNodeRunTx
+			}
+			if err := store(tx, a.record); err != nil {
 				return err
 			}
 			return leases.CreateExecutionAttemptTx(tx, &models.ExecutionAttempt{

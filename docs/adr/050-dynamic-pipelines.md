@@ -560,3 +560,31 @@ sources.
   other such generators. If that reaches the pipeline that just finished, or
   one that called it, the generator is not started.
 - **It runs where generators run**: in a server that executes its own runs.
+
+## Update (2026-12-25): a group whose items wait
+
+A `call` or a `wait` in a group was accepted and failed when the run was woken: the
+signal to park was recorded as a failure of the item, and the called runs of the items
+could not be told apart. #1241.
+
+An item that waits is parked like a node. Its record says `waiting`, its claim is let go,
+and the outputs of its nodes that have ended are stored as artifacts, with a list of what
+has ended and since when it waits. A woken run goes on after them, so a node before the
+wait does not run twice. Items that have ended are recognized by their records, and their
+outputs are read back once, when the last item has ended.
+
+- **An item that waits keeps its slot of `max_parallel`.** A group over a thousand rows
+  starts that many called pipelines at once, not a thousand. The next item starts when a
+  called run has ended.
+- **The run is woken when one of the items can go on**, with a wait condition `any` that
+  holds the condition and the deadline of each. An item whose time is over fails alone,
+  and `on_item_failure` decides what that means.
+- **A called run is found by `parent_node_id`, which for a node in a group starts with the
+  group and the item**, such as `per_shop/key:12/load`. No column was added.
+- **A retry of the group does not repeat a wait that is over.** As at the top level, it
+  does not start a called pipeline again that has failed.
+
+The condition `any` also serves a run in which several branches wait. Until now the first
+node that waited stopped the run from starting anything else, and an error in another
+branch after that was lost. Now a wait holds back only what comes after it. A woken node
+also goes on in the attempt that waited and under its record, instead of a second one.
