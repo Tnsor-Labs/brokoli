@@ -68,6 +68,16 @@ reconstruct from git archaeology.
   nothing. **If you write to MySQL, compare the row counts, and look for zeros that should
   not be there.** To store empty strings as nothing, turn them into null before the sink.
   #1252. _hc12r_
+- **A SQL Server sink stores the values that it gets.** A whole number was stored in a
+  `DECIMAL` or a `NUMERIC` column divided by the column's scale, 7 as 0.07 in a
+  `DECIMAL(10,2)`. A letter outside ASCII became two others in a `VARCHAR` column, and a
+  whole number became other characters in an `NVARCHAR` one. A time with an offset lost it
+  without becoming UTC. All of it in a run that succeeded. **If you write to SQL Server,
+  compare the decimal columns that get whole numbers, and the text with accents.** What was
+  refused although it fits is now written: numbers into `MONEY`, a `DECIMAL` with more
+  digits than the scale (rounded), decimals into text, ISO dates into `DATETIME2`, and a
+  UUID as text. A character that a `VARCHAR` column does not have fails the write; use an
+  `NVARCHAR` column for those. #1261. _hc12r_
 - **The steps and log lines of a run come in the order they happened.** The API returned
   the steps in an order that depended on their status, or on nothing at all, and on
   PostgreSQL lines logged in the same instant could change places. #1213. _hc12r_
