@@ -11,6 +11,13 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **`abs`, `ceil` and `floor` of an `add_column` run in the database** when the segment
+  does, on the same columns as `+`, `-`, `*` and `/`: whole numbers, and decimals declared
+  with at most 38 digits. Until now one of them moved the whole transform to the engine.
+  #331. _hc12r_
+
 ### Changed
 
 - **A `code` node sees a binary value as bytes: `bytes` in Python and a `Uint8Array` in

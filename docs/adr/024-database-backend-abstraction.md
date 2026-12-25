@@ -491,7 +491,9 @@ down.
 
 ## Update (2026-12-25): arithmetic is compiled (#331)
 
-`add_column` compiles for `+`, `-`, `*` and `/`. There is no second reading of
+`add_column` compiles for `+`, `-`, `*`, `/`, `abs`, `ceil` and `floor`. The
+last three have an exact result, so only their bounds needed a rule: `ceil` and
+`floor` can make 1 of any number, however small. There is no second reading of
 the expression: each part that the engine's parser finds also says how it is
 written in SQL, or that it is not, and then the engine evaluates the whole
 expression.
