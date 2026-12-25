@@ -297,11 +297,12 @@ func TestBinaryIsReadAsItsText(t *testing.T) {
 }
 
 func TestSQLServerBulkValueOfBytes(t *testing.T) {
-	for typ, want := range map[string]any{"varbinary": []byte("\x00\xff"), "nvarchar": "\x00\xff"} {
-		got, err := sqlServerBulkValue(common.Binary("\x00\xff"), typ)
-		if err != nil || !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: %#v, %v, want %#v", typ, got, err, want)
-		}
+	got, err := sqlServerColumn{typ: "varbinary"}.converter()(common.Binary("\x00\xff"))
+	if err != nil || !reflect.DeepEqual(got, []byte("\x00\xff")) {
+		t.Errorf("varbinary: %#v, %v", got, err)
+	}
+	if got, err := (sqlServerColumn{typ: "nvarchar"}).converter()(common.Binary("\x00\xff")); err == nil {
+		t.Errorf("bytes that are not text went into an nvarchar as %#v", got)
 	}
 	if !isBinaryType(strings.ToLower("VARBINARY")) {
 		t.Error("SQL Server names its types in lower case")

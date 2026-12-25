@@ -650,11 +650,22 @@ func (d dialect) quoteString(s string) string {
 	if d.backslashEscapes {
 		s = strings.ReplaceAll(s, `\`, `\\`)
 	}
-	return d.strQuote + strings.ReplaceAll(s, d.strQuote, d.strQuote+d.strQuote) + d.strQuote
+	quoted := d.strQuote + strings.ReplaceAll(s, d.strQuote, d.strQuote+d.strQuote) + d.strQuote
+	if d.name == "sqlserver" && !isASCII(s) {
+		// Without the N, a literal is in the encoding of the database, and
+		// what that does not have is a question mark, in an nvarchar too.
+		return "N" + quoted
+	}
+	return quoted
 }
 
 // formatTime renders an instant as a quoted literal for this dialect.
 func (d dialect) formatTime(t time.Time) string {
+	return d.strQuote + d.timeText(t) + d.strQuote
+}
+
+// timeText is the text of an instant in the dialect's own layout.
+func (d dialect) timeText(t time.Time) string {
 	layout := d.tsLayout
 	if layout == "" {
 		layout = "2006-01-02 15:04:05.999999"
@@ -662,7 +673,7 @@ func (d dialect) formatTime(t time.Time) string {
 	if d.tsUTC {
 		t = t.UTC()
 	}
-	return d.strQuote + t.Format(layout) + d.strQuote
+	return t.Format(layout)
 }
 
 // createTableHead opens a CREATE TABLE that does nothing when the table
@@ -677,7 +688,7 @@ func (d dialect) createTableHead(table string) string {
 	case d.createIfNotExists:
 		return "CREATE TABLE IF NOT EXISTS " + q
 	case d.name == "sqlserver":
-		return "IF OBJECT_ID(N" + d.quoteString(q) + ", N'U') IS NULL CREATE TABLE " + q
+		return "IF OBJECT_ID(N" + strings.TrimPrefix(d.quoteString(q), "N") + ", N'U') IS NULL CREATE TABLE " + q
 	default:
 		return "CREATE TABLE " + q
 	}

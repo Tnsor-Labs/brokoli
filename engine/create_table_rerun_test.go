@@ -120,10 +120,13 @@ func TestCreateTableDDLDoesNothingWhenTheTableExists(t *testing.T) {
 // literal, and a quote in the name cannot end the literal early.
 func TestSQLServerCreateGuardQuotesTheName(t *testing.T) {
 	d := getDialect("sqlserver")
-	got := d.createTableHead("dbo.it's")
-	want := "IF OBJECT_ID(N'[dbo].[it''s]', N'U') IS NULL CREATE TABLE [dbo].[it's]"
-	if got != want {
-		t.Errorf("head = %q, want %q", got, want)
+	for table, want := range map[string]string{
+		"dbo.it's": "IF OBJECT_ID(N'[dbo].[it''s]', N'U') IS NULL CREATE TABLE [dbo].[it's]",
+		"preços":   "IF OBJECT_ID(N'[preços]', N'U') IS NULL CREATE TABLE [preços]",
+	} {
+		if got := d.createTableHead(table); got != want {
+			t.Errorf("head = %q, want %q", got, want)
+		}
 	}
 }
 

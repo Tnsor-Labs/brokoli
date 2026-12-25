@@ -354,16 +354,7 @@ func appendCopyField(dst []byte, v any) []byte {
 	case bool:
 		return strconv.AppendBool(dst, t)
 	case float64:
-		// Never %v a float here. Go renders float64(1000000) as "1e+06",
-		// which Postgres rejects for an integer column and, worse, accepts
-		// for a text one (#334). Decoding normalises integers to int64 so
-		// this should rarely be reached, but a renderer that can silently
-		// change a value is not something to leave in place on the strength
-		// of "should".
-		if t == math.Trunc(t) && math.Abs(t) < 1e15 {
-			return strconv.AppendFloat(dst, t, 'f', -1, 64)
-		}
-		return strconv.AppendFloat(dst, t, 'g', -1, 64)
+		return appendFloatText(dst, t)
 	case time.Time:
 		return t.AppendFormat(dst, copyTimeLayout)
 	case *time.Time:
@@ -378,6 +369,17 @@ func appendCopyField(dst []byte, v any) []byte {
 	default:
 		return appendBackslashEscaped(dst, valueText(t), false)
 	}
+}
+
+// appendFloatText appends a float as text.
+//
+// Never %v a float. Go renders float64(1000000) as "1e+06", which Postgres
+// rejects for an integer column and, worse, accepts for a text one (#334).
+func appendFloatText(dst []byte, f float64) []byte {
+	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
+		return strconv.AppendFloat(dst, f, 'f', -1, 64)
+	}
+	return strconv.AppendFloat(dst, f, 'g', -1, 64)
 }
 
 // appendCopyBytea is appendCopyField for a bytea column. Bytes are written in
