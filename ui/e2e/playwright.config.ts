@@ -6,6 +6,7 @@ import { defineConfig, devices } from '@playwright/test'
  */
 const port = Number(process.env.E2E_PORT) || 4174
 const baseURL = `http://127.0.0.1:${port}`
+const pluginIndex = `http://127.0.0.1:${port + 1}/index.json`
 
 export const ADMIN = { username: 'ada', password: 'ValidPass123!' }
 export const SIGNED_IN = 'e2e/.server/signed-in.json'
@@ -29,10 +30,14 @@ export default defineConfig({
     { name: 'first run', testMatch: 'first-run.setup.ts' },
     { name: 'app', dependencies: ['first run'], use: { storageState: SIGNED_IN } },
   ],
-  webServer: {
-    command: `bash server.sh ${port}`,
-    url: `${baseURL}/api/auth/setup`,
-    timeout: 300_000,
-    stdout: 'ignore',
-  },
+  webServer: [
+    { command: `node plugin-index.mjs ${port + 1}`, url: pluginIndex },
+    {
+      command: `bash server.sh ${port}`,
+      url: `${baseURL}/api/auth/setup`,
+      env: { BROKOLI_PLUGIN_INDEX: pluginIndex },
+      timeout: 300_000,
+      stdout: 'ignore',
+    },
+  ],
 })

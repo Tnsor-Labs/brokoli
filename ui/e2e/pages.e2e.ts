@@ -35,3 +35,8 @@ for (const [path, heading] of Object.entries(PAGES)) {
     expect(problems).toEqual([])
   })
 }
+
+test('the plugin catalog lists what can be installed', async ({ page }) => {
+  await page.goto('/#/plugins')
+  await expect(page.getByText('example-hello', { exact: true })).toBeVisible()
+})
