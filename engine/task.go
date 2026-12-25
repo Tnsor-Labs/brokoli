@@ -1135,10 +1135,11 @@ func readTaskResult(ctx context.Context, blobs artifact.Store, runID, resultPath
 			return nil, fmt.Errorf("%w: %w", ErrTaskOutputContractViolation, failure)
 		}
 	}
-	return &common.DataSet{
-		Columns: []string{"result"},
-		Rows:    []common.DataRow{{"result": out.Value}},
-	}, nil
+	row := common.DataRow{"result": out.Value}
+	if err := common.UntagBytes(row); err != nil {
+		return nil, fmt.Errorf("task output: %w", err)
+	}
+	return &common.DataSet{Columns: []string{"result"}, Rows: []common.DataRow{row}}, nil
 }
 
 // workOrderBlobStore mirrors Runner.taskBlobStore for the claimant side:

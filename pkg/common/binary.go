@@ -28,27 +28,63 @@ func (b Binary) Marked() map[string][]byte {
 // MarkBytes returns row with each cell of bytes as the object that stands for
 // it, and whether there was one. It leaves row itself as it is.
 func MarkBytes[M ~map[string]any](row M) (M, bool) {
-	marked := false
+	return replaceBytes(row, Binary.Marked)
+}
+
+// TagBytes is MarkBytes with the form that a task's values have.
+func TagBytes[M ~map[string]any](row M) (M, bool) {
+	return replaceBytes(row, Binary.tagged)
+}
+
+func replaceBytes[M ~map[string]any, T any](row M, spell func(Binary) T) (M, bool) {
+	found := false
 	for col, v := range row {
 		if b, ok := v.(Binary); ok {
-			if !marked {
-				row, marked = maps.Clone(row), true
+			if !found {
+				row, found = maps.Clone(row), true
 			}
-			row[col] = b.Marked()
+			row[col] = spell(b)
 		}
 	}
-	return row, marked
+	return row, found
 }
 
 // UnmarkBytes puts a Binary in place of each cell of a decoded row that stands
 // for one.
 func UnmarkBytes(row map[string]any) error {
+	return readBytes(row, func(object map[string]any) (string, bool) {
+		text, ok := object[BytesMark].(string)
+		return text, ok && len(object) == 1
+	})
+}
+
+// taggedBytes is the form ADR-032 section 4 gives bytes in a task's values.
+type taggedBytes struct {
+	Kind  string `json:"$bptd"`
+	Value []byte `json:"value"`
+}
+
+func (b Binary) tagged() taggedBytes {
+	return taggedBytes{Kind: "bytes", Value: []byte(b)}
+}
+
+// UntagBytes puts a Binary in place of each cell of a decoded row that has the
+// form TagBytes gives one.
+func UntagBytes(row map[string]any) error {
+	return readBytes(row, func(object map[string]any) (string, bool) {
+		text, ok := object["value"].(string)
+		return text, ok && len(object) == 2 && object["$bptd"] == "bytes"
+	})
+}
+
+// readBytes puts a Binary in place of each cell whose base64 is returned by find.
+func readBytes(row map[string]any, find func(object map[string]any) (string, bool)) error {
 	for col, v := range row {
 		object, ok := v.(map[string]any)
-		if !ok || len(object) != 1 {
+		if !ok {
 			continue
 		}
-		text, ok := object[BytesMark].(string)
+		text, ok := find(object)
 		if !ok {
 			continue
 		}

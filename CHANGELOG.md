@@ -24,6 +24,12 @@ reconstruct from git archaeology.
   `{"$brokoli:bytes": "iVBORw0KGgo="}`, and returns bytes in the same form. It was the text
   described above, with some bytes lost. **If you wrote a sink that gets such a column,**
   read the object. See `docs/community-plugins.md`. #1256. _hc12r_
+- **A task sees a binary value as bytes too:** `bytes` in Python, a `Uint8Array` in
+  TypeScript, and `{"$bptd": "bytes", "value": "<base64>"}` in a JVM task. It can return
+  them, in rows or as its one result, which failed in Python and wrote something else in
+  TypeScript. A column that a task declares as `bytes` is accepted now; until now such a task
+  refused every row. **If a task declares a binary column as a string,** declare it as bytes
+  or cast it in the query. #1256. _hc12r_
 
 ### Fixed
 

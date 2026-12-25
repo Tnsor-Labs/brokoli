@@ -191,6 +191,9 @@ func decodeNDJSONRows(r io.Reader) ([]common.DataRow, error) {
 		if err := decodeRow(dec, &row); err != nil {
 			return nil, fmt.Errorf("line %d is not a JSON object: %w", line, err)
 		}
+		if err := common.UntagBytes(row); err != nil {
+			return nil, fmt.Errorf("line %d: %w", line, err)
+		}
 		rows = append(rows, row)
 	}
 	if err := sc.Err(); err != nil {
@@ -249,17 +252,26 @@ func writeTaskInputDataset(dir string, input *common.DataSet) (string, error) {
 		return "", fmt.Errorf("stage task input dataset: %w", err)
 	}
 	defer f.Close()
-	w := bufio.NewWriter(f)
-	enc := json.NewEncoder(w)
-	for i, row := range input.Rows {
-		if err := enc.Encode(row); err != nil { // Encode writes its own newline
-			return "", fmt.Errorf("stage task input dataset: row %d: %w", i, err)
-		}
-	}
-	if err := w.Flush(); err != nil {
+	if err := encodeTaskRows(f, input); err != nil {
 		return "", fmt.Errorf("stage task input dataset: %w", err)
 	}
 	return path, nil
+}
+
+// encodeTaskRows writes the rows of a task's input. A cell of bytes has the
+// form a task's contract gives it, {"$bptd":"bytes",...} (ADR-032 section 4).
+// EncodeNDJSON would mark an empty dataset in a way that no harness knows.
+func encodeTaskRows(w io.Writer, input *common.DataSet) error {
+	buf := bufio.NewWriterSize(w, encodeBufferSize)
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	for i, row := range input.Rows {
+		row, _ = common.TagBytes(row)
+		if err := enc.Encode(row); err != nil { // Encode writes its own newline
+			return fmt.Errorf("row %d: %w", i, err)
+		}
+	}
+	return buf.Flush()
 }
 
 // maxFullValidationRows is where input validation switches from

@@ -135,12 +135,24 @@ function readInputRows(inputPath) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
-      rows.push(parsePreservingBigInts(trimmed));
+      const row = parsePreservingBigInts(trimmed);
+      if (trimmed.includes('"$bptd"')) readBytes(row);
+      rows.push(row);
     } catch (err) {
       throw new Error(`input row ${lineNo} is not valid JSON: ${err.message}`);
     }
   }
   return rows;
+}
+
+// readBytes puts a Uint8Array in place of each cell that holds bytes in the form
+// of a task's values, {"$bptd":"bytes","value":"<base64>"} (ADR-032 section 4).
+function readBytes(row) {
+  for (const [column, value] of Object.entries(row)) {
+    if (value?.$bptd === "bytes" && typeof value.value === "string" && Object.keys(value).length === 2) {
+      row[column] = Uint8Array.from(Buffer.from(value.value, "base64"));
+    }
+  }
 }
 
 // BIGINT_SENTINEL prefixes a string standing in for an integer literal
@@ -225,10 +237,19 @@ function quoteUnsafeIntegers(raw) {
 // Without this, a task that merely reads a 64-bit id and returns the row
 // unchanged would fail at output having succeeded at input -- an
 // asymmetry that would make the input fix useless in the common case.
+//
+// Bytes get the form readBytes reads. They are taken from the object that holds
+// them, because a Buffer has already been turned into something else in v.
 function stringifyPreservingBigInts(value) {
-  const json = JSON.stringify(value, (_k, v) =>
-    typeof v === "bigint" ? BIGINT_SENTINEL + v.toString() : v,
-  );
+  const json = JSON.stringify(value, function (k, v) {
+    if (typeof v === "bigint") return BIGINT_SENTINEL + v.toString();
+    const held = this[k];
+    if (held instanceof Uint8Array) {
+      const bytes = Buffer.from(held.buffer, held.byteOffset, held.byteLength);
+      return { $bptd: "bytes", value: bytes.toString("base64") };
+    }
+    return v;
+  });
   if (json === undefined) return json;
   // Unquote the sentinel strings back into bare integer literals. The
   // pattern is anchored to the sentinel, which cannot appear in ordinary
@@ -258,7 +279,7 @@ function findNonFinite(value, path) {
     }
     return null;
   }
-  if (value !== null && typeof value === "object") {
+  if (value !== null && typeof value === "object" && !ArrayBuffer.isView(value)) {
     for (const [k, v] of Object.entries(value)) {
       const found = findNonFinite(v, `${path}.${k}`);
       if (found !== null) return found;
