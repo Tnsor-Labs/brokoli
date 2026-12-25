@@ -212,7 +212,7 @@ func TestTextLinesDoNotCarryBytesBetweenRows(t *testing.T) {
 	} {
 		var line []byte
 		for i, row := range rows {
-			line = appendTextLine(line[:0], row, cols, enc.field)
+			line = appendTextLine(line[:0], row, cols, []fieldWriter{enc.field, enc.field})
 			want := enc.ref(row["a"]) + "\t" + enc.ref(row["b"]) + "\n"
 			if string(line) != want {
 				t.Errorf("%s row %d: got %q, want %q", name, i, line, want)

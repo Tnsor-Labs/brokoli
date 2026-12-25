@@ -77,6 +77,13 @@ reconstruct from git archaeology.
   or a list, or through an iterator that was still open at the end. A loop that edited rows
   and ended with `break` wrote one row twice. **If you have such a script, check what it
   wrote.** #1233. _hc12r_
+- **A binary column can be copied between databases.** An image or any other bytes in a
+  `bytea`, a `BLOB`, a `BINARY` or a `VARBINARY` failed to be written when the rows passed
+  through the engine, because they were sent as text. The bytes `\x` and `\x41` were stored
+  as nothing and as `A` in PostgreSQL, without an error. They are now stored as they were
+  read, in PostgreSQL, MySQL and SQLite. A `code` node, a plugin and a preview see such a
+  value as the same text as before. While a server and its workers are updated, an older
+  one cannot read the rows of such a step from a newer one. #1256. _hc12r_
 - **A filter on a MySQL `FLOAT` column gives the same rows wherever it runs.** Inside the
   database, `price = 0.1` compared 0.10000000149011612 and found nothing. The engine
   compares the 0.1 that MySQL shows. _hc12r_

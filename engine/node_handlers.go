@@ -1420,6 +1420,7 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 		return nil, nil
 	}
 
+	cfg.ByteaColumns = byteaColumnsOf(ctx, uri, cfg, input)
 	sql, err := GenerateSQL(cfg, input)
 	if err != nil {
 		return nil, fmt.Errorf("sink_db: %w", err)
@@ -1992,6 +1993,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	totalMigrated := 0
 	totalRejected := 0
 	totalChunks := (len(sourceDS.Rows) + chunkSize - 1) / chunkSize
+	bytea := byteaColumnsOf(ctx, destURI, writeCfg, sourceDS)
 
 	for i := 0; i < len(sourceDS.Rows); i += chunkSize {
 		if ctx.Err() != nil {
@@ -2021,6 +2023,8 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 			Mode:        chunkMode,
 			KeyColumns:  keyColumns,
 			DedupPolicy: getStr(node.Config, "dedup_policy"),
+
+			ByteaColumns: bytea,
 		}
 
 		// Bad-row routing: a managed sync keeps the rows the destination

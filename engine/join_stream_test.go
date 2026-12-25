@@ -168,7 +168,7 @@ func TestRowSpoolKeepsTypes(t *testing.T) {
 	defer spool.discard()
 	values := []any{
 		true, false, int64(math.MinInt64), int64(math.MaxInt64), 5.0, -0.1, math.Inf(1), "", "<nil>", "a\x00b\n",
-		[]byte{0, 255}, time.Date(2026, 12, 23, 1, 2, 3, 4, time.UTC), map[string]any{"n": int64(1) << 60, "l": []any{"x", nil}},
+		[]byte{0, 255}, common.Binary("\x00\xff"), time.Date(2026, 12, 23, 1, 2, 3, 4, time.UTC), map[string]any{"n": int64(1) << 60, "l": []any{"x", nil}},
 	}
 	for i, v := range values {
 		if err := spool.write(joinInput{ordinal: int64(i), key: "k", hasKey: i%2 == 0, row: common.DataRow{"v": v, "null": nil}}); err != nil {

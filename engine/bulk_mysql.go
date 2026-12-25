@@ -1,10 +1,10 @@
 package engine
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -245,18 +245,15 @@ func execLoadData(ctx context.Context, tx *sql.Tx, d dialect, table string, colu
 		return batch, err
 	}
 	name := fmt.Sprintf("brokoli-bulk-%d", mysqlBulkSeq.Add(1))
+	targets, conversions, fields := mysqlLoadColumns(ctx, tx, d, table, columns)
 	mysql.RegisterReaderHandler(name, func() io.Reader {
-		return mysqlLoadReader(columns, counted)
+		return textRowReader(columns, fields, counted)
 	})
 	defer mysql.DeregisterReaderHandler(name)
 
-	quotedCols := make([]string, len(columns))
-	for i, c := range columns {
-		quotedCols[i] = d.quoteIdent(c)
-	}
 	stmt := fmt.Sprintf(
-		"LOAD DATA LOCAL INFILE 'Reader::%s' INTO TABLE %s CHARACTER SET utf8mb4 FIELDS TERMINATED BY '\\t' ESCAPED BY '\\\\' LINES TERMINATED BY '\\n' (%s)",
-		name, d.quoteIdent(table), strings.Join(quotedCols, ", "))
+		"LOAD DATA LOCAL INFILE 'Reader::%s' INTO TABLE %s CHARACTER SET utf8mb4 FIELDS TERMINATED BY '\\t' ESCAPED BY '\\\\' LINES TERMINATED BY '\\n' (%s)%s",
+		name, d.quoteIdent(table), strings.Join(targets, ", "), conversions)
 
 	res, err := tx.ExecContext(ctx, stmt)
 	if err != nil {
@@ -282,6 +279,44 @@ func execLoadData(ctx context.Context, tx *sql.Tx, d dialect, table string, colu
 		return 0, fmt.Errorf("load data: MySQL stored %d of %d rows: %w", stored, sent, warning)
 	}
 	return stored, nil
+}
+
+// mysqlLoadColumns returns how a load names its columns, the SET clause that
+// goes with them, and the writer of each. A column of bytes is sent in
+// hexadecimal and converted by the server, which checks everything else it
+// reads as utf8mb4.
+//
+// Reading the types takes the right to SELECT, which a load does not. Without
+// it every column is sent as text.
+func mysqlLoadColumns(ctx context.Context, tx *sql.Tx, d dialect, table string, columns []string) (targets []string, conversions string, fields []fieldWriter) {
+	targets = make([]string, len(columns))
+	fields = make([]fieldWriter, len(columns))
+	for i, c := range columns {
+		targets[i] = d.quoteIdent(c)
+		fields[i] = appendMySQLLoadField
+	}
+	// #nosec G202 -- the names were validated by the caller and are quoted.
+	rows, err := tx.QueryContext(ctx, "SELECT "+strings.Join(targets, ", ")+" FROM "+d.quoteIdent(table)+" LIMIT 0")
+	if err != nil {
+		return targets, "", fields
+	}
+	defer rows.Close()
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return targets, "", fields
+	}
+	var sets []string
+	for i, t := range types {
+		if isBinaryType(t.DatabaseTypeName()) {
+			variable := fmt.Sprintf("@b%d", i)
+			sets = append(sets, targets[i]+" = UNHEX("+variable+")")
+			targets[i], fields[i] = variable, appendMySQLHexField
+		}
+	}
+	if len(sets) > 0 {
+		conversions = " SET " + strings.Join(sets, ", ")
+	}
+	return targets, conversions, fields
 }
 
 // firstMySQLWarning returns the first warning of the statement that ran
@@ -325,40 +360,6 @@ func execInsertBatches(ctx context.Context, tx *sql.Tx, d dialect, table string,
 	}
 }
 
-// mysqlLoadReader streams rows as LOAD DATA text, the same io.Pipe +
-// bufio shape as copyReader and for the same measured reason: handing the
-// driver row-sized writes costs a scheduler round trip per row.
-func mysqlLoadReader(columns []string, next func() (*common.DataSet, error)) io.Reader {
-	pr, pw := io.Pipe()
-	go func() {
-		buf := bufio.NewWriterSize(pw, copyStreamBufferSize)
-		var line []byte
-		for {
-			batch, err := next()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				pw.CloseWithError(err)
-				return
-			}
-			for _, row := range batch.Rows {
-				line = appendTextLine(line[:0], row, columns, appendMySQLLoadField)
-				if _, err := buf.Write(line); err != nil {
-					pw.CloseWithError(err)
-					return
-				}
-			}
-		}
-		if err := buf.Flush(); err != nil {
-			pw.CloseWithError(err)
-			return
-		}
-		_ = pw.Close()
-	}()
-	return pr
-}
-
 // appendMySQLLoadField appends one value as a LOAD DATA text field to
 // dst, mirroring appendCopyField: the value's Go type decides, never its printed form, and only
 // the characters the format clause treats as structure are escaped.
@@ -400,10 +401,36 @@ func appendMySQLLoadField(dst []byte, v any) []byte {
 		return t.UTC().AppendFormat(dst, mysqlLoadTimeLayout)
 	case json.Number:
 		return appendBackslashEscaped(dst, string(t), true)
+	case common.Binary:
+		return appendBackslashEscaped(dst, string(t), true)
 	case []byte:
 		return appendBackslashEscaped(dst, t, true)
 	default:
 		return appendBackslashEscaped(dst, valueText(t), true)
+	}
+}
+
+// appendMySQLHexField appends one value as the hexadecimal digits of the bytes
+// it would be stored as.
+func appendMySQLHexField(dst []byte, v any) []byte {
+	switch t := v.(type) {
+	case nil:
+		return append(dst, `\N`...)
+	case string:
+		return hex.AppendEncode(dst, []byte(t))
+	case common.Binary:
+		return hex.AppendEncode(dst, []byte(t))
+	case []byte:
+		return hex.AppendEncode(dst, t)
+	case int, int64, float64, bool, time.Time: // nothing in these is escaped
+		return hex.AppendEncode(dst, appendMySQLLoadField(nil, t))
+	case *time.Time:
+		if t == nil {
+			return append(dst, `\N`...)
+		}
+		return appendMySQLHexField(dst, *t)
+	default:
+		return hex.AppendEncode(dst, []byte(valueText(t)))
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -228,7 +230,11 @@ func copyBatchesToPostgres(ctx context.Context, uri string, cfg SQLGenConfig, co
 			}
 		}
 
-		tag, err := pgxConn.PgConn().CopyFrom(ctx, copyReader(columns, next), copyStmt)
+		fields, err := copyFields(ctx, pgxConn, d.quoteIdent(loadTarget), quotedCols)
+		if err != nil {
+			return fmt.Errorf("copy: %w", err)
+		}
+		tag, err := pgxConn.PgConn().CopyFrom(ctx, textRowReader(columns, fields, next), copyStmt)
 		if err != nil {
 			return fmt.Errorf("copy: %w", err)
 		}
@@ -278,13 +284,14 @@ func copyBatchesToPostgres(ctx context.Context, uri string, cfg SQLGenConfig, co
 	return affected, nil
 }
 
-// copyReader streams the dataset in COPY's text format so the rows are
-// not all materialised as one string on top of the dataset already in
-// memory.
-// copyReader streams rows pulled from next as COPY text, so they never
-// exist as one big buffer — a 10M-row write costs the same memory as a
-// 10-row one, whether next yields one materialized dataset or a thousand
-// batches read off the blob store.
+// fieldWriter appends one value to a line in a bulk load's text format.
+type fieldWriter func(dst []byte, v any) []byte
+
+// textRowReader streams rows pulled from next as the text that COPY and LOAD
+// DATA read, so they never exist as one big buffer: a 10M-row write costs the
+// same memory as a 10-row one, whether next yields one materialized dataset or
+// a thousand batches read off the blob store. fields has a writer for each
+// column.
 //
 // The bufio.Writer is not an optimisation detail, it is the difference
 // between a fast path and a slow one. io.Pipe hands every Write directly
@@ -292,7 +299,7 @@ func copyBatchesToPostgres(ctx context.Context, uri string, cfg SQLGenConfig, co
 // row-by-row costs one scheduler round-trip per row: 25k rows spent
 // ~490ms in handoffs alone, which swamped the COPY it was meant to
 // accelerate. Batching into 256 KiB chunks turns 25k handoffs into ~8.
-func copyReader(columns []string, next func() (*common.DataSet, error)) io.Reader {
+func textRowReader(columns []string, fields []fieldWriter, next func() (*common.DataSet, error)) io.Reader {
 	pr, pw := io.Pipe()
 	go func() {
 		buf := bufio.NewWriterSize(pw, copyStreamBufferSize)
@@ -307,7 +314,7 @@ func copyReader(columns []string, next func() (*common.DataSet, error)) io.Reade
 				return
 			}
 			for _, row := range batch.Rows {
-				line = appendTextLine(line[:0], row, columns, appendCopyField)
+				line = appendTextLine(line[:0], row, columns, fields)
 				if _, err := buf.Write(line); err != nil {
 					pw.CloseWithError(err)
 					return
@@ -364,6 +371,8 @@ func appendCopyField(dst []byte, v any) []byte {
 			return append(dst, `\N`...)
 		}
 		return t.AppendFormat(dst, copyTimeLayout)
+	case common.Binary: // into a column that is not a bytea
+		return appendBackslashEscaped(dst, string(t), false)
 	case []byte:
 		return appendBackslashEscaped(dst, t, false)
 	default:
@@ -371,17 +380,96 @@ func appendCopyField(dst []byte, v any) []byte {
 	}
 }
 
+// appendCopyBytea is appendCopyField for a bytea column. Bytes are written in
+// hexadecimal: as text, COPY would refuse those that are not UTF-8 and read a
+// backslash in the others as an escape. Text is left as the column's own
+// input format, which a file or a script may have written.
+func appendCopyBytea(dst []byte, v any) []byte {
+	switch t := v.(type) {
+	case common.Binary:
+		return hex.AppendEncode(append(dst, `\\x`...), []byte(t))
+	case []byte:
+		return hex.AppendEncode(append(dst, `\\x`...), t)
+	}
+	return appendCopyField(dst, v)
+}
+
+// copyFields picks the writer of each column of the table a COPY loads.
+func copyFields(ctx context.Context, conn *pgx.Conn, table string, quotedColumns []string) ([]fieldWriter, error) {
+	target, err := conn.Prepare(ctx, "", "SELECT "+strings.Join(quotedColumns, ", ")+" FROM "+table)
+	if err != nil {
+		return nil, err
+	}
+	fields := make([]fieldWriter, len(target.Fields))
+	for i, f := range target.Fields {
+		fields[i] = appendCopyField
+		if f.DataTypeOID == pgtype.ByteaOID {
+			fields[i] = appendCopyBytea
+		}
+	}
+	return fields, nil
+}
+
+// byteaColumnsOf returns which columns of cfg's table are a bytea, for a write
+// of ds that is made of statements. Without an answer, as for a table that
+// does not exist yet, bytes are written as text.
+func byteaColumnsOf(ctx context.Context, uri string, cfg SQLGenConfig, ds *common.DataSet) map[string]bool {
+	if cfg.Dialect != "postgres" || !holdsBytes(ds) {
+		return nil
+	}
+	driver, dsn, err := DetectDriver(uri)
+	if err != nil {
+		return nil
+	}
+	db, err := sql.Open(driver, dsn)
+	if err != nil {
+		return nil
+	}
+	defer db.Close()
+	d := getDialect(cfg.Dialect)
+	quoted := make([]string, len(ds.Columns))
+	for i, c := range ds.Columns {
+		quoted[i] = d.quoteIdent(c)
+	}
+	// #nosec G202 -- names only, each of them quoted.
+	rows, err := db.QueryContext(ctx, "SELECT "+strings.Join(quoted, ", ")+" FROM "+d.quoteIdent(cfg.Table)+" LIMIT 0")
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil
+	}
+	bytea := make(map[string]bool, len(types))
+	for i, t := range types {
+		bytea[ds.Columns[i]] = isBinaryType(t.DatabaseTypeName())
+	}
+	return bytea
+}
+
+func holdsBytes(ds *common.DataSet) bool {
+	for _, row := range ds.Rows {
+		for _, v := range row {
+			if _, ok := v.(common.Binary); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 const copyTimeLayout = "2006-01-02 15:04:05.999999-07:00"
 
 // appendTextLine appends one row as a line of tab-separated fields, each
-// rendered by field, ending in a newline: the text format COPY and LOAD
-// DATA share.
-func appendTextLine(dst []byte, row common.DataRow, columns []string, field func([]byte, any) []byte) []byte {
+// each rendered by its column's writer, ending in a newline: the text format
+// COPY and LOAD DATA share.
+func appendTextLine(dst []byte, row common.DataRow, columns []string, fields []fieldWriter) []byte {
 	for i, col := range columns {
 		if i > 0 {
 			dst = append(dst, '\t')
 		}
-		dst = field(dst, row[col])
+		dst = fields[i](dst, row[col])
 	}
 	return append(dst, '\n')
 }

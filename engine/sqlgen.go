@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
@@ -84,6 +85,11 @@ type SQLGenConfig struct {
 	// Not serialised. It is run-scoped state, and a config that arrived
 	// over a wire has no upstream to have learned it from.
 	ColumnTypes columnSchema `json:"-"`
+
+	// ByteaColumns are the columns of a Postgres table that are a bytea.
+	// Bytes are written to one in another way than to a column of text, and
+	// a statement cannot ask. See byteaColumnsOf.
+	ByteaColumns map[string]bool `json:"-"`
 
 	// Truncate clears an overwrite's table with TRUNCATE instead of
 	// DELETE.
@@ -179,6 +185,7 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 
 	d := getDialect(cfg.Dialect)
 	d.emptyStringAsNull = cfg.EmptyStringAsNull
+	d.byteaColumns = cfg.ByteaColumns
 	if cfg.TableEngine != "" && d.createTableSuffix != "" {
 		d.createTableSuffix = " ENGINE = " + cfg.TableEngine
 	}
@@ -442,6 +449,9 @@ type dialect struct {
 	// and not a property of the dialect.
 	emptyStringAsNull bool
 
+	// byteaColumns is SQLGenConfig.ByteaColumns.
+	byteaColumns map[string]bool
+
 	// createTableSuffix is what this dialect requires after the column
 	// list of a CREATE TABLE. Empty for every backend but ClickHouse,
 	// whose language has no default: a table must declare an ENGINE, and
@@ -585,7 +595,9 @@ func (d dialect) formatValue(v any) string {
 		}
 		return d.boolFalse
 	case []byte:
-		return d.quoteString(string(t))
+		return d.formatBinary(string(t))
+	case common.Binary:
+		return d.formatBinary(string(t))
 	case string:
 		if t == "" && d.emptyStringAsNull {
 			return "NULL"
@@ -602,6 +614,26 @@ func (d dialect) formatValue(v any) string {
 		// rendered and quoted rather than emitted bare.
 		return d.quoteString(valueText(t))
 	}
+}
+
+// formatBinary renders the bytes of a binary cell. As a string literal where
+// that stores the same bytes, since it also fits a column of text, and as a
+// literal of bytes where it does not: a string must be valid UTF-8, and SQLite
+// ends one at a NUL. Postgres turns bytes into their hexadecimal spelling for
+// a column of text, so there the column decides: see byteaColumns.
+func (d dialect) formatBinary(s string) string {
+	valid := utf8.ValidString(s)
+	switch d.name {
+	case "mysql":
+		if !valid {
+			return fmt.Sprintf("x'%x'", s)
+		}
+	case "sqlite":
+		if !valid || strings.Contains(s, "\x00") {
+			return fmt.Sprintf("x'%x'", s)
+		}
+	}
+	return d.formatValue(s)
 }
 
 // quoteString wraps a value in the dialect's string quote so that it arrives
@@ -715,6 +747,10 @@ func (d dialect) insertBatch(table string, columns []string, rows []common.DataR
 	for i, row := range rows {
 		vals := make([]string, len(columns))
 		for j, col := range columns {
+			if b, ok := row[col].(common.Binary); ok && d.byteaColumns[col] {
+				vals[j] = fmt.Sprintf(`'\x%x'`, string(b))
+				continue
+			}
 			vals[j] = d.formatValue(row[col])
 		}
 		sb.WriteString("  (" + strings.Join(vals, ", ") + ")")

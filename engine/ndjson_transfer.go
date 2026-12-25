@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,7 +43,25 @@ func WriteNDJSON(path string, ds *common.DataSet) error {
 // "[]" rather than zero bytes, which ReadNDJSON/DecodeNDJSON both
 // recognize; that distinguishes "this node produced no rows" from "nothing
 // was ever written here", a difference resume depends on.
+//
+// A cell of bytes is written as text, for whatever reads the file as plain
+// JSON. encodeNDJSONKeepingBytes is for a file that this package reads back.
 func EncodeNDJSON(w io.Writer, ds *common.DataSet) error {
+	return encodeNDJSON(w, ds, func(row common.DataRow) common.DataRow { return row })
+}
+
+// encodeNDJSONKeepingBytes is EncodeNDJSON with each cell of bytes marked as
+// one (see markBytes). It reports whether there was any.
+func encodeNDJSONKeepingBytes(w io.Writer, ds *common.DataSet) (marked bool, err error) {
+	err = encodeNDJSON(w, ds, func(row common.DataRow) common.DataRow {
+		row, any := markBytes(row)
+		marked = marked || any
+		return row
+	})
+	return marked, err
+}
+
+func encodeNDJSON(w io.Writer, ds *common.DataSet, spell func(common.DataRow) common.DataRow) error {
 	if ds == nil || len(ds.Rows) == 0 {
 		_, err := w.Write([]byte("[]"))
 		return err
@@ -57,11 +76,51 @@ func EncodeNDJSON(w io.Writer, ds *common.DataSet) error {
 	enc := json.NewEncoder(buf)
 	enc.SetEscapeHTML(false) // Faster serialization
 	for _, row := range ds.Rows {
-		if err := enc.Encode(row); err != nil {
+		if err := enc.Encode(spell(row)); err != nil {
 			return err
 		}
 	}
 	return buf.Flush()
+}
+
+// bytesMark is the key of the object that stands for a cell of bytes, whose
+// value is their base64.
+const bytesMark = "$brokoli:bytes"
+
+// markBytes returns row with each cell of bytes as an object with bytesMark,
+// and whether there was one. JSON text must be valid Unicode, so as text the
+// bytes would be changed. It leaves row itself as it is.
+func markBytes(row common.DataRow) (common.DataRow, bool) {
+	marked := false
+	for col, v := range row {
+		if b, ok := v.(common.Binary); ok {
+			if !marked {
+				row, marked = maps.Clone(row), true
+			}
+			row[col] = map[string][]byte{bytesMark: []byte(b)}
+		}
+	}
+	return row, marked
+}
+
+// unmarkBytes undoes markBytes, in row itself.
+func unmarkBytes(row common.DataRow) error {
+	for col, v := range row {
+		object, ok := v.(map[string]any)
+		if !ok || len(object) != 1 {
+			continue
+		}
+		text, ok := object[bytesMark].(string)
+		if !ok {
+			continue
+		}
+		b, err := base64.StdEncoding.DecodeString(text)
+		if err != nil {
+			return fmt.Errorf("column %q: %w", col, err)
+		}
+		row[col] = common.Binary(b)
+	}
+	return nil
 }
 
 // encodeBufferSize is the chunk size handed to the underlying writer.
@@ -74,8 +133,12 @@ const encodeBufferSize = 256 << 10
 // which loses the original ordering; a caller that recorded the order when
 // writing can pass it here and get the dataset back as it was.
 func DecodeNDJSON(r io.Reader, columns []string) (*common.DataSet, error) {
-	ds := &common.DataSet{Columns: columns, Rows: []common.DataRow{}}
-	b := NewNDJSONBatchReader(r, columns, 0)
+	return NewNDJSONBatchReader(r, columns, 0).all()
+}
+
+// all returns the rows that are left as one dataset.
+func (b *NDJSONBatchReader) all() (*common.DataSet, error) {
+	ds := &common.DataSet{Columns: b.columns, Rows: []common.DataRow{}}
 	for {
 		row, err := b.row()
 		if err == io.EOF {
@@ -133,6 +196,16 @@ type NDJSONBatchReader struct {
 	batchSize int
 	rows      int
 	err       error
+
+	keptBytes bool // written by encodeNDJSONKeepingBytes
+}
+
+// newKeptBytesReader is NewNDJSONBatchReader for what
+// encodeNDJSONKeepingBytes wrote.
+func newKeptBytesReader(r io.Reader, columns []string) *NDJSONBatchReader {
+	b := NewNDJSONBatchReader(r, columns, 0)
+	b.keptBytes = true
+	return b
 }
 
 // NewNDJSONBatchReader wraps r, which must contain EncodeNDJSON
@@ -168,6 +241,12 @@ func (b *NDJSONBatchReader) row() (common.DataRow, error) {
 		return nil, err
 	}
 	b.rows++
+	if b.keptBytes {
+		if b.err = unmarkBytes(row); b.err != nil {
+			b.err = fmt.Errorf("row %d: %w", b.rows, b.err)
+			return nil, b.err
+		}
+	}
 	return row, nil
 }
 
@@ -252,6 +331,9 @@ func decodeRow(dec *json.Decoder, row *common.DataRow) error {
 type ndjsonStreamEncoder struct {
 	buf *bufio.Writer
 	enc *json.Encoder
+
+	keepBytes bool // write as encodeNDJSONKeepingBytes does
+	marked    bool // and there were bytes to keep
 }
 
 func newNDJSONStreamEncoder(w io.Writer) *ndjsonStreamEncoder {
@@ -272,6 +354,11 @@ func (n *ndjsonStreamEncoder) WriteBatch(ds *common.DataSet) (int64, error) {
 	}
 	written := int64(0)
 	for _, row := range ds.Rows {
+		if n.keepBytes {
+			var marked bool
+			row, marked = markBytes(row)
+			n.marked = n.marked || marked
+		}
 		if err := n.enc.Encode(row); err != nil {
 			return written, err
 		}

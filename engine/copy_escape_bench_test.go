@@ -2,6 +2,7 @@ package engine
 
 import (
 	"io"
+	"slices"
 	"testing"
 	"time"
 
@@ -46,5 +47,12 @@ func benchBulkReader(b *testing.B, reader func([]string, func() (*common.DataSet
 	}
 }
 
-func BenchmarkCopyReader(b *testing.B)      { benchBulkReader(b, copyReader) }
-func BenchmarkMySQLLoadReader(b *testing.B) { benchBulkReader(b, mysqlLoadReader) }
+func BenchmarkCopyReader(b *testing.B)      { benchBulkReader(b, allFields(appendCopyField)) }
+func BenchmarkMySQLLoadReader(b *testing.B) { benchBulkReader(b, allFields(appendMySQLLoadField)) }
+
+// allFields is textRowReader with one writer for every column.
+func allFields(field fieldWriter) func([]string, func() (*common.DataSet, error)) io.Reader {
+	return func(columns []string, next func() (*common.DataSet, error)) io.Reader {
+		return textRowReader(columns, slices.Repeat([]fieldWriter{field}, len(columns)), next)
+	}
+}

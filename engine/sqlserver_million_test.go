@@ -68,7 +68,7 @@ func BenchmarkSQLServerMillionArrow(b *testing.B) {
 			_, rows, err := StreamQueryDatabase(ctx, uri, query, 4096, func(batch *common.DataSet) error {
 				if writer.rows == 0 {
 					var err error
-					_, _, err = writer.Decide(batch)
+					_, err = writer.Decide(batch)
 					if err != nil {
 						return err
 					}

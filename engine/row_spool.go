@@ -44,6 +44,7 @@ const (
 	cellFloat64
 	cellString
 	cellBytes
+	cellBinary
 	cellTime
 	cellJSON // anything else, as the dataset encoding writes it
 )
@@ -72,7 +73,7 @@ func (s *rowSpool) write(in joinInput) error {
 	return err
 }
 
-func appendText[T string | []byte](b []byte, text T) []byte {
+func appendText[T ~string | []byte](b []byte, text T) []byte {
 	return append(binary.AppendUvarint(b, uint64(len(text))), text...)
 }
 
@@ -93,6 +94,8 @@ func appendCell(b []byte, v any) ([]byte, error) {
 		return appendText(append(b, cellString), v), nil
 	case []byte:
 		return appendText(append(b, cellBytes), v), nil
+	case common.Binary:
+		return appendText(append(b, cellBinary), v), nil
 	case time.Time:
 		text, err := v.MarshalBinary()
 		if err != nil {
@@ -215,6 +218,8 @@ func (s *rowSpoolReader) cell(kind byte) (any, error) {
 		return string(text), nil
 	case cellBytes:
 		return text, nil
+	case cellBinary:
+		return common.Binary(text), nil
 	case cellTime:
 		var t time.Time
 		err := t.UnmarshalBinary(text)

@@ -195,6 +195,9 @@ func toFloat(v any) (float64, bool) {
 	case string:
 		f, err := strconv.ParseFloat(val, 64)
 		return f, err == nil
+	case common.Binary:
+		f, err := strconv.ParseFloat(string(val), 64)
+		return f, err == nil
 	default:
 		return 0, false
 	}

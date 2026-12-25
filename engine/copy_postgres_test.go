@@ -100,7 +100,7 @@ func TestCopyReaderStreamsRows(t *testing.T) {
 		},
 	}
 	sent := false
-	out, err := io.ReadAll(copyReader(ds.Columns, func() (*common.DataSet, error) {
+	out, err := io.ReadAll(allFields(appendCopyField)(ds.Columns, func() (*common.DataSet, error) {
 		if sent {
 			return nil, io.EOF
 		}
@@ -228,7 +228,7 @@ func TestCopyReaderJoinsBatchesSeamlessly(t *testing.T) {
 
 	whole := &common.DataSet{Columns: cols, Rows: all}
 	sent := false
-	oneShot, err := io.ReadAll(copyReader(cols, func() (*common.DataSet, error) {
+	oneShot, err := io.ReadAll(allFields(appendCopyField)(cols, func() (*common.DataSet, error) {
 		if sent {
 			return nil, io.EOF
 		}
@@ -240,7 +240,7 @@ func TestCopyReaderJoinsBatchesSeamlessly(t *testing.T) {
 	}
 
 	i := 0
-	batched, err := io.ReadAll(copyReader(cols, func() (*common.DataSet, error) {
+	batched, err := io.ReadAll(allFields(appendCopyField)(cols, func() (*common.DataSet, error) {
 		if i >= len(all) {
 			return nil, io.EOF
 		}
@@ -266,7 +266,7 @@ func TestCopyReaderJoinsBatchesSeamlessly(t *testing.T) {
 func TestCopyReaderPropagatesProducerError(t *testing.T) {
 	cols := []string{"a"}
 	calls := 0
-	r := copyReader(cols, func() (*common.DataSet, error) {
+	r := allFields(appendCopyField)(cols, func() (*common.DataSet, error) {
 		calls++
 		if calls == 1 {
 			return &common.DataSet{Columns: cols, Rows: []common.DataRow{{"a": "1"}}}, nil
