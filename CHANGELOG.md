@@ -78,6 +78,14 @@ reconstruct from git archaeology.
   digits than the scale (rounded), decimals into text, ISO dates into `DATETIME2`, and a
   UUID as text. A character that a `VARCHAR` column does not have fails the write; use an
   `NVARCHAR` column for those. #1261. _hc12r_
+- **A ClickHouse sink fails on a number that its column cannot hold.** ClickHouse and its
+  driver cut such a number: 300 was stored as 44 in a `UInt8` column, and -1 as 4294967295
+  in a `UInt32` one, in a run that succeeded. The write now fails and names the column and
+  the value, also for a date outside of what the column's type has. **If you write to
+  ClickHouse, look for numbers that should not be there.** A date and time as text without
+  a zone was taken in the zone of the machine that Brokoli runs on, and is now in the
+  column's. What was refused although it fits is now written: numbers into `Decimal` and
+  `String`, booleans into numbers, and ISO dates. #1262. _hc12r_
 - **The steps and log lines of a run come in the order they happened.** The API returned
   the steps in an order that depended on their status, or on nothing at all, and on
   PostgreSQL lines logged in the same instant could change places. #1213. _hc12r_
