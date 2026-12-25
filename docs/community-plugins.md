@@ -293,7 +293,10 @@ source:
 runtime: python          # python | node | jvm | native
 build:
   entrypoint: main.py     # file to run, relative to the payload root
-  # For runtime: native, also list the platforms to build for:
+  # For runtime: native, also say how to build it, once per platform, and for
+  # which platforms. One has to be linux/amd64, where the build runs its spec.
+  # A shell script is native too: cp plugin.sh "$PAYLOAD_DIR/"
+  # command: CGO_ENABLED=0 go build -o "$PAYLOAD_DIR/hello" .
   # platforms:
   #   - { os: linux,  arch: amd64 }
   #   - { os: darwin, arch: arm64 }
@@ -318,12 +321,26 @@ which:
 
 1. checks out your source at the pinned commit,
 2. builds the payload (a source copy for interpreted runtimes; your
-   `build_command` for `native`),
+   `build.command` for `native`),
 3. runs the plugin's `spec` to derive the manifest's node types, then packages a
    `.bkg` and **self-verifies** it (tree hash plus spec agreement),
-4. signs the `.bkg` with the project key (authors never hold it),
-5. publishes the `.bkg` as a GitHub Release asset and upserts the catalog
+4. does all of that a second time, and stops if the two packages differ,
+5. signs the `.bkg` with the project key (authors never hold it),
+6. publishes the `.bkg` as a GitHub Release asset and upserts the catalog
    `index.json` with its URL and SHA-256.
+
+Steps 1 to 4 run your code, so they run on a machine that has no secrets and
+cannot write to the catalog. The rest runs on another one, which gets the
+package as a file and runs nothing that is in it. The project key is not set up
+yet, so packages are published unsigned for now, and step 5 is skipped.
+
+**Two builds have to give the same file.** Leave out what changes between them:
+the time, random names, the folder it is built in. Go builds with `-trimpath`,
+and `SOURCE_DATE_EPOCH` is the time of your commit. Anyone can then build the
+package from your source and compare it with the published one.
+
+**A published version does not change.** To publish a change, raise `version` in
+the descriptor and in what your plugin's `spec` reports.
 
 From then on, `brokoli plugins install <name> --from community` resolves and
 installs it.
@@ -420,7 +437,8 @@ against the manifest, the same drift check install performs.
   mismatch before registering anything (see
   [What install verifies](#what-install-verifies)).
 - **Build from pinned source.** The catalog builds from a commit a reviewer
-  approved; authors upload no binaries and hold no signing key.
+  approved; authors upload no binaries and hold no signing key. Their code never
+  runs next to the key or a token that can write to the catalog.
 - **Process isolation.** A plugin runs as a short-lived subprocess, one per
   invocation. It sees `PATH`, `HOME`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, the proxy
   and certificate variables, and what the server's operator lists in
