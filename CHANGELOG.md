@@ -61,6 +61,12 @@ reconstruct from git archaeology.
   or a list, or through an iterator that was still open at the end. A loop that edited rows
   and ended with `break` wrote one row twice. **If you have such a script, check what it
   wrote.** #1233. _hc12r_
+- **A plugin's numbers and columns arrive as the plugin wrote them.** Every number became a
+  float, so an id, a cursor or a page position past 2^53 came back as another number, and an
+  incremental read could go on from the wrong place. The columns of a plugin source were in
+  a random order, another one in each run, so a file written from them changed its columns.
+  **If you write such a source to a file, the columns are now in the order of its
+  records.** _hc12r_
 - **A run that waits more than once finishes on PostgreSQL.** A run with two `wait` or
   `call` nodes in a row is woken twice, and on a PostgreSQL server with many recorded
   runs the second wake could take the first of them for still waiting, start it once more,

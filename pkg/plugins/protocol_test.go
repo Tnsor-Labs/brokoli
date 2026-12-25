@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -115,7 +116,7 @@ func TestWorkUnit_RoundTrip(t *testing.T) {
 	if got.Label != "page 6 of ~unknown" {
 		t.Errorf("Label: got %q, want %q", got.Label, "page 6 of ~unknown")
 	}
-	if got.Params["offset"] != float64(3000) || got.Params["limit"] != float64(500) {
+	if got.Params["offset"] != json.Number("3000") || got.Params["limit"] != json.Number("500") {
 		t.Errorf("Params not preserved: %+v", got.Params)
 	}
 }

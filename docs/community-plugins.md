@@ -172,6 +172,10 @@ Records and control messages are typed JSON objects, one per line:
 `{"type":"status","status":"ok"}`, `{"type":"stream","stream":{...}}`,
 `{"type":"error","message":"..."}`.
 
+The columns of a source are the keys of its records, in the order in which they first
+appear. An integer keeps its exact value up to 64 bits. A `state` and the `params` of a
+unit come back to the plugin with every number as it was written.
+
 Two more say what the plugin is doing. They are in the run's log as soon as the plugin
 has written them, so somebody who watches a long read sees how far it is:
 

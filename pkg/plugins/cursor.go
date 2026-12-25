@@ -85,7 +85,7 @@ func (c *cursor) load() map[string]any {
 		return nil
 	}
 	var state map[string]any
-	if err := json.Unmarshal([]byte(raw), &state); err != nil {
+	if err := unmarshalExact([]byte(raw), &state); err != nil {
 		c.log(fmt.Sprintf("[warn] stored incremental state for stream %q is unreadable (%v); reading from the start", c.stream, err))
 		return nil
 	}
