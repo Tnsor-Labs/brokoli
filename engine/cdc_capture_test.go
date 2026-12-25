@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/store"
@@ -415,6 +417,54 @@ func TestCDCOverAConnectionThatStalls(t *testing.T) {
 				t.Errorf("%d changes, %v", read, err)
 			}
 		})
+	}
+}
+
+// PostgreSQL holds a slot for a while after its reader is gone. The next run
+// waits for it, and not for ever.
+func TestCDCWaitsForItsSlot(t *testing.T) {
+	b := newCDCBed(t, map[string]string{"n": "cdc_held"})
+	b.run()
+	mustExec(t, b.db, `INSERT INTO cdc_held VALUES (1, 'a')`)
+	src := newPGCDCSource(b.uri, cdcNamesFor(b.pipe.ID, "n"))
+	hold := func() *pgconn.PgConn {
+		t.Helper()
+		conn, err := pgconn.Connect(t.Context(), src.replicationConnString())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := src.startReplication(t.Context(), conn, 0); err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+
+	holder := hold()
+	released := time.AfterFunc(600*time.Millisecond, func() { holder.Close(context.Background()) })
+	b.run()
+	if released.Stop() {
+		t.Error("the run did not wait for the slot")
+	}
+	if n := b.count(`SELECT count(*) FROM cdc_held_dst`); n != 1 {
+		t.Errorf("%d rows, want 1", n)
+	}
+
+	holder = hold()
+	defer holder.Close(context.Background())
+	mustExec(t, b.db, `INSERT INTO cdc_held VALUES (2, 'b')`)
+	drain := func(ctx context.Context) error {
+		_, err := src.Drain(ctx, b.watermark("n"), 100, func([]ChangeEvent) error { return nil })
+		return err
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
+	defer cancel()
+	if err := drain(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a cancelled drain returned %v", err)
+	}
+	defer func(d time.Duration) { cdcSlotWait = d }(cdcSlotWait)
+	cdcSlotWait = 400 * time.Millisecond
+	if err := drain(t.Context()); err == nil || !strings.Contains(err.Error(), "is active for PID") {
+		t.Errorf("a slot that is never free: %v", err)
 	}
 }
 

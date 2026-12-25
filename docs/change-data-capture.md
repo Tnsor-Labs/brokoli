@@ -116,6 +116,10 @@ Brokoli drops both when the pipeline is deleted, when the node is removed or sto
 `cdc`, and when it is pointed at another table or connection. Pausing a pipeline keeps
 them, so it continues where it stopped.
 
+Only one connection can read a slot. When a run has lost its connection, Postgres notices
+after `wal_sender_timeout` (60 seconds by default) at the latest, and the slot is taken until
+then. The next run waits for it for up to 90 seconds.
+
 ### Slots left behind
 
 The change to the pipeline is kept even if the source cannot be reached. The server then

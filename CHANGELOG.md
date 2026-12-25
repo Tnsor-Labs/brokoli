@@ -74,6 +74,9 @@ reconstruct from git archaeology.
   failed after it had created the replication slot, and the source kept its log for a slot
   that nothing would read. If you had such a run, delete the node or its pipeline, which
   drops the slot. _hc12r_
+- **A run waits for its replication slot.** PostgreSQL holds the slot of a run that lost its
+  connection for up to a minute, and a run that started meanwhile failed with "replication
+  slot is active". It waits now, for up to 90 seconds. _hc12r_
 - **A step of more than 2,147,483,647 rows can be saved on PostgreSQL.** The record of such
   a step failed with `is greater than maximum value for int4`. The first start of this
   version adds a column to four tables, without rewriting them. A server of the version

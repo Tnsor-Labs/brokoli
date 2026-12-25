@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -152,6 +153,9 @@ var (
 	// cdcStatusEvery keeps the server's wal_sender_timeout (60s by default)
 	// from ending a long drain.
 	cdcStatusEvery = 10 * time.Second
+	// cdcSlotWait is how long a drain waits for its slot. The server keeps it
+	// for a connection that was lost until its wal_sender_timeout is over.
+	cdcSlotWait = 90 * time.Second
 )
 
 // Drain reads the committed changes from fromPos up to the WAL end at the
@@ -183,11 +187,8 @@ func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int, 
 		return fromPos, nil // already current
 	}
 
-	err = pglogrepl.StartReplication(ctx, conn, s.slotName, start, pglogrepl.StartReplicationOptions{
-		PluginArgs: []string{"proto_version '1'", fmt.Sprintf("publication_names '%s'", sqlEscapeLiteral(s.pubName))},
-	})
-	if err != nil {
-		return fromPos, fmt.Errorf("cdc: start replication: %w", err)
+	if err := s.startReplication(ctx, conn, start); err != nil {
+		return fromPos, err
 	}
 
 	// Only start is ever confirmed: what this drain reads is not applied yet.
@@ -403,6 +404,29 @@ func (s *pgCDCSource) decodeRow(relID uint32, tuple *pglogrepl.TupleData, op Cha
 		}
 	}
 	return ev, true
+}
+
+// startReplication starts the stream of changes from start. It waits for the
+// slot, which the server may still hold for the connection of a drain before.
+func (s *pgCDCSource) startReplication(ctx context.Context, conn *pgconn.PgConn, start pglogrepl.LSN) error {
+	const objectInUse = "55006"
+	for deadline := time.Now().Add(cdcSlotWait); ; {
+		err := pglogrepl.StartReplication(ctx, conn, s.slotName, start, pglogrepl.StartReplicationOptions{
+			PluginArgs: []string{"proto_version '1'", fmt.Sprintf("publication_names '%s'", sqlEscapeLiteral(s.pubName))},
+		})
+		if err == nil {
+			return nil
+		}
+		pgErr, ok := errors.AsType[*pgconn.PgError](err)
+		if !ok || pgErr.Code != objectInUse || time.Now().After(deadline) {
+			return fmt.Errorf("cdc: start replication: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("cdc: wait for the replication slot: %w", ctx.Err())
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
 
 // CurrentPosition returns the source's current WAL end, used as the start
