@@ -24,7 +24,7 @@ func (s sqlStore) ListRecentRuns(scope RunScope, limit int) ([]models.Run, error
 // runsWhere reads the runs of a scope that meet a condition. Condition and
 // order are constants of this file, never a caller's value.
 func (s sqlStore) runsWhere(scope RunScope, condition, order string, limit int) ([]models.Run, error) {
-	clause, args := scope.scopeSQL(func() string { return "?" })
+	clause, args := scope.filter()
 	return collect(s, scanRun, `SELECT `+runColumns+` FROM runs WHERE `+condition+clause+` ORDER BY `+order+` LIMIT ?`,
 		append(args, limit)...)
 }

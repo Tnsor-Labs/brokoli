@@ -1,12 +1,12 @@
 package store
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 )
@@ -38,24 +38,13 @@ var ErrSecretStoreNotFound = errors.New("secret store not found")
 // store with that name.
 var ErrSecretStoreNameTaken = errors.New("a secret store with this name already exists in the workspace")
 
-type secretStoreSQL struct {
-	db *sql.DB
-	pg bool
-}
-
-func (q secretStoreSQL) ph(n int) string {
-	if q.pg {
-		return fmt.Sprintf("$%d", n)
-	}
-	return "?"
-}
-
-func (q secretStoreSQL) createTable() error {
+// createSecretStoresTable is called from both databases' migrations.
+func (s sqlStore) createSecretStoresTable() error {
 	ts := "TEXT"
-	if q.pg {
+	if s.dialect == "postgres" {
 		ts = "TIMESTAMPTZ"
 	}
-	if _, err := q.db.Exec(`CREATE TABLE IF NOT EXISTS secret_stores (
+	if _, err := s.exec(`CREATE TABLE IF NOT EXISTS secret_stores (
 		id TEXT PRIMARY KEY,
 		workspace_id TEXT NOT NULL,
 		org_id TEXT NOT NULL DEFAULT '',
@@ -70,17 +59,10 @@ func (q secretStoreSQL) createTable() error {
 		updated_at ` + ts + ` NOT NULL)`); err != nil {
 		return fmt.Errorf("create secret_stores: %w", err)
 	}
-	if _, err := q.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_secret_stores_ws_name ON secret_stores(workspace_id, name)`); err != nil {
+	if _, err := s.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_secret_stores_ws_name ON secret_stores(workspace_id, name)`); err != nil {
 		return fmt.Errorf("index secret_stores: %w", err)
 	}
 	return nil
-}
-
-func (q secretStoreSQL) timeArg(t time.Time) any {
-	if q.pg {
-		return t.UTC()
-	}
-	return formatTime(t)
 }
 
 func encodeStringMap(m map[string]string) string {
@@ -105,153 +87,80 @@ func isUniqueViolation(err error) bool {
 	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate key")
 }
 
-func (q secretStoreSQL) create(s *models.SecretStore) error {
-	// #nosec G201 -- only placeholders are formatted in; every value is bound
-	_, err := q.db.Exec(fmt.Sprintf(`INSERT INTO secret_stores
-		(id, workspace_id, org_id, name, description, provider, settings, auth_method, auth_settings, credential_ref, created_at, updated_at)
-		VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)`,
-		q.ph(1), q.ph(2), q.ph(3), q.ph(4), q.ph(5), q.ph(6), q.ph(7), q.ph(8), q.ph(9), q.ph(10), q.ph(11), q.ph(12)),
-		s.ID, s.WorkspaceID, s.OrgID, s.Name, s.Description, s.Provider, encodeStringMap(s.Settings),
-		s.AuthMethod, encodeStringMap(s.AuthSettings), s.CredentialRef, q.timeArg(s.CreatedAt), q.timeArg(s.UpdatedAt))
+// #nosec G101 -- a column list; "credential_ref" names a column holding an encrypted:// reference, not a credential.
+const secretStoreColumns = `id, workspace_id, org_id, name, description, provider, settings, auth_method, auth_settings, credential_ref, created_at, updated_at`
+
+func scanSecretStore(row scanner) (*models.SecretStore, error) {
+	var st models.SecretStore
+	var settings, authSettings string
+	err := row.Scan(&st.ID, &st.WorkspaceID, &st.OrgID, &st.Name, &st.Description, &st.Provider, &settings,
+		&st.AuthMethod, &authSettings, &st.CredentialRef, dbTime{&st.CreatedAt}, dbTime{&st.UpdatedAt})
+	st.Settings, st.AuthSettings = decodeStringMap(settings), decodeStringMap(authSettings)
+	return &st, err
+}
+
+func (s sqlStore) CreateSecretStore(st *models.SecretStore) error {
+	_, err := s.exec(`INSERT INTO secret_stores (`+secretStoreColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		st.ID, st.WorkspaceID, st.OrgID, st.Name, st.Description, st.Provider, encodeStringMap(st.Settings),
+		st.AuthMethod, encodeStringMap(st.AuthSettings), st.CredentialRef, s.at(st.CreatedAt), s.at(st.UpdatedAt))
 	if isUniqueViolation(err) {
 		return ErrSecretStoreNameTaken
 	}
 	return err
 }
 
-// #nosec G101 -- a column list; "credential_ref" names a column holding an encrypted:// reference, not a credential.
-const secretStoreColumns = `id, workspace_id, org_id, name, description, provider, settings, auth_method, auth_settings, credential_ref, created_at, updated_at`
-
-func (q secretStoreSQL) scan(row interface{ Scan(...any) error }) (*models.SecretStore, error) {
-	var s models.SecretStore
-	var settings, authSettings string
-	if q.pg {
-		var c, u time.Time
-		if err := row.Scan(&s.ID, &s.WorkspaceID, &s.OrgID, &s.Name, &s.Description, &s.Provider, &settings,
-			&s.AuthMethod, &authSettings, &s.CredentialRef, &c, &u); err != nil {
-			return nil, err
-		}
-		s.CreatedAt, s.UpdatedAt = c.UTC(), u.UTC()
-	} else {
-		var c, u string
-		if err := row.Scan(&s.ID, &s.WorkspaceID, &s.OrgID, &s.Name, &s.Description, &s.Provider, &settings,
-			&s.AuthMethod, &authSettings, &s.CredentialRef, &c, &u); err != nil {
-			return nil, err
-		}
-		s.CreatedAt, _ = parseTime(c)
-		s.UpdatedAt, _ = parseTime(u)
-	}
-	s.Settings, s.AuthSettings = decodeStringMap(settings), decodeStringMap(authSettings)
-	return &s, nil
+func (s sqlStore) GetSecretStore(workspaceID, id string) (*models.SecretStore, error) {
+	return s.secretStoreWhere(`workspace_id = ? AND id = ?`, workspaceID, id)
 }
 
-func (q secretStoreSQL) getWhere(where string, args ...any) (*models.SecretStore, error) {
-	// #nosec G202 -- where is written by the callers in this file, with placeholders; every value is bound
-	s, err := q.scan(q.db.QueryRow(`SELECT `+secretStoreColumns+` FROM secret_stores WHERE `+where, args...))
+func (s sqlStore) GetSecretStoreByName(workspaceID, name string) (*models.SecretStore, error) {
+	return s.secretStoreWhere(`workspace_id = ? AND name = ?`, workspaceID, name)
+}
+
+func (s sqlStore) secretStoreWhere(condition string, args ...any) (*models.SecretStore, error) {
+	st, err := scanSecretStore(s.queryRow(`SELECT `+secretStoreColumns+` FROM secret_stores WHERE `+condition, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSecretStoreNotFound
 	}
-	return s, err
-}
-
-func (q secretStoreSQL) get(workspaceID, id string) (*models.SecretStore, error) {
-	return q.getWhere(fmt.Sprintf("workspace_id = %s AND id = %s", q.ph(1), q.ph(2)), workspaceID, id)
-}
-
-func (q secretStoreSQL) getByName(workspaceID, name string) (*models.SecretStore, error) {
-	return q.getWhere(fmt.Sprintf("workspace_id = %s AND name = %s", q.ph(1), q.ph(2)), workspaceID, name)
-}
-
-func (q secretStoreSQL) list(workspaceID string) ([]models.SecretStore, error) {
-	// #nosec G202 -- the concatenated parts are a constant column list and a placeholder; the workspace is a bound argument.
-	rows, err := q.db.Query(`SELECT `+secretStoreColumns+` FROM secret_stores WHERE workspace_id = `+q.ph(1)+` ORDER BY name`, workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close() //nolint:errcheck
-	out := []models.SecretStore{}
-	for rows.Next() {
-		s, err := q.scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *s)
-	}
-	return out, rows.Err()
+	return st, nil
 }
 
-func (q secretStoreSQL) update(s *models.SecretStore) error {
-	// #nosec G201 -- only placeholders are formatted in; every value is bound
-	res, err := q.db.Exec(fmt.Sprintf(`UPDATE secret_stores SET name = %s, description = %s, provider = %s, settings = %s,
-		auth_method = %s, auth_settings = %s, credential_ref = %s, updated_at = %s
-		WHERE workspace_id = %s AND id = %s`,
-		q.ph(1), q.ph(2), q.ph(3), q.ph(4), q.ph(5), q.ph(6), q.ph(7), q.ph(8), q.ph(9), q.ph(10)),
-		s.Name, s.Description, s.Provider, encodeStringMap(s.Settings), s.AuthMethod, encodeStringMap(s.AuthSettings),
-		s.CredentialRef, q.timeArg(s.UpdatedAt), s.WorkspaceID, s.ID)
+// ListSecretStores returns an empty list, not nil, for a workspace without any.
+func (s sqlStore) ListSecretStores(workspaceID string) ([]models.SecretStore, error) {
+	stores, err := collect(s, scanSecretStore, `SELECT `+secretStoreColumns+` FROM secret_stores WHERE workspace_id = ? ORDER BY name`, workspaceID)
+	if stores == nil && err == nil {
+		stores = []models.SecretStore{}
+	}
+	return stores, err
+}
+
+func (s sqlStore) UpdateSecretStore(st *models.SecretStore) error {
+	err := s.changeSecretStore(`UPDATE secret_stores SET name = ?, description = ?, provider = ?, settings = ?,
+		auth_method = ?, auth_settings = ?, credential_ref = ?, updated_at = ? WHERE workspace_id = ? AND id = ?`,
+		st.Name, st.Description, st.Provider, encodeStringMap(st.Settings), st.AuthMethod, encodeStringMap(st.AuthSettings),
+		st.CredentialRef, s.at(st.UpdatedAt), st.WorkspaceID, st.ID)
 	if isUniqueViolation(err) {
 		return ErrSecretStoreNameTaken
 	}
+	return err
+}
+
+func (s sqlStore) DeleteSecretStore(workspaceID, id string) error {
+	return s.changeSecretStore(`DELETE FROM secret_stores WHERE workspace_id = ? AND id = ?`, workspaceID, id)
+}
+
+func (s sqlStore) changeSecretStore(statement string, args ...any) error {
+	res, err := s.exec(statement, args...)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrSecretStoreNotFound
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return cmp.Or(err, ErrSecretStoreNotFound)
 	}
 	return nil
-}
-
-func (q secretStoreSQL) delete(workspaceID, id string) error {
-	// #nosec G201 -- only placeholders are formatted in; every value is bound
-	res, err := q.db.Exec(fmt.Sprintf(`DELETE FROM secret_stores WHERE workspace_id = %s AND id = %s`, q.ph(1), q.ph(2)), workspaceID, id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrSecretStoreNotFound
-	}
-	return nil
-}
-
-func (s *SQLiteStore) secretStores() secretStoreSQL { return secretStoreSQL{db: s.db} }
-
-func (s *SQLiteStore) CreateSecretStore(st *models.SecretStore) error {
-	return s.secretStores().create(st)
-}
-func (s *SQLiteStore) GetSecretStore(workspaceID, id string) (*models.SecretStore, error) {
-	return s.secretStores().get(workspaceID, id)
-}
-func (s *SQLiteStore) GetSecretStoreByName(workspaceID, name string) (*models.SecretStore, error) {
-	return s.secretStores().getByName(workspaceID, name)
-}
-func (s *SQLiteStore) ListSecretStores(workspaceID string) ([]models.SecretStore, error) {
-	return s.secretStores().list(workspaceID)
-}
-func (s *SQLiteStore) UpdateSecretStore(st *models.SecretStore) error {
-	return s.secretStores().update(st)
-}
-func (s *SQLiteStore) DeleteSecretStore(workspaceID, id string) error {
-	return s.secretStores().delete(workspaceID, id)
-}
-
-func (s *PostgresStore) secretStores() secretStoreSQL { return secretStoreSQL{db: s.db, pg: true} }
-
-func (s *PostgresStore) CreateSecretStore(st *models.SecretStore) error {
-	return s.secretStores().create(st)
-}
-func (s *PostgresStore) GetSecretStore(workspaceID, id string) (*models.SecretStore, error) {
-	return s.secretStores().get(workspaceID, id)
-}
-func (s *PostgresStore) GetSecretStoreByName(workspaceID, name string) (*models.SecretStore, error) {
-	return s.secretStores().getByName(workspaceID, name)
-}
-func (s *PostgresStore) ListSecretStores(workspaceID string) ([]models.SecretStore, error) {
-	return s.secretStores().list(workspaceID)
-}
-func (s *PostgresStore) UpdateSecretStore(st *models.SecretStore) error {
-	return s.secretStores().update(st)
-}
-func (s *PostgresStore) DeleteSecretStore(workspaceID, id string) error {
-	return s.secretStores().delete(workspaceID, id)
 }
 
 var (

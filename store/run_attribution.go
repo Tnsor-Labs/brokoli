@@ -131,9 +131,9 @@ func addRunAttributionForeignKey(db *sql.DB, dialect string) {
 	_ = tx.Commit()
 }
 
-// setRunAttribution records what started a run, replacing any previous
+// SetRunAttribution records what started a run, replacing any previous
 // value.
-func setRunAttribution(db *sql.DB, dialect, runID string, a *models.RunAttribution) error {
+func (s sqlStore) SetRunAttribution(runID string, a *models.RunAttribution) error {
 	if a == nil || a.Kind == "" {
 		return nil
 	}
@@ -143,107 +143,68 @@ func setRunAttribution(db *sql.DB, dialect, runID string, a *models.RunAttributi
 		// was never recorded.
 		return fmt.Errorf("set run attribution %s: unknown kind %q", runID, a.Kind)
 	}
-	query := rewritePlaceholders(dialect,
-		`INSERT INTO run_attribution (run_id, kind, user_id, user_name, token_name, on_behalf_of) VALUES (?,?,?,?,?,?)
-		 ON CONFLICT(run_id) DO UPDATE SET kind=excluded.kind, user_id=excluded.user_id,
-		   user_name=excluded.user_name, token_name=excluded.token_name, on_behalf_of=excluded.on_behalf_of`)
-	if _, err := db.Exec(query, runID, string(a.Kind), a.UserID, a.UserName, a.TokenName, a.OnBehalfOf); err != nil {
+	if _, err := s.exec(`INSERT INTO run_attribution (run_id, kind, user_id, user_name, token_name, on_behalf_of) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (run_id) DO UPDATE SET kind = excluded.kind, user_id = excluded.user_id,
+			user_name = excluded.user_name, token_name = excluded.token_name, on_behalf_of = excluded.on_behalf_of`,
+		runID, string(a.Kind), a.UserID, a.UserName, a.TokenName, a.OnBehalfOf); err != nil {
 		return fmt.Errorf("set run attribution %s: %w", runID, err)
 	}
 	return nil
 }
 
-// getRunAttribution reads attribution for a set of runs, keyed by run id.
+// GetRunAttribution reads attribution for a set of runs, keyed by run id.
 // Runs with no record are absent from the map: absence means "not
 // recorded", which is every run created before this existed, and is not
 // the same as "started by nobody".
-func getRunAttribution(db *sql.DB, dialect string, runIDs []string) (map[string]models.RunAttribution, error) {
+func (s sqlStore) GetRunAttribution(runIDs []string) (map[string]models.RunAttribution, error) {
 	out := map[string]models.RunAttribution{}
 	if len(runIDs) == 0 {
 		return out, nil
 	}
-	placeholders := make([]string, len(runIDs))
-	args := make([]any, len(runIDs))
-	for i, id := range runIDs {
-		placeholders[i] = "?"
-		args[i] = id
-	}
-	query := rewritePlaceholders(dialect,
-		`SELECT run_id, kind, user_id, user_name, token_name, on_behalf_of FROM run_attribution WHERE run_id IN (`+
-			strings.Join(placeholders, ",")+`)`)
-	rows, err := db.Query(query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("get run attribution: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
+	marks, args := inList(runIDs)
+	if err := s.each(func(row scanner) error {
 		var runID string
 		var a models.RunAttribution
-		var kind string
-		if err := rows.Scan(&runID, &kind, &a.UserID, &a.UserName, &a.TokenName, &a.OnBehalfOf); err != nil {
-			return nil, err
-		}
-		a.Kind = models.RunTriggerKind(kind)
+		err := row.Scan(&runID, &a.Kind, &a.UserID, &a.UserName, &a.TokenName, &a.OnBehalfOf)
 		out[runID] = a
+		return err
+	}, `SELECT run_id, kind, user_id, user_name, token_name, on_behalf_of FROM run_attribution WHERE run_id IN `+marks, args...); err != nil {
+		return nil, fmt.Errorf("get run attribution: %w", err)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
-// listRunIDsStartedBy returns run ids a person started, newest first.
+// ListRunIDsStartedBy returns run ids a person started, newest first.
 // Ordered by run id, which is a UUIDv7 and therefore in creation order,
 // so this needs no join back to runs.
-func listRunIDsStartedBy(db *sql.DB, dialect, userID string, limit int) ([]string, error) {
+func (s sqlStore) ListRunIDsStartedBy(userID string, limit int) ([]string, error) {
 	if userID == "" {
 		return nil, nil
 	}
-	query := rewritePlaceholders(dialect,
-		`SELECT run_id FROM run_attribution WHERE user_id = ? ORDER BY run_id DESC LIMIT ?`)
-	rows, err := db.Query(query, userID, limit)
+	ids, err := s.ids(`SELECT run_id FROM run_attribution WHERE user_id = ? ORDER BY run_id DESC LIMIT ?`, userID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list runs started by %s: %w", userID, err)
 	}
-	defer rows.Close()
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return ids, nil
 }
 
-// deleteRunAttribution removes attribution for specific runs.
+// DeleteRunAttribution removes attribution for specific runs.
 //
 // NOT the cleanup path for a purge: the foreign key's ON DELETE CASCADE
-// is, and it covers every route that deletes a run rather than the ones
-// somebody remembered to call this from. It was documented as the purge's
-// cleanup and called from nowhere, which is why orphans accumulated.
-//
-// Kept for removing attribution without removing the run, which is a
-// different operation and the only one this is for.
-func deleteRunAttribution(db *sql.DB, dialect string, runIDs []string) error {
+// is, and it covers every route that deletes a run. This removes the
+// attribution without removing the run.
+func (s sqlStore) DeleteRunAttribution(runIDs []string) error {
 	if len(runIDs) == 0 {
 		return nil
 	}
-	placeholders := make([]string, len(runIDs))
-	args := make([]any, len(runIDs))
-	for i, id := range runIDs {
-		placeholders[i] = "?"
-		args[i] = id
-	}
-	query := rewritePlaceholders(dialect,
-		`DELETE FROM run_attribution WHERE run_id IN (`+strings.Join(placeholders, ",")+`)`)
-	if _, err := db.Exec(query, args...); err != nil {
+	marks, args := inList(runIDs)
+	if _, err := s.exec(`DELETE FROM run_attribution WHERE run_id IN `+marks, args...); err != nil {
 		return fmt.Errorf("delete run attribution: %w", err)
 	}
 	return nil
 }
 
-// rewritePlaceholders turns ? into $N for Postgres. The core stores keep
-// their dialects in separate files, so this is the one place these
-// shared statements need it.
+// rewritePlaceholders turns ? into $N for Postgres.
 func rewritePlaceholders(dialect, query string) string {
 	if dialect != "postgres" {
 		return query
@@ -259,38 +220,4 @@ func rewritePlaceholders(dialect, query string) string {
 		b.WriteByte(query[i])
 	}
 	return b.String()
-}
-
-// ── Store implementations ───────────────────────────────────
-
-func (s *SQLiteStore) SetRunAttribution(runID string, a *models.RunAttribution) error {
-	return setRunAttribution(s.db, "sqlite", runID, a)
-}
-
-func (s *SQLiteStore) GetRunAttribution(runIDs []string) (map[string]models.RunAttribution, error) {
-	return getRunAttribution(s.db, "sqlite", runIDs)
-}
-
-func (s *SQLiteStore) ListRunIDsStartedBy(userID string, limit int) ([]string, error) {
-	return listRunIDsStartedBy(s.db, "sqlite", userID, limit)
-}
-
-func (s *SQLiteStore) DeleteRunAttribution(runIDs []string) error {
-	return deleteRunAttribution(s.db, "sqlite", runIDs)
-}
-
-func (s *PostgresStore) SetRunAttribution(runID string, a *models.RunAttribution) error {
-	return setRunAttribution(s.db, "postgres", runID, a)
-}
-
-func (s *PostgresStore) GetRunAttribution(runIDs []string) (map[string]models.RunAttribution, error) {
-	return getRunAttribution(s.db, "postgres", runIDs)
-}
-
-func (s *PostgresStore) ListRunIDsStartedBy(userID string, limit int) ([]string, error) {
-	return listRunIDsStartedBy(s.db, "postgres", userID, limit)
-}
-
-func (s *PostgresStore) DeleteRunAttribution(runIDs []string) error {
-	return deleteRunAttribution(s.db, "postgres", runIDs)
 }

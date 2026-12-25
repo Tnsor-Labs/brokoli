@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/crypto"
@@ -45,14 +46,6 @@ type SecretReencryptor interface {
 	ReencryptSecrets(ctx context.Context, cfg *crypto.Config, dryRun bool) (map[string]*ReencryptStats, error)
 }
 
-func (s *SQLiteStore) ReencryptSecrets(ctx context.Context, cfg *crypto.Config, dryRun bool) (map[string]*ReencryptStats, error) {
-	return reencryptSecrets(ctx, s.db, false, cfg, dryRun)
-}
-
-func (s *PostgresStore) ReencryptSecrets(ctx context.Context, cfg *crypto.Config, dryRun bool) (map[string]*ReencryptStats, error) {
-	return reencryptSecrets(ctx, s.db, true, cfg, dryRun)
-}
-
 var (
 	_ SecretReencryptor = (*SQLiteStore)(nil)
 	_ SecretReencryptor = (*PostgresStore)(nil)
@@ -85,17 +78,17 @@ func secretTables() []secretTable {
 	}
 }
 
-func reencryptSecrets(ctx context.Context, db *sql.DB, pg bool, cfg *crypto.Config, dryRun bool) (map[string]*ReencryptStats, error) {
+func (s sqlStore) ReencryptSecrets(ctx context.Context, cfg *crypto.Config, dryRun bool) (map[string]*ReencryptStats, error) {
 	out := map[string]*ReencryptStats{}
 	for _, st := range secretTables() {
-		ok, err := tableExists(ctx, db, pg, st.table)
+		ok, err := s.tableExists(ctx, st.table)
 		if err != nil {
 			return out, fmt.Errorf("check %s: %w", st.table, err)
 		}
 		if !ok {
 			continue // created lazily, and not in this database yet
 		}
-		if err := reencryptTable(ctx, db, pg, cfg, dryRun, st, out); err != nil {
+		if err := s.reencryptTable(ctx, cfg, dryRun, st, out); err != nil {
 			return out, fmt.Errorf("%s: %w", st.table, err)
 		}
 	}
@@ -110,11 +103,11 @@ type rowChange struct {
 	setVal  []any
 }
 
-func reencryptTable(ctx context.Context, db *sql.DB, pg bool, cfg *crypto.Config, dryRun bool, st secretTable, out map[string]*ReencryptStats) error {
+func (s sqlStore) reencryptTable(ctx context.Context, cfg *crypto.Config, dryRun bool, st secretTable, out map[string]*ReencryptStats) error {
 	for _, c := range st.cols {
 		out[st.table+"."+c] = &ReencryptStats{}
 	}
-	changes, err := collectChanges(ctx, db, cfg, st, out)
+	changes, err := collectChanges(ctx, s.db, cfg, st, out)
 	if err != nil {
 		return err
 	}
@@ -124,7 +117,7 @@ func reencryptTable(ctx context.Context, db *sql.DB, pg bool, cfg *crypto.Config
 	// UPDATE only after the SELECT cursor is closed (collectChanges closed it):
 	// SQLite will not write through an open read.
 	for _, ch := range changes {
-		if err := applyRowUpdate(ctx, db, pg, st.table, st.keys, ch.keyVals, ch.setCol, ch.setVal); err != nil {
+		if err := s.applyRowUpdate(ctx, st.table, st.keys, ch.keyVals, ch.setCol, ch.setVal); err != nil {
 			return err
 		}
 	}
@@ -187,25 +180,11 @@ func collectChanges(ctx context.Context, db *sql.DB, cfg *crypto.Config, st secr
 	return changes, rows.Err()
 }
 
-func applyRowUpdate(ctx context.Context, db *sql.DB, pg bool, table string, keyCols []string, keyVals []any, cols []string, vals []any) error {
-	set := make([]string, len(cols))
-	args := make([]any, 0, len(cols)+len(keyCols))
-	n := 0
-	for i, col := range cols {
-		n++
-		set[i] = fmt.Sprintf("%s = %s", col, placeholder(pg, n))
-		args = append(args, vals[i])
-	}
-	where := make([]string, len(keyCols))
-	for i, kc := range keyCols {
-		n++
-		where[i] = fmt.Sprintf("%s = %s", kc, placeholder(pg, n))
-		args = append(args, keyVals[i])
-	}
+func (s sqlStore) applyRowUpdate(ctx context.Context, table string, keyCols []string, keyVals []any, cols []string, vals []any) error {
 	// Identifiers are constants from secretTables; every value is a bound arg.
-	upd := fmt.Sprintf("UPDATE %s SET %s WHERE %s", // #nosec G201 -- constant identifiers from secretTables, values are bound args
-		table, strings.Join(set, ", "), strings.Join(where, " AND "))
-	_, err := db.ExecContext(ctx, upd, args...)
+	upd := fmt.Sprintf("UPDATE %s SET %s = ? WHERE %s = ?", // #nosec G201 -- constant identifiers from secretTables, values are bound args
+		table, strings.Join(cols, " = ?, "), strings.Join(keyCols, " = ? AND "))
+	_, err := s.db.ExecContext(ctx, rewritePlaceholders(s.dialect, upd), slices.Concat(vals, keyVals)...)
 	return err
 }
 
@@ -304,25 +283,13 @@ func classifyManaged(v string) (cipher, prefix string, managed bool) {
 	return v, "", true
 }
 
-func tableExists(ctx context.Context, db *sql.DB, pg bool, name string) (bool, error) {
-	var q string
-	if pg {
-		q = `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = $1)`
-	} else {
-		q = `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`
+func (s sqlStore) tableExists(ctx context.Context, name string) (ok bool, err error) {
+	query := `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`
+	if s.dialect == "postgres" {
+		query = `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?)`
 	}
-	var ok bool
-	if err := db.QueryRowContext(ctx, q, name).Scan(&ok); err != nil {
-		return false, err
-	}
-	return ok, nil
-}
-
-func placeholder(pg bool, n int) string {
-	if pg {
-		return fmt.Sprintf("$%d", n)
-	}
-	return "?"
+	err = s.db.QueryRowContext(ctx, rewritePlaceholders(s.dialect, query), name).Scan(&ok)
+	return ok, err
 }
 
 // asString coerces a scanned cell (string, []byte, or nil) to a string.

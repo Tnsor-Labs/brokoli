@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"fmt"
 	"time"
 )
@@ -64,150 +63,51 @@ func dayBucketExpr(dialect string, offsetMinutes int) string {
 	return fmt.Sprintf("substr(datetime(started_at, '%+d minutes'), 1, 10)", offsetMinutes)
 }
 
-// nextPlaceholder returns a generator for a dialect's bind markers.
-// Postgres numbers them and the numbering must follow argument order, so
-// the marker is taken from here rather than written out at each site --
-// which is where an off-by-one crept in the first time this was written.
-func nextPlaceholder(dialect string) func() string {
-	n := 0
-	return func() string {
-		n++
-		if dialect == "postgres" {
-			return fmt.Sprintf("$%d", n)
-		}
-		return "?"
-	}
-}
-
-// scopeSQL returns the predicate restricting runs to a scope, plus its
-// argument.
-//
-// It takes the generator rather than a rendered placeholder so that it
-// consumes a number only in the branches that emit one. Taking a string
-// meant the caller had to spend a placeholder before knowing whether there
-// would be a clause to put it in, which on Postgres left a gap: an empty
-// scope produced "LIMIT $3" with two arguments bound. SQLite ignores the
-// numbering, so the tests here would never have caught it.
-func (sc RunScope) scopeSQL(ph func() string) (string, []any) {
+// filter is the condition that keeps a query on runs to the scope, written
+// with ? placeholders after an AND, and its arguments.
+func (sc RunScope) filter() (string, []any) {
 	switch {
 	case sc.OrgID != "" && sc.WorkspaceID != "":
 		// One workspace of an organization (ADR-049): the organization
 		// alone counted every workspace's runs into each one's dashboard.
-		org := ph()
-		return " AND org_id = " + org + " AND pipeline_id IN (SELECT id FROM pipelines WHERE org_id = " + ph() + " AND workspace_id = " + ph() + ")",
+		return " AND org_id = ? AND pipeline_id IN (SELECT id FROM pipelines WHERE org_id = ? AND workspace_id = ?)",
 			[]any{sc.OrgID, sc.OrgID, sc.WorkspaceID}
 	case sc.OrgID != "":
-		return " AND org_id = " + ph(), []any{sc.OrgID}
+		return " AND org_id = ?", []any{sc.OrgID}
 	case sc.WorkspaceID != "":
-		return " AND pipeline_id IN (SELECT id FROM pipelines WHERE workspace_id = " + ph() + ")",
-			[]any{sc.WorkspaceID}
+		return " AND pipeline_id IN (SELECT id FROM pipelines WHERE workspace_id = ?)", []any{sc.WorkspaceID}
 	default:
 		return "", nil
 	}
 }
 
-// sinceArg renders a window start for a dialect. SQLite compares
-// started_at as text, which is correct because formatTime writes every
-// timestamp at the same width (migration 2 rewrote the older ones).
-func sinceArg(dialect string, since time.Time) any {
-	if dialect == "postgres" {
-		return since.UTC()
-	}
-	return formatTime(since)
+func (s sqlStore) AggregateRunsByPipelineStatus(since time.Time, scope RunScope) ([]RunAggregate, error) {
+	return s.runAggregates("''", "pipeline_id", since, scope)
 }
 
-// queryRunAggregates runs one grouped count. groupDay switches between the
-// day series and the per-pipeline series; grouping by both would multiply
-// rows for no caller, since the day series is a total and the pipeline
-// series is a single window.
-func queryRunAggregates(db *sql.DB, dialect string, since time.Time, scope RunScope, groupDay bool, offsetMinutes int) ([]RunAggregate, error) {
-	dayCol, pipelineCol := "''", "pipeline_id"
-	if groupDay {
-		dayCol, pipelineCol = dayBucketExpr(dialect, offsetMinutes), "''"
-	}
-	ph := nextPlaceholder(dialect)
-	query := "SELECT " + dayCol + " AS day, " + pipelineCol + " AS pipeline_id, status, COUNT(*) AS n" +
-		" FROM runs WHERE started_at IS NOT NULL AND started_at >= " + ph()
-	args := []any{sinceArg(dialect, since)}
+func (s sqlStore) AggregateRunsByDayStatus(since time.Time, offsetMinutes int, scope RunScope) ([]RunAggregate, error) {
+	return s.runAggregates(dayBucketExpr(s.dialect, offsetMinutes), "''", since, scope)
+}
 
-	clause, scopeArgs := scope.scopeSQL(ph)
-	query += clause + " GROUP BY day, pipeline_id, status"
-	args = append(args, scopeArgs...)
-
-	rows, err := db.Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []RunAggregate
-	for rows.Next() {
+// runAggregates runs one grouped count, by day or by pipeline. Grouping by
+// both would multiply rows for no caller: the day series is a total and the
+// pipeline series is a single window.
+func (s sqlStore) runAggregates(day, pipeline string, since time.Time, scope RunScope) ([]RunAggregate, error) {
+	filter, args := scope.filter()
+	return collect(s, func(row scanner) (*RunAggregate, error) {
 		var a RunAggregate
-		if err := rows.Scan(&a.Day, &a.PipelineID, &a.Status, &a.Count); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
+		return &a, row.Scan(&a.Day, &a.PipelineID, &a.Status, &a.Count)
+	}, `SELECT `+day+` AS day, `+pipeline+` AS pipeline_id, status, COUNT(*) AS n
+		FROM runs WHERE started_at >= ?`+filter+` GROUP BY day, pipeline_id, status`, append([]any{s.at(since)}, args...)...)
 }
 
-// queryRunIDsByStatus lists the ids of runs in one status, newest first.
+// ListRunIDsByStatus lists the ids of runs in one status, newest first.
 // Used for running_run_ids, which the UI reconciles its live-state store
 // against, so it must be the authoritative set rather than a sample.
-func queryRunIDsByStatus(db *sql.DB, dialect, status string, scope RunScope, limit int) ([]string, error) {
-	ph := nextPlaceholder(dialect)
-	query := "SELECT id FROM runs WHERE status = " + ph()
-	args := []any{status}
-
-	clause, scopeArgs := scope.scopeSQL(ph)
-	query += clause
-	args = append(args, scopeArgs...)
-	query += " ORDER BY started_at DESC, id DESC LIMIT " + ph()
-	args = append(args, limit)
-
-	rows, err := db.Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	ids := make([]string, 0, 8)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
-// ── Store implementations ───────────────────────────────────
-//
-// Both dialects share the query builders above; only the dialect name and
-// the handle differ.
-
-func (s *SQLiteStore) AggregateRunsByPipelineStatus(since time.Time, scope RunScope) ([]RunAggregate, error) {
-	return queryRunAggregates(s.db, "sqlite", since, scope, false, 0)
-}
-
-func (s *SQLiteStore) AggregateRunsByDayStatus(since time.Time, offsetMinutes int, scope RunScope) ([]RunAggregate, error) {
-	return queryRunAggregates(s.db, "sqlite", since, scope, true, offsetMinutes)
-}
-
-func (s *SQLiteStore) ListRunIDsByStatus(status string, scope RunScope, limit int) ([]string, error) {
-	return queryRunIDsByStatus(s.db, "sqlite", status, scope, limit)
-}
-
-func (s *PostgresStore) AggregateRunsByPipelineStatus(since time.Time, scope RunScope) ([]RunAggregate, error) {
-	return queryRunAggregates(s.db, "postgres", since, scope, false, 0)
-}
-
-func (s *PostgresStore) AggregateRunsByDayStatus(since time.Time, offsetMinutes int, scope RunScope) ([]RunAggregate, error) {
-	return queryRunAggregates(s.db, "postgres", since, scope, true, offsetMinutes)
-}
-
-func (s *PostgresStore) ListRunIDsByStatus(status string, scope RunScope, limit int) ([]string, error) {
-	return queryRunIDsByStatus(s.db, "postgres", status, scope, limit)
+func (s sqlStore) ListRunIDsByStatus(status string, scope RunScope, limit int) ([]string, error) {
+	filter, args := scope.filter()
+	return s.ids(`SELECT id FROM runs WHERE status = ?`+filter+` ORDER BY started_at DESC, id DESC LIMIT ?`,
+		append(append([]any{status}, args...), limit)...)
 }
 
 // OffsetMinutesFor returns t's offset from UTC in minutes, which is what

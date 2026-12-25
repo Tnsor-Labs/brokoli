@@ -31,15 +31,15 @@ var ErrNotVisible = errors.New("not found")
 // attempt on another tenant's data without auditing every stale link.
 var ErrOutsideScope = fmt.Errorf("%w", ErrNotVisible)
 
-// tenancyOwner answers the organization and workspace of one row, from the
+// TenancyOwner answers the organization and workspace of one row, from the
 // registry's declaration of how to find them.
-func tenancyOwner(db *sql.DB, dialect, resource, id string) (string, string, error) {
+func (s sqlStore) TenancyOwner(resource, id string) (string, string, error) {
 	query, err := tenancy.OwnerQuery(resource)
 	if err != nil {
 		return "", "", err
 	}
 	var org, ws sql.NullString
-	err = db.QueryRow(rewritePlaceholders(dialect, query), id).Scan(&org, &ws)
+	err = s.queryRow(query, id).Scan(&org, &ws)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", ErrNotVisible
 	}
@@ -49,17 +49,9 @@ func tenancyOwner(db *sql.DB, dialect, resource, id string) (string, string, err
 	return org.String, ws.String, nil
 }
 
-func (s *SQLiteStore) TenancyOwner(resource, id string) (string, string, error) {
-	return tenancyOwner(s.db, "sqlite", resource, id)
-}
-
-func (s *PostgresStore) TenancyOwner(resource, id string) (string, string, error) {
-	return tenancyOwner(s.db, "postgres", resource, id)
-}
-
-// listRunIDsStartedByIn is listRunIDsStartedBy kept to the runs the scope
+// ListRunIDsStartedByIn is ListRunIDsStartedBy kept to the runs the scope
 // lists: the current workspace's.
-func listRunIDsStartedByIn(db *sql.DB, dialect string, scope tenancy.Scope, userID string, limit int) ([]string, error) {
+func (s sqlStore) ListRunIDsStartedByIn(scope tenancy.Scope, userID string, limit int) ([]string, error) {
 	if userID == "" {
 		return nil, nil
 	}
@@ -67,30 +59,12 @@ func listRunIDsStartedByIn(db *sql.DB, dialect string, scope tenancy.Scope, user
 	if err != nil {
 		return nil, err
 	}
-	query := rewritePlaceholders(dialect, `SELECT a.run_id FROM run_attribution a JOIN runs r ON r.id = a.run_id
-		WHERE a.user_id = ? AND `+filter+` ORDER BY a.run_id DESC LIMIT ?`)
-	rows, err := db.Query(query, append(append([]any{userID}, args...), limit)...)
+	ids, err := s.ids(`SELECT a.run_id FROM run_attribution a JOIN runs r ON r.id = a.run_id
+		WHERE a.user_id = ? AND `+filter+` ORDER BY a.run_id DESC LIMIT ?`, append(append([]any{userID}, args...), limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("list runs started by %s: %w", userID, err)
 	}
-	defer rows.Close()
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
-func (s *SQLiteStore) ListRunIDsStartedByIn(scope tenancy.Scope, userID string, limit int) ([]string, error) {
-	return listRunIDsStartedByIn(s.db, "sqlite", scope, userID, limit)
-}
-
-func (s *PostgresStore) ListRunIDsStartedByIn(scope tenancy.Scope, userID string, limit int) ([]string, error) {
-	return listRunIDsStartedByIn(s.db, "postgres", scope, userID, limit)
+	return ids, nil
 }
 
 // ScopedStore is the store as one request may use it (ADR-049): every

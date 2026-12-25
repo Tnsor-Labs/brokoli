@@ -733,7 +733,7 @@ func (s *PostgresStore) migrateBaseline() error {
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
 	// ADR-041: secret stores.
-	if err := s.secretStores().createTable(); err != nil {
+	if err := s.createSecretStoresTable(); err != nil {
 		return err
 	}
 

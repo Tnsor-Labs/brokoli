@@ -571,7 +571,7 @@ func (s *SQLiteStore) migrateBaseline() error {
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL)`)
 	// ADR-041: secret stores.
-	if err := s.secretStores().createTable(); err != nil {
+	if err := s.createSecretStoresTable(); err != nil {
 		return err
 	}
 	if err := s.scopeConnectionIDsToWorkspaces(); err != nil {
