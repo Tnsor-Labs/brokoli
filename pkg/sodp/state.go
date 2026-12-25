@@ -219,17 +219,6 @@ func (s *StateStore) DeltasSince(key string, sinceVersion uint64) []DeltaEntry {
 	return result
 }
 
-// Keys returns all current key names.
-func (s *StateStore) Keys() []string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	keys := make([]string, 0, len(s.entries))
-	for k := range s.entries {
-		keys = append(keys, k)
-	}
-	return keys
-}
-
 // appendDelta adds an entry to the per-key ring buffer (caller must hold write lock).
 func (s *StateStore) appendDelta(key string, entry DeltaEntry) {
 	ring := s.deltas[key]

@@ -18,7 +18,7 @@ import (
 // edge it takes when true, and "A!b" the one when false.
 func schedulePipeline(nodes string, edges ...string) *models.Pipeline {
 	p := &models.Pipeline{IRVersion: models.ConditionalEdgesIRVersion}
-	for _, id := range strings.Split(nodes, "") {
+	for id := range strings.SplitSeq(nodes, "") {
 		n := models.Node{ID: id, Name: id, Type: models.NodeTypeTransform}
 		switch {
 		case id >= "A" && id <= "Z":
@@ -72,7 +72,7 @@ func playSchedule(t *testing.T, p *models.Pipeline, order string) (string, *node
 		return "", s, err
 	}
 	yes := true
-	for _, id := range strings.Split(order, "") {
+	for id := range strings.SplitSeq(order, "") {
 		if id == "" {
 			break
 		}
