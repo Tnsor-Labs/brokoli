@@ -121,14 +121,22 @@ def read_input_rows(path):
     rather than untrusted input -- a malformed line here is a bug in the
     worker, reported as contract_violation because the harness cannot
     tell the task anything useful about it.
+
+    About a megabyte of lines is parsed at once. The parser keeps one copy
+    of a column's name per call, so a call per line made a new copy of every
+    name for every row, and took twice as long.
     """
     rows = []
     with open(path, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                rows.append(json.loads(line))
-    return rows
+        while True:
+            lines = f.readlines(1 << 20)
+            if not lines:
+                return rows
+            lines = [line for line in lines if not line.isspace()]
+            parsed = json.loads("[" + ",".join(lines) + "]")
+            if len(parsed) != len(lines):
+                raise ValueError("a line of the input is not one JSON value")
+            rows.extend(parsed)
 
 
 def _nonfinite_name(value):
@@ -185,6 +193,8 @@ def write_dataset_output(staging_dir, rows):
     path = os.path.join(staging_dir, DATASET_FILENAME)
     digest = hashlib.sha256()
     size = 0
+    # One encoder: json.dumps with options makes a new one for every row.
+    encode = json.JSONEncoder(separators=(",", ":"), allow_nan=False).encode
     with open(path, "wb") as f:
         for i, row in enumerate(rows):
             if not isinstance(row, dict):
@@ -192,17 +202,17 @@ def write_dataset_output(staging_dir, rows):
                     "task declares a dataset output but row %d is %s; every "
                     "row must be an object" % (i, type(row).__name__)
                 )
-            bad = _find_nonfinite(row, "result[%d]" % i)
-            if bad is not None:
+            try:
+                line = (encode(row) + "\n").encode("utf-8")
+            except ValueError:
+                # The encoder refuses a non-finite float and does not say
+                # which. Only then is the row searched for it.
+                bad = _find_nonfinite(row, "result[%d]" % i)
+                if bad is None:
+                    raise
                 raise TypeError(
                     "%s is %s, expected a finite number" % (bad[0], bad[1])
                 )
-            # allow_nan=False is a backstop: _find_nonfinite names the field,
-            # but this guarantees a non-finite float can never reach the file
-            # as the invalid-JSON tokens NaN/Infinity.
-            line = (
-                json.dumps(row, separators=(",", ":"), allow_nan=False) + "\n"
-            ).encode("utf-8")
             f.write(line)
             digest.update(line)
             size += len(line)

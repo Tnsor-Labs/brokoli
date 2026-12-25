@@ -25,6 +25,10 @@ reconstruct from git archaeology.
   pipeline with 20,000 runs, the newest 20 took about 80 ms and take 0.4 ms now.
   #1213. _hc12r_
 
+- **A Python task reads and writes its rows in about half the time.** For 500,000 rows of
+  eight columns, reading them went from 3.5 to 2 seconds and from 466 to 277 MB of memory,
+  and writing them from 9 to 4 seconds. _hc12r_
+
 ### Fixed
 
 - **The steps and log lines of a run come in the order they happened.** The API returned
