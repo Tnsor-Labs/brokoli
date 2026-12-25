@@ -752,15 +752,16 @@ func (e *Engine) closeDanglingNodeRun(nr *models.NodeRun, reason string) {
 	})
 }
 
-// latestNodeOutcome collapses projected node-run events (one entry per
-// (node, attempt) pair, see ProjectRun) down to the highest-attempt entry
-// per node — the same "only the last attempt counts" rule
-// models.Run.PopulateError already applies for surfacing a run's top-level
-// error from retried node attempts.
+// latestNodeOutcome returns the record that says how each node ended: that of
+// its last attempt. A run that parked and was woken has two records of the
+// attempt that waited, and the one that is still waiting is the older one.
+// Nothing may depend on the order of nodeRuns: a database is free to choose
+// it, and PostgreSQL does.
 func latestNodeOutcome(nodeRuns []models.NodeRun) map[string]models.NodeRun {
 	latest := make(map[string]models.NodeRun, len(nodeRuns))
 	for _, nr := range nodeRuns {
-		if existing, ok := latest[nr.NodeID]; !ok || nr.Attempt > existing.Attempt {
+		seen, ok := latest[nr.NodeID]
+		if !ok || nr.Attempt > seen.Attempt || nr.Attempt == seen.Attempt && seen.Status == models.RunStatusWaiting {
 			latest[nr.NodeID] = nr
 		}
 	}
