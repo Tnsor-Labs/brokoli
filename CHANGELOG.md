@@ -119,6 +119,9 @@ reconstruct from git archaeology.
   branch, the steps of the other branches did not start until it was over, and an error in
   one of them meanwhile was lost: the run waited, and then failed with "already claimed or
   terminal". The same happened to a `wait` that had failed once before it waited. _hc12r_
+- **An output that names a column twice is stored.** A `code` node can return such one. Its
+  output was not kept, with a warning about "the column set fixed by the first batch", so a
+  resume that needed it failed. _hc12r_
 - **A node in a group with too many inputs is refused.** A `join` with three inputs, or a
   `contract_gate` with two, was refused outside a group only. In a group it was saved, the
   run used the first inputs, and the rows of the others were missing without an error. Such
