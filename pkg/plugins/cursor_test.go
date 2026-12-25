@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
@@ -21,12 +22,12 @@ func TestACursorOfTheVersionBeforeStillApplies(t *testing.T) {
 
 	ctx.CursorConfig = map[string]any{"table": "orders", "token": "${var.token}"}
 	c := m.cursor(ctx, "orders", silent)
-	if got := c.load(); got["upto"] != float64(7) {
+	if got := c.load(); got["upto"] != json.Number("7") {
 		t.Fatalf("state %v", got)
 	}
 	c.stage("hello", map[string]any{"upto": 8})
 	ctx.Config = map[string]any{"table": "orders", "token": "another"}
-	if got := m.cursor(ctx, "orders", silent).load(); got["upto"] != float64(8) {
+	if got := m.cursor(ctx, "orders", silent).load(); got["upto"] != json.Number("8") {
 		t.Errorf("after the token was rotated: state %v", got)
 	}
 	ctx.CursorConfig = map[string]any{"table": "refunds", "token": "${var.token}"}

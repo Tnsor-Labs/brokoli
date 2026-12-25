@@ -290,7 +290,7 @@ func (inv *invocation) log(line string) {
 
 // result is what a read returned, as the engine takes it.
 func (inv *invocation) result(res *RunResult) *extensions.ExecutionResult {
-	ds := recordsToDataSet(res.Records)
+	ds := recordsToDataSet(res.Records, res.Columns)
 	return &extensions.ExecutionResult{
 		OutputData: ds,
 		RowCount:   len(ds.Rows),
@@ -471,36 +471,29 @@ func formatProgress(p Progress) string {
 	return b.String()
 }
 
-// recordsToDataSet converts a flat record list into a common.DataSet.
-// Column order is stable: first-row key order, then keys seen later,
-// appended in the order they show up. Later records with missing keys
-// produce nil cells for those columns so the dataset stays rectangular.
-func recordsToDataSet(records []map[string]any) *common.DataSet {
-	ds := &common.DataSet{}
+// recordsToDataSet converts a flat record list into a common.DataSet with
+// the given columns. A key that is not one of them, from a Launch that does not
+// fill in RunResult.Columns, comes after them, by name.
+func recordsToDataSet(records []map[string]any, columns []string) *common.DataSet {
+	ds := &common.DataSet{Columns: columns}
 	if len(records) == 0 {
 		return ds
 	}
-	seen := make(map[string]bool)
-	// First pass: collect column order.
-	for _, rec := range records {
-		for k := range rec {
-			if !seen[k] {
-				seen[k] = true
-				ds.Columns = append(ds.Columns, k)
-			}
-		}
+	known := make(map[string]bool, len(columns))
+	for _, col := range columns {
+		known[col] = true
 	}
-	// Second pass: build rows.
 	ds.Rows = make([]common.DataRow, 0, len(records))
 	for _, rec := range records {
-		row := make(common.DataRow, len(ds.Columns))
-		for _, col := range ds.Columns {
-			if v, ok := rec[col]; ok {
-				row[col] = v
+		for col := range rec {
+			if !known[col] {
+				known[col] = true
+				ds.Columns = append(ds.Columns, col)
 			}
 		}
-		ds.Rows = append(ds.Rows, row)
+		ds.Rows = append(ds.Rows, rec)
 	}
+	slices.Sort(ds.Columns[len(columns):])
 	return ds
 }
 

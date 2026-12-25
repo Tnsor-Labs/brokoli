@@ -526,10 +526,10 @@ func TestManager_Runner_Plan(t *testing.T) {
 	if len(units) != 2 {
 		t.Fatalf("expected 2 work units, got %d (%+v)", len(units), units)
 	}
-	if units[0].UnitID != "batch-1" || units[0].Params["offset"] != float64(0) {
+	if units[0].UnitID != "batch-1" || units[0].Params["offset"] != json.Number("0") {
 		t.Errorf("units[0]: got %+v", units[0])
 	}
-	if units[1].UnitID != "batch-2" || units[1].Params["offset"] != float64(2) {
+	if units[1].UnitID != "batch-2" || units[1].Params["offset"] != json.Number("2") {
 		t.Errorf("units[1]: got %+v", units[1])
 	}
 }

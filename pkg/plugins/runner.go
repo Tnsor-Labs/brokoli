@@ -97,6 +97,8 @@ func (r *Runner) invocationContext(ctx context.Context) (context.Context, contex
 // Status is populated by check/write.
 type RunResult struct {
 	Records []map[string]any
+	// Columns has the keys of Records, in the order the plugin wrote them.
+	Columns []string
 	State   map[string]any
 
 	// LastProgress is the most recent MsgProgress the plugin emitted,
@@ -279,12 +281,17 @@ func (r *Runner) Run(ctx context.Context, cmd Command, stdinJSON []byte, extraSt
 
 	// Decode stdout into a RunResult.
 	result := &RunResult{}
+	columns := map[string]bool{}
 	var pluginErr error
 	decodeErr := DecodeStream(stdout, func(m Message) error {
 		switch m.Type {
 		case MsgRecord:
 			if m.Data != nil {
 				result.Records = append(result.Records, m.Data)
+				for _, col := range m.newColumns(columns) {
+					columns[col] = true
+					result.Columns = append(result.Columns, col)
+				}
 			}
 		case MsgState:
 			if m.Value != nil {

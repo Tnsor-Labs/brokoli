@@ -4,7 +4,9 @@
 package extensions
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"time"
@@ -753,6 +755,16 @@ type UnitWorkOrder struct {
 	RunStartedAt  time.Time  `json:"run_started_at"`
 	IntervalStart *time.Time `json:"interval_start,omitempty"`
 	IntervalEnd   *time.Time `json:"interval_end,omitempty"`
+}
+
+// UnmarshalJSON keeps every number of the unit's params and of the cursors as
+// its text, a json.Number. They go back to the plugin as they came: as a
+// float64, one past 2^53 would name another page or position.
+func (o *UnitWorkOrder) UnmarshalJSON(data []byte) error {
+	type plain UnitWorkOrder
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	return dec.Decode((*plain)(o))
 }
 
 // MigrateWorkOrder is the credential-free payload for one migrate partition.

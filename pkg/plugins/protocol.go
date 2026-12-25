@@ -29,12 +29,16 @@ package plugins
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // ProtocolVersion is the current plugin protocol version. Plugins built
@@ -150,6 +154,38 @@ type Message struct {
 	StatusCode string         `json:"status,omitempty"`     // MsgStatus: "ok" or "error"
 	Progress   *Progress      `json:"progress,omitempty"`   // MsgProgress: the progress report
 	WorkUnit   *WorkUnit      `json:"work_unit,omitempty"`  // MsgWorkUnit: the declared unit
+
+	// line is what a decoded message was read from, while its handler runs.
+	line []byte
+}
+
+// newColumns returns the columns of a record that seen lacks, in the order the
+// plugin wrote them, which Data does not have.
+func (m Message) newColumns(seen map[string]bool) []string {
+	missing := 0
+	for k := range m.Data {
+		if !seen[k] {
+			missing++
+		}
+	}
+	if missing == 0 {
+		return nil
+	}
+	var record struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(m.line, &record) != nil {
+		return nil
+	}
+	order := common.KeyOrder(record.Data)
+	columns := make([]string, 0, missing)
+	for k := range m.Data {
+		if !seen[k] {
+			columns = append(columns, k)
+		}
+	}
+	slices.SortFunc(columns, func(a, b string) int { return order[a] - order[b] })
+	return columns
 }
 
 // LogLevel mirrors Brokoli's run log levels so plugin logs can be
@@ -335,7 +371,7 @@ func DecodeStream(r io.Reader, handle func(Message) error) error {
 			continue
 		}
 		var m Message
-		if err := json.Unmarshal(line, &m); err != nil {
+		if err := unmarshalExact(line, &m); err != nil {
 			// Not JSON — treat as a plugin misprint and surface as warn.
 			if herr := handle(Message{
 				Type:    MsgLog,
@@ -346,11 +382,28 @@ func DecodeStream(r io.Reader, handle func(Message) error) error {
 			}
 			continue
 		}
+		common.NormalizeJSONNumbers(m.Data)
+		m.line = line
 		if err := handle(m); err != nil {
 			return err
 		}
 	}
 	return scanner.Err()
+}
+
+// unmarshalExact is json.Unmarshal without its loss of precision: a number
+// that goes into an interface keeps its text, as a json.Number. As a float64,
+// an id or a cursor past 2^53 would come back as another number.
+func unmarshalExact(data []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("more than one JSON value")
+	}
+	return nil
 }
 
 func allWhitespace(b []byte) bool {
