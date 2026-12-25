@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -47,22 +48,50 @@ func (s sqlStore) change(what, id, statement string, args ...any) error {
 	return checkRowsAffected(result, what, id)
 }
 
+// execer runs a statement on the database, or in a transaction.
+type execer interface {
+	Exec(statement string, args ...any) (sql.Result, error)
+}
+
+// inList is the placeholders of an IN list with these values, which are not
+// empty, and the values as arguments.
+func inList(values []string) (marks string, args []any) {
+	args = make([]any, len(values))
+	for i, v := range values {
+		args[i] = v
+	}
+	return "(?" + strings.Repeat(",?", len(values)-1) + ")", args
+}
+
+// each calls scan for every row of a query.
+func (s sqlStore) each(scan func(scanner) error, query string, args ...any) error {
+	rows, err := s.db.Query(rewritePlaceholders(s.dialect, query), args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close() //nolint:errcheck // rows.Err has what went wrong
+	for rows.Next() {
+		if err := scan(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 // collect reads every row of a query with scan.
 func collect[T any](s sqlStore, scan func(scanner) (*T, error), query string, args ...any) ([]T, error) {
-	rows, err := s.db.Query(rewritePlaceholders(s.dialect, query), args...)
+	var out []T
+	err := s.each(func(row scanner) error {
+		item, err := scan(row)
+		if err == nil {
+			out = append(out, *item)
+		}
+		return err
+	}, query, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close() //nolint:errcheck // rows.Err has what went wrong
-	var out []T
-	for rows.Next() {
-		item, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *item)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // at is a time as the database keeps it: a timestamp, or text in SQLite.

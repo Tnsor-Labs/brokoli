@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -153,11 +152,10 @@ func (s sqlStore) QueryAlerts(q AlertQuery) ([]models.Alert, error) {
 		where += " AND " + filter
 		args = append(args, fargs...)
 	}
-	if n := len(q.AssigneeUserIDs); n > 0 {
-		where += " AND a.assignee_user_id IN (?" + strings.Repeat(",?", n-1) + ")"
-		for _, id := range q.AssigneeUserIDs {
-			args = append(args, id)
-		}
+	if len(q.AssigneeUserIDs) > 0 {
+		marks, ids := inList(q.AssigneeUserIDs)
+		where += " AND a.assignee_user_id IN " + marks
+		args = append(args, ids...)
 	}
 	if q.UnreadOnly {
 		where += " AND a.read_at IS NULL AND r.read_at IS NULL"

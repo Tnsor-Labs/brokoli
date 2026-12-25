@@ -23,6 +23,9 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **The steps and log lines of a run come in the order they happened.** The API returned
+  the steps in an order that depended on their status, or on nothing at all, and on
+  PostgreSQL lines logged in the same instant could change places. #1213. _hc12r_
 - **A run that waits more than once finishes on PostgreSQL.** A run with two `wait` or
   `call` nodes in a row is woken twice, and on a PostgreSQL server with many recorded
   runs the second wake could take the first of them for still waiting, start it once more,
