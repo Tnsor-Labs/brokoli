@@ -445,6 +445,10 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 	runner.acceptedRun = full
 	runner.onStart = nil // it started before it parked
 	runner.skipNodes = succeeded
+	runner.recorded = make(map[string]bool, len(full.NodeRuns))
+	for _, nr := range full.NodeRuns {
+		runner.recorded[nr.NodeID] = true
+	}
 	runner.conditionResults = conditionResults
 	runner.artifactSourceRunIDs = artifactSourceRunIDs
 	runner.pipelineVersion = full.PipelineVersion
