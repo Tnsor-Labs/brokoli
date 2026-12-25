@@ -172,6 +172,21 @@ Records and control messages are typed JSON objects, one per line:
 `{"type":"status","status":"ok"}`, `{"type":"stream","stream":{...}}`,
 `{"type":"error","message":"..."}`.
 
+Two more say what the plugin is doing. They are in the run's log as soon as the plugin
+has written them, so somebody who watches a long read sees how far it is:
+
+- `{"type":"log","level":"info","message":"..."}`, with the level `debug`, `info`, `warn`
+  or `error`. What a plugin writes to stderr is logged too, as `info`.
+- `{"type":"progress","progress":{"current":3,"total":10,"unit":"pages","rows_out":3000}}`.
+  Every field is optional. Leave out `total` when it is not known. `message` adds a text,
+  and `rate` how many units are done per second. This one is logged as
+  `[progress] 3/10 pages (30%) · 3000 rows out`.
+
+Flush stdout after such a line. Most languages keep some kilobytes back when stdout is not
+a terminal, and the line then arrives when the plugin ends: in Python, use
+`print(json.dumps(...), flush=True)`. Brokoli stores every line, so report progress every
+few seconds and not for every record.
+
 The `state` a source returns is its cursor. Brokoli stores it when the whole run
 has succeeded, and passes it to the next run's `read` as `state`. When a later
 node fails, the cursor stays where it was and the next run reads the same rows

@@ -111,7 +111,7 @@ func TestUnitsReadTogetherAreReadByOtherWorkers(t *testing.T) {
 	// The worker resolved the references, as the run would have: a parameter
 	// that looks like one is text, or whoever may start a run could read any
 	// secret.
-	want := "[plugins] [info] note " + recordedSecretMask + " on " + run.StartedAt.Format("2006-01-02") + " from ${interval.start} for acme ${var.token}"
+	want := ": [info] note " + recordedSecretMask + " on " + run.StartedAt.Format("2006-01-02") + " from ${interval.start} for acme ${var.token}"
 	if got := strings.Count(logs, want); got != 3 {
 		t.Errorf("%d units logged %q:\n%s", got, want, logs)
 	}

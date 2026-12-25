@@ -17,12 +17,12 @@ import (
 // one an extension places on Kubernetes or Docker.
 func (r *Runner) runOnExecutor(ctx context.Context, node models.Node, input *common.DataSet, exec extensions.NodeExecutor, attempt int, idempotencyKey string) (*common.DataSet, error) {
 	r.log(node.ID, models.LogLevelInfo, "Dispatching to %s executor", exec.Name())
-	call := r.executorCall(ctx, node, input, attempt, idempotencyKey)
+	call := r.executorCall(ctx, node, exec, input, attempt, idempotencyKey)
 	if reader, ok := exec.(extensions.UnitReader); ok && reader.PlansUnits(call.NodeType) {
 		return r.readInUnits(ctx, node, exec, reader, call)
 	}
 	result, err := exec.Execute(call)
-	return r.executorOutput(node, exec, result, err)
+	return executorOutput(call, node, exec, result, err)
 }
 
 // executorFor is the executor that runs nodes of type t, nil if the engine
@@ -36,7 +36,7 @@ func (r *Runner) executorFor(t models.NodeType) extensions.NodeExecutor {
 	return nil
 }
 
-func (r *Runner) executorCall(ctx context.Context, node models.Node, input *common.DataSet, attempt int, idempotencyKey string) extensions.ExecutionContext {
+func (r *Runner) executorCall(ctx context.Context, node models.Node, exec extensions.NodeExecutor, input *common.DataSet, attempt int, idempotencyKey string) extensions.ExecutionContext {
 	return extensions.ExecutionContext{
 		RunID:      r.run.ID,
 		NodeID:     node.ID,
@@ -47,6 +47,11 @@ func (r *Runner) executorCall(ctx context.Context, node models.Node, input *comm
 		PipelineID: r.pipe.ID,
 
 		CursorConfig: r.cursorConfig(node),
+		Log: func(line string) {
+			if line != "" {
+				r.log(node.ID, models.LogLevelInfo, "[%s] %s", exec.Name(), line)
+			}
+		},
 
 		Attempt:        attempt,
 		IdempotencyKey: idempotencyKey,
@@ -91,11 +96,11 @@ func (r *Runner) authoredNode(id string) *models.Node {
 	return found[0]
 }
 
-// executorOutput logs what an executor said and returns the rows it
-// produced. A failed node's lines are logged too: they say why.
-func (r *Runner) executorOutput(node models.Node, exec extensions.NodeExecutor, result *extensions.ExecutionResult, err error) (*common.DataSet, error) {
+// executorOutput returns the rows an executor produced, and logs the lines it
+// did not log itself. A failed node's are logged too: they say why.
+func executorOutput(call extensions.ExecutionContext, node models.Node, exec extensions.NodeExecutor, result *extensions.ExecutionResult, err error) (*common.DataSet, error) {
 	if result != nil {
-		r.logExecutor(node, exec, result.Logs)
+		logLines(call, result.Logs)
 	}
 	if err != nil {
 		return nil, err
@@ -119,12 +124,22 @@ func (r *Runner) executorOutput(node models.Node, exec extensions.NodeExecutor, 
 	return nil, nil
 }
 
-func (r *Runner) logExecutor(node models.Node, exec extensions.NodeExecutor, lines []string) {
+func logLines(call extensions.ExecutionContext, lines []string) {
 	for _, line := range lines {
+		call.Log(line)
+	}
+}
+
+// forUnit is call for one unit. Its lines say so, because those of units that
+// are read at the same time come mixed.
+func forUnit(call extensions.ExecutionContext, unit extensions.Unit) extensions.ExecutionContext {
+	log := call.Log
+	call.Log = func(line string) {
 		if line != "" {
-			r.log(node.ID, models.LogLevelInfo, "[%s] %s", exec.Name(), line)
+			log("unit " + unit.ID + ": " + line)
 		}
 	}
+	return call
 }
 
 // unitColumn is the column of a planned unit's item that holds its id, which
@@ -169,7 +184,7 @@ func (r *Runner) readInUnits(ctx context.Context, node models.Node, exec extensi
 	remote := authored != nil
 	out, err := r.fanOut(ctx, node, cfg, items, call.Attempt, remote, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
 		return r.executeMappedInstance(ctx, node, call.Attempt, i, key, len(items), seconds(), remote, func(ctx context.Context, fencing int64, _ bool) (*common.DataSet, string, error) {
-			unit, unitCall := plan.Units[i], call
+			unit := plan.Units[i]
 			if unit.Label != "" {
 				r.log(node.ID, models.LogLevelInfo, "unit %s: %s", unit.ID, unit.Label)
 			}
@@ -183,10 +198,11 @@ func (r *Runner) readInUnits(ctx context.Context, node models.Node, exec extensi
 				}, seconds(), []string{capability})
 				return ds, "", err
 			}
+			unitCall := forUnit(call, unit)
 			unitCall.Context = ctx
 			unitCall.IdempotencyKey += ":" + key
 			result, err := reader.ReadUnit(unitCall, plan, unit)
-			ds, err := r.executorOutput(node, exec, result, err)
+			ds, err := executorOutput(unitCall, node, exec, result, err)
 			return ds, "", err
 		})
 	})
@@ -194,7 +210,7 @@ func (r *Runner) readInUnits(ctx context.Context, node models.Node, exec extensi
 		return nil, err
 	}
 	lines, err := reader.CompleteUnits(call, plan)
-	r.logExecutor(node, exec, lines)
+	logLines(call, lines)
 	return out, err
 }
 
@@ -207,7 +223,7 @@ func (r *Runner) unitPlan(ctx context.Context, node models.Node, exec extensions
 	}
 	plan, err := reader.PlanUnits(call)
 	if plan != nil {
-		r.logExecutor(node, exec, plan.Logs)
+		logLines(call, plan.Logs)
 	}
 	if err != nil {
 		return nil, err

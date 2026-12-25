@@ -133,3 +133,13 @@ The units of a source are sent to other workers as ADR-017 instances, when the n
 **The plan stays with the run.** The run that planned completes the units and stores the cursor, as before. A worker reads a unit and settles its attempt, and writes the plugin's log lines to the run's log.
 
 Showing progress live is what remains on #39.
+
+## Update, 2026-12-25: what a plugin says is shown at once
+
+`extensions.ExecutionContext` has a `Log` function, and the plugin manager gives it every log and progress line as it arrives. This lifts the limitation noted under the first update. An executor that does not use it returns its lines in `ExecutionResult.Logs`, as before.
+
+It is one function for text, not a sink for typed progress. The run log is where a person looks, it is already stored, streamed to the browser and masked, and a worker that reads a unit for another one writes to it too. A progress bar would need the numbers as an event of their own. That can be added next to `Log` when a view exists that shows it.
+
+Units that are read at the same time write at the same time, so each of their lines starts with the unit's id.
+
+With this, all milestones of #39 are done.
