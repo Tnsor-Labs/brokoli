@@ -163,7 +163,7 @@ func executeSourceAPIPageWorkOrder(ctx context.Context, wo *extensions.InstanceW
 	// several pages of one run can be in flight on this worker -- and
 	// masks its error before returning it.
 	scope := secrets.Scope{WorkspaceID: wo.WorkspaceID, RunID: "workorder:" + common.NewID()}
-	defer dropRunRedactions(scope.RunID)
+	defer dropRunSecretState(scope.RunID)
 	defer func() {
 		if err != nil {
 			if masked := redactRun(scope.RunID, err.Error()); masked != err.Error() {
@@ -232,31 +232,25 @@ func executeSourceAPIPageWorkOrder(ctx context.Context, wo *extensions.InstanceW
 // renewing it independently of job-queue redelivery), so a retry with the
 // same FencingGeneration the job already carries is safe and meaningful,
 // not a stale token.
-func ExecuteInstanceJob(s store.Store, artifacts ArtifactStore, job extensions.RunJob) error {
-	return ExecuteInstanceJobResolving(s, artifacts, nil, job)
-}
-
-// ExecuteInstanceJobResolving is ExecuteInstanceJob on a worker that can
-// resolve connections with cr; see ExecuteInstanceWorkOrderResolving.
-func ExecuteInstanceJobResolving(s store.Store, artifacts ArtifactStore, cr *ConnectionResolver, job extensions.RunJob) error {
+func (e *Engine) ExecuteInstanceJob(job extensions.RunJob) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	if cancelled, err := runCancellationRequested(s, job.RunID); err != nil {
+	if cancelled, err := runCancellationRequested(e.store, job.RunID); err != nil {
 		return fmt.Errorf("execute instance job: check run cancellation: %w", err)
 	} else if cancelled {
 		cancel()
 	}
-	go watchRunCancellation(ctx, cancel, s, job.RunID)
+	go watchRunCancellation(ctx, cancel, e.store, job.RunID)
 
-	return executeInstanceJobContext(ctx, s, artifacts, cr, job)
+	return e.executeInstanceJobContext(ctx, job)
 }
 
-func executeInstanceJobContext(ctx context.Context, s store.Store, artifacts ArtifactStore, cr *ConnectionResolver, job extensions.RunJob) error {
+func (e *Engine) executeInstanceJobContext(ctx context.Context, job extensions.RunJob) error {
 	if job.WorkOrder == nil {
 		return fmt.Errorf("execute instance job: job %s has no work order", job.ID)
 	}
-	attemptStore, ok := s.(store.ExecutionAttemptStore)
+	attemptStore, ok := e.store.(store.ExecutionAttemptStore)
 	if !ok {
 		return fmt.Errorf("execute instance job: store does not support execution attempts")
 	}
@@ -269,10 +263,13 @@ func executeInstanceJobContext(ctx context.Context, s store.Store, artifacts Art
 	// ExecuteInstanceWorkOrderContext itself.
 	var result *common.DataSet
 	var execErr error
-	if job.WorkOrder.NodeType == string(models.NodeTypeTask) {
-		result, execErr = ExecuteTaskWorkOrderWithArtifacts(ctx, s, artifacts, job.RunID, job.NodeID, job.WorkOrder)
-	} else {
-		result, execErr = ExecuteInstanceWorkOrderResolving(ctx, job.WorkOrder, cr)
+	switch {
+	case job.WorkOrder.NodeType == string(models.NodeTypeTask):
+		result, execErr = ExecuteTaskWorkOrderWithArtifacts(ctx, e.store, e.ArtifactStore, job.RunID, job.NodeID, job.WorkOrder)
+	case job.WorkOrder.Unit != nil:
+		result, execErr = e.readUnit(ctx, job)
+	default:
+		result, execErr = ExecuteInstanceWorkOrderResolving(ctx, job.WorkOrder, e.ConnResolver)
 	}
 	if execErr != nil {
 		if failErr := attemptStore.FailAttempt(job.RunID, job.NodeID, job.InstanceKey, job.Attempt, job.FencingGeneration, execErr.Error()); failErr != nil {
@@ -281,7 +278,7 @@ func executeInstanceJobContext(ctx context.Context, s store.Store, artifacts Art
 		return nil
 	}
 
-	if artifacts == nil {
+	if e.ArtifactStore == nil {
 		reason := "execute instance job: no artifact store configured on this worker"
 		if failErr := attemptStore.FailAttempt(job.RunID, job.NodeID, job.InstanceKey, job.Attempt, job.FencingGeneration, reason); failErr != nil {
 			return fmt.Errorf("%s, and settling that failure also failed: %w", reason, failErr)
@@ -294,7 +291,7 @@ func executeInstanceJobContext(ctx context.Context, s store.Store, artifacts Art
 	// already completed while this attempt was still in flight, and this
 	// write must not clobber that result. See FencedArtifactWriter's own
 	// doc comment.
-	if fenced, ok := artifacts.(FencedArtifactWriter); ok {
+	if fenced, ok := e.ArtifactStore.(FencedArtifactWriter); ok {
 		written, writeErr := fenced.WriteArtifactFenced(job.RunID, job.NodeID, job.InstanceKey, result, job.Attempt, job.FencingGeneration)
 		if writeErr != nil {
 			reason := fmt.Sprintf("failed to persist instance result: %v", writeErr)
@@ -308,7 +305,7 @@ func executeInstanceJobContext(ctx context.Context, s store.Store, artifacts Art
 			// report — there is nothing left to settle.
 			return nil
 		}
-	} else if writeErr := artifacts.WriteArtifact(job.RunID, job.NodeID, job.InstanceKey, result); writeErr != nil {
+	} else if writeErr := e.ArtifactStore.WriteArtifact(job.RunID, job.NodeID, job.InstanceKey, result); writeErr != nil {
 		reason := fmt.Sprintf("failed to persist instance result: %v", writeErr)
 		if failErr := attemptStore.FailAttempt(job.RunID, job.NodeID, job.InstanceKey, job.Attempt, job.FencingGeneration, reason); failErr != nil {
 			return fmt.Errorf("execute instance job: %s, and settling that failure also failed: %w", reason, failErr)
@@ -319,6 +316,44 @@ func executeInstanceJobContext(ctx context.Context, s store.Store, artifacts Art
 		return fmt.Errorf("execute instance job: failed to settle completed instance: %w", err)
 	}
 	return nil
+}
+
+// readUnit reads one unit of a source for a run that another worker
+// executes. A runner of its own prepares the node, so its references and its
+// connection resolve, and its log is masked, as they are in that run.
+func (e *Engine) readUnit(ctx context.Context, job extensions.RunJob) (_ *common.DataSet, err error) {
+	wo := job.WorkOrder
+	r := e.newRunRunner(&models.Pipeline{ID: job.PipelineID, OrgID: job.OrgID, WorkspaceID: wo.WorkspaceID})
+	r.run = &models.Run{ID: job.RunID, DataIntervalStart: wo.Unit.IntervalStart, DataIntervalEnd: wo.Unit.IntervalEnd}
+	// Not the run's id: this process may be reading other units of the run,
+	// or executing it, and this drops what is filed under the id.
+	r.secretsID = "workorder:" + common.NewID()
+	defer dropRunSecretState(r.secretsID)
+	defer r.flushLogs()
+	defer func() {
+		if err != nil {
+			err = errors.New(r.redact(err.Error()))
+		}
+	}()
+	r.resolveVariablesWith(wo.RunParams, wo.Unit.RunStartedAt)
+
+	node, err := r.prepareNode(models.Node{ID: job.NodeID, Type: models.NodeType(wo.NodeType), Name: wo.Unit.NodeName, Config: wo.Config})
+	if err != nil {
+		return nil, err
+	}
+	exec := r.executorFor(node.Type)
+	reader, ok := exec.(extensions.UnitReader)
+	if !ok {
+		return nil, fmt.Errorf("this worker has nothing that reads %s in units", node.Type)
+	}
+	if wo.TimeoutSeconds > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(wo.TimeoutSeconds)*time.Second)
+		defer cancel()
+	}
+	call := r.executorCall(ctx, node.Node, nil, job.Attempt, job.IdempotencyKey)
+	result, err := reader.ReadUnit(call, &extensions.UnitPlan{State: wo.Unit.State, NextState: wo.Unit.NextState}, wo.Unit.Unit)
+	return r.executorOutput(node.Node, exec, result, err)
 }
 
 func runCancellationRequested(s store.Store, runID string) (bool, error) {

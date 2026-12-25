@@ -53,7 +53,9 @@ func (q *recordingPageQueue) Enqueue(job extensions.RunJob) error {
 	if err := json.Unmarshal(wire, &received); err != nil {
 		return err
 	}
-	go func() { _ = ExecuteInstanceJobResolving(q.store, q.artifacts, q.resolver, received) }()
+	go func() {
+		_ = (&Engine{store: q.store, ArtifactStore: q.artifacts, ConnResolver: q.resolver}).ExecuteInstanceJob(received)
+	}()
 	return nil
 }
 func (q *recordingPageQueue) Dequeue() (extensions.RunJob, error) {

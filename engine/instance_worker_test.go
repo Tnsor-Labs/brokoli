@@ -217,7 +217,7 @@ func runFakeInstanceWorkerLoop(t *testing.T, q *channelJobQueue, s store.Store, 
 		if err != nil {
 			return // extensions.ErrQueueClosed
 		}
-		if execErr := ExecuteInstanceJob(s, artifacts, job); execErr != nil {
+		if execErr := (&Engine{store: s, ArtifactStore: artifacts}).ExecuteInstanceJob(job); execErr != nil {
 			t.Logf("fake worker: instance job failed: %v", execErr)
 		}
 	}
@@ -341,7 +341,7 @@ func TestExecuteInstanceJob_ScriptFailureSettlesAttemptFailedAndAcksJob(t *testi
 			NodeType: "code", Script: `raise ValueError("boom")`, TimeoutSeconds: 5,
 		},
 	}
-	if err := ExecuteInstanceJob(real, artifacts, job); err != nil {
+	if err := (&Engine{store: real, ArtifactStore: artifacts}).ExecuteInstanceJob(job); err != nil {
 		t.Fatalf("ExecuteInstanceJob returned an error for a script failure — a script failing is not a job-queue-level failure: %v", err)
 	}
 
@@ -412,7 +412,7 @@ func TestExecuteInstanceJob_StaleAttemptDoesNotClobberWinningArtifact(t *testing
 
 	runJob := func(attempt int, gen int64, script string) error {
 		t.Helper()
-		return executeInstanceJobContext(context.Background(), realStore, artifacts, nil, extensions.RunJob{
+		return (&Engine{store: realStore, ArtifactStore: artifacts}).executeInstanceJobContext(context.Background(), extensions.RunJob{
 			ID: "job-stale", RunID: "run-stale", NodeID: "source", InstanceKey: "page-0",
 			Attempt: attempt, FencingGeneration: gen,
 			WorkOrder: &extensions.InstanceWorkOrder{NodeType: "code", Script: script, TimeoutSeconds: 5},
@@ -483,7 +483,7 @@ func TestExecuteInstanceJob_CancellationStopsRunningWorkOrder(t *testing.T) {
 	}
 	artifacts := NewLocalDiskArtifactStore(t.TempDir())
 	done := make(chan error, 1)
-	go func() { done <- ExecuteInstanceJob(real, artifacts, job) }()
+	go func() { done <- (&Engine{store: real, ArtifactStore: artifacts}).ExecuteInstanceJob(job) }()
 
 	time.Sleep(100 * time.Millisecond)
 	requested, err := real.RequestRunCancel("run-cancel")

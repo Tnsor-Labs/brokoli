@@ -344,6 +344,12 @@ var serveCmd = &cobra.Command{
 			// queue, branching on job.WorkOrder != nil.
 			if instanceDispatchEnabled() {
 				eng.InstanceJobQueue = Extensions.JobQueue
+				// The worker loop below takes from this queue, so at least
+				// one worker has the plugins of the runs it executes. The
+				// queue must keep a unit from the workers that do not.
+				if _, ok := Extensions.JobQueue.(extensions.CapabilityJobQueue); ok && RunMode == "worker" {
+					eng.UnitJobQueue = Extensions.JobQueue
+				}
 				log.Printf("Instance-level remote dispatch enabled (mode: %s)", RunMode)
 			}
 		}
@@ -771,7 +777,7 @@ var serveCmd = &cobra.Command{
 							defer cancelRenew()
 							go renewJobClaim(renewCtx, renewer, j.ID)
 						}
-						if execErr := engine.ExecuteInstanceJobResolving(s, eng.ArtifactStore, eng.ConnResolver, j); execErr != nil {
+						if execErr := eng.ExecuteInstanceJob(j); execErr != nil {
 							log.Printf("Worker: instance job failed: %v", execErr)
 							if settleErr := Extensions.JobQueue.Fail(j.ID, execErr); settleErr != nil {
 								log.Printf("Worker: fail instance job %s: %v", j.ID, settleErr)
@@ -959,10 +965,16 @@ func (n *nativeCapabilitySource) advertised() []string {
 // workerCapabilities is what a worker running eng tells the queue it can run,
 // given its native drivers.
 func workerCapabilities(eng *engine.Engine, native []string) []string {
-	if eng.PipelineApplier == nil {
-		return native
+	caps := slices.Clone(native)
+	if eng.PipelineApplier != nil {
+		caps = append(caps, models.FeatureGenerators)
 	}
-	return append(slices.Clone(native), models.FeatureGenerators)
+	for _, exec := range eng.Executors {
+		if dispatcher, ok := exec.(extensions.UnitDispatcher); ok {
+			caps = append(caps, dispatcher.Capabilities()...)
+		}
+	}
+	return caps
 }
 
 // wireGenerators gives eng what generators need besides what the API server

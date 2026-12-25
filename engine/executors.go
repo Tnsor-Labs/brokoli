@@ -3,18 +3,40 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/store"
 )
 
 // runOnExecutor runs a node the engine does not run itself: a plugin's, or
 // one an extension places on Kubernetes or Docker.
 func (r *Runner) runOnExecutor(ctx context.Context, node models.Node, input *common.DataSet, exec extensions.NodeExecutor, attempt int, idempotencyKey string) (*common.DataSet, error) {
 	r.log(node.ID, models.LogLevelInfo, "Dispatching to %s executor", exec.Name())
-	call := extensions.ExecutionContext{
+	call := r.executorCall(ctx, node, input, attempt, idempotencyKey)
+	if reader, ok := exec.(extensions.UnitReader); ok && reader.PlansUnits(call.NodeType) {
+		return r.readInUnits(ctx, node, exec, reader, call)
+	}
+	result, err := exec.Execute(call)
+	return r.executorOutput(node, exec, result, err)
+}
+
+// executorFor is the executor that runs nodes of type t, nil if the engine
+// runs them itself or nothing does.
+func (r *Runner) executorFor(t models.NodeType) extensions.NodeExecutor {
+	for _, exec := range r.executors {
+		if exec != nil && exec.CanHandle(string(t)) {
+			return exec
+		}
+	}
+	return nil
+}
+
+func (r *Runner) executorCall(ctx context.Context, node models.Node, input *common.DataSet, attempt int, idempotencyKey string) extensions.ExecutionContext {
+	return extensions.ExecutionContext{
 		RunID:      r.run.ID,
 		NodeID:     node.ID,
 		NodeType:   string(node.Type),
@@ -29,11 +51,6 @@ func (r *Runner) runOnExecutor(ctx context.Context, node models.Node, input *com
 		// extensions.ExecutionContext's doc comment.
 		Context: ctx,
 	}
-	if reader, ok := exec.(extensions.UnitReader); ok && reader.PlansUnits(call.NodeType) {
-		return r.readInUnits(ctx, node, exec, reader, call)
-	}
-	result, err := exec.Execute(call)
-	return r.executorOutput(node, exec, result, err)
 }
 
 // executorOutput logs what an executor said and returns the rows it
@@ -103,18 +120,33 @@ func (r *Runner) readInUnits(ctx context.Context, node models.Node, exec extensi
 		MaxInstances: limits.MaxItems, maxInstancesDeclared: true,
 		KeyColumn: unitColumn, MaxParallel: parallel, OnItemFailure: onItemFailureFail, limits: limits,
 	}
-	timeout := defaultNodeTimeout
-	if deadline, ok := ctx.Deadline(); ok {
-		timeout = time.Until(deadline)
+	seconds := func() int {
+		timeout := defaultNodeTimeout
+		if deadline, ok := ctx.Deadline(); ok {
+			timeout = time.Until(deadline)
+		}
+		return int(timeout.Seconds())
 	}
-	out, err := r.fanOut(ctx, node, cfg, items, call.Attempt, false, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
-		return r.executeMappedInstance(ctx, node, call.Attempt, i, key, len(items), int(timeout.Seconds()), false, func(ctx context.Context, _ int64, _ bool) (*common.DataSet, string, error) {
+	authored, capability := r.remoteUnits(ctx, node, exec, parallel)
+	remote := authored != nil
+	out, err := r.fanOut(ctx, node, cfg, items, call.Attempt, remote, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
+		return r.executeMappedInstance(ctx, node, call.Attempt, i, key, len(items), seconds(), remote, func(ctx context.Context, fencing int64, _ bool) (*common.DataSet, string, error) {
 			unit, unitCall := plan.Units[i], call
-			unitCall.Context = ctx
-			unitCall.IdempotencyKey += ":" + key
 			if unit.Label != "" {
 				r.log(node.ID, models.LogLevelInfo, "unit %s: %s", unit.ID, unit.Label)
 			}
+			if remote {
+				ds, err := r.dispatchWorkOrder(r.unitJobQueue, node.ID, call.Attempt, key, fencing, &extensions.InstanceWorkOrder{
+					NodeType: string(node.Type), Config: authored.Config, WorkspaceID: r.workspaceID(), TimeoutSeconds: seconds(), RunParams: r.varCtx.Params,
+					Unit: &extensions.UnitWorkOrder{
+						Unit: unit, State: plan.State, NextState: plan.NextState, NodeName: node.Name,
+						RunStartedAt: r.varCtx.StartedAt, IntervalStart: r.varCtx.IntervalStart, IntervalEnd: r.varCtx.IntervalEnd,
+					},
+				}, seconds(), []string{capability})
+				return ds, "", err
+			}
+			unitCall.Context = ctx
+			unitCall.IdempotencyKey += ":" + key
 			result, err := reader.ReadUnit(unitCall, plan, unit)
 			ds, err := r.executorOutput(node, exec, result, err)
 			return ds, "", err
@@ -144,6 +176,26 @@ func (r *Runner) unitPlan(ctx context.Context, node models.Node, exec extensions
 	}
 	r.unitPlans.Store(key, plan)
 	return plan, nil
+}
+
+// remoteUnits decides whether other workers read the units of node, and is
+// then the node as the pipeline has it, without the secrets that resolving it
+// writes into the config, and what a worker needs to read one. The units are
+// read here if they are read one at a time, which another worker would not
+// make faster, and inside a group: a worker's result is found by node id,
+// which every item of the group shares.
+func (r *Runner) remoteUnits(ctx context.Context, node models.Node, exec extensions.NodeExecutor, parallel int) (authored *models.Node, capability string) {
+	dispatcher, ok := exec.(extensions.UnitDispatcher)
+	_, hasAttempts := r.store.(store.ExecutionAttemptStore)
+	if !ok || !hasAttempts || r.unitJobQueue == nil || r.dryRun || parallel == 1 || itemScope(ctx) != "" {
+		return nil, ""
+	}
+	i := slices.IndexFunc(r.pipe.Nodes, func(n models.Node) bool { return n.ID == node.ID })
+	capability = dispatcher.UnitCapability(string(node.Type))
+	if i < 0 || capability == "" {
+		return nil, ""
+	}
+	return &r.pipe.Nodes[i], capability
 }
 
 // unitConcurrency is how many units are read at once: the setting a

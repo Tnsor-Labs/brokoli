@@ -123,7 +123,7 @@ type sourcePageRetryQueue struct {
 }
 
 func (q *sourcePageRetryQueue) Enqueue(job extensions.RunJob) error {
-	go func() { _ = ExecuteInstanceJob(q.store, q.artifacts, job) }()
+	go func() { _ = (&Engine{store: q.store, ArtifactStore: q.artifacts}).ExecuteInstanceJob(job) }()
 	return nil
 }
 func (q *sourcePageRetryQueue) Dequeue() (extensions.RunJob, error) {

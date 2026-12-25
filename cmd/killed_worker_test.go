@@ -19,6 +19,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/plugins"
 	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
@@ -62,13 +63,23 @@ func (q *fileQueue) Enqueue(job extensions.RunJob) error {
 	return err
 }
 
-func (q *fileQueue) Dequeue() (job extensions.RunJob, err error) {
+func (q *fileQueue) Dequeue() (extensions.RunJob, error) {
+	return q.DequeueForCapabilities(func() []string { return nil })
+}
+
+func (q *fileQueue) DequeueForCapabilities(advertised func() []string) (job extensions.RunJob, err error) {
 	for {
 		var body string
 		now := time.Now()
-		err := q.db.QueryRow(`UPDATE jobs SET claimed_by = ?, claimed_until = ?, deliveries = deliveries + 1
-			WHERE id = (SELECT id FROM jobs WHERE settled_by = 0 AND claimed_until < ? ORDER BY rowid LIMIT 1)
-			RETURNING body`, os.Getpid(), now.Add(claimVisibility).UnixMilli(), now.UnixMilli()).Scan(&body)
+		has, err := json.Marshal(append([]string{}, advertised()...))
+		if err != nil {
+			return job, err
+		}
+		err = q.db.QueryRow(`UPDATE jobs SET claimed_by = ?, claimed_until = ?, deliveries = deliveries + 1
+			WHERE id = (SELECT id FROM jobs WHERE settled_by = 0 AND claimed_until < ? AND NOT EXISTS (
+				SELECT 1 FROM json_each(body, '$.required_capabilities') WHERE value NOT IN (SELECT value FROM json_each(?))
+			) ORDER BY rowid LIMIT 1)
+			RETURNING body`, os.Getpid(), now.Add(claimVisibility).UnixMilli(), now.UnixMilli(), string(has)).Scan(&body)
 		if errors.Is(err, sql.ErrNoRows) {
 			time.Sleep(20 * time.Millisecond)
 			continue
@@ -114,14 +125,15 @@ func (q *fileQueue) Close() error { return q.db.Close() }
 const (
 	killedWorkerDir  = "BROKOLI_TEST_WORKER_DIR"
 	killedWorkerPort = "BROKOLI_TEST_WORKER_PORT"
+	workerPlugins    = "BROKOLI_TEST_WORKER_PLUGINS"
 )
 
 // TestServeWorkerProcess is not a test of its own: it is the worker process
-// that TestAKilledWorkersItemIsFinishedByAnother starts.
+// that the tests with startWorker start.
 func TestServeWorkerProcess(t *testing.T) {
 	dir := os.Getenv(killedWorkerDir)
 	if dir == "" {
-		t.Skip("run by TestAKilledWorkersItemIsFinishedByAnother")
+		t.Skip("run by the tests that need a worker process")
 	}
 	queue, err := openFileQueue(filepath.Join(dir, "queue.db"))
 	if err != nil {
@@ -130,6 +142,13 @@ func TestServeWorkerProcess(t *testing.T) {
 	jobClaimRenewInterval = claimVisibility / 4
 	Extensions = extensions.DefaultRegistry()
 	Extensions.JobQueue = queue
+	if dir := os.Getenv(workerPlugins); dir != "" {
+		mgr, err := plugins.NewManager(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		Extensions.Executors = []extensions.NodeExecutor{mgr}
+	}
 	rootCmd.SetArgs([]string{"serve", "--mode", "worker", "--db", filepath.Join(dir, "brokoli.db"), "--port", os.Getenv(killedWorkerPort)})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatal(err)
@@ -141,7 +160,7 @@ type workerProcess struct {
 	log bytes.Buffer
 }
 
-func startWorker(t *testing.T, dir string, port int) *workerProcess {
+func startWorker(t *testing.T, dir string, port int, env ...string) *workerProcess {
 	t.Helper()
 	w := &workerProcess{cmd: exec.Command(os.Args[0], "-test.run=^TestServeWorkerProcess$", "-test.v")}
 	w.cmd.Env = append(os.Environ(),
@@ -154,6 +173,7 @@ func startWorker(t *testing.T, dir string, port int) *workerProcess {
 		"BROKOLI_JWT_SECRET=a-secret-for-this-test-0123456789abcdef",
 		"HOME="+dir,
 	)
+	w.cmd.Env = append(w.cmd.Env, env...)
 	w.cmd.Stdout, w.cmd.Stderr = &w.log, &w.log
 	if err := w.cmd.Start(); err != nil {
 		t.Fatal(err)

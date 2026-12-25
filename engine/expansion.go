@@ -1255,6 +1255,10 @@ func remoteTimeoutReason(instanceKey string, required []string, waited time.Dura
 }
 
 func (r *Runner) dispatchInstanceWorkOrderRemotely(nodeID string, nodeAttempt int, instanceKey string, execFencingGen int64, workOrder *extensions.InstanceWorkOrder, timeoutSec int, extraCapabilities []string) (*common.DataSet, error) {
+	return r.dispatchWorkOrder(r.instanceJobQueue, nodeID, nodeAttempt, instanceKey, execFencingGen, workOrder, timeoutSec, extraCapabilities)
+}
+
+func (r *Runner) dispatchWorkOrder(queue extensions.JobQueue, nodeID string, nodeAttempt int, instanceKey string, execFencingGen int64, workOrder *extensions.InstanceWorkOrder, timeoutSec int, extraCapabilities []string) (*common.DataSet, error) {
 	execAttemptStore, ok := r.store.(store.ExecutionAttemptStore)
 	if !ok {
 		// Cannot happen through executeExpansionInstance's own call site
@@ -1290,7 +1294,7 @@ func (r *Runner) dispatchInstanceWorkOrderRemotely(nodeID string, nodeAttempt in
 		RequiredCapabilities: append(append([]string(nil), r.requiredCapabilities...), extraCapabilities...),
 		WorkOrder:            workOrder,
 	}
-	if err := r.instanceJobQueue.Enqueue(job); err != nil {
+	if err := queue.Enqueue(job); err != nil {
 		return nil, fmt.Errorf("enqueue remote instance dispatch for %s: %w", instanceKey, err)
 	}
 

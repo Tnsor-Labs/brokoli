@@ -130,6 +130,16 @@ type UnitReader interface {
 	CompleteUnits(ctx ExecutionContext, plan *UnitPlan) ([]string, error)
 }
 
+// UnitDispatcher is an optional interface of a UnitReader whose units another
+// worker can read.
+type UnitDispatcher interface {
+	// UnitCapability is what a worker must advertise to read units of
+	// nodeType.
+	UnitCapability(nodeType string) string
+	// Capabilities is what a worker that has this executor advertises.
+	Capabilities() []string
+}
+
 // UnitPlan is how a source's read is divided. It is plain data, so a unit
 // can be handed to another process.
 type UnitPlan struct {
@@ -144,11 +154,11 @@ type UnitPlan struct {
 // Unit is one part of a source's read.
 type Unit struct {
 	// ID names the unit within its plan.
-	ID string
+	ID string `json:"id"`
 	// Label describes it to a person, and may be empty.
-	Label string
+	Label string `json:"label,omitempty"`
 	// Params is what the source needs to read this unit.
-	Params map[string]any
+	Params map[string]any `json:"params"`
 }
 
 // ExecutionContext passed to a NodeExecutor.
@@ -599,6 +609,9 @@ type InstanceWorkOrder struct {
 	// It carries connection references rather than resolved credentials; the
 	// worker resolves them in the owning workspace before executing.
 	Migrate *MigrateWorkOrder `json:"migrate,omitempty"`
+	// Unit is one unit of a source that the worker's executor for NodeType
+	// reads (UnitReader).
+	Unit *UnitWorkOrder `json:"unit,omitempty"`
 	// OrgID is the owning pipeline's tenant (mirrors RunJob.OrgID). Added
 	// for ADR-033's task-node dispatch: a remote claimant fetching a
 	// task-bundle/v2 archive needs the org to scope
@@ -711,6 +724,23 @@ type InstanceWorkOrder struct {
 	// WorkspaceID is the owning pipeline's workspace: the scope a worker
 	// resolves a conn_id in, the one the dispatcher would have used.
 	WorkspaceID string `json:"workspace_id,omitempty"`
+}
+
+// UnitWorkOrder is a unit, and what its worker needs of the plan and of the
+// run it is from. The work order's Config is the node's as it was written:
+// the worker resolves its ${...} references and its connection, so no secret
+// is on the queue.
+type UnitWorkOrder struct {
+	Unit      Unit           `json:"unit"`
+	State     map[string]any `json:"state"`
+	NextState map[string]any `json:"next_state"`
+	NodeName  string         `json:"node_name,omitempty"`
+
+	// What the references resolve to, besides stored variables and the work
+	// order's RunParams.
+	RunStartedAt  time.Time  `json:"run_started_at"`
+	IntervalStart *time.Time `json:"interval_start,omitempty"`
+	IntervalEnd   *time.Time `json:"interval_end,omitempty"`
 }
 
 // MigrateWorkOrder is the credential-free payload for one migrate partition.

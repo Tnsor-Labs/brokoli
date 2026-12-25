@@ -11,6 +11,14 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **The units of a plugin source are read by several workers.** With
+  `execution.max_concurrency` above 1 and workers started with
+  `BROKOLI_INSTANCE_DISPATCH=1`, the units of one run are spread over the workers that have
+  the same version of the plugin, instead of being read by the worker that has the run. The
+  credentials stay out of the job queue: each worker resolves them. #39. _hc12r_
+
 ### Changed
 
 - **An overwrite without rows empties the table, always.** When a `sink_db` or a `migrate`
@@ -68,6 +76,10 @@ reconstruct from git archaeology.
 - **A run that waited shows what its steps did.** After a `wait` or a `call`, every step
   that had finished before it was shown as skipped, with no rows. It keeps its status and
   its row count now, and its output is not stored a second time. _hc12r_
+
+- **A worker forgets the secrets of a page it has fetched.** A worker that fetched a page of
+  a paginated source for another one's run, over a connection whose credentials are in a
+  secret store, kept their values in memory until it stopped. _hc12r_
 
 ### Removed
 

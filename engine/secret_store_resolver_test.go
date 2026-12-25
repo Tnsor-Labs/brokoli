@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/identity"
 	"github.com/Tnsor-Labs/brokoli/pkg/netguard"
@@ -265,4 +266,37 @@ func TestRunResolvesSecretStoreReferences(t *testing.T) {
 	if req := f.tokens.reqs[len(f.tokens.reqs)-1]; req.RunID != run.ID || req.NodeID != "api" {
 		t.Fatalf("the token was not requested for this run and node: %+v", req)
 	}
+}
+
+// A page is fetched under an id of its own, which no run ends.
+func TestAWorkerForgetsTheSecretsOfAPage(t *testing.T) {
+	f := newStoreFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pass, _ := r.BasicAuth(); pass != "warehouse-pw-0123" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"id":1}]`))
+	}))
+	defer srv.Close()
+	now := time.Now().UTC()
+	if err := f.st.CreateConnection(&models.Connection{
+		ID: "api", ConnID: "partner-api", Type: models.ConnTypeHTTP, Host: "unused.invalid", Login: "loader",
+		PasswordRef: "secret://vault-prod/warehouse/loader#password", WorkspaceID: "ws-a", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := ExecuteInstanceWorkOrderResolving(t.Context(), &extensions.InstanceWorkOrder{
+		NodeType: string(models.NodeTypeSourceAPI), WorkspaceID: "ws-a", SourceType: "rest", PageURL: srv.URL,
+		Config: map[string]any{"url": srv.URL, "conn_id": "partner-api"},
+	}, NewConnectionResolver(f.st, f.chain))
+	if err != nil || len(ds.Rows) != 1 {
+		t.Fatalf("page: %+v, %v", ds, err)
+	}
+	runSecretCaches.Range(func(key, _ any) bool {
+		if strings.HasPrefix(key.(string), "workorder:") {
+			t.Errorf("the worker still holds the secrets of %v", key)
+		}
+		return true
+	})
 }

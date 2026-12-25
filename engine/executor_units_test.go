@@ -24,6 +24,7 @@ dir='%s'
 read -r params
 offset=$(printf '%%s' "$params" | sed -n 's/.*"unit":{"id":"\([a-z]*\)"}.*/\1/p')
 state=$(printf '%%s' "$params" | sed -n 's/.*"state":{"upto":\([0-9]*\)}.*/\1/p')
+note=$(echo "$params" | sed -n 's/.*"note":"\([^"]*\)".*/\1/p')
 echo "$1 $offset from ${state:-start}" >> "$dir/calls"
 case "$1" in
 plan)
@@ -46,9 +47,10 @@ read)
         echo '{"type":"work_unit","work_unit":{"unit_id":"late","params":{"id":"late"}}}' > "$dir/units"
         [ ! -d "$dir/reading" ] || rmdir "$dir/reading"
         echo '{"type":"log","level":"info","message":"the source hung up"}'
-        echo '{"type":"error","message":"read refused"}'
+        echo '{"type":"error","message":"read refused '"$note"'"}'
         exit 1
     fi
+    [ -z "$note" ] || echo '{"type":"log","level":"info","message":"note '"$note"'"}'
     printf '{"type":"record","data":{"unit":"%%s"}}\n' "$offset"
     [ ! -d "$dir/reading" ] || rmdir "$dir/reading"
     ;;
