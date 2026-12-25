@@ -21,6 +21,14 @@ reconstruct from git archaeology.
   `quality_check` before the sink, with the rule `row_count`, `min: 1` and
   `on_failure: block`: the run then stops there. #1212. _hc12r_
 
+### Removed
+
+- **`brokoli dev`.** It said that it would send every saved pipeline file to the server,
+  and never sent one: it called an option and a command that do not exist. Start the
+  server with `brokoli serve`, and deploy with an SDK: `brokoli deploy pipeline.py --watch`
+  does what this command promised, from the next version of the Python and TypeScript
+  SDKs. #1175. _hc12r_
+
 ## [0.32.1] - 2026-12-25
 
 ### Fixed
