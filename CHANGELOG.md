@@ -48,6 +48,13 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A node in a group with too many inputs is refused.** A `join` with three inputs, or a
+  `contract_gate` with two, was refused outside a group only. In a group it was saved, the
+  run used the first inputs, and the rows of the others were missing without an error. Such
+  a pipeline is now refused when it is saved, and the run of one that was saved before
+  fails and names the node. The two branches of a condition may still meet in one node.
+  _hc12r_
+
 - **The unread alerts are found behind read ones.** With `unread=true` and a limit, only
   the newest alerts up to the limit were looked at. When you had read those, the list came
   back empty, although older alerts were unread and `unread_count` counted them. The limit
