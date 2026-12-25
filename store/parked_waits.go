@@ -1,0 +1,39 @@
+package store
+
+import (
+	"time"
+
+	"github.com/Tnsor-Labs/brokoli/models"
+)
+
+// The runs that wait for a condition, and when to look at it again (#399).
+
+const parkedWaitColumns = `run_id, pipeline_id, node_id, condition, poll_interval_ms, next_poll_at, expires_at, created_at`
+
+func (s sqlStore) CreateParkedWait(w *models.ParkedWait) error {
+	_, err := s.exec(`INSERT INTO parked_waits (`+parkedWaitColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.RunID, w.PipelineID, w.NodeID, w.Condition, w.PollInterval, s.at(w.NextPollAt), s.at(w.ExpiresAt), s.at(w.CreatedAt))
+	return wrapStoreErr("CreateParkedWait", w.RunID, err)
+}
+
+func (s sqlStore) DeleteParkedWait(runID string) (bool, error) {
+	return s.won("DeleteParkedWait", runID, `DELETE FROM parked_waits WHERE run_id = ?`, runID)
+}
+
+func (s sqlStore) BumpParkedWait(runID string, nextPollAt time.Time) error {
+	_, err := s.exec(`UPDATE parked_waits SET next_poll_at = ? WHERE run_id = ?`, s.at(nextPollAt), runID)
+	return wrapStoreErr("BumpParkedWait", runID, err)
+}
+
+func (s sqlStore) CountParkedWaits() (int, error) {
+	return s.count(`SELECT COUNT(*) FROM parked_waits`)
+}
+
+func (s sqlStore) ListDueParkedWaits(now time.Time, limit int) ([]models.ParkedWait, error) {
+	return collect(s, func(row scanner) (*models.ParkedWait, error) {
+		var w models.ParkedWait
+		return &w, row.Scan(&w.RunID, &w.PipelineID, &w.NodeID, &w.Condition, &w.PollInterval,
+			dbTime{&w.NextPollAt}, dbTime{&w.ExpiresAt}, dbTime{&w.CreatedAt})
+	}, `SELECT `+parkedWaitColumns+` FROM parked_waits WHERE next_poll_at <= ? OR expires_at <= ? ORDER BY next_poll_at LIMIT ?`,
+		s.at(now), s.at(now), limit)
+}

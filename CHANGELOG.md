@@ -21,6 +21,10 @@ reconstruct from git archaeology.
   `quality_check` before the sink, with the rule `row_count`, `min: 1` and
   `on_failure: block`: the run then stops there. #1212. _hc12r_
 
+- **The runs of a pipeline are listed without sorting all of them on SQLite.** For a
+  pipeline with 20,000 runs, the newest 20 took about 80 ms and take 0.4 ms now.
+  #1213. _hc12r_
+
 ### Fixed
 
 - **The steps and log lines of a run come in the order they happened.** The API returned

@@ -162,7 +162,7 @@ func TestRecentRunsReadFromAnIndexOnPostgres(t *testing.T) {
 		}
 		return readPlan(t, rows)
 	}
-	perPipeline := plan(recentRunsPG, []string{"a", "b"}, 5)
+	perPipeline := plan(rewritePlaceholders("postgres", recentRunsPG), []string{"a", "b"}, 5)
 	if !strings.Contains(perPipeline, "Presorted Key: runs.started_at") {
 		t.Errorf("the newest runs of each pipeline are not read in index order:\n%s", perPipeline)
 	}
