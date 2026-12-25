@@ -49,7 +49,13 @@ func compileAggregateToSQL(rule TransformRule, cols map[string]sqlColumnRef, d d
 		// bare GROUP BY city collapses 'Lisbon' and 'lisbon' into one group
 		// where Go keeps two. The differential corpus caught exactly that.
 		key := d.ByteOrderedText(ref.Ident)
-		selectList = append(selectList, key+" AS "+d.QuoteIdent(g))
+		value := key
+		if d.Name() == "mysql" {
+			// There the key is bytes. Every row of the group has the same
+			// text, and MIN returns it as text.
+			value = "MIN(" + ref.Ident + ")"
+		}
+		selectList = append(selectList, value+" AS "+d.QuoteIdent(g))
 		groupBy = append(groupBy, key)
 		outCols = append(outCols, g)
 	}

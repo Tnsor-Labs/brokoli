@@ -174,6 +174,12 @@ func sqlServerDestinationColumns(ctx context.Context, tx *sql.Tx, table string, 
 // their range. A bit takes true or false in any case, or any whole number,
 // non-zero meaning 1. Anything else is refused, as the server refuses it.
 func sqlServerBulkValue(v any, typ string) (any, error) {
+	if b, ok := v.(common.Binary); ok {
+		if isBinaryType(typ) {
+			return []byte(b), nil
+		}
+		v = string(b)
+	}
 	if lo, hi, ok := sqlServerIntRange(typ); ok {
 		n, isNum, err := sqlServerWholeNumber(v)
 		if err != nil || !isNum {

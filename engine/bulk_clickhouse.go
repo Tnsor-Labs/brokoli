@@ -171,6 +171,8 @@ func clickhouseValue(v any, col string, coerce map[string]func(string) (any, err
 	switch t := v.(type) {
 	case nil:
 		return nil, nil
+	case common.Binary: // a String holds any bytes
+		return clickhouseValue(string(t), col, coerce)
 	case *time.Time:
 		if t == nil {
 			return nil, nil

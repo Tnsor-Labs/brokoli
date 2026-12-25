@@ -109,6 +109,11 @@ type DatasetRef struct {
 // the only dataset format in this milestone.
 const FormatNDJSON = "ndjson"
 
+// FormatNDJSONBytes is FormatNDJSON with cells that hold bytes, which JSON has
+// no spelling for: such a cell is an object whose one key says so. It has a name
+// of its own so that a reader that does not know the spelling refuses it.
+const FormatNDJSONBytes = "ndjson-bytes"
+
 // FormatArrowIPC is an Apache Arrow IPC stream -- ADR-033 section 8's
 // "preferred optional dataset transport ... because it is columnar and
 // cross-language". Measured on this engine's own read path at 6-8x

@@ -108,6 +108,12 @@ func arrowValue(col arrow.Array, i int) (any, error) {
 		return c.Value(i), nil
 	case *array.LargeString:
 		return c.Value(i), nil
+	case *array.Binary:
+		return common.Binary(c.Value(i)), nil
+	case *array.LargeBinary:
+		return common.Binary(c.Value(i)), nil
+	case *array.FixedSizeBinary:
+		return common.Binary(c.Value(i)), nil
 	// Integers stay integers all the way across. Routing them through
 	// float64 first, as this did, silently rounded anything past 2^53:
 	// 9007199254740993 arrived as ...992, and MaxInt64 arrived as a

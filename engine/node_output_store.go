@@ -186,7 +186,13 @@ func (o *nodeOutputs) spill(ds *common.DataSet, preferred string) (*artifact.Dat
 func putDataset(blobs artifact.Store, namespace string, ds *common.DataSet, preferred string) (*artifact.DatasetRef, error) {
 	format := artifact.FormatNDJSON
 	mediaType := artifact.MediaTypeNDJSON
-	encode := func(w io.Writer) error { return EncodeNDJSON(w, ds) }
+	encode := func(w io.Writer) error {
+		marked, err := encodeNDJSONKeepingBytes(w, ds)
+		if marked {
+			format = artifact.FormatNDJSONBytes
+		}
+		return err
+	}
 	if preferred != artifact.FormatNDJSON {
 		if schema, reason := arrowSchemaFor(ds); schema != nil {
 			format = artifact.FormatArrowIPC
@@ -201,7 +207,9 @@ func putDataset(blobs artifact.Store, namespace string, ds *common.DataSet, pref
 	// holds the encoded form. CloseWithError(nil) behaves as Close, and a
 	// failed encode surfaces as a failed Put and not as a truncated blob.
 	pr, pw := io.Pipe()
+	encoded := make(chan struct{})
 	go func() {
+		defer close(encoded)
 		pw.CloseWithError(encode(pw))
 	}()
 
@@ -212,6 +220,9 @@ func putDataset(blobs artifact.Store, namespace string, ds *common.DataSet, pref
 		_ = pr.CloseWithError(err)
 		return nil, err
 	}
+
+	_ = pr.Close() // ends the encoder, had the store stopped early
+	<-encoded      // and now the format is known
 
 	// Recorded because NDJSON rows do not preserve the order of columns.
 	cols, rowCount := []string{}, 0
@@ -276,7 +287,6 @@ func (o *nodeOutputs) PutStream(produce func(emit func(*common.DataSet) error) e
 	// cannot hang.
 	writer := newDatasetStreamWriter(pw, streamCodecFromEnv())
 	type decision struct {
-		format    string
 		mediaType string
 		err       error
 	}
@@ -284,8 +294,8 @@ func (o *nodeOutputs) PutStream(produce func(emit func(*common.DataSet) error) e
 
 	go func() {
 		decide := func(first *common.DataSet) error {
-			format, mediaType, derr := writer.Decide(first)
-			decided <- decision{format: format, mediaType: mediaType, err: derr}
+			mediaType, derr := writer.Decide(first)
+			decided <- decision{mediaType: mediaType, err: derr}
 			return derr
 		}
 		sentFirst := false
@@ -351,7 +361,7 @@ func (o *nodeOutputs) PutStream(produce func(emit func(*common.DataSet) error) e
 	}
 	return &artifact.DatasetRef{
 		ArtifactRef: *ref,
-		Format:      choice.format,
+		Format:      writer.Format(),
 		Columns:     cols,
 		RowCount:    res.rows,
 	}, nil
@@ -434,9 +444,10 @@ func decodeDatasetRef(r io.Reader, ref *artifact.DatasetRef) (*common.DataSet, e
 		}
 	case artifact.FormatNDJSON, "":
 		return DecodeNDJSON(r, ref.Columns)
+	case artifact.FormatNDJSONBytes:
+		return newKeptBytesReader(r, ref.Columns).all()
 	default:
-		return nil, fmt.Errorf("dataset ref declares format %q, which this server cannot read (supported: %s, %s)",
-			ref.Format, artifact.FormatNDJSON, artifact.FormatArrowIPC)
+		return nil, errUnknownFormat(ref)
 	}
 }
 
@@ -608,9 +619,15 @@ func (o *nodeOutputs) OpenBatches(ref *artifact.DatasetRef) (DatasetBatchReader,
 		return br, rc, nil
 	case artifact.FormatNDJSON, "":
 		return NewNDJSONBatchReader(rc, ref.Columns, 0), rc, nil
+	case artifact.FormatNDJSONBytes:
+		return newKeptBytesReader(rc, ref.Columns), rc, nil
 	default:
 		_ = rc.Close()
-		return nil, nil, fmt.Errorf("dataset ref declares format %q, which this server cannot read (supported: %s, %s)",
-			ref.Format, artifact.FormatNDJSON, artifact.FormatArrowIPC)
+		return nil, nil, errUnknownFormat(ref)
 	}
+}
+
+func errUnknownFormat(ref *artifact.DatasetRef) error {
+	return fmt.Errorf("dataset ref declares format %q, which this server cannot read (supported: %s, %s, %s)",
+		ref.Format, artifact.FormatNDJSON, artifact.FormatNDJSONBytes, artifact.FormatArrowIPC)
 }

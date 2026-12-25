@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // valueKey is the identity of one value for dedup, join and count_distinct:
@@ -23,6 +25,8 @@ func valueKey(v any) string {
 		return "z"
 	case string:
 		return "s:" + x
+	case common.Binary:
+		return "s:" + string(x)
 	case bool:
 		if x {
 			return "b:1"

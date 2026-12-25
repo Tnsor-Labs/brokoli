@@ -76,15 +76,13 @@ func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) er
 	putDone := make(chan putResult, 1)
 
 	writer := newDatasetStreamWriter(pw, streamCodecFromEnv())
-	outFormat := artifact.FormatNDJSON
 	started := false
 	startPut := func(first *common.DataSet) error {
 		started = true
-		format, mediaType, err := writer.Decide(first)
+		mediaType, err := writer.Decide(first)
 		if err != nil {
 			return err
 		}
-		outFormat = format
 		go func() {
 			ref, perr := outputs.blobs.Put(context.Background(), outputs.namespace, pr, artifact.PutOptions{
 				MediaType: mediaType,
@@ -134,7 +132,7 @@ func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) er
 	}
 	return &artifact.DatasetRef{
 		ArtifactRef: *put.ref,
-		Format:      outFormat,
+		Format:      writer.Format(),
 		Columns:     outCols,
 		RowCount:    rowCount,
 	}, nil

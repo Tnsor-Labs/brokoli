@@ -268,7 +268,7 @@ func (s *SQLArtifactStore) WriteArtifact(runID, nodeID, instanceKey string, ds *
 		return fmt.Errorf("write artifact: runID and nodeID are required")
 	}
 	var buf bytes.Buffer
-	if err := EncodeNDJSON(&buf, ds); err != nil {
+	if _, err := encodeNDJSONKeepingBytes(&buf, ds); err != nil {
 		return fmt.Errorf("write artifact: encode: %w", err)
 	}
 	if limit := sqlArtifactMaxBytes(); limit > 0 && int64(buf.Len()) > limit {
@@ -306,7 +306,7 @@ func (s *SQLArtifactStore) WriteArtifactFenced(runID, nodeID, instanceKey string
 		return false, fmt.Errorf("write artifact: runID and nodeID are required")
 	}
 	var buf bytes.Buffer
-	if err := EncodeNDJSON(&buf, ds); err != nil {
+	if _, err := encodeNDJSONKeepingBytes(&buf, ds); err != nil {
 		return false, fmt.Errorf("write artifact: encode: %w", err)
 	}
 	cols := []string{}
@@ -353,7 +353,7 @@ func (s *SQLArtifactStore) ReadArtifact(runID, nodeID, instanceKey string) (*com
 	if err := json.Unmarshal([]byte(colsJSON), &cols); err != nil {
 		return nil, fmt.Errorf("read artifact: decode columns: %w", err)
 	}
-	ds, err := DecodeNDJSON(strings.NewReader(data), cols)
+	ds, err := newKeptBytesReader(strings.NewReader(data), cols).all()
 	if err != nil {
 		return nil, fmt.Errorf("read artifact: decode: %w", err)
 	}
@@ -468,7 +468,8 @@ func (s *SQLArtifactStore) WriteArtifactRef(runID, nodeID, instanceKey string, r
 // blob would let a ref under the cap write a row several times over it,
 // which is the one thing this cap exists to prevent.
 func ndjsonBytesForTextColumn(r io.Reader, ref *artifact.DatasetRef, nodeID string) ([]byte, error) {
-	if ref.Format == artifact.FormatNDJSON || ref.Format == "" {
+	switch ref.Format {
+	case artifact.FormatNDJSON, artifact.FormatNDJSONBytes, "":
 		data, err := io.ReadAll(r)
 		if err != nil {
 			return nil, fmt.Errorf("read blob: %w", err)
@@ -480,7 +481,7 @@ func ndjsonBytesForTextColumn(r io.Reader, ref *artifact.DatasetRef, nodeID stri
 		return nil, fmt.Errorf("decode %s blob: %w", ref.Format, err)
 	}
 	var buf bytes.Buffer
-	if err := EncodeNDJSON(&buf, ds); err != nil {
+	if _, err := encodeNDJSONKeepingBytes(&buf, ds); err != nil {
 		return nil, fmt.Errorf("re-encode %s blob as ndjson: %w", ref.Format, err)
 	}
 	if limit := sqlArtifactMaxBytes(); limit > 0 && int64(buf.Len()) > limit {

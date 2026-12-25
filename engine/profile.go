@@ -188,6 +188,8 @@ func toFloat64(v any) (float64, error) {
 		return float64(n), nil
 	case string:
 		return strconv.ParseFloat(n, 64)
+	case common.Binary:
+		return strconv.ParseFloat(string(n), 64)
 	default:
 		return 0, fmt.Errorf("not numeric")
 	}

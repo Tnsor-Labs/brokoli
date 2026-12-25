@@ -539,6 +539,8 @@ func estimateRowBytes(row common.DataRow) int64 {
 		switch t := v.(type) {
 		case string:
 			n += int64(len(t))
+		case common.Binary:
+			n += int64(len(t))
 		case []byte:
 			n += int64(len(t))
 		case nil:
@@ -576,6 +578,8 @@ type rowScanner struct {
 	// decode, when set, converts a column's scanned value; nil entries
 	// keep the value as scanned.
 	decode []func(any) any
+	// binary says which columns hold bytes rather than text.
+	binary []bool
 }
 
 // newRowScannerFor is newRowScanner plus the conversions one driver needs.
@@ -586,15 +590,16 @@ type rowScanner struct {
 // decoded as exactly as its text allows: see decodeDecimalText.
 func newRowScannerFor(driver string, rows *sql.Rows, columns []string) (*rowScanner, error) {
 	s := newRowScanner(columns)
-	if driver != "oracle" {
-		return s, nil
-	}
 	types, err := rows.ColumnTypes()
 	if err != nil {
 		return nil, fmt.Errorf("column types: %w", err)
 	}
 	for i, ct := range types {
-		if i < len(columns) && ct.DatabaseTypeName() == "NUMBER" {
+		if i >= len(columns) {
+			break
+		}
+		s.binary[i] = isBinaryType(ct.DatabaseTypeName())
+		if driver == "oracle" && ct.DatabaseTypeName() == "NUMBER" {
 			if s.decode == nil {
 				s.decode = make([]func(any) any, len(columns))
 			}
@@ -602,6 +607,20 @@ func newRowScannerFor(driver string, rows *sql.Rows, columns []string) (*rowScan
 		}
 	}
 	return s, nil
+}
+
+// isBinaryType reports whether a database's name for a column's type is one
+// that holds bytes. Drivers return text as []byte too, so the value alone does
+// not say.
+func isBinaryType(name string) bool {
+	switch strings.ToUpper(name) {
+	case "BYTEA", // PostgreSQL
+		"BINARY", "VARBINARY", "TINYBLOB", "BLOB", "MEDIUMBLOB", "LONGBLOB", // MySQL, SQLite, SQL Server and others
+		"IMAGE",           // SQL Server
+		"RAW", "LONG RAW": // Oracle
+		return true
+	}
+	return false
 }
 
 // decodeDecimalText turns the text of a decimal, such as an Oracle NUMBER,
@@ -689,6 +708,7 @@ func newRowScanner(columns []string) *rowScanner {
 		columns: columns,
 		values:  make([]any, len(columns)),
 		ptrs:    make([]any, len(columns)),
+		binary:  make([]bool, len(columns)),
 	}
 	for i := range s.values {
 		s.ptrs[i] = &s.values[i]
@@ -703,9 +723,12 @@ func (s *rowScanner) next(rows *sql.Rows) (common.DataRow, error) {
 	row := make(common.DataRow, len(s.columns))
 	for i, col := range s.columns {
 		v := s.values[i]
-		// Convert []byte to string for readability
 		if b, ok := v.([]byte); ok {
-			v = string(b)
+			if s.binary[i] {
+				v = common.Binary(b)
+			} else {
+				v = string(b)
+			}
 		}
 		if s.decode != nil && s.decode[i] != nil {
 			v = s.decode[i](v)

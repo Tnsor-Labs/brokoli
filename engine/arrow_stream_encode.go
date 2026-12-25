@@ -156,6 +156,12 @@ func (e *arrowStreamEncoder) appendValue(i int, col string, row common.DataRow) 
 			return e.driftError(col, "bool", v)
 		}
 		fb.Append(n)
+	case *array.BinaryBuilder:
+		n, ok := v.(common.Binary)
+		if !ok {
+			return e.driftError(col, "binary", v)
+		}
+		fb.AppendString(string(n))
 	case *array.StringBuilder:
 		n, ok := v.(string)
 		if !ok {
@@ -322,16 +328,16 @@ func newDatasetStreamWriter(w io.Writer, codec streamCodec) *datasetStreamWriter
 	return &datasetStreamWriter{w: w, codec: codec}
 }
 
-// Decide fixes the codec from the first batch and returns the format and
-// media type the blob must be labelled with.
+// Decide fixes the codec from the first batch and returns the media type the
+// blob must be labelled with. See Format for what the reference says.
 //
 // Separate from WriteBatch because the caller has to learn the answer
 // before it can start the Put that drains this writer. Calling WriteBatch
 // first is a programming error, not a fallback: it would write bytes
 // under a label nobody has chosen yet.
-func (d *datasetStreamWriter) Decide(first *common.DataSet) (format, mediaType string, err error) {
+func (d *datasetStreamWriter) Decide(first *common.DataSet) (mediaType string, err error) {
 	if d.decided {
-		return "", "", fmt.Errorf("dataset stream: codec already decided")
+		return "", fmt.Errorf("dataset stream: codec already decided")
 	}
 	d.decided = true
 
@@ -339,23 +345,40 @@ func (d *datasetStreamWriter) Decide(first *common.DataSet) (format, mediaType s
 	encodable := schema != nil
 	switch {
 	case d.codec == streamCodecNDJSON:
-		d.ndjson = newNDJSONStreamEncoder(d.w)
-		return artifact.FormatNDJSON, artifact.MediaTypeNDJSON, nil
+		return d.decideNDJSON()
 	case d.codec == streamCodecAuto && !encodable:
 		announceArrowFallback(reason)
-		d.ndjson = newNDJSONStreamEncoder(d.w)
-		return artifact.FormatNDJSON, artifact.MediaTypeNDJSON, nil
+		return d.decideNDJSON()
 	case d.codec == streamCodecArrow && !encodable:
 		if reason == "" {
 			reason = "it has no rows to infer a type from"
 		}
-		return "", "", fmt.Errorf(
+		return "", fmt.Errorf(
 			"%s=arrow, but this stream's first batch is not exactly representable as arrow: %s; "+
 				"unset %s to fall back to ndjson automatically",
 			streamCodecEnv, reason, streamCodecEnv)
 	default:
 		d.arrow = newArrowStreamEncoder(d.w, schema)
-		return artifact.FormatArrowIPC, artifact.MediaTypeArrowIPC, nil
+		return artifact.MediaTypeArrowIPC, nil
+	}
+}
+
+func (d *datasetStreamWriter) decideNDJSON() (mediaType string, err error) {
+	d.ndjson = newNDJSONStreamEncoder(d.w)
+	d.ndjson.keepBytes = true
+	return artifact.MediaTypeNDJSON, nil
+}
+
+// Format is the format of what was written. It is final once the stream is
+// closed: bytes may come in the last row of one that is NDJSON.
+func (d *datasetStreamWriter) Format() string {
+	switch {
+	case d.arrow != nil:
+		return artifact.FormatArrowIPC
+	case d.ndjson != nil && d.ndjson.marked:
+		return artifact.FormatNDJSONBytes
+	default:
+		return artifact.FormatNDJSON
 	}
 }
 

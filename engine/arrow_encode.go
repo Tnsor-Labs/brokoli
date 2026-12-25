@@ -75,6 +75,8 @@ func arrowSchemaFor(ds *common.DataSet) (*arrow.Schema, string) {
 				this = arrow.FixedWidthTypes.Boolean
 			case string:
 				this = arrow.BinaryTypes.String
+			case common.Binary:
+				this = arrow.BinaryTypes.Binary
 			case float64:
 				this = arrow.PrimitiveTypes.Float64
 			case int64, int:

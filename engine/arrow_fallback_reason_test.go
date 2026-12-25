@@ -100,18 +100,18 @@ func TestSpillAnnouncesWhyADatasetMissedArrow(t *testing.T) {
 // back and says why; asked for Arrow, its error says why.
 func TestStreamedDatasetsSayWhyTheyMissedArrow(t *testing.T) {
 	logged := captureFallbackLog(t)
-	format, _, err := newDatasetStreamWriter(&bytes.Buffer{}, streamCodecAuto).Decide(oneColumn("x", 1.0))
-	if err != nil || format != artifact.FormatNDJSON {
-		t.Fatalf("auto: %q, %v, want ndjson", format, err)
+	auto := newDatasetStreamWriter(&bytes.Buffer{}, streamCodecAuto)
+	if _, err := auto.Decide(oneColumn("x", 1.0)); err != nil || auto.Format() != artifact.FormatNDJSON {
+		t.Fatalf("auto: %q, %v, want ndjson", auto.Format(), err)
 	}
 	if lines := logged(); len(lines) != 1 || !strings.Contains(lines[0], `column "c" holds both`) {
 		t.Errorf("auto logged %q, want the mixed column named", lines)
 	}
-	_, _, err = newDatasetStreamWriter(&bytes.Buffer{}, streamCodecArrow).Decide(oneColumn("x", 1.0))
+	_, err := newDatasetStreamWriter(&bytes.Buffer{}, streamCodecArrow).Decide(oneColumn("x", 1.0))
 	if err == nil || !strings.Contains(err.Error(), `column "c" holds both`) {
 		t.Errorf("arrow: %v, want the refusal to name the column", err)
 	}
-	if _, _, err := newDatasetStreamWriter(&bytes.Buffer{}, streamCodecNDJSON).Decide(oneColumn("x", 1.0)); err != nil {
+	if _, err := newDatasetStreamWriter(&bytes.Buffer{}, streamCodecNDJSON).Decide(oneColumn("x", 1.0)); err != nil {
 		t.Fatal(err)
 	}
 	if lines := logged(); len(lines) != 1 {
