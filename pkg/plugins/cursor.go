@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
 )
@@ -17,9 +18,10 @@ import (
 // (the CLI) keeps working with StateStore left nil.
 //
 // state is the plugin's opaque MsgState value serialized as JSON. configHash
-// fingerprints the node config the cursor was stored under: a read whose
-// config hash differs from the stored one ignores the cursor and starts from
-// scratch, so a config change never resumes against a stale cursor.
+// fingerprints what the source was configured to read when the cursor was
+// stored (ExecutionContext.CursorConfig): a read with another one ignores the
+// cursor and starts from scratch, so a config change never resumes against a
+// stale cursor.
 type ConnectorStateStore interface {
 	GetConnectorState(pipelineID, nodeID, stream string) (state, configHash string, ok bool, err error)
 	// StageConnectorState keeps a cursor aside until runID succeeds. A
@@ -35,8 +37,20 @@ type cursor struct {
 	store  ConnectorStateStore // nil when the cursor cannot be kept
 	ctx    extensions.ExecutionContext
 	stream string
-	hash   string
+	hashes []string // see hashes
 	log    func(string)
+}
+
+// hashes are the fingerprints a cursor for ctx may be stored under: the one
+// it is stored under now, and the one of all of Config, which every cursor
+// had before CursorConfig.
+func hashes(ctx extensions.ExecutionContext) ([]string, error) {
+	all, err := configFingerprint(ctx.Config)
+	if err != nil || ctx.CursorConfig == nil {
+		return []string{all}, err
+	}
+	lasting, err := configFingerprint(ctx.CursorConfig)
+	return []string{lasting, all}, err
 }
 
 func (m *Manager) cursor(ctx extensions.ExecutionContext, stream string, log func(string)) *cursor {
@@ -44,12 +58,12 @@ func (m *Manager) cursor(ctx extensions.ExecutionContext, stream string, log fun
 	if m.StateStore == nil || ctx.RunID == "" || ctx.PipelineID == "" || ctx.NodeID == "" {
 		return c
 	}
-	hash, err := configFingerprint(ctx.Config)
+	accepted, err := hashes(ctx)
 	if err != nil {
 		log(fmt.Sprintf("[warn] could not fingerprint config for stream %q (%v); reading from the start and not storing state", stream, err))
 		return c
 	}
-	c.store, c.hash = m.StateStore, hash
+	c.store, c.hashes = m.StateStore, accepted
 	return c
 }
 
@@ -66,7 +80,7 @@ func (c *cursor) load() map[string]any {
 		return nil
 	case !ok:
 		return nil
-	case hash != c.hash:
+	case !slices.Contains(c.hashes, hash):
 		c.log(fmt.Sprintf("[info] node config changed since the last run; incremental state for stream %q is reset and this run reads from the start", c.stream))
 		return nil
 	}
@@ -91,7 +105,7 @@ func (c *cursor) stage(plugin string, state map[string]any) {
 	}
 	raw, err := json.Marshal(state)
 	if err == nil {
-		err = c.store.StageConnectorState(c.ctx.RunID, c.ctx.PipelineID, c.ctx.NodeID, c.stream, string(raw), c.hash)
+		err = c.store.StageConnectorState(c.ctx.RunID, c.ctx.PipelineID, c.ctx.NodeID, c.stream, string(raw), c.hashes[0])
 	}
 	if err != nil {
 		c.log(fmt.Sprintf("[warn] could not store incremental state for stream %q (%v); the next run reads again what this one did", c.stream, err))

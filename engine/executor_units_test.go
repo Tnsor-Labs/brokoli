@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -52,6 +53,7 @@ read)
     fi
     [ -z "$note" ] || echo '{"type":"log","level":"info","message":"note '"$note"'"}'
     printf '{"type":"record","data":{"unit":"%%s"}}\n' "$offset"
+    [ -n "$offset" ] || printf '{"type":"state","value":{"upto":%%s}}\n' "$(cat "$dir/upto")"
     [ ! -d "$dir/reading" ] || rmdir "$dir/reading"
     ;;
 esac
@@ -311,5 +313,69 @@ func TestThePlanSaysASourceIsReadInUnits(t *testing.T) {
 		if plan.DynamicNodes != 1 {
 			t.Errorf("dynamic nodes %d", plan.DynamicNodes)
 		}
+	}
+}
+
+// A cursor belongs to what the source reads. Losing it for anything else
+// makes the source read everything again.
+func TestWhatResetsACursor(t *testing.T) {
+	setVar := func(key, value string, kind models.VariableType) func(*unitsFixture, *models.Pipeline) {
+		return func(f *unitsFixture, _ *models.Pipeline) {
+			if err := f.st.SetVariable(&models.Variable{Key: key, Value: value, Type: kind}); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	setConfig := func(key string, value any) func(*unitsFixture, *models.Pipeline) {
+		return func(_ *unitsFixture, p *models.Pipeline) { p.Nodes[0].Config[key] = value }
+	}
+	for name, tc := range map[string]struct {
+		change func(*unitsFixture, *models.Pipeline)
+		resets bool
+	}{
+		"nothing":                   {func(*unitsFixture, *models.Pipeline) {}, false},
+		"a rotated secret":          {setVar("token", "another-s3cret", models.VarTypeSecret), false},
+		"a rotated operator secret": {func(f *unitsFixture, _ *models.Pipeline) { f.t.Setenv("BROKOLI_SECRET_KEY", "another-operator-s3cret") }, false},
+		"the timeout":               {setConfig("timeout", float64(120)), false},
+		"the retries":               {setConfig("max_retries", float64(3)), false},
+		"the concurrency":           {setConfig("execution", map[string]any{"max_concurrency": float64(2)}), false},
+		"another stream table":      {setConfig("table", "refunds"), true},
+		"a plain variable":          {setVar("region", "us", models.VarTypeString), true},
+		"a parameter":               {func(_ *unitsFixture, p *models.Pipeline) { p.Params["shop"] = "south" }, true},
+		"another secret's name":     {setConfig("auth", map[string]any{"token": "${var.other}"}), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for kind, planned := range map[string]bool{"in units": true, "in one call": false} {
+				f := newSourceFixture(t, planned, "a")
+				f.eng.VarStore = NewVarStoreAdapter(f.st, nil)
+				t.Setenv("BROKOLI_SECRET_KEY", "operator-s3cret")
+				setVar("token", "first-s3cret", models.VarTypeSecret)(f, nil)
+				setVar("other", "other-s3cret", models.VarTypeSecret)(f, nil)
+				setVar("region", "eu", models.VarTypeString)(f, nil)
+				pipe := f.pipeline(map[string]any{
+					"table": "orders", "region": "${var.region}", "shop": "${param.shop}",
+					"auth": map[string]any{"token": "${var.token}", "keys": []any{"${secret.key}"}},
+					"job":  "${run.id} ${run.started_at|date:YYYYMMDD} ${interval.start}",
+				})
+				pipe.Params = map[string]string{"shop": "north"}
+				if run, logs := f.run(t, pipe); run.Status != models.RunStatusSuccess {
+					t.Fatalf("run %s\n%s", run.Status, logs)
+				}
+				f.calls()
+
+				tc.change(f, pipe)
+				if err := f.st.UpdatePipeline(pipe); err != nil {
+					t.Fatal(err)
+				}
+				from, to := time.Now(), time.Now().Add(time.Hour)
+				run, err := f.eng.RunPipelineOpts("units", RunOptions{DataIntervalStart: &from, DataIntervalEnd: &to})
+				if err != nil || run.Status != models.RunStatusSuccess {
+					t.Fatalf("second run: %+v, %v", run, err)
+				}
+				if got := strings.HasSuffix(f.calls()[0], "from start"); got != tc.resets {
+					t.Errorf("%s: read from the start = %v, want %v", kind, got, tc.resets)
+				}
+			}
+		})
 	}
 }

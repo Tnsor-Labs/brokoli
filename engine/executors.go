@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -45,12 +46,49 @@ func (r *Runner) executorCall(ctx context.Context, node models.Node, input *comm
 		InputData:  input,
 		PipelineID: r.pipe.ID,
 
+		CursorConfig: r.cursorConfig(node),
+
 		Attempt:        attempt,
 		IdempotencyKey: idempotencyKey,
 		// FencingGeneration left at its zero value: see
 		// extensions.ExecutionContext's doc comment.
 		Context: ctx,
 	}
+}
+
+// howRead are the settings of a node that say how the engine runs it.
+var howRead = []string{"timeout", "max_retries", "retry_delay", "retry_backoff", "pool", "execution"}
+
+// cursorConfig is the ExecutionContext.CursorConfig of node, for a plugin's.
+func (r *Runner) cursorConfig(node models.Node) map[string]any {
+	authored := r.authoredNode(node.ID)
+	if authored == nil || r.varCtx == nil || IsBuiltInNodeType(node.Type) {
+		return nil
+	}
+	config := mapStrings(authored.Config, r.varCtx.resolveLasting)
+	maps.DeleteFunc(config, func(key string, _ any) bool { return slices.Contains(howRead, key) })
+	return config
+}
+
+// authoredNode is the node with this id as the pipeline has it, before its
+// config is resolved. Nil if there is no such node, or several: an id is
+// unique only within its group.
+func (r *Runner) authoredNode(id string) *models.Node {
+	var found []*models.Node
+	var search func([]models.Node)
+	search = func(nodes []models.Node) {
+		for i := range nodes {
+			if nodes[i].ID == id {
+				found = append(found, &nodes[i])
+			}
+			search(nodes[i].Nodes)
+		}
+	}
+	search(r.pipe.Nodes)
+	if len(found) != 1 {
+		return nil
+	}
+	return found[0]
 }
 
 // executorOutput logs what an executor said and returns the rows it
@@ -190,12 +228,11 @@ func (r *Runner) remoteUnits(ctx context.Context, node models.Node, exec extensi
 	if !ok || !hasAttempts || r.unitJobQueue == nil || r.dryRun || parallel == 1 || itemScope(ctx) != "" {
 		return nil, ""
 	}
-	i := slices.IndexFunc(r.pipe.Nodes, func(n models.Node) bool { return n.ID == node.ID })
-	capability = dispatcher.UnitCapability(string(node.Type))
-	if i < 0 || capability == "" {
+	authored, capability = r.authoredNode(node.ID), dispatcher.UnitCapability(string(node.Type))
+	if authored == nil || capability == "" {
 		return nil, ""
 	}
-	return &r.pipe.Nodes[i], capability
+	return authored, capability
 }
 
 // unitConcurrency is how many units are read at once: the setting a

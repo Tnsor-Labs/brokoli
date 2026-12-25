@@ -73,6 +73,11 @@ reconstruct from git archaeology.
 - **A pipeline whose nodes cannot be read is an error on PostgreSQL too.** It was returned
   as a pipeline without any nodes, which a save would have made true. SQLite already
   answered with an error. #1213. _hc12r_
+- **A plugin source keeps its cursor when a token in its config is rotated.** The cursor was
+  reset by any change of the values in the node's config, so the next run read everything
+  again after a new `${secret.token}`, or after a change of the `timeout`. A source with
+  `${run.date}` in its config did so every day, and one with `${run.id}` in every run. Now
+  only a change of what the source reads resets it. #1237. _hc12r_
 - **A run that waited shows what its steps did.** After a `wait` or a `call`, every step
   that had finished before it was shown as skipped, with no rows. It keeps its status and
   its row count now, and its output is not stored a second time. _hc12r_
