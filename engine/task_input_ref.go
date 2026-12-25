@@ -62,12 +62,7 @@ func controlPlaneURL() string {
 // fetched bytes directly rather than transcoding a second format.
 func spillTaskInput(ctx context.Context, blobs artifact.Store, runID string, input *common.DataSet) (string, error) {
 	pr, pw := io.Pipe()
-	go func() {
-		// Not EncodeNDJSON: a harness does not know its mark for "no rows".
-		enc := newNDJSONStreamEncoder(pw)
-		_, err := enc.WriteBatch(input)
-		_ = pw.CloseWithError(errors.Join(err, enc.Close(false)))
-	}()
+	go func() { _ = pw.CloseWithError(encodeTaskRows(pw, input)) }()
 	ref, err := blobs.Put(ctx, runID, pr, artifact.PutOptions{
 		MediaType: "application/x-ndjson",
 	})

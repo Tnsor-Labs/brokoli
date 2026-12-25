@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"time"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // ValidateValue checks that raw -- an already JSON-decoded value (so a
@@ -89,6 +91,9 @@ func taggedValue(raw any) (kind string, rest map[string]any, ok bool) {
 }
 
 func validateStringValue(raw any, t Type, path string) error {
+	if _, ok := raw.(common.Binary); ok {
+		return fmt.Errorf("%s: expected string, got bytes: declare the column as bytes, or cast it in the query", path)
+	}
 	s, ok := raw.(string)
 	if !ok {
 		return fmt.Errorf("%s: expected string, got %T", path, raw)
@@ -283,6 +288,9 @@ func validateFloat64Value(raw any, t Type, path string) error {
 }
 
 func validateBytesValue(raw any, path string) error {
+	if _, ok := raw.(common.Binary); ok {
+		return nil // a cell of a dataset, which has its tag only on the way to and from the task
+	}
 	kind, tv, ok := taggedValue(raw)
 	if !ok || kind != "bytes" {
 		return fmt.Errorf("%s: bytes values must use the tagged {\"$bptd\":\"bytes\",\"value\":\"<base64>\"} form", path)

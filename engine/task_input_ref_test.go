@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -234,5 +235,15 @@ func TestFetchTaskInputDetectsAlteredContent(t *testing.T) {
 	}, "run-1", "task")
 	if err == nil {
 		t.Fatal("content that did not match the digest was accepted")
+	}
+}
+
+// An input that cannot be written to its end is an error, not a shorter input.
+func TestStagingATaskInputReportsARowItCannotWrite(t *testing.T) {
+	input := bigInput(3)
+	input.Rows[2]["id"] = math.Inf(1)
+	digest, err := spillTaskInput(t.Context(), artifact.NewLocalDiskStore(t.TempDir()), "run", input)
+	if err == nil || !strings.Contains(err.Error(), "row 2") {
+		t.Errorf("digest %q, error %v", digest, err)
 	}
 }

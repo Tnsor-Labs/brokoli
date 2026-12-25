@@ -313,6 +313,15 @@ to canonical `json` values; transporting bytes, int64, decimal, or temporal
 values requires a known descriptor. These rules avoid self-describing native
 objects leaking through an unknown boundary.
 
+*Exception, December 2026 (#1256):* the bytes of a dataset row need no
+descriptor. The engine knows which cells are bytes, because it read them from a
+binary column, and a task without a declared row type would otherwise get them
+as text that has lost some of them. So a cell that is exactly
+`{"$bptd": "bytes", "value": "<base64>"}` stands for bytes in both directions,
+declared or not. The Python and Node harnesses hand it over as `bytes` and as a
+`Uint8Array`; a JVM task gets the object. It applies to a cell, not to a value
+inside one, and to no other tagged type.
+
 In JavaScript/TypeScript, `int64` maps to `bigint` or an explicit lossless
 adapter, never an imprecise `number`. NDJSON codecs preserve tagged values;
 Arrow codecs must use lossless logical/physical types and pass the same

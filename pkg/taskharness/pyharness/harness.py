@@ -36,6 +36,7 @@ externally via pkg/proctree before this process even starts, so this
 block's real job is memory -- the one ceiling that must be self-applied
 from inside the process pkg/taskharness.Options.Rlimits has no field for.
 """
+import base64
 import hashlib
 import importlib
 import json
@@ -136,7 +137,25 @@ def read_input_rows(path):
             parsed = json.loads("[" + ",".join(lines) + "]")
             if len(parsed) != len(lines):
                 raise ValueError("a line of the input is not one JSON value")
+            if any('"$bptd"' in line for line in lines):
+                for row in parsed:
+                    _read_bytes(row)
             rows.extend(parsed)
+
+
+def _read_bytes(row):
+    """Put bytes in place of each cell that holds them in the form of a task's
+    values, ``{"$bptd": "bytes", "value": "<base64>"}`` (ADR-032 section 4)."""
+    for column, value in row.items():
+        if isinstance(value, dict) and len(value) == 2 and value.get("$bptd") == "bytes":
+            row[column] = base64.b64decode(value["value"])
+
+
+def _write_bytes(value):
+    """What the JSON encoder calls for a value it does not know."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"$bptd": "bytes", "value": base64.b64encode(value).decode("ascii")}
+    raise TypeError("Object of type %s is not JSON serializable" % type(value).__name__)
 
 
 def _nonfinite_name(value):
@@ -194,7 +213,7 @@ def write_dataset_output(staging_dir, rows):
     digest = hashlib.sha256()
     size = 0
     # One encoder: json.dumps with options makes a new one for every row.
-    encode = json.JSONEncoder(separators=(",", ":"), allow_nan=False).encode
+    encode = json.JSONEncoder(separators=(",", ":"), allow_nan=False, default=_write_bytes).encode
     with open(path, "wb") as f:
         for i, row in enumerate(rows):
             if not isinstance(row, dict):
@@ -357,7 +376,7 @@ def main():
             },
         }
         with open(start["result_path"], "w", encoding="utf-8") as f:
-            json.dump(candidate, f)
+            json.dump(candidate, f, default=_write_bytes)
     except Exception as exc:
         fail("contract_violation", "result_write_failed", str(exc))
         sys.exit(1)

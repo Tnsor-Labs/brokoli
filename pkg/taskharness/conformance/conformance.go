@@ -23,6 +23,8 @@
 package conformance
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -144,6 +146,10 @@ func wantKind(t *testing.T, p map[string]any, kind string) {
 		t.Errorf("output kind = %v, want %q", p["kind"], kind)
 	}
 }
+
+// bytesNDJSON has a cell that is no text in any encoding, and one without a byte.
+const bytesNDJSON = `{"v":{"$bptd":"bytes","value":"AP/+iVBORw=="}}` + "\n" +
+	`{"v":{"$bptd":"bytes","value":""}}` + "\n"
 
 // Cases is the suite. Adding one here obliges every adapter that can
 // express it, which is the point.
@@ -305,6 +311,28 @@ func Cases() []Case {
 				Python: {Category: taskharness.FailureUserCode, Reason: "the task itself failed"},
 				Node:   {Category: taskharness.FailureUserCode, Reason: "the task itself failed"},
 				JVM:    {Category: taskharness.FailureUserCode, Reason: "the task itself failed"},
+			},
+		},
+		{
+			// A task that only passes a row on returns the same bytes, whether
+			// its language has them as bytes or as the object that holds them.
+			Name:       "bytes in a dataset row survive input and output",
+			OutputKind: "dataset",
+			Source: map[string]string{
+				Python: "def run(input):\n    assert all(isinstance(r['v'], bytes) for r in input), input\n    return input\n",
+				Node: "export function run({ input }) {\n" +
+					"  if (!input.every((r) => r.v.constructor === Uint8Array)) throw new Error('not bytes');\n" +
+					"  return input;\n}\n",
+				JVM: "import java.util.*;\npublic final class FixtureTask {\n" +
+					"    public static Object run(Map<String, Object> kwargs) { return kwargs.get(\"input\"); }\n}\n",
+			},
+			InputNDJSON: bytesNDJSON,
+			Assert: func(t *testing.T, _ taskharness.Result, raw []byte) {
+				p := port(t, raw)
+				sum := sha256.Sum256([]byte(bytesNDJSON))
+				if want := "sha256:" + hex.EncodeToString(sum[:]); p["checksum"] != want {
+					t.Errorf("the rows changed: checksum %v, want %v", p["checksum"], want)
+				}
 			},
 		},
 		{
