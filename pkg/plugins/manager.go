@@ -258,7 +258,7 @@ func (m *Manager) CanHandle(nodeType string) bool {
 }
 
 // invocation is one call of a plugin for a pipeline node: the version that
-// runs, its config, and the log lines the call produces.
+// runs, its config, and where its log lines go.
 type invocation struct {
 	man    *Manifest
 	kind   NodeKind
@@ -268,14 +268,21 @@ type invocation struct {
 	ctx    context.Context
 	start  time.Time
 
+	// live is ExecutionContext.Log. Without it the lines are kept in logs.
+	//
 	// The runner logs from two goroutines, the stderr drain and the stdout
 	// decoder. It joins both before a call returns, so reading logs after
 	// one needs no lock.
+	live func(string)
 	mu   sync.Mutex
 	logs []string
 }
 
 func (inv *invocation) log(line string) {
+	if inv.live != nil {
+		inv.live(line)
+		return
+	}
 	inv.mu.Lock()
 	defer inv.mu.Unlock()
 	inv.logs = append(inv.logs, line)
@@ -299,7 +306,7 @@ func (m *Manager) invocation(ctx extensions.ExecutionContext) (*invocation, erro
 		// The engine asks CanHandle first, so this is defensive.
 		return nil, fmt.Errorf("plugin manager: no plugin registered for node type %q", ctx.NodeType)
 	}
-	inv := &invocation{man: man, kind: kindOfNodeType(man, ctx.NodeType), cfg: Config(ctx.Config), ctx: ctx.Context, start: time.Now()}
+	inv := &invocation{man: man, kind: kindOfNodeType(man, ctx.NodeType), cfg: Config(ctx.Config), ctx: ctx.Context, live: ctx.Log, start: time.Now()}
 	if inv.kind == "" {
 		return nil, fmt.Errorf("plugin %s: node type %q not declared in manifest", man.Name, ctx.NodeType)
 	}
@@ -326,8 +333,6 @@ func (m *Manager) invocation(ctx extensions.ExecutionContext) (*invocation, erro
 	inv.runner.LogHandler = func(level LogLevel, msg string) {
 		inv.log(fmt.Sprintf("[%s] %s", level, msg))
 	}
-	// Progress goes to the run log for now. Showing it live needs a sink on
-	// extensions.ExecutionContext; see ADR-013.
 	inv.runner.ProgressHandler = func(p Progress) {
 		inv.log("[progress] " + formatProgress(p))
 	}

@@ -188,6 +188,12 @@ type ExecutionContext struct {
 	// Nil: all of Config.
 	CursorConfig map[string]any
 
+	// Log writes a line to the run's log at once, so that a person sees what
+	// a long call is doing. It is safe to call from several goroutines. A line
+	// given to it must not be in ExecutionResult.Logs too. Nil: there is only
+	// ExecutionResult.Logs.
+	Log func(line string)
+
 	// Attempt mirrors models.NodeRun.Attempt / models.ExecutionAttempt.Attempt:
 	// 0 for the first try, 1+ for retries of this node within the run.
 	Attempt int

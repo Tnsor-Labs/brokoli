@@ -351,9 +351,9 @@ func (e *Engine) readUnit(ctx context.Context, job extensions.RunJob) (_ *common
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(wo.TimeoutSeconds)*time.Second)
 		defer cancel()
 	}
-	call := r.executorCall(ctx, node.Node, nil, job.Attempt, job.IdempotencyKey)
+	call := forUnit(r.executorCall(ctx, node.Node, exec, nil, job.Attempt, job.IdempotencyKey), wo.Unit.Unit)
 	result, err := reader.ReadUnit(call, &extensions.UnitPlan{State: wo.Unit.State, NextState: wo.Unit.NextState}, wo.Unit.Unit)
-	return r.executorOutput(node.Node, exec, result, err)
+	return executorOutput(call, node.Node, exec, result, err)
 }
 
 func runCancellationRequested(s store.Store, runID string) (bool, error) {

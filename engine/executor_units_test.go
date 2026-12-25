@@ -51,6 +51,12 @@ read)
         echo '{"type":"error","message":"read refused '"$note"'"}'
         exit 1
     fi
+    if [ -e "$dir/pause" ]; then
+        echo '{"type":"progress","progress":{"current":1,"total":2,"unit":"pages"}}'
+        echo 'plain words' >&2
+        n=0
+        while [ -e "$dir/pause" ]; do n=$((n + 1)); [ $n -gt 200 ] && exit 5; sleep 0.05; done
+    fi
     [ -z "$note" ] || echo '{"type":"log","level":"info","message":"note '"$note"'"}'
     printf '{"type":"record","data":{"unit":"%%s"}}\n' "$offset"
     [ -n "$offset" ] || printf '{"type":"state","value":{"upto":%%s}}\n' "$(cat "$dir/upto")"
@@ -313,6 +319,62 @@ func TestThePlanSaysASourceIsReadInUnits(t *testing.T) {
 		if plan.DynamicNodes != 1 {
 			t.Errorf("dynamic nodes %d", plan.DynamicNodes)
 		}
+	}
+}
+
+// What a plugin says is in the log while it runs, and once.
+func TestAPluginsLinesAreLoggedWhileItRuns(t *testing.T) {
+	const progress, words = "[progress] 1/2 pages (50%)", "[info] plain words"
+	for name, tc := range map[string]struct {
+		fixture func(*testing.T) *unitsFixture
+		config  map[string]any
+		lines   []string
+	}{
+		"one call": {
+			func(t *testing.T) *unitsFixture { return newSourceFixture(t, false, "a") }, map[string]any{},
+			[]string{"[plugins] " + progress, "[plugins] " + words},
+		},
+		"units": {
+			func(t *testing.T) *unitsFixture { return newUnitsFixture(t, "a") }, map[string]any{},
+			[]string{"[plugins] unit a: " + progress, "[plugins] unit a: " + words},
+		},
+		"units on another worker": {
+			func(t *testing.T) *unitsFixture { f, _ := newRemoteUnits(t, "a", "b"); return f }, together(map[string]any{}),
+			[]string{"[plugins] unit a: " + progress, "[plugins] unit a: " + words, "[plugins] unit b: " + progress, "[plugins] unit b: " + words},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := tc.fixture(t)
+			f.write("pause", "")
+			if err := f.st.CreatePipeline(f.pipeline(tc.config)); err != nil {
+				t.Fatal(err)
+			}
+			id, err := f.eng.RunPipelineAsync("units")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				got := messages(t, f.st, id)
+				if !slices.ContainsFunc(tc.lines, func(line string) bool { return !strings.Contains(got, line) }) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("not in the log while the plugin runs, of %q:\n%s", tc.lines, got)
+				}
+			}
+			if err := os.Remove(filepath.Join(f.src, "pause")); err != nil {
+				t.Fatal(err)
+			}
+			run := waitForRun(t, f.st, id)
+			if run.Status != models.RunStatusSuccess {
+				t.Fatalf("run %s: %s", run.Status, run.Error)
+			}
+			for _, line := range tc.lines {
+				if n := strings.Count(messages(t, f.st, run.ID), line); n != 1 {
+					t.Errorf("%q is in the log %d times", line, n)
+				}
+			}
+		})
 	}
 }
 
