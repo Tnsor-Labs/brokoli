@@ -133,3 +133,23 @@ func arithmeticSQL(op string, left, right sqlForm) sqlForm {
 			span.fits() && len(l.expr)+len(r.expr) <= maxCompiledExpression
 	}
 }
+
+// numberFunctionSQL is the SQL of ABS, CEIL or FLOOR, or nil when its argument
+// has none. All three give a double exactly: there is no rounding to agree on.
+func numberFunctionSQL(name string, arg sqlForm) sqlForm {
+	if arg == nil {
+		return nil
+	}
+	return func(cols map[string]sqlColumnRef, d dbdialect.Dialect) (sqlNumber, bool) {
+		n, ok := arg(cols, d)
+		if !ok {
+			return n, false
+		}
+		span := n.span
+		if name != "ABS" {
+			// A whole number, and 1 or -1 for a value next to zero.
+			span = numberSpan{high: max(span.high, 0), low: max(span.low, 0)}
+		}
+		return sqlNumber{expr: name + "(" + n.expr + ")", span: span}, true
+	}
+}

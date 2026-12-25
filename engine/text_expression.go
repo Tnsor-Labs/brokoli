@@ -457,11 +457,12 @@ type expressionFunction struct {
 	text        bool // it returns text
 	yields      int  // it may return its arguments from this one on, counted from 1
 	build       func(args []func(common.DataRow) any) func(common.DataRow) any
+	sqlName     string // its name in SQL, for one that gives the same in the database
 }
 
 // ofNumber and ofText build functions of one value, null for null.
-func ofNumber(f func(float64) float64) expressionFunction {
-	return expressionFunction{least: 1, most: 1, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
+func ofNumber(f func(float64) float64, sqlName string) expressionFunction {
+	return expressionFunction{least: 1, most: 1, sqlName: sqlName, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
 		return func(row common.DataRow) any {
 			if x, ok := toAggFloat(args[0](row)); ok {
 				return finite(f(x))
@@ -484,9 +485,9 @@ func ofText(returnsText bool, f func(string) any) expressionFunction {
 }
 
 var expressionFunctions = map[string]expressionFunction{
-	"abs":    ofNumber(math.Abs),
-	"ceil":   ofNumber(math.Ceil),
-	"floor":  ofNumber(math.Floor),
+	"abs":    ofNumber(math.Abs, "ABS"),
+	"ceil":   ofNumber(math.Ceil, "CEIL"),
+	"floor":  ofNumber(math.Floor, "FLOOR"),
 	"upper":  ofText(true, func(s string) any { return strings.ToUpper(s) }),
 	"lower":  ofText(true, func(s string) any { return strings.ToLower(s) }),
 	"trim":   ofText(true, func(s string) any { return strings.TrimSpace(s) }),
@@ -563,6 +564,7 @@ func (p *expressionParser) call(name string, fn expressionFunction) (expressionN
 	p.take("(")
 	p.structured = true
 	var args []func(common.DataRow) any
+	var lastArg sqlForm
 	text := fn.text
 	if p.take(")") == "" {
 		for {
@@ -571,6 +573,7 @@ func (p *expressionParser) call(name string, fn expressionFunction) (expressionN
 				return arg, err
 			}
 			args = append(args, arg.eval)
+			lastArg = arg.sql
 			// A function that may return this argument returns text when the
 			// argument is text, so "+" next to the call joins.
 			if fn.yields > 0 && len(args) >= fn.yields && arg.text {
@@ -588,5 +591,9 @@ func (p *expressionParser) call(name string, fn expressionFunction) (expressionN
 	if len(args) < fn.least || fn.most >= 0 && len(args) > fn.most {
 		return expressionNode{}, fmt.Errorf("%s does not take %d arguments", name, len(args))
 	}
-	return expressionNode{eval: fn.build(args), text: text}, nil
+	node := expressionNode{eval: fn.build(args), text: text}
+	if fn.sqlName != "" {
+		node.sql = numberFunctionSQL(fn.sqlName, lastArg)
+	}
+	return node, nil
 }

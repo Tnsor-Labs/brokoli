@@ -63,13 +63,7 @@ func runAddColumnDifferential(t *testing.T, db *sql.DB, uri, dialect, decimal, e
 		}
 		op := []string{" + ", " - ", " * ", " / "}[random.IntN(4)]
 		e := expression(depth-1) + op + expression(depth-1)
-		switch random.IntN(3) {
-		case 0:
-			return "(" + e + ")"
-		case 1:
-			return "-(" + e + ")"
-		}
-		return e
+		return []string{"", "", "-", "abs", "ceil", "floor"}[random.IntN(6)] + "(" + e + ")"
 	}
 
 	query := "SELECT i, big, tiny, s FROM " + table
@@ -140,25 +134,35 @@ func TestCompileTextExpressionRefuses(t *testing.T) {
 	}
 	names := []string{"i", "f", "n", "d", "t", "b"}
 	for expr, want := range map[string]bool{
-		"i * 2":            true,
-		"d / i":            true,
-		"-i":               true,
-		"i * 1e200":        true,
-		"i * 1e200 * 1e80": true,
-		"i * 1e290 * 1e9":  false, // past the largest double
-		"i / 1e290 / 1e9":  false, // too close to zero
-		"i * 1e-310":       false,
-		"f * 2":            false, // f can be any double
-		"n * 2":            false,
-		"t * 2":            false,
-		"b * 2":            false,
-		"i % 2":            false,
-		"i > 2":            false,
-		"i * null":         false,
-		"i":                false, // a word, not the column
-		"(i)":              false, // the column's own value, not a double
-		"(d)":              false,
-		"(i + 1)":          true,
+		"i * 2":                              true,
+		"d / i":                              true,
+		"-i":                                 true,
+		"i * 1e200":                          true,
+		"i * 1e200 * 1e80":                   true,
+		"i * 1e290 * 1e9":                    false, // past the largest double
+		"i / 1e290 / 1e9":                    false, // too close to zero
+		"i * 1e-310":                         false,
+		"f * 2":                              false, // f can be any double
+		"n * 2":                              false,
+		"t * 2":                              false,
+		"b * 2":                              false,
+		"i % 2":                              false,
+		"i > 2":                              false,
+		"i * null":                           false,
+		"i":                                  false, // a word, not the column
+		"(i)":                                false, // the column's own value, not a double
+		"(d)":                                false,
+		"(i + 1)":                            true,
+		"abs(i)":                             true,
+		"ceil(d) / 3":                        true,
+		"i / floor(d)":                       true,
+		"floor(f)":                           false,
+		"abs(t)":                             false,
+		"abs(i % 2)":                         false,
+		"round(d)":                           false,
+		"coalesce(i, 1)":                     false,
+		"1e290 / floor(d)":                   true,  // not closer to zero than 1
+		"1e200 * 1e99 * ceil(1e-90 * i) * i": false, // ceil can give 1
 		"i * " + strings.Repeat("(i - ", 150) + "i" + strings.Repeat(")", 150): true,
 		"i" + strings.Repeat(" - i", 1000):                                     false, // too long
 	} {

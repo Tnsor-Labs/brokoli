@@ -148,17 +148,15 @@ from a table to another one on the same PostgreSQL or MySQL server, they do
 not have to leave it: the whole transform becomes part of one
 `INSERT ... SELECT`, and the run's log says "the engine moved no rows".
 
-An expression can be part of that when it uses only `+`, `-`, `*`, `/` and
-parentheses, on numbers, on whole number columns, and on decimal columns
-declared with at most 38 digits, such as `numeric(12, 2)`. The column it is
-written to has to be a `double precision` (`DOUBLE` on MySQL): a database
+An expression can be part of that when it uses only `+`, `-`, `*`, `/`, `abs`,
+`ceil`, `floor` and parentheses, on numbers, on whole number columns, and on
+decimal columns declared with at most 38 digits, such as `numeric(12, 2)`. The
+column it is written to has to be a `double precision` (`DOUBLE` on MySQL): a database
 rounds a double that goes into any other type. A transform with anything else
 in it runs in the engine, and gives the same values.
 
 ## Limits
 
 - An expression reads one row. For totals over rows, use an `aggregate` rule.
-- Expressions run in the engine, not in the database, even when the source and
-  destination share a connection.
 - Parentheses and functions can be nested 200 deep.
 - Integers beyond 2^53 lose precision in arithmetic, because it uses floats.

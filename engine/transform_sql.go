@@ -32,8 +32,8 @@ import (
 //
 // Compiled: drop_columns and rename_columns, which move and remove columns
 // without inspecting a value; filters, where the column types allow it;
-// apply_function's trim on a text column; and add_column with +, -, * and /
-// on numbers (see text_expression_sql.go). upper, lower and title change
+// apply_function's trim on a text column; and add_column with +, -, *, /,
+// abs, ceil and floor on numbers (see text_expression_sql.go). upper, lower and title change
 // letters by rules of their own on each side (#326), and replace_values is
 // not compiled yet; see TestTransformSQLPrefixDifferential for what it would
 // have to account for.
