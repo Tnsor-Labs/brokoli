@@ -632,41 +632,6 @@ func TestManager_DeclaredCapabilities(t *testing.T) {
 	}
 }
 
-func TestManager_CanHandleOnlyExecutableKinds(t *testing.T) {
-	dir := setupTestPluginDir(t)
-	manifestPath := filepath.Join(dir, "hello", "manifest.json")
-	data, err := os.ReadFile(manifestPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var manifest Manifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		t.Fatal(err)
-	}
-	manifest.NodeTypes = append(manifest.NodeTypes, NodeTypeDecl{Type: "transform_hello", Kind: KindTransform})
-	data, err = json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(manifestPath, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	mgr, err := NewManager(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !mgr.CanHandle("source_hello") || !mgr.CanHandle("sink_hello") {
-		t.Fatal("manager must execute source and sink plugin kinds")
-	}
-	if mgr.CanHandle("transform_hello") {
-		t.Fatal("manager claimed unsupported transform plugin kind")
-	}
-	if caps, ok := mgr.DeclaredCapabilities("transform_hello"); !ok || len(caps) != 1 || caps[0] != "compute" {
-		t.Fatalf("transform structural declaration = %v, %v; want [compute], true", caps, ok)
-	}
-}
-
 // ─── test helpers ──────────────────────────────────────────────────
 
 // copyDir is a tiny recursive copy we use to stage the bundled

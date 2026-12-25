@@ -85,6 +85,11 @@ Protocol Version 1 as of v0.8.0.
   transform-in-foreign-code path; a future transform-plugin design
   should build on ADR-029's framed protocol, not on stdin threading —
   see [ADR-029](./029-code-node-worker-protocol.md).)*
+  *(2026-12-25: added, as a `transform` command of this protocol. It takes
+  records as `write` does and returns them as `read` does, so a plugin in any
+  language can have one without a library, and a sandbox or a remote host that
+  runs plugins needs nothing new. The framed protocol stays the way for a
+  future plugin that is kept running between calls.)*
 - **Long-lived plugin daemons.** Today a plugin process spawns for
   every node invocation. For latency-sensitive use cases (a sensor
   polling every 10 seconds), we'd want to keep the process alive and

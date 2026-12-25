@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // pluginTerminationGrace bounds how long a plugin has to shut down
@@ -396,6 +397,13 @@ func (r *Runner) Run(ctx context.Context, cmd Command, stdinJSON []byte, extraSt
 	}
 
 	if stdinErr := <-stdinErrCh; stdinErr != nil {
+		if errors.Is(stdinErr, syscall.EPIPE) || errors.Is(stdinErr, os.ErrClosed) {
+			if waitErr != nil {
+				// It did not read its input because it had failed.
+				return result, fmt.Errorf("plugin %s %s: exit: %w", r.manifest.Name, cmd, waitErr)
+			}
+			return result, fmt.Errorf("plugin %s %s: it ended before it had read all its records: %w", r.manifest.Name, cmd, stdinErr)
+		}
 		return result, fmt.Errorf("plugin %s %s: %w", r.manifest.Name, cmd, stdinErr)
 	}
 	if decodeErr != nil {
@@ -484,40 +492,38 @@ func (r *Runner) ReadUnit(ctx context.Context, cfg Config, stream string, state 
 	return r.Run(ctx, CmdRead, payload, nil)
 }
 
-// Write runs the `write` command for a stream, streaming records from
-// the given iterator into the plugin's stdin after the header line.
-// The caller is responsible for converting their input DataSet to a
-// Message stream; this is the raw path that lets the node executor
-// push rows without loading them all into memory.
-func (r *Runner) Write(ctx context.Context, cfg Config, stream string, records []map[string]any) error {
-	header, err := json.Marshal(WriteParams{Config: cfg, Stream: stream})
+// Write runs the `write` command for a stream and gives the plugin the rows
+// of input as records.
+func (r *Runner) Write(ctx context.Context, cfg Config, stream string, input *common.DataSet) error {
+	_, err := r.runWithRecords(ctx, CmdWrite, WriteParams{Config: cfg, Stream: stream}, input)
+	return err
+}
+
+// Transform runs the `transform` command and returns the records the plugin
+// makes from the rows of input.
+func (r *Runner) Transform(ctx context.Context, cfg Config, input *common.DataSet) (*RunResult, error) {
+	return r.runWithRecords(ctx, CmdTransform, TransformParams{Config: cfg}, input)
+}
+
+func (r *Runner) runWithRecords(ctx context.Context, cmd Command, params any, input *common.DataSet) (*RunResult, error) {
+	header, err := json.Marshal(params)
 	if err != nil {
-		return fmt.Errorf("marshal write params: %w", err)
+		return nil, fmt.Errorf("marshal %s params: %w", cmd, err)
 	}
-	// Serialize records into a pipe reader so the runner can stream them
-	// in alongside the header without buffering the whole dataset.
+	// The records go through a pipe, so they are not all in memory again.
 	pr, pw := io.Pipe()
 	// A call that ends without reading every record would leave the writer
 	// waiting for a reader.
 	defer pr.Close()
-	go func() {
-		defer pw.Close()
-		for _, rec := range records {
-			msg := NewRecord(rec)
-			if err := EncodeLine(pw, msg); err != nil {
-				pw.CloseWithError(err)
-				return
-			}
-		}
-	}()
-	result, err := r.Run(ctx, CmdWrite, header, pr)
+	go func() { pw.CloseWithError(writeRecords(pw, input)) }()
+	result, err := r.Run(ctx, cmd, header, pr)
 	if err != nil {
-		return err
+		return result, err
 	}
 	if result.Status == "error" {
-		return fmt.Errorf("plugin %s write: %s", r.manifest.Name, result.Message)
+		return result, fmt.Errorf("plugin %s %s: %s", r.manifest.Name, cmd, result.Message)
 	}
-	return nil
+	return result, nil
 }
 
 // Spec runs the `spec` command — no stdin, plugin just prints its

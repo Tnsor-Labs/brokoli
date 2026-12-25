@@ -18,6 +18,10 @@ reconstruct from git archaeology.
   `BROKOLI_INSTANCE_DISPATCH=1`, the units of one run are spread over the workers that have
   the same version of the plugin, instead of being read by the worker that has the run. The
   credentials stay out of the job queue: each worker resolves them. #39. _hc12r_
+- **A plugin can transform rows.** A node type of kind `transform` could be declared,
+  installed and written by the SDKs, but a pipeline with one was refused as having an
+  unsupported node type. The plugin is called with `transform`, gets the rows of its input
+  and returns new ones. See `docs/community-plugins.md`. #1247. _hc12r_
 - **What a plugin says is in the run's log while it runs.** Its log and progress lines
   arrived all together when it had ended, so a long read looked as if it did nothing. The
   lines of a unit now start with its id. #39. _hc12r_

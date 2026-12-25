@@ -885,9 +885,11 @@ func TestValidate_PluginSourceType_NoManualCapabilities(t *testing.T) {
 		{From: "n1", To: "plugin-transform"},
 		{From: "plugin-transform", To: "n2"},
 	}
-	ve = ValidatePipeline(transformPipeline, mgr)
-	if !strings.Contains(ve.Error(), "unsupported type") {
-		t.Fatalf("plugin transform errors = %v, want unsupported type", ve.Errors)
+	if ve = ValidatePipeline(transformPipeline, mgr); ve.HasErrors() {
+		t.Errorf("a transform of an installed plugin: %v", ve.Errors)
+	}
+	if ve = ValidatePipeline(transformPipeline); !strings.Contains(ve.Error(), "unsupported type") {
+		t.Errorf("without the plugin, errors = %v, want unsupported type", ve.Errors)
 	}
 }
 

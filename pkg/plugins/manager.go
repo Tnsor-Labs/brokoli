@@ -243,18 +243,11 @@ func (m *Manager) Remove(name string) error {
 // Name returns the executor name for log lines.
 func (m *Manager) Name() string { return "plugins" }
 
-// CanHandle reports whether a loaded plugin can currently execute the given
-// node type. Transform manifests remain discoverable and structurally
-// declarable, but Manager.Execute does not implement them yet.
+// CanHandle reports whether a loaded plugin has the given node type.
 func (m *Manager) CanHandle(nodeType string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	man := m.nodeTypes[nodeType]
-	if man == nil {
-		return false
-	}
-	kind := kindOfNodeType(man, nodeType)
-	return kind == KindSource || kind == KindSink
+	return m.nodeTypes[nodeType] != nil
 }
 
 // invocation is one call of a plugin for a pipeline node: the version that
@@ -347,6 +340,15 @@ func (m *Manager) invocation(ctx extensions.ExecutionContext) (*invocation, erro
 	return inv, nil
 }
 
+// input is the data that goes into a sink or a transform.
+func (inv *invocation) input(ctx extensions.ExecutionContext) (*common.DataSet, error) {
+	input, _ := ctx.InputData.(*common.DataSet)
+	if input == nil {
+		return nil, fmt.Errorf("plugin %s: %s node %q requires input data", inv.man.Name, inv.kind, ctx.NodeType)
+	}
+	return input, nil
+}
+
 // Execute runs a pipeline node through its plugin. The plugin's
 // declared Kind determines whether it's a source (read records),
 // a sink (write records), or a transform (read + write).
@@ -366,12 +368,11 @@ func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.Executio
 		return inv.result(res), nil
 
 	case KindSink:
-		input, ok := ctx.InputData.(*common.DataSet)
-		if !ok || input == nil {
-			return nil, fmt.Errorf("plugin %s: sink node %q requires input data",
-				inv.man.Name, ctx.NodeType)
+		input, err := inv.input(ctx)
+		if err != nil {
+			return nil, err
 		}
-		if err := inv.runner.Write(inv.ctx, inv.cfg, inv.stream, dataSetToRecords(input)); err != nil {
+		if err := inv.runner.Write(inv.ctx, inv.cfg, inv.stream, input); err != nil {
 			return &extensions.ExecutionResult{Logs: inv.logs}, err
 		}
 		return &extensions.ExecutionResult{
@@ -382,15 +383,15 @@ func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.Executio
 		}, nil
 
 	case KindTransform:
-		// Transforms read the input via stdin, emit new records on
-		// stdout. We reuse the same read path as sources but pipe the
-		// upstream dataset in as the "extraStdin" body of the call.
-		// Phase 1: shell out to Read() with a synthetic ReadParams —
-		// plugins that declare transform kind must accept records on
-		// stdin after the config header. Real support is a Phase 2
-		// item; for now we return an explicit error so authors get a
-		// clear signal.
-		return nil, fmt.Errorf("plugin %s: transform node kind is not yet supported in Phase 1", inv.man.Name)
+		input, err := inv.input(ctx)
+		if err != nil {
+			return nil, err
+		}
+		res, err := inv.runner.Transform(inv.ctx, inv.cfg, input)
+		if err != nil {
+			return &extensions.ExecutionResult{Logs: inv.logs}, err
+		}
+		return inv.result(res), nil
 
 	default:
 		return nil, fmt.Errorf("plugin %s: unknown node kind %q", inv.man.Name, inv.kind)
@@ -495,21 +496,6 @@ func recordsToDataSet(records []map[string]any, columns []string) *common.DataSe
 	}
 	slices.Sort(ds.Columns[len(columns):])
 	return ds
-}
-
-// dataSetToRecords converts a DataSet back into flat record form for
-// sink plugins. Each row becomes a map[string]any with the
-// declared columns.
-func dataSetToRecords(ds *common.DataSet) []map[string]any {
-	out := make([]map[string]any, 0, len(ds.Rows))
-	for _, row := range ds.Rows {
-		rec := make(map[string]any, len(ds.Columns))
-		for _, col := range ds.Columns {
-			rec[col] = row[col]
-		}
-		out = append(out, rec)
-	}
-	return out
 }
 
 // sortManifestsByName sorts in place.
