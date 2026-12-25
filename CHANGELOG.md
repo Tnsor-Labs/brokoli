@@ -34,6 +34,11 @@ reconstruct from git archaeology.
   `call` nodes in a row is woken twice, and on a PostgreSQL server with many recorded
   runs the second wake could take the first of them for still waiting, start it once more,
   and fail the run with `claim execution attempt ...: already claimed or terminal`. _hc12r_
+- **A step of more than 2,147,483,647 rows can be saved on PostgreSQL.** The record of such
+  a step failed with `is greater than maximum value for int4`. The first start of this
+  version adds a column to four tables, without rewriting them. A server of the version
+  before that is still running keeps working, and shows 2,147,483,647 for such a step.
+  #1223. _hc12r_
 - **A run that waited shows what its steps did.** After a `wait` or a `call`, every step
   that had finished before it was shown as skipped, with no rows. It keeps its status and
   its row count now, and its output is not stored a second time. _hc12r_

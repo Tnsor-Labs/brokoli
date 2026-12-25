@@ -32,11 +32,11 @@ func (s sqlStore) SavePhysicalInstances(runID string, instances []models.Physica
 		return nil
 	}
 	statement := rewritePlaceholders(s.dialect, `INSERT INTO physical_instances
-		(run_id, instance_key, logical_node_id, kind, idx, status, row_count, started_at, duration_ms, error, attempt)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(run_id, instance_key, logical_node_id, kind, idx, status, row_count, row_count_64, started_at, duration_ms, error, attempt)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (run_id, instance_key) DO UPDATE SET
 			logical_node_id = excluded.logical_node_id, kind = excluded.kind, idx = excluded.idx,
-			status = excluded.status, row_count = excluded.row_count, started_at = excluded.started_at,
+			status = excluded.status, row_count = excluded.row_count, row_count_64 = excluded.row_count_64, started_at = excluded.started_at,
 			duration_ms = excluded.duration_ms, error = excluded.error, attempt = excluded.attempt`)
 	return s.WithTx(func(tx *sql.Tx) error {
 		insert, err := tx.Prepare(statement)
@@ -46,7 +46,7 @@ func (s sqlStore) SavePhysicalInstances(runID string, instances []models.Physica
 		defer insert.Close() //nolint:errcheck // the transaction's end closes it too
 		for _, in := range instances {
 			if _, err := insert.Exec(runID, in.InstanceKey, in.LogicalNodeID, string(in.Kind), in.Index, string(in.Status),
-				in.RowCount, s.atOrNull(in.StartedAt), in.DurationMs, in.Error, in.Attempt); err != nil {
+				count32(in.RowCount), count64(in.RowCount), s.atOrNull(in.StartedAt), in.DurationMs, in.Error, in.Attempt); err != nil {
 				return wrapStoreErr("SavePhysicalInstances", in.InstanceKey, err)
 			}
 		}
@@ -58,9 +58,9 @@ func (s sqlStore) ListPhysicalInstances(runID string) ([]models.PhysicalInstance
 	instances, err := collect(s, func(row scanner) (*models.PhysicalInstance, error) {
 		var in models.PhysicalInstance
 		err := row.Scan(&in.LogicalNodeID, &in.Kind, &in.InstanceKey, &in.Index, &in.Status,
-			&in.RowCount, dbTimePtr{&in.StartedAt}, &in.DurationMs, &in.Error, &in.Attempt)
+			&in.RowCount, dbCount64{&in.RowCount}, dbTimePtr{&in.StartedAt}, &in.DurationMs, &in.Error, &in.Attempt)
 		return &in, err
-	}, `SELECT logical_node_id, kind, instance_key, idx, status, row_count, started_at, duration_ms, error, attempt
+	}, `SELECT logical_node_id, kind, instance_key, idx, status, row_count, row_count_64, started_at, duration_ms, error, attempt
 		FROM physical_instances WHERE run_id = ? ORDER BY logical_node_id, idx`, runID)
 	return instances, wrapStoreErr("ListPhysicalInstances", runID, err)
 }

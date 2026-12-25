@@ -1,8 +1,10 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
@@ -55,20 +57,29 @@ func (s sqlStore) SaveNodePreview(runID, nodeID string, preview NodePreview) err
 	if err != nil {
 		return fmt.Errorf("marshal rows: %w", err)
 	}
-	_, err = s.exec(`INSERT INTO node_previews (run_id, node_id, columns, rows, truncated, total_rows) VALUES (?, ?, ?, ?, ?, ?)
+	var total32, total64 any
+	if total != nil {
+		total32, total64 = count32(*total), count64(*total)
+	}
+	_, err = s.exec(`INSERT INTO node_previews (run_id, node_id, columns, rows, truncated, total_rows, total_rows_64) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (run_id, node_id) DO UPDATE SET
-			columns = excluded.columns, rows = excluded.rows, truncated = excluded.truncated, total_rows = excluded.total_rows`,
-		runID, nodeID, string(columnsJSON), string(rowsJSON), truncated, total)
+			columns = excluded.columns, rows = excluded.rows, truncated = excluded.truncated,
+			total_rows = excluded.total_rows, total_rows_64 = excluded.total_rows_64`,
+		runID, nodeID, string(columnsJSON), string(rowsJSON), truncated, total32, total64)
 	return wrapStoreErr("SaveNodePreview", nodeID, err)
 }
 
 func (s sqlStore) GetNodePreview(runID, nodeID string) (NodePreview, error) {
 	var columns, rows []byte
 	var p NodePreview
-	err := s.queryRow(`SELECT columns, rows, truncated, total_rows FROM node_previews WHERE run_id = ? AND node_id = ?`, runID, nodeID).
-		Scan(&columns, &rows, &p.Truncated, &p.TotalRows)
+	var total64 sql.NullInt64
+	err := s.queryRow(`SELECT columns, rows, truncated, total_rows, total_rows_64 FROM node_previews WHERE run_id = ? AND node_id = ?`, runID, nodeID).
+		Scan(&columns, &rows, &p.Truncated, &p.TotalRows, &total64)
 	if err != nil {
 		return NodePreview{}, err
+	}
+	if total64.Valid && p.TotalRows != nil && *p.TotalRows == math.MaxInt32 {
+		p.TotalRows = &total64.Int64
 	}
 	if err := json.Unmarshal(columns, &p.Columns); err != nil {
 		return NodePreview{}, fmt.Errorf("unmarshal columns: %w", err)
