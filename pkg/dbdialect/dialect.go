@@ -48,10 +48,16 @@ const (
 	// are exact here but binary in Go. Neither is an integer type whose sum
 	// can wrap around.
 	KindInteger
+	// KindDouble is a number stored in double precision, as Go's float64 is.
+	// Every other type loses something when the database converts a double to
+	// it: PostgreSQL keeps 15 digits in a numeric and rounds to an integer.
+	KindDouble
 )
 
 // Numeric reports whether values of this kind are numbers.
-func (k ColumnKind) Numeric() bool { return k == KindNumeric || k == KindInteger }
+func (k ColumnKind) Numeric() bool {
+	return k == KindNumeric || k == KindInteger || k == KindDouble
+}
 
 func (k ColumnKind) String() string {
 	switch k {
@@ -61,6 +67,8 @@ func (k ColumnKind) String() string {
 		return "numeric"
 	case KindInteger:
 		return "integer"
+	case KindDouble:
+		return "double"
 	default:
 		return "unclassified"
 	}

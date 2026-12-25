@@ -110,6 +110,15 @@ reconstruct from git archaeology.
   **If you cancelled a run of a plugin that prints its credentials, look at the end of its
   log, and replace what is there.** _hc12r_
 
+- **A copy inside the database stores what the engine would.** The rows of a `source_db`
+  that go to a `sink_db` on the same server are written by the database itself. That failed
+  when a `text` column went into a `numeric` or a `jsonb` one, although the engine can write
+  it. And a `double precision`, such as an average, lost its digits after the 15th in a
+  `numeric` column and its fraction in a `bigint` one, on MySQL as well. The engine writes
+  these now. **If you count on a fraction being rounded into an integer column,** round it
+  in the query: the write fails now, as it does when the rows pass through the engine.
+  #1253. _hc12r_
+
 ### Removed
 
 - **`brokoli dev`.** It said that it would send every saved pipeline file to the server,

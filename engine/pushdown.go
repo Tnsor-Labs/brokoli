@@ -169,21 +169,17 @@ func (r *Runner) singleConsumer(nodeID string) (models.Node, bool) {
 	return models.Node{}, false
 }
 
-// sinkAcceptsTableRef reports whether a sink could write this reference
-// without the engine reading rows. It answers the same question
-// runSinkDBFromTableRef does, without touching the database.
+// sinkAcceptsTableRef reports whether a sink can write this reference with
+// one statement in the database, and store what the engine would have.
 func (r *Runner) sinkAcceptsTableRef(node models.Node, in *TableRef) bool {
 	uri, _ := node.Config["uri"].(string)
 	table, _ := node.Config["table"].(string)
-	if uri == "" || table == "" || in == nil || len(in.Columns) == 0 {
+	if uri == "" || table == "" || in == nil || len(in.Columns) == 0 || dataPlaneInterpreted() {
 		return false
 	}
 	if configBool(node.Config["create_table"]) {
-		// This path INSERTs into an existing relation and has no step
-		// that creates one. runSinkDBFromTableRef declines for the same
-		// reason, and the two must agree: a source that hands out a
-		// reference its sink then refuses leaves the sink with no input
-		// at all, and it writes zero rows while reporting success.
+		// The statement writes to a table that exists. The engine's path
+		// creates it, and knows the types of its columns.
 		return false
 	}
 	if !sameServer(in.Dialect, uri, in.ConnURI) {
@@ -192,10 +188,67 @@ func (r *Runner) sinkAcceptsTableRef(node models.Node, in *TableRef) bool {
 	mode, _ := node.Config["mode"].(string)
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "", "append", "overwrite":
-		return true
 	default:
+		// upsert needs a conflict target and its own equivalence argument.
 		return false
 	}
+	d, ok := dbdialect.For(in.Dialect)
+	return ok && r.columnsFit(d, uri, table, in)
+}
+
+// columnsFit reports whether the database can assign the reference's columns
+// to the table's without changing a value. PostgreSQL does not assign text to
+// a number at all, where the engine's rows go through the column's own
+// reader. And each database rounds a double that goes into anything else.
+func (r *Runner) columnsFit(d dbdialect.Dialect, uri, table string, in *TableRef) bool {
+	from, err := describeQueryColumns(r.ctx, uri, in.Query, d)
+	if err != nil {
+		return false
+	}
+	to, err := describeQueryColumns(r.ctx, uri,
+		"SELECT "+quoteIdents(d, in.Columns)+" FROM "+d.QuoteQualifiedIdent(table), d)
+	if err != nil {
+		return false
+	}
+	for _, c := range in.Columns {
+		if from[c] == kindDouble && to[c] != kindDouble {
+			return false
+		}
+	}
+	return prepares(r.ctx, uri, insertFromTableRef(d, table, in))
+}
+
+func quoteIdents(d dbdialect.Dialect, names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = d.QuoteIdent(name)
+	}
+	return strings.Join(quoted, ", ")
+}
+
+// insertFromTableRef is the statement that writes a reference to a table.
+func insertFromTableRef(d dbdialect.Dialect, table string, in *TableRef) string {
+	columns := quoteIdents(d, in.Columns)
+	return fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM (%s) AS brokoli_pushdown",
+		d.QuoteQualifiedIdent(table), columns, columns, in.Query)
+}
+
+// prepares reports whether the server accepts a statement, without running it.
+func prepares(ctx context.Context, uri, statement string) bool {
+	driver, dsn, err := DetectDriver(uri)
+	if err != nil {
+		return false
+	}
+	db, err := sql.Open(driver, dsn)
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	stmt, err := db.PrepareContext(ctx, statement)
+	if err != nil {
+		return false
+	}
+	return stmt.Close() == nil
 }
 
 // materializeTableRef reads a reference's rows into the engine, for a node
@@ -283,49 +336,18 @@ func allTrue(ctx context.Context, uri string, queries []string) bool {
 // runSinkDBFromTableRef writes a reference's rows straight into the sink's
 // table with one statement, and returns how many rows the server reported.
 func (r *Runner) runSinkDBFromTableRef(node models.Node, in *TableRef, attempt int) (int64, bool, error) {
-	if in == nil || dataPlaneInterpreted() {
+	if !r.sinkAcceptsTableRef(node, in) {
 		return 0, false, nil
 	}
 	uri, _ := node.Config["uri"].(string)
 	table, _ := node.Config["table"].(string)
-	if uri == "" || table == "" {
-		return 0, false, nil
-	}
-	if !sameServer(in.Dialect, uri, in.ConnURI) {
-		return 0, false, nil
-	}
-	if configBool(node.Config["create_table"]) {
-		// This path writes INSERT INTO an existing relation and has no
-		// step that creates one, so a create_table sink compiled into it
-		// failed on a table that was not there yet -- and, once #363 gave
-		// the materialising path real column types, would have skipped
-		// them even when it did work. Declining leaves the node to the
-		// path that creates the table, which is also the one that knows
-		// what the columns are.
-		return 0, false, nil
-	}
 	mode, _ := node.Config["mode"].(string)
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "", "append", "overwrite":
-	default:
-		// upsert needs a conflict target and its own equivalence argument.
-		return 0, false, nil
-	}
-
 	d, ok := dbdialect.For(in.Dialect)
 	if !ok {
 		return 0, false, nil
 	}
 	target := d.QuoteQualifiedIdent(table)
-	cols := make([]string, 0, len(in.Columns))
-	for _, c := range in.Columns {
-		cols = append(cols, d.QuoteIdent(c))
-	}
-	if len(cols) == 0 {
-		return 0, false, nil
-	}
-	insert := fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM (%s) AS brokoli_pushdown",
-		target, strings.Join(cols, ", "), strings.Join(cols, ", "), in.Query)
+	insert := insertFromTableRef(d, table, in)
 
 	driver, dsn, err := DetectDriver(uri)
 	if err != nil {

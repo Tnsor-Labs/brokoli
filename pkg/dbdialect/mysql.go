@@ -74,7 +74,9 @@ func (mysqld) ClassifyType(name string) ColumnKind {
 		return KindText
 	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "BIGINT":
 		return KindInteger
-	case "FLOAT", "DOUBLE", "DECIMAL":
+	case "DOUBLE":
+		return KindDouble
+	case "FLOAT", "DECIMAL":
 		return KindNumeric
 	default:
 		return KindUnclassified
