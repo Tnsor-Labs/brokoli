@@ -129,7 +129,11 @@ func dbtRunner(t *testing.T) *Runner {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return &Runner{ctx: context.Background(), store: st, run: &models.Run{ID: "dbt-test-run"}}
+	r := &Runner{ctx: context.Background(), store: st, run: &models.Run{ID: "dbt-test-run"}}
+	// Lines are stored in the background, and a run waits for them. Without
+	// it the store writes to a directory that is being removed.
+	t.Cleanup(r.flushLogs)
+	return r
 }
 
 func dbtNode(cfg map[string]any) models.Node {

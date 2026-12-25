@@ -31,6 +31,7 @@ func TestMigrateTakesASlotOfBothConnections(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	r := &Runner{ctx: ctx, store: st, connResolver: eng.ConnResolver, run: &models.Run{ID: "r"}, pipe: &models.Pipeline{}}
+	t.Cleanup(r.flushLogs)
 	migrate := func(from, to string) preparedNode {
 		node, err := r.prepareNode(models.Node{ID: from, Type: models.NodeTypeMigrate, Config: map[string]any{
 			"source_conn_id": from, "dest_conn_id": to, "source_query": "select 1", "dest_table": "t",
