@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -32,9 +33,22 @@ type fakeInstanceJobQueue struct {
 	respond func(job extensions.RunJob) (columns []string, rows []common.DataRow, failWith string)
 }
 
+// throughJSON is what a queue between two processes does to a job.
+func throughJSON(job extensions.RunJob) (sent extensions.RunJob, err error) {
+	data, err := json.Marshal(job)
+	if err != nil {
+		return sent, err
+	}
+	return sent, json.Unmarshal(data, &sent)
+}
+
 func (f *fakeInstanceJobQueue) Enqueue(job extensions.RunJob) error {
 	if f.respond == nil {
 		return nil // simulated worker never reports back
+	}
+	job, err := throughJSON(job)
+	if err != nil {
+		return err
 	}
 	go func() {
 		time.Sleep(f.delay)
@@ -383,7 +397,7 @@ func TestPipeline_ExpandRemoteDispatch_InstancesDispatchConcurrently(t *testing.
 			mu.Lock()
 			inFlight--
 			mu.Unlock()
-			return job.WorkOrder.ItemColumns, []common.DataRow{job.WorkOrder.ItemRow}, ""
+			return job.WorkOrder.ItemColumns, []common.DataRow{common.DataRow(job.WorkOrder.ItemRow)}, ""
 		},
 	}
 

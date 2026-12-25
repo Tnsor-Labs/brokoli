@@ -1310,9 +1310,9 @@ func (r *Runner) executeMappedInstance(ctx context.Context, node models.Node, no
 // rather than the worker for exactly this reason, so the two sides were
 // designed to click together without either changing.
 func (r *Runner) dispatchExpansionInstanceRemotely(node models.Node, nodeAttempt int, instanceKey string, execFencingGen int64, itemDS *common.DataSet, script string, configForScript map[string]any, runParams map[string]string, timeoutSec int) (*common.DataSet, error) {
-	var itemRow map[string]any
+	var itemRow common.WireRow
 	if len(itemDS.Rows) > 0 {
-		itemRow = map[string]any(itemDS.Rows[0])
+		itemRow = common.WireRow(itemDS.Rows[0])
 	}
 	return r.dispatchInstanceWorkOrderRemotely(node.ID, nodeAttempt, instanceKey, execFencingGen, &extensions.InstanceWorkOrder{
 		NodeType: string(node.Type), Script: script, Config: configForScript,

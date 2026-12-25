@@ -25,6 +25,14 @@ reconstruct from git archaeology.
   described above, with some bytes lost. **If you wrote a sink that gets such a column,**
   read the object. See `docs/community-plugins.md`. #1256. _hc12r_
 
+### Fixed
+
+- **Whole numbers past 2^53 and bytes reach another worker unchanged.** With
+  `BROKOLI_INSTANCE_DISPATCH=1`, the items of a mapped `code` node, and the input of a task
+  of up to 10,000 rows, are sent inside the job. There an id such as `9007199254740993`
+  became `9007199254740992`, without an error, and a binary value became text with some
+  bytes lost. The same pipeline on one worker was right. #1267. _hc12r_
+
 ## [0.33.0] - 2026-12-25
 
 ### Added

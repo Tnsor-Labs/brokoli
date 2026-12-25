@@ -25,7 +25,7 @@ const (
 
 // WriteNDJSON writes data as NDJSON (newline-delimited JSON) — 2-3x faster than regular JSON
 // for large datasets because pyarrow/pandas can stream-parse it line by line.
-// Cells of bytes are marked (see markBytes); ReadNDJSON and the wrappers of the
+// Cells of bytes are marked (see common.MarkBytes); ReadNDJSON and the wrappers of the
 // code node know the mark.
 func WriteNDJSON(path string, ds *common.DataSet) error {
 	f, err := os.Create(path)
@@ -54,10 +54,10 @@ func EncodeNDJSON(w io.Writer, ds *common.DataSet) error {
 }
 
 // encodeNDJSONKeepingBytes is EncodeNDJSON with each cell of bytes marked as
-// one (see markBytes). It reports whether there was any.
+// one (see common.MarkBytes). It reports whether there was any.
 func encodeNDJSONKeepingBytes(w io.Writer, ds *common.DataSet) (marked bool, err error) {
 	err = encodeNDJSON(w, ds, func(row common.DataRow) common.DataRow {
-		row, any := markBytes(row)
+		row, any := common.MarkBytes(row)
 		marked = marked || any
 		return row
 	})
@@ -84,22 +84,6 @@ func encodeNDJSON(w io.Writer, ds *common.DataSet, spell func(common.DataRow) co
 		}
 	}
 	return buf.Flush()
-}
-
-// markBytes returns row with each cell of bytes as the object that stands for
-// it (see common.BytesMark), and whether there was one. JSON text must be valid Unicode, so as text the
-// bytes would be changed. It leaves row itself as it is.
-func markBytes(row common.DataRow) (common.DataRow, bool) {
-	marked := false
-	for col, v := range row {
-		if b, ok := v.(common.Binary); ok {
-			if !marked {
-				row, marked = maps.Clone(row), true
-			}
-			row[col] = b.Marked()
-		}
-	}
-	return row, marked
 }
 
 // encodeBufferSize is the chunk size handed to the underlying writer.
@@ -142,7 +126,7 @@ func (b *NDJSONBatchReader) all() (*common.DataSet, error) {
 func markedRows(ds *common.DataSet) []map[string]any {
 	rows := make([]map[string]any, len(ds.Rows))
 	for i, row := range ds.Rows {
-		rows[i], _ = markBytes(row)
+		rows[i], _ = common.MarkBytes(row)
 	}
 	return rows
 }
@@ -345,7 +329,7 @@ func (n *ndjsonStreamEncoder) WriteBatch(ds *common.DataSet) (int64, error) {
 	for _, row := range ds.Rows {
 		if n.keepBytes {
 			var marked bool
-			row, marked = markBytes(row)
+			row, marked = common.MarkBytes(row)
 			n.marked = n.marked || marked
 		}
 		if err := n.enc.Encode(row); err != nil {
