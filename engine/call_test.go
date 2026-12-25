@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -318,6 +319,50 @@ func TestACallStartsWhenTheCallBeforeItHasSucceeded(t *testing.T) {
 	}
 	if second.StartedAt.Before(*first.FinishedAt) {
 		t.Errorf("the second child started at %v, before the first finished at %v", second.StartedAt, first.FinishedAt)
+	}
+}
+
+// nodeRunsInOrder is a store whose database returns the node runs of a run in
+// an order of its own.
+type nodeRunsInOrder struct {
+	*store.SQLiteStore
+	order func(a, b models.NodeRun) int
+}
+
+func (s nodeRunsInOrder) GetRun(id string) (*models.Run, error) {
+	run, err := s.SQLiteStore.GetRun(id)
+	if err == nil {
+		slices.SortStableFunc(run.NodeRuns, s.order)
+	}
+	return run, err
+}
+
+// A run that waits twice has several records of the first call by the time it
+// is woken again. Read as still waiting, the call was started once more and
+// the run failed, on PostgreSQL as soon as node_runs was large.
+func TestAWokenRunKeepsWhatHasSucceededInAnyOrderOfItsNodeRuns(t *testing.T) {
+	fastCallPoll(t)
+	oldestFirst := func(a, b models.NodeRun) int { return strings.Compare(a.ID, b.ID) }
+	for name, order := range map[string]func(a, b models.NodeRun) int{
+		"oldest first": oldestFirst,
+		"newest first": func(a, b models.NodeRun) int { return oldestFirst(b, a) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, _, dir := waitTestEngine(t)
+			eng := drainEngineOnCleanup(t, NewEngine(nodeRunsInOrder{st, order}))
+			mkChildPipeline(t, st, dir, "first")
+			mkChildPipeline(t, st, dir, "second")
+			if err := st.CreatePipeline(callsPipeline([]string{"first", "second"}, models.Edge{From: "call-first", To: "call-second"})); err != nil {
+				t.Fatal(err)
+			}
+			run, err := eng.RunPipeline("parent")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := drainUntilTerminal(t, eng, st, run.ID); got.Status != models.RunStatusSuccess {
+				t.Errorf("parent finished %s: %s", got.Status, got.Error)
+			}
+		})
 	}
 }
 

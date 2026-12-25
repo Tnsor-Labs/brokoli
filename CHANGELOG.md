@@ -21,6 +21,13 @@ reconstruct from git archaeology.
   `quality_check` before the sink, with the rule `row_count`, `min: 1` and
   `on_failure: block`: the run then stops there. #1212. _hc12r_
 
+### Fixed
+
+- **A run that waits more than once finishes on PostgreSQL.** A run with two `wait` or
+  `call` nodes in a row is woken twice, and on a PostgreSQL server with many recorded
+  runs the second wake could take the first of them for still waiting, start it once more,
+  and fail the run with `claim execution attempt ...: already claimed or terminal`. _hc12r_
+
 ### Removed
 
 - **`brokoli dev`.** It said that it would send every saved pipeline file to the server,
