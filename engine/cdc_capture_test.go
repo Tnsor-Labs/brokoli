@@ -3,7 +3,11 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -209,6 +213,30 @@ func (b *cdcBed) lastLog(prefix string) (line string) {
 	return line
 }
 
+// A slot holds the source's log until something reads it. For a destination
+// that the changes can never be written to, nothing would.
+func TestCDCCapturesNothingForADestinationWithoutUpsert(t *testing.T) {
+	b := newCDCBed(t, map[string]string{"n": "cdc_refused"})
+	b.pipe.Nodes[0].Config["dest_uri"] = "clickhouse://127.0.0.1:1/events"
+	if err := b.store.UpdatePipeline(b.pipe); err != nil {
+		t.Fatal(err)
+	}
+	r, err := b.eng.RunPipeline(b.pipe.ID)
+	if err == nil && r != nil {
+		err = errors.New(r.Error)
+	}
+	if err == nil || !strings.Contains(err.Error(), errClickHouseUpsert.Error()) {
+		t.Errorf("the run ended with %v, want %v", err, errClickHouseUpsert)
+	}
+	names := cdcNamesFor(b.pipe.ID, "n")
+	if n := b.count(`SELECT count(*) FROM pg_replication_slots WHERE slot_name = '` + names.slot + `'`); n != 0 {
+		t.Error("the source was left with a replication slot")
+	}
+	if n := b.count(`SELECT count(*) FROM pg_publication WHERE pubname = '` + names.pub + `'`); n != 0 {
+		t.Error("the source was left with a publication")
+	}
+}
+
 func (b *cdcBed) watermark(node string) string {
 	b.t.Helper()
 	wm, _, err := b.store.(nodeWatermarkStore).GetNodeWatermark(b.pipe.ID, node)
@@ -334,15 +362,9 @@ func TestCDCKeepsTheSourceWaiting(t *testing.T) {
 	start := b.watermark("n")
 	// More than the sockets between them hold, so the source has to wait.
 	mustExec(t, b.db, `INSERT INTO cdc_slow SELECT g, repeat('x', 1000) FROM generate_series(1, 60000) g`)
-	defer func(d time.Duration) { cdcStatusEvery = d }(cdcStatusEvery)
-	cdcStatusEvery = 300 * time.Millisecond
 
-	uri := b.uri + "&options=-c%20wal_sender_timeout%3D1500"
-	if !strings.Contains(b.uri, "?") {
-		uri = b.uri + "?options=-c%20wal_sender_timeout%3D1500"
-	}
 	parts := 0
-	if _, err := newPGCDCSource(uri, cdcNamesFor(b.pipe.ID, "n")).Drain(t.Context(), start, 10000, func([]ChangeEvent) error {
+	if _, err := newPGCDCSource(impatientSource(t, b.uri), cdcNamesFor(b.pipe.ID, "n")).Drain(t.Context(), start, 10000, func([]ChangeEvent) error {
 		if parts++; parts == 1 {
 			time.Sleep(4 * time.Second)
 		}
@@ -350,6 +372,105 @@ func TestCDCKeepsTheSourceWaiting(t *testing.T) {
 	}); err != nil || parts != 6 {
 		t.Errorf("%d parts, %v", parts, err)
 	}
+}
+
+// Nor does a connection that brings nothing for a while, unless that goes on
+// for longer than the source has to answer.
+func TestCDCOverAConnectionThatStalls(t *testing.T) {
+	b := newCDCBed(t, map[string]string{"n": "cdc_stall"})
+	b.run()
+	start := b.watermark("n")
+	// About 60 MB.
+	mustExec(t, b.db, `INSERT INTO cdc_stall SELECT g, repeat('x', 1000) FROM generate_series(1, 60000) g`)
+	u, err := url.Parse(impatientSource(t, b.uri))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := u.Host
+	defer func(d time.Duration) { cdcReplyWait = d }(cdcReplyWait)
+
+	for _, tt := range []struct {
+		name         string
+		every        int64
+		stall, reply time.Duration
+		wantErr      string
+	}{
+		{"once, for longer than the source waits for a report", 40 << 20, 4 * time.Second, 30 * time.Second, ""},
+		{"often, each time for less than the source has to answer", 8 << 20, 800 * time.Millisecond, 2 * time.Second, ""},
+		{"for good", 8 << 20, time.Minute, time.Second, "stopped answering"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cdcReplyWait = tt.reply
+			u.Host = stallingProxy(t, target, tt.every, tt.stall)
+			read := 0
+			_, err := newPGCDCSource(u.String(), cdcNamesFor(b.pipe.ID, "n")).Drain(t.Context(), start, 10000, func(events []ChangeEvent) error {
+				read += len(events)
+				return nil
+			})
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("%d changes, %v, want an error with %q", read, err, tt.wantErr)
+				}
+			} else if err != nil || read != 60000 {
+				t.Errorf("%d changes, %v", read, err)
+			}
+		})
+	}
+}
+
+// impatientSource returns uri with a source that hangs up after 1.5 seconds
+// without a report, and has the drain report every 0.3 seconds.
+func impatientSource(t *testing.T, uri string) string {
+	every := cdcStatusEvery
+	t.Cleanup(func() { cdcStatusEvery = every })
+	cdcStatusEvery = 300 * time.Millisecond
+	sep := "?"
+	if strings.Contains(uri, "?") {
+		sep = "&"
+	}
+	return uri + sep + "options=-c%20wal_sender_timeout%3D1500"
+}
+
+// stallingProxy returns an address that leads to target. Each time that many
+// bytes have come from the target, it passes nothing more from it for the
+// given time. The other direction always works.
+func stallingProxy(t *testing.T, target string, every int64, stall time.Duration) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			client, err := l.Accept()
+			if err != nil {
+				return
+			}
+			server, err := net.Dial("tcp", target)
+			if err != nil {
+				client.Close()
+				continue
+			}
+			go func() {
+				defer server.Close()
+				io.Copy(server, client)
+			}()
+			go func() {
+				defer client.Close()
+				for {
+					if _, err := io.CopyN(client, server, every); err != nil {
+						return
+					}
+					select {
+					case <-time.After(stall):
+					case <-t.Context().Done():
+						return
+					}
+				}
+			}()
+		}
+	}()
+	return l.Addr().String()
 }
 
 func TestCDCAppliesATruncate(t *testing.T) {

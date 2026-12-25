@@ -140,18 +140,19 @@ func (s *pgCDCSource) slotExists(ctx context.Context) (bool, error) {
 	return len(ds.Rows) > 0, nil
 }
 
-const (
-	// cdcQuiet is how long the stream may say nothing before the server is
-	// asked where it is. A server reading through WAL that has nothing for
-	// this capture is silent.
-	cdcQuiet = 2 * time.Second
+// cdcQuiet is how long the stream may say nothing before the server is asked
+// where it is. A server reading through WAL that has nothing for this capture
+// is silent.
+const cdcQuiet = 2 * time.Second
+
+// Vars so that a test can shorten them.
+var (
 	// cdcReplyWait is how long an asked server has to answer.
 	cdcReplyWait = 30 * time.Second
+	// cdcStatusEvery keeps the server's wal_sender_timeout (60s by default)
+	// from ending a long drain.
+	cdcStatusEvery = 10 * time.Second
 )
-
-// cdcStatusEvery keeps the server's wal_sender_timeout (60s by default) from
-// ending a long drain. A var so that a test can shorten it.
-var cdcStatusEvery = 10 * time.Second
 
 // Drain reads the committed changes from fromPos up to the WAL end at the
 // time of the call. It starts by confirming fromPos, which lets the server
@@ -219,28 +220,27 @@ func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int, 
 		}
 		return lost
 	}
-	pos := start // everything before pos has been delivered
-	asked := false
+	pos := start               // everything before pos has been delivered
+	var asked time.Time        // when the server was asked where it is, zero if it was not
 	var answered pglogrepl.LSN // where the server last said it was
 	for pos < target && (s.inTxn || read < maxEvents) {
-		wait := cdcQuiet
-		if asked {
-			wait = cdcReplyWait
-		}
-		recvCtx, cancel := context.WithTimeout(ctx, wait)
+		recvCtx, cancel := context.WithTimeout(ctx, min(cdcQuiet, cdcStatusEvery))
 		msg, err := conn.ReceiveMessage(recvCtx)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil || !pgconn.Timeout(err) {
 				return fromPos, fmt.Errorf("cdc: receive: %w", err)
 			}
-			if asked {
+			if !asked.IsZero() && time.Since(asked) >= cdcReplyWait {
 				return fromPos, fmt.Errorf("cdc: the source stopped answering at %s, short of %s", pos, target)
 			}
-			if err := status(true); err != nil {
+			// Asks once, and goes on reporting while it waits for the answer.
+			if err := status(asked.IsZero()); err != nil {
 				return fromPos, err
 			}
-			asked = true
+			if asked.IsZero() {
+				asked = time.Now()
+			}
 			continue
 		}
 		if e, ok := msg.(*pgproto3.ErrorResponse); ok {
@@ -262,7 +262,7 @@ func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int, 
 			if s.inTxn {
 				break
 			}
-			if asked {
+			if !asked.IsZero() {
 				if ka.ServerWALEnd == answered {
 					// Asked twice, and no further: this is all there is.
 					return pos.String(), flush()
@@ -288,7 +288,7 @@ func (s *pgCDCSource) Drain(ctx context.Context, fromPos string, maxEvents int, 
 			}
 			pos = max(pos, end)
 		}
-		asked = false
+		asked = time.Time{}
 		if replyWanted || time.Since(lastStatus) >= cdcStatusEvery {
 			if err := status(false); err != nil {
 				return fromPos, err
