@@ -166,30 +166,18 @@ func (s sqlStore) RunCancelRequested(runID string) (requested bool, err error) {
 	return requested, wrapStoreErr("RunCancelRequested", runID, err)
 }
 
-// won runs a statement that changes the row of a run only while it is as the
-// statement says, and reports whether it did. Of several callers at once, one
-// wins.
-func (s sqlStore) won(op, runID, statement string, args ...any) (bool, error) {
-	result, err := s.exec(statement, args...)
-	if err != nil {
-		return false, wrapStoreErr(op, runID, err)
-	}
-	n, err := result.RowsAffected()
-	return n == 1, wrapStoreErr(op, runID, err)
-}
-
 func (s sqlStore) ClaimPendingRun(runID, pipelineID string, startedAt time.Time, traceID string) (bool, error) {
-	return s.won("ClaimPendingRun", runID, `UPDATE runs SET status = ?, started_at = ?, trace_id = ? WHERE id = ? AND pipeline_id = ? AND status = ?`,
+	return s.won(s.db, "ClaimPendingRun", runID, `UPDATE runs SET status = ?, started_at = ?, trace_id = ? WHERE id = ? AND pipeline_id = ? AND status = ?`,
 		string(models.RunStatusRunning), s.at(startedAt), traceID, runID, pipelineID, string(models.RunStatusPending))
 }
 
 func (s sqlStore) ClaimWaitingRun(runID string) (bool, error) {
-	return s.won("ClaimWaitingRun", runID, `UPDATE runs SET status = ? WHERE id = ? AND status = ?`,
+	return s.won(s.db, "ClaimWaitingRun", runID, `UPDATE runs SET status = ? WHERE id = ? AND status = ?`,
 		string(models.RunStatusRunning), runID, string(models.RunStatusWaiting))
 }
 
 func (s sqlStore) RequestRunCancel(runID string) (bool, error) {
-	return s.won("RequestRunCancel", runID, `UPDATE runs SET cancel_requested = ? WHERE id = ? AND status IN (?, ?)`,
+	return s.won(s.db, "RequestRunCancel", runID, `UPDATE runs SET cancel_requested = ? WHERE id = ? AND status IN (?, ?)`,
 		true, runID, string(models.RunStatusPending), string(models.RunStatusRunning))
 }
 
@@ -206,6 +194,6 @@ func (s sqlStore) FailWaitingRun(runID string, finishedAt time.Time, errMsg stri
 }
 
 func (s sqlStore) endRun(op, runID string, from, to models.RunStatus, finishedAt time.Time, errMsg string) (bool, error) {
-	return s.won(op, runID, `UPDATE runs SET status = ?, finished_at = ?, error = ? WHERE id = ? AND status = ?`,
+	return s.won(s.db, op, runID, `UPDATE runs SET status = ?, finished_at = ?, error = ? WHERE id = ? AND status = ?`,
 		string(to), s.at(finishedAt), errMsg, runID, string(from))
 }

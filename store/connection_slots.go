@@ -67,7 +67,7 @@ func (q slotSQL) claim(tx *sql.Tx, pool, holder string, limit int, lease time.Du
 }
 
 // hold writes holder's row with a lease that starts now.
-func (q slotSQL) hold(db sqlExecer, pool, holder string, lease time.Duration) error {
+func (q slotSQL) hold(db execer, pool, holder string, lease time.Duration) error {
 	_, err := db.Exec(`INSERT INTO connection_slots (pool, holder, lease_expires_ms)
 		VALUES (`+q.ph(1)+`, `+q.ph(2)+`, `+q.now()+` + `+q.ph(3)+`)
 		ON CONFLICT (pool, holder) DO UPDATE SET lease_expires_ms = excluded.lease_expires_ms`,

@@ -186,8 +186,8 @@ type InstanceAttemptStore interface {
 	// StartInstanceAttempt inserts ei, creates a (queued, idempotent on its
 	// key), claims it for claimedBy under lease and acks it. claimed is
 	// false when the claim found the attempt already claimed or terminal;
-	// what was written before a refused claim or ack is kept, as with the
-	// separate calls.
+	// what was written before a refused claim is kept, as with the separate
+	// calls.
 	StartInstanceAttempt(ei *models.ExpansionInstance, a *models.ExecutionAttempt, claimedBy string, lease time.Duration) (generation int64, claimed bool, err error)
 	// SettleInstanceAttempt updates ei and settles its attempt (ei.RunID,
 	// ei.NodeID, instanceKey, ei.NodeAttempt) at generation: completed

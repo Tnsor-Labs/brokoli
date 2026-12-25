@@ -53,12 +53,29 @@ type execer interface {
 	Exec(statement string, args ...any) (sql.Result, error)
 }
 
+// execQuerier is execer for what also reads a row back.
+type execQuerier interface {
+	execer
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// won runs a statement that changes a row only while it is as the statement
+// says, and reports whether it did. Of several callers at once, one wins.
+func (s sqlStore) won(db execer, op, id, statement string, args ...any) (bool, error) {
+	result, err := db.Exec(rewritePlaceholders(s.dialect, statement), args...)
+	if err != nil {
+		return false, wrapStoreErr(op, id, err)
+	}
+	n, err := result.RowsAffected()
+	return n == 1, wrapStoreErr(op, id, err)
+}
+
 // inList is the placeholders of an IN list with these values, which are not
 // empty, and the values as arguments.
-func inList(values []string) (marks string, args []any) {
+func inList[T ~string](values []T) (marks string, args []any) {
 	args = make([]any, len(values))
 	for i, v := range values {
-		args[i] = v
+		args[i] = string(v)
 	}
 	return "(?" + strings.Repeat(",?", len(values)-1) + ")", args
 }
