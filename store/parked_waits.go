@@ -17,7 +17,7 @@ func (s sqlStore) CreateParkedWait(w *models.ParkedWait) error {
 }
 
 func (s sqlStore) DeleteParkedWait(runID string) (bool, error) {
-	return s.won("DeleteParkedWait", runID, `DELETE FROM parked_waits WHERE run_id = ?`, runID)
+	return s.won(s.db, "DeleteParkedWait", runID, `DELETE FROM parked_waits WHERE run_id = ?`, runID)
 }
 
 func (s sqlStore) BumpParkedWait(runID string, nextPollAt time.Time) error {
