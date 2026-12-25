@@ -39,6 +39,9 @@ reconstruct from git archaeology.
   version adds a column to four tables, without rewriting them. A server of the version
   before that is still running keeps working, and shows 2,147,483,647 for such a step.
   #1223. _hc12r_
+- **A pipeline whose nodes cannot be read is an error on PostgreSQL too.** It was returned
+  as a pipeline without any nodes, which a save would have made true. SQLite already
+  answered with an error. #1213. _hc12r_
 - **A run that waited shows what its steps did.** After a `wait` or a `call`, every step
   that had finished before it was shown as skipped, with no rows. It keeps its status and
   its row count now, and its output is not stored a second time. _hc12r_

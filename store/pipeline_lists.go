@@ -10,7 +10,7 @@ import (
 // pipelines runs a SELECT over pipelines, and rest is what follows FROM
 // pipelines.
 func (s sqlStore) pipelines(rest string, args ...any) ([]models.Pipeline, error) {
-	return collect(s, s.scanPipeline, "SELECT "+pipelineColumns+" FROM pipelines "+rest, args...)
+	return collect(s, scanPipeline, "SELECT "+pipelineColumns+" FROM pipelines "+rest, args...)
 }
 
 // pipelinesAfter is one page of a keyset walk: ids are sortable UUIDv7s, so the page
