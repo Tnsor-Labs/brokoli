@@ -86,6 +86,13 @@ type Engine struct {
 	// instance executes locally exactly as before, unconditionally.
 	InstanceJobQueue extensions.JobQueue
 
+	// UnitJobQueue sends the units of a source that is read in units
+	// (extensions.UnitReader) to other workers. Set it only to a queue whose
+	// workers have executors of their own and advertise
+	// extensions.UnitDispatcher.Capabilities: a unit that no worker can take
+	// waits until its node times out. Nil reads them where the run is.
+	UnitJobQueue extensions.JobQueue
+
 	// CancelBroadcaster broadcasts cancellation requests for runs executing
 	// in OTHER engine instances (see extensions.RunCancelBroadcaster). Nil
 	// by default: a single-process deployment cancels every run locally and
@@ -881,6 +888,7 @@ func (e *Engine) countRunOutcome(err error) {
 func (e *Engine) configureRunner(r *Runner) *Runner {
 	r.nativeADBCWorker = e.NativeADBCWorker
 	r.waitInPlace = e.WaitInPlace
+	r.unitJobQueue = e.UnitJobQueue
 	r.callStarter = e
 	r.pipelineApplier = e.PipelineApplier
 	return r

@@ -368,7 +368,7 @@ func TestExecuteInstanceJobContext_RoutesTaskNodesToTheTaskExecutor(t *testing.T
 			TimeoutSeconds: 10,
 		},
 	}
-	if err := ExecuteInstanceJob(real, artifacts, job); err != nil {
+	if err := (&Engine{store: real, ArtifactStore: artifacts}).ExecuteInstanceJob(job); err != nil {
 		t.Fatalf("ExecuteInstanceJob: %v", err)
 	}
 

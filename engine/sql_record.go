@@ -215,7 +215,7 @@ func maskRecordedSQL(statement string, secrets []string) string {
 func (r *Runner) recordedSQLSecrets() []string {
 	var out []string
 	if r.run != nil {
-		out = runSecrets(r.run.ID)
+		out = runSecrets(r.secretsKey())
 	}
 	if r.varCtx != nil {
 		out = append(out, r.varCtx.resolvedSecrets()...)

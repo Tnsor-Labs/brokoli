@@ -169,7 +169,7 @@ func TestExecuteInstanceJob_TaskArtifactOutputReachesTheBlobStore(t *testing.T) 
 			TimeoutSeconds: 60,
 		},
 	}
-	if err := ExecuteInstanceJob(real, artifacts, job); err != nil {
+	if err := (&Engine{store: real, ArtifactStore: artifacts}).ExecuteInstanceJob(job); err != nil {
 		t.Fatalf("ExecuteInstanceJob: %v", err)
 	}
 

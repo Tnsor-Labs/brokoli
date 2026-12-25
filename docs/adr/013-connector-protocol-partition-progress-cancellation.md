@@ -121,3 +121,15 @@ A source whose node type declares `supports_plan` is now read in the units its p
 **A failed unit fails the node.** There is no policy to skip one, as `map` has: a source with a part missing would look complete.
 
 The status of this ADR moves to accepted: planning, structured progress and cancellation all ship. Two follow-ups stay on #39: placing units on remote workers (M4), for which `extensions.UnitPlan` is plain data that can travel, and showing progress live instead of when the call returns.
+
+## Update, 2026-12-25: units on other workers (M4)
+
+The units of a source are sent to other workers as ADR-017 instances, when the node reads more than one at a time and the run is executed by a worker of a deployment with instance dispatch. One at a time, another worker would not make the read faster, so those stay with the run. So do the units of a source inside a group, whose items share one node id, by which a worker's result is found.
+
+**A worker reads only units planned by the plugin it has.** A plugin's `params` mean something to that version of it only. A unit requires the capability `plugin:<name>@<version>`, which every worker advertises for the plugins it has. This needs a queue that hands out jobs by capability (`extensions.CapabilityJobQueue`). With any other, the units stay with the run.
+
+**No secret is on the queue.** A plugin usually gets its credentials through `${var.*}` or `${secret.*}` in its node's config, so the resolved config of the node holds them. The job carries the config as the author wrote it, with the run's parameters, start time and data interval, and the worker resolves it. Sending it half resolved, for the worker to finish, was rejected: a parameter whose text looks like a reference would then be resolved too, and whoever may start a run could read a secret.
+
+**The plan stays with the run.** The run that planned completes the units and stores the cursor, as before. A worker reads a unit and settles its attempt, and writes the plugin's log lines to the run's log.
+
+Showing progress live is what remains on #39.

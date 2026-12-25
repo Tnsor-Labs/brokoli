@@ -234,6 +234,12 @@ What to rely on:
   passes for a complete one.
 - Units are read one at a time. The node's `execution.max_concurrency` raises that,
   when the source allows several requests at once. The rows keep the order of the plan.
+- With `execution.max_concurrency` above 1, and workers started with
+  `BROKOLI_INSTANCE_DISPATCH=1`, the units of a run are spread over the workers that have
+  the same version of the plugin. So a plugin must not count on two units of a run, or its
+  `plan` and a `read`, being on the same machine: what a `read` needs has to be in the
+  unit's `params`. A worker reads a unit in one of its `BROKOLI_MAX_CONCURRENT_RUNS` slots,
+  and the run that waits for it holds one too, so leave some free.
 - A plan with no units is a run with nothing new to read, and succeeds with no rows.
 - The cursor comes from `plan`. A `state` line from a unit's `read` covers only that
   unit, so Brokoli does not store it and logs a warning when the plan returned none.

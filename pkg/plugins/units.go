@@ -7,7 +7,31 @@ import (
 )
 
 // Manager reads a source in units when its plugin can plan them (ADR-013).
-var _ extensions.UnitReader = (*Manager)(nil)
+var (
+	_ extensions.UnitReader     = (*Manager)(nil)
+	_ extensions.UnitDispatcher = (*Manager)(nil)
+)
+
+// capability is what a worker with this plugin advertises. The version is
+// part of it, so that a unit is read by the code that planned it.
+func (m *Manifest) capability() string { return "plugin:" + m.Name + "@" + m.Version }
+
+// UnitCapability is the capability of the plugin that has nodeType.
+func (m *Manager) UnitCapability(nodeType string) string {
+	if man := m.Resolve(nodeType); man != nil {
+		return man.capability()
+	}
+	return ""
+}
+
+// Capabilities has one entry for each installed plugin.
+func (m *Manager) Capabilities() []string {
+	var caps []string
+	for _, man := range m.List() {
+		caps = append(caps, man.capability())
+	}
+	return caps
+}
 
 // PlansUnits reports whether the installed plugin declares supports_plan for
 // nodeType.

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -123,6 +124,11 @@ type Runner struct {
 	// nil by default — see that field's doc comment. Non-nil opts dynamic-
 	// expansion instances into remote dispatch instead of local execution.
 	instanceJobQueue extensions.JobQueue
+	unitJobQueue     extensions.JobQueue // Engine.UnitJobQueue
+
+	// secretsID replaces the run's id in secretsKey, for a runner that does
+	// a part of a run.
+	secretsID string
 	// requiredCapabilities is copied onto every physical WorkOrder emitted by
 	// this run so Nodus can place it only on compatible workers.
 	requiredCapabilities []string
@@ -425,8 +431,7 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 	}
 	r.fireHook("on_start", nil)
 
-	r.varCtx = runVariableContext(r.pipe, r.run, r.params, r.varStore, now)
-	r.varCtx.onSecret = func(value string) { addRunSecret(r.run.ID, value) }
+	r.resolveVariablesWith(r.params, now)
 
 	// The watcher sees a cancel that is asked for while nodes run;
 	// runNodes sees one before it starts more.
@@ -913,10 +918,8 @@ func (r *Runner) runNodeLogic(node models.Node, input *common.DataSet, inputSche
 		return nodeExecutionResult{output: output, condition: &selected}, nil
 	}
 
-	for _, exec := range r.executors {
-		if exec != nil && exec.CanHandle(string(node.Type)) {
-			return outputExecutionResult(r.runOnExecutor(ctx, node, input, exec, attempt, idempotencyKey))
-		}
+	if exec := r.executorFor(node.Type); exec != nil {
+		return outputExecutionResult(r.runOnExecutor(ctx, node, input, exec, attempt, idempotencyKey))
 	}
 	if !IsBuiltInNodeType(node.Type) {
 		return nodeExecutionResult{}, fmt.Errorf("unsupported node type %q", node.Type)
@@ -1532,9 +1535,19 @@ const (
 func (r *Runner) credScope(nodeID string) secrets.Scope {
 	scope := secrets.Scope{WorkspaceID: r.workspaceID(), NodeID: nodeID}
 	if r.run != nil {
-		scope.RunID = r.run.ID
+		scope.RunID = r.secretsKey()
 	}
 	return scope
+}
+
+// secretsKey is what the secrets this runner resolves are filed under.
+func (r *Runner) secretsKey() string { return cmp.Or(r.secretsID, r.run.ID) }
+
+// resolveVariablesWith sets what the ${...} references of this run resolve
+// to: params over the pipeline's, for a run that started at startedAt.
+func (r *Runner) resolveVariablesWith(params map[string]string, startedAt time.Time) {
+	r.varCtx = runVariableContext(r.pipe, r.run, params, r.varStore, startedAt)
+	r.varCtx.onSecret = func(value string) { addRunSecret(r.secretsKey(), value) }
 }
 
 // redact masks this run's resolved credentials in msg (run_redaction.go).
@@ -1542,7 +1555,7 @@ func (r *Runner) redact(msg string) string {
 	if r.run == nil {
 		return msg
 	}
-	return redactRun(r.run.ID, msg)
+	return redactRun(r.secretsKey(), msg)
 }
 
 func (r *Runner) workspaceID() string {
