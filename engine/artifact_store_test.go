@@ -36,6 +36,21 @@ func TestLocalDiskArtifactStore_WriteReadRoundTrip(t *testing.T) {
 	}
 }
 
+// A code node may name a column twice. The row holds one value for it, and that
+// is no reason not to store the output.
+func TestLocalDiskArtifactStore_AColumnNamedTwice(t *testing.T) {
+	store := NewLocalDiskArtifactStore(t.TempDir())
+	if err := store.WriteArtifact("run-1", "node-a", "", &common.DataSet{
+		Columns: []string{"id", "marked", "marked"}, Rows: []common.DataRow{{"id": "a", "marked": int64(1)}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.ReadArtifact("run-1", "node-a", "")
+	if err != nil || len(got.Rows) != 1 || got.Rows[0]["id"] != "a" || got.Rows[0]["marked"] != int64(1) {
+		t.Fatalf("read %+v, %v", got, err)
+	}
+}
+
 func TestLocalDiskArtifactStore_ReadMissingReturnsErrArtifactNotFound(t *testing.T) {
 	store := NewLocalDiskArtifactStore(t.TempDir())
 	_, err := store.ReadArtifact("run-missing", "node-missing", "")

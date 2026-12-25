@@ -22,6 +22,7 @@ type instanceAttemptStore interface {
 	CreateRun(*models.Run) error
 	ListExpansionInstancesByRun(runID string) ([]models.ExpansionInstance, error)
 	WithTx(func(*sql.Tx) error) error
+	UpdateExpansionInstance(*models.ExpansionInstance) error
 }
 
 func onBothDialects(t *testing.T, check func(t *testing.T, s instanceAttemptStore)) {
@@ -93,6 +94,34 @@ func TestStartInstanceAttemptCreatesClaimsAndAcks(t *testing.T) {
 		}
 		if insts, _ := s.ListExpansionInstancesByRun(runID); len(insts) != 1 || insts[0].Status != models.RunStatusRunning {
 			t.Fatalf("instances %+v, want one running", insts)
+		}
+	})
+}
+
+// An item that waited goes on under the record it has.
+func TestStartInstanceAttemptAgainAfterAWait(t *testing.T) {
+	onBothDialects(t, func(t *testing.T, s instanceAttemptStore) {
+		runID := newInstanceRun(t, s)
+		ei, a := newItem(runID, "k1")
+		gen, _, err := s.StartInstanceAttempt(ei, a, "me", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ei.Status = models.RunStatusWaiting
+		if err := s.UpdateExpansionInstance(ei); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.RenewLease(runID, "n", "k1", 0, "me", gen, 0); err != nil || !ok {
+			t.Fatalf("let go of the claim: %v, %v", ok, err)
+		}
+		again, a := newItem(runID, "k1")
+		again.ID, again.NodeAttempt, a.Attempt = ei.ID, 1, 1
+		if _, claimed, err := s.StartInstanceAttempt(again, a, "another", time.Minute); err != nil || !claimed {
+			t.Fatalf("claimed %v, %v", claimed, err)
+		}
+		insts, err := s.ListExpansionInstancesByRun(runID)
+		if err != nil || len(insts) != 1 || insts[0].Status != models.RunStatusRunning || insts[0].NodeAttempt != 1 {
+			t.Errorf("records %+v, %v, want one that runs in attempt 1", insts, err)
 		}
 	})
 }

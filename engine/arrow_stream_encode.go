@@ -112,20 +112,23 @@ func (e *arrowStreamEncoder) checkColumns(cols []string) error {
 	if len(cols) == 0 {
 		return nil // a batch that declares no columns inherits the schema's
 	}
-	known := make(map[string]bool, len(e.columns))
+	missing := make(map[string]bool, len(e.columns))
 	for _, c := range e.columns {
-		known[c] = true
+		missing[c] = true
 	}
 	var added []string
 	for _, c := range cols {
-		if !known[c] {
+		if _, known := missing[c]; !known {
 			added = append(added, c)
+			continue
 		}
-		delete(known, c)
+		missing[c] = false // and not removed: a name may be there twice
 	}
 	var dropped []string
-	for c := range known {
-		dropped = append(dropped, c)
+	for c, isMissing := range missing {
+		if isMissing {
+			dropped = append(dropped, c)
+		}
 	}
 	if len(added) == 0 && len(dropped) == 0 {
 		return nil

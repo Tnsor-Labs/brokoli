@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -59,6 +60,9 @@ type waitCondition struct {
 	// parks its run on this after starting its child, so the same watcher
 	// that wakes a wait wakes a call when its child finishes.
 	ChildRunID string `json:"child_run_id,omitempty"`
+
+	// any: see waitsForAny. Not a condition an author can write either.
+	Any []pendingWait `json:"any,omitempty"`
 
 	PollInterval string `json:"poll_interval,omitempty"`
 	Timeout      string `json:"timeout,omitempty"`
@@ -221,6 +225,8 @@ func waitConditionMet(ctx context.Context, st waitStore, run *models.Run, c wait
 			return false, nil
 		}
 		return isTerminalRunStatus(child.Status), nil
+	case waitsForAny:
+		return anyWaitIsOver(ctx, st, run, c.Any)
 	default:
 		return false, fmt.Errorf("unknown wait condition %q", c.Type)
 	}
@@ -255,10 +261,7 @@ func (r *Runner) runWait(ctx context.Context, node models.Node, input *common.Da
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().UTC().Add(timeout)
-	if first, loaded := r.waitDeadlines.LoadOrStore(node.ID, deadline); loaded {
-		deadline = first.(time.Time)
-	}
+	deadline := r.waitDeadline(ctx, node, timeout)
 	met, err := waitConditionMet(ctx, r.store, r.run, cond)
 	if err != nil {
 		return nil, err
@@ -269,12 +272,7 @@ func (r *Runner) runWait(ctx context.Context, node models.Node, input *common.Da
 	if r.waitInPlace {
 		return r.waitInPlaceUntilMet(ctx, node, cond, poll, deadline, input)
 	}
-	return nil, &WaitParkError{
-		NodeID:    node.ID,
-		Condition: cond,
-		Poll:      poll,
-		Deadline:  deadline,
-	}
+	return nil, r.park(ctx, node, cond, poll, timeout)
 }
 
 // waitInPlaceUntilMet is the wait for a process that cannot park
@@ -448,7 +446,17 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 	runner.recorded = make(map[string]bool, len(full.NodeRuns))
 	for _, nr := range full.NodeRuns {
 		runner.recorded[nr.NodeID] = true
+		if since, known := runner.waitingSince.Load(nr.NodeID); nr.StartedAt != nil && (!known || nr.StartedAt.Before(since.(time.Time))) {
+			runner.waitingSince.Store(nr.NodeID, *nr.StartedAt)
+		}
 	}
+	runner.parkedAttempts = make(map[string]models.NodeRun)
+	for id, nr := range latestNodeOutcome(full.NodeRuns) {
+		if nr.Status == models.RunStatusWaiting {
+			runner.parkedAttempts[id] = nr
+		}
+	}
+	runner.earlierItems = sync.OnceValues(itemsOf(e.store, runID))
 	runner.conditionResults = conditionResults
 	runner.artifactSourceRunIDs = artifactSourceRunIDs
 	runner.pipelineVersion = full.PipelineVersion
