@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -70,15 +71,26 @@ func TestSecretStoresPersist(t *testing.T) {
 			if err := ss.UpdateSecretStore(got); err != nil {
 				t.Fatal(err)
 			}
-			list, _ := ss.ListSecretStores(ws)
-			if len(list) != 1 || list[0].Name != "vault-main" {
-				t.Fatalf("list after rename = %+v", list)
+			first := *st
+			first.ID, first.Name = "ss-"+name+"-0", "aws"
+			if err := ss.CreateSecretStore(&first); err != nil {
+				t.Fatal(err)
+			}
+			if list, err := ss.ListSecretStores(ws); err != nil || !reflect.DeepEqual(list, []models.SecretStore{first, *got}) {
+				t.Fatalf("list after rename = %+v, %v", list, err)
+			}
+			first.Name = got.Name
+			if err := ss.UpdateSecretStore(&first); !errors.Is(err, ErrSecretStoreNameTaken) {
+				t.Fatalf("rename to a taken name: %v", err)
+			}
+			if err := ss.DeleteSecretStore(ws, first.ID); err != nil {
+				t.Fatal(err)
 			}
 			if err := ss.DeleteSecretStore(ws, st.ID); err != nil {
 				t.Fatal(err)
 			}
-			if list, _ := ss.ListSecretStores(ws); len(list) != 0 {
-				t.Fatalf("list after delete = %+v", list)
+			if list, _ := ss.ListSecretStores(ws); list == nil || len(list) != 0 {
+				t.Fatalf("list after delete = %#v", list)
 			}
 		})
 	}

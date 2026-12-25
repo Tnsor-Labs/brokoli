@@ -92,12 +92,20 @@ func (s sqlStore) each(scan func(scanner) error, query string, args ...any) erro
 	return rows.Err()
 }
 
-// ids reads a query that selects one column of text.
+// ids reads a query that selects one column of text. Without a row it
+// returns an empty list and not nil, which the API would answer as null.
 func (s sqlStore) ids(query string, args ...any) ([]string, error) {
-	return collect(s, func(row scanner) (*string, error) {
+	ids := []string{}
+	err := s.each(func(row scanner) error {
 		var id string
-		return &id, row.Scan(&id)
+		err := row.Scan(&id)
+		ids = append(ids, id)
+		return err
 	}, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // collect reads every row of a query with scan.

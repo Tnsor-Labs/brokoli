@@ -223,7 +223,7 @@ func TestSQLiteStoreJoinsVersioningAndRunsBaselineOnce(t *testing.T) {
 // recorded version 1 will never run it. Put it in a new migration
 // (store/migrations.go). Only a change that alters no schema, such as a
 // rename of a helper, may update the hash, and the commit says so.
-const baselineFingerprint = "1ad23581a3825b48211294c2349df51ff162e8fe3327c26ef91fd15389d3e871"
+const baselineFingerprint = "e55f57394f9ff40bff310b00c0bd81f0b458a623ecd6e2fb51b31d520cbb8b56"
 
 // TestBaselineIsFrozen hashes both baselines, every function in this
 // package they reach, and the migration files, without comments.
