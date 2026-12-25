@@ -317,7 +317,7 @@ func TestPipelineExecutorOwnedTypeCreateAndValidate(t *testing.T) {
 	}
 }
 
-func TestPipelineCreateRejectsUnsupportedPluginTransformKind(t *testing.T) {
+func TestPipelineCreateTakesTheTransformOfAnInstalledPlugin(t *testing.T) {
 	pluginDir := filepath.Join(t.TempDir(), "transform-plugin")
 	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -335,18 +335,21 @@ func TestPipelineCreateRejectsUnsupportedPluginTransformKind(t *testing.T) {
 	}
 
 	s := newOrgCheckStore(t)
-	h := NewPipelineHandler(s, nil, mgr)
 	p := &models.Pipeline{
-		Name: "unsupported plugin transform",
+		Name: "plugin transform",
 		Nodes: []models.Node{
 			{ID: "source", Type: models.NodeTypeSourceFile, Name: "Source", Config: map[string]any{"path": "/tmp/input.csv"}},
 			{ID: "transform", Type: "transform_plugin", Name: "Transform", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{{From: "source", To: "transform"}},
 	}
-	rec := servePipelineHandler(t, http.MethodPost, "/pipelines", "/pipelines", mustMarshalPipeline(p), h.Create)
+	rec := servePipelineHandler(t, http.MethodPost, "/pipelines", "/pipelines", mustMarshalPipeline(p), NewPipelineHandler(s, nil).Create)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unsupported type") {
-		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		t.Errorf("without the plugin: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = servePipelineHandler(t, http.MethodPost, "/pipelines", "/pipelines", mustMarshalPipeline(p), NewPipelineHandler(s, nil, mgr).Create)
+	if rec.Code != http.StatusCreated {
+		t.Errorf("with the plugin: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

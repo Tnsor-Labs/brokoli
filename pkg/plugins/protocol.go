@@ -4,7 +4,7 @@
 //
 // The protocol is deliberately tiny, modeled on Airbyte's connector
 // protocol: a plugin is an executable that supports a handful of
-// subcommands (`spec`, `check`, `discover`, `read`, `write`) and
+// subcommands (`spec`, `check`, `discover`, `read`, `write`, `transform`) and
 // communicates with the host over stdin/stdout as newline-delimited
 // JSON ("JSONL"). Plugins can be written in any language; a shell
 // script is enough to satisfy the protocol, which is how the
@@ -86,6 +86,12 @@ const (
 	// stdin (first line) then records (subsequent lines). Emits a
 	// single status message when done.
 	CmdWrite Command = "write"
+
+	// CmdTransform makes new records from the ones it consumes. Its input is
+	// that of CmdWrite, without a stream, and its output that of CmdRead. The
+	// host writes and reads at the same time, so a plugin may answer each
+	// record or wait for the last one.
+	CmdTransform Command = "transform"
 )
 
 // MessageType identifies a JSONL line emitted by a plugin.
@@ -312,6 +318,12 @@ type WriteParams struct {
 	Stream string `json:"stream"`
 }
 
+// TransformParams is the stdin header for a `transform` invocation. The
+// records follow it, as for `write`.
+type TransformParams struct {
+	Config Config `json:"config"`
+}
+
 // CheckParams is the stdin payload for `check`. Just the config; the
 // plugin's job is to validate it and report back.
 type CheckParams struct {
@@ -413,6 +425,38 @@ func allWhitespace(b []byte) bool {
 		}
 	}
 	return true
+}
+
+// writeRecords writes a MsgRecord line for each row, with the columns in
+// their order: many plugins pass on the order in which they read them.
+func writeRecords(w io.Writer, ds *common.DataSet) error {
+	// Each write to the plugin's pipe is a hand-over, so rows go in batches.
+	out := bufio.NewWriterSize(w, 1<<16)
+	keys := make([][]byte, len(ds.Columns))
+	for i, col := range ds.Columns {
+		key, err := json.Marshal(col)
+		if err != nil {
+			return fmt.Errorf("column %q: %w", col, err)
+		}
+		keys[i] = append(key, ':')
+	}
+	// bufio.Writer keeps the first error of a write for Flush to return.
+	for _, row := range ds.Rows {
+		_, _ = out.WriteString(`{"type":"record","data":{`)
+		for i, col := range ds.Columns {
+			if i > 0 {
+				_ = out.WriteByte(',')
+			}
+			_, _ = out.Write(keys[i])
+			value, err := json.Marshal(row[col])
+			if err != nil {
+				return fmt.Errorf("column %q: %w", col, err)
+			}
+			_, _ = out.Write(value)
+		}
+		_, _ = out.WriteString("},\"emitted_at\":\"" + time.Now().UTC().Format(time.RFC3339Nano) + "\"}\n")
+	}
+	return out.Flush()
 }
 
 // NewRecord constructs a MsgRecord Message with the current time as

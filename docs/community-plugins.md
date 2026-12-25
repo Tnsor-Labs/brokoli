@@ -156,7 +156,7 @@ brokoli plugins remove example-hello
 ### 1. Write the plugin
 
 A plugin is an executable that speaks the Brokoli subprocess protocol (ADR-002,
-ADR-003): five subcommands over stdin/stdout as newline-delimited JSON (JSONL).
+ADR-003): subcommands over stdin/stdout as newline-delimited JSON (JSONL).
 
 | Subcommand | Purpose |
 | --- | --- |
@@ -165,6 +165,7 @@ ADR-003): five subcommands over stdin/stdout as newline-delimited JSON (JSONL).
 | `discover` | For a source, list the streams a config exposes. |
 | `read` | For a source, stream `record` lines out, then a final `state` line. |
 | `write` | For a sink, consume `record` lines on stdin and report status. |
+| `transform` | For a transform, consume `record` lines on stdin and stream new ones out. See [Transforming records](#transforming-records). |
 | `plan` | Optional, for a source: divide a stream into units that are read one by one. See [Reading a source in units](#reading-a-source-in-units). |
 
 Records and control messages are typed JSON objects, one per line:
@@ -208,7 +209,40 @@ A plugin can be written in any language. Its `runtime` class is one of
 `python`, `node`, `jvm`, or `native` (a compiled binary). Interpreted runtimes
 ship their source; `native` ships a compiled binary per platform.
 
-#### Reading a source in units
+#### Transforming records
+
+A node type of kind `transform` makes new records from the ones it gets. Its plugin is
+called with `transform`. The first line on stdin is `{"config": {...}}`, and every line
+after it is a `record` of the input. What the plugin writes as `record` lines is the
+node's output:
+
+```python
+    elif cmd == "transform":
+        config = json.loads(sys.stdin.readline())["config"]
+        for line in sys.stdin:
+            row = json.loads(line)["data"]
+            if row["country"] in config["countries"]:
+                row["country"] = row["country"].upper()
+                print(json.dumps({"type": "record", "data": row}))
+```
+
+- Answer each record as it comes, or read all of them first: Brokoli writes and reads at
+  the same time.
+- Read the input to its end, also when you have what you need. A plugin that ends before
+  that fails the node, because the rest could be missing by mistake.
+- The node needs an input, and a pipeline cannot start with it. It has no `stream`, and a
+  `state` it returns is not kept.
+- To report an error, write `{"type":"error","message":"..."}` and exit with a status
+  other than 0. The node then has no output.
+
+In a pipeline it is a node like any other, `plugin("Clean", "acme_clean", input=rows,
+config={"countries": ["mz", "za"]})` in Python and `pipeline.plugin("Clean", "acme_clean",
+{ input: rows, config: { countries: ["mz", "za"] } })` in TypeScript.
+
+For code that belongs to one pipeline, a `code` node or a task is simpler. A transform is
+for code that many pipelines share and that somebody installs once.
+
+### Reading a source in units
 
 A source that reads a large stream in one `read` starts over when it fails near
 the end. A plugin that can divide the stream (into pages, files, days or
