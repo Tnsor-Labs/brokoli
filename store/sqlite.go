@@ -50,7 +50,7 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 	db.SetMaxIdleConns(25)
 	db.SetConnMaxLifetime(5 * time.Minute)
 
-	s := &SQLiteStore{sqlStore{db: db, dialect: "sqlite", scanPipeline: scanPipelineFromScanner}}
+	s := &SQLiteStore{sqlStore{db: db, dialect: "sqlite"}}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("run migrations: %w", err)
@@ -127,7 +127,7 @@ func (s *SQLiteStore) reconcileSystemRoles() {
 			continue
 		}
 		if _, err := s.db.Exec("INSERT OR IGNORE INTO roles (id, name, description, permissions, is_system, created_at) VALUES (?,?,?,?,?,?)",
-			role.ID, role.Name, role.Description, string(permsJSON), boolToInt(role.IsSystem), formatTime(time.Now())); err != nil {
+			role.ID, role.Name, role.Description, string(permsJSON), role.IsSystem, formatTime(time.Now())); err != nil {
 			log.Printf("store: seed system role %s: %v", role.ID, err)
 		}
 		if _, err := s.db.Exec("UPDATE roles SET name=?, description=?, permissions=? WHERE id=? AND is_system=1",
@@ -723,270 +723,16 @@ func (s *SQLiteStore) widenExecutionAttemptsPrimaryKey() (retErr error) {
 
 // --- Pipelines ---
 
-// pipelineFields holds pre-marshaled JSON for pipeline storage operations.
-type pipelineFields struct {
-	nodesJSON, edgesJSON, paramsJSON, tagsJSON, depsJSON, depRulesJSON, hooksJSON, extensionsJSON, parametersJSON []byte
-}
-
-// marshalPipelineJSON marshals the JSON fields of a pipeline for storage.
-func marshalPipelineJSON(p *models.Pipeline) (*pipelineFields, error) {
-	nodesJSON, err := json.Marshal(p.Nodes)
-	if err != nil {
-		return nil, fmt.Errorf("marshal nodes: %w", err)
-	}
-	edgesJSON, err := json.Marshal(p.Edges)
-	if err != nil {
-		return nil, fmt.Errorf("marshal edges: %w", err)
-	}
-	paramsJSON, _ := json.Marshal(p.Params)
-	tagsJSON, _ := json.Marshal(p.Tags)
-	if tagsJSON == nil {
-		tagsJSON = []byte("[]")
-	}
-	depsJSON, _ := json.Marshal(p.DependsOn)
-	if depsJSON == nil {
-		depsJSON = []byte("[]")
-	}
-	depRulesJSON, _ := json.Marshal(p.DependencyRules)
-	if depRulesJSON == nil {
-		depRulesJSON = []byte("[]")
-	}
-	hooksJSON, _ := json.Marshal(p.Hooks)
-	if hooksJSON == nil || string(hooksJSON) == "null" {
-		hooksJSON = []byte("{}")
-	}
-	extensionsJSON, _ := json.Marshal(p.Extensions)
-	if extensionsJSON == nil || string(extensionsJSON) == "null" {
-		extensionsJSON = []byte("{}")
-	}
-	parametersJSON, _ := json.Marshal(p.Parameters)
-	if parametersJSON == nil || string(parametersJSON) == "null" {
-		parametersJSON = []byte("{}")
-	}
-	return &pipelineFields{nodesJSON, edgesJSON, paramsJSON, tagsJSON, depsJSON, depRulesJSON, hooksJSON, extensionsJSON, parametersJSON}, nil
-}
-
-func (s *SQLiteStore) CreatePipeline(p *models.Pipeline) error {
-	f, err := marshalPipelineJSON(p)
-	if err != nil {
-		return wrapStoreErr("CreatePipeline", p.ID, err)
-	}
-	_, err = s.db.Exec(
-		`INSERT INTO pipelines (id, ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, created_at, updated_at, pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.IRVersion, p.Name, p.Description, string(f.nodesJSON), string(f.edgesJSON),
-		p.Schedule, p.ScheduleTimezone, p.WebhookURL, string(f.paramsJSON), string(f.tagsJSON), p.SLADeadline, p.SLATimezone, string(f.depsJSON), string(f.depRulesJSON), p.WebhookToken, boolToInt(p.Enabled), formatTime(p.CreatedAt), formatTime(p.UpdatedAt), p.PipelineID, p.Source, p.WorkspaceID, p.OrgID, string(f.hooksJSON), string(f.extensionsJSON), boolToInt(p.Catchup), string(f.parametersJSON), boolToInt(p.Draft), p.MaxInstances,
-	)
-	if isPipelineIDConflict(err) {
-		return ErrDuplicatePipelineID
-	}
-	return wrapStoreErr("CreatePipeline", p.ID, err)
-}
-
-func (s *SQLiteStore) GetPipeline(id string) (*models.Pipeline, error) {
-	row := s.db.QueryRow(
-		`SELECT `+pipelineColumns+` FROM pipelines WHERE id = ?`, id,
-	)
-	p, err := scanPipeline(row)
-	if err != nil {
-		return nil, wrapStoreErr("GetPipeline", id, err)
-	}
-	return p, nil
-}
-
-func (s *SQLiteStore) UpdatePipeline(p *models.Pipeline) error {
-	f, err := marshalPipelineJSON(p)
-	if err != nil {
-		return wrapStoreErr("UpdatePipeline", p.ID, err)
-	}
-
-	result, err := s.db.Exec(
-		`UPDATE pipelines SET ir_version=?, name=?, description=?, nodes=?, edges=?, schedule=?, schedule_timezone=?, webhook_url=?, params=?, tags=?, sla_deadline=?, sla_timezone=?, depends_on=?, dependency_rules=?, webhook_token=?, enabled=?, updated_at=?, pipeline_id=?, source=?, workspace_id=?, org_id=?, hooks=?, extensions=?, catchup=?, parameters=?, draft=?, max_instances=?
-		 WHERE id=?`,
-		p.IRVersion, p.Name, p.Description, string(f.nodesJSON), string(f.edgesJSON),
-		p.Schedule, p.ScheduleTimezone, p.WebhookURL, string(f.paramsJSON), string(f.tagsJSON), p.SLADeadline, p.SLATimezone, string(f.depsJSON), string(f.depRulesJSON), p.WebhookToken, boolToInt(p.Enabled), formatTime(p.UpdatedAt), p.PipelineID, p.Source, p.WorkspaceID, p.OrgID, string(f.hooksJSON), string(f.extensionsJSON), boolToInt(p.Catchup), string(f.parametersJSON), boolToInt(p.Draft), p.MaxInstances, p.ID,
-	)
-	if err != nil {
-		return wrapStoreErr("UpdatePipeline", p.ID, err)
-	}
-	return wrapStoreErr("UpdatePipeline", p.ID, checkRowsAffected(result, "pipeline", p.ID))
-}
-
-// GetPipelineByPipelineIDInOrg finds the organization's pipeline with this
-// pipeline_id, or ErrAmbiguousPipelineID when more than one workspace has one.
-func (s *SQLiteStore) GetPipelineByPipelineIDInOrg(orgID, pipelineID string) (*models.Pipeline, error) {
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pipelines WHERE org_id = ? AND pipeline_id = ?`, orgID, pipelineID).Scan(&n); err != nil {
-		return nil, wrapStoreErr("GetPipelineByPipelineIDInOrg", pipelineID, err)
-	}
-	if n > 1 {
-		return nil, ErrAmbiguousPipelineID
-	}
-	row := s.db.QueryRow(
-		`SELECT `+pipelineColumns+` FROM pipelines WHERE org_id = ? AND pipeline_id = ?`, orgID, pipelineID,
-	)
-	p, err := scanPipeline(row)
-	if err != nil {
-		return nil, wrapStoreErr("GetPipelineByPipelineIDInOrg", pipelineID, err)
-	}
-	return p, nil
-}
-
-// GetPipelineByPipelineIDInWorkspace finds the pipeline with this
-// pipeline_id in one workspace of an organization, where it is unique.
-func (s *SQLiteStore) GetPipelineByPipelineIDInWorkspace(orgID, workspaceID, pipelineID string) (*models.Pipeline, error) {
-	row := s.db.QueryRow(
-		`SELECT `+pipelineColumns+` FROM pipelines WHERE org_id = ? AND workspace_id = ? AND pipeline_id = ?`, orgID, workspaceID, pipelineID,
-	)
-	p, err := scanPipeline(row)
-	if err != nil {
-		return nil, wrapStoreErr("GetPipelineByPipelineIDInWorkspace", pipelineID, err)
-	}
-	return p, nil
-}
-
-func (s *SQLiteStore) GetPipelineByPipelineID(pipelineID string) (*models.Pipeline, error) {
-	row := s.db.QueryRow(
-		`SELECT `+pipelineColumns+` FROM pipelines WHERE pipeline_id = ?`, pipelineID,
-	)
-	p, err := scanPipeline(row)
-	if err != nil {
-		return nil, wrapStoreErr("GetPipelineByPipelineID", pipelineID, err)
-	}
-	return p, nil
-}
-
-// ListPipelineDepsByOrg returns a projection that only reads the dep columns (no nodes/edges).
-func (s *SQLiteStore) ListPipelineDepsByOrg(orgID string) ([]models.PipelineDepSummary, error) {
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if orgID != "" {
-		rows, err = s.db.Query(
-			`SELECT id, name, org_id, enabled, depends_on, dependency_rules FROM pipelines WHERE org_id = ?`,
-			orgID,
-		)
-	} else {
-		rows, err = s.db.Query(
-			`SELECT id, name, org_id, enabled, depends_on, dependency_rules FROM pipelines`,
-		)
-	}
-	if err != nil {
-		return nil, wrapStoreErr("ListPipelineDepsByOrg", orgID, err)
-	}
-	defer rows.Close()
-
-	out := make([]models.PipelineDepSummary, 0, 64)
-	for rows.Next() {
-		var (
-			s            models.PipelineDepSummary
-			depsJSON     string
-			depRulesJSON string
-		)
-		if err := rows.Scan(&s.ID, &s.Name, &s.OrgID, &s.Enabled, &depsJSON, &depRulesJSON); err != nil {
-			return nil, wrapStoreErr("ListPipelineDepsByOrg", orgID, err)
-		}
-		if depsJSON != "" && depsJSON != "null" {
-			json.Unmarshal([]byte(depsJSON), &s.DependsOn)
-		}
-		if depRulesJSON != "" && depRulesJSON != "null" {
-			json.Unmarshal([]byte(depRulesJSON), &s.DependencyRules)
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
-}
-
-// DeletePipelineTx deletes a pipeline inside an active transaction.
-func (s *SQLiteStore) DeletePipelineTx(tx *sql.Tx, id string) error {
-	result, err := tx.Exec(`DELETE FROM pipelines WHERE id=?`, id)
-	if err != nil {
-		return wrapStoreErr("DeletePipelineTx", id, err)
-	}
-	return wrapStoreErr("DeletePipelineTx", id, checkRowsAffected(result, "pipeline", id))
-}
-
-// UpdatePipelineTx updates a pipeline inside an active transaction.
-func (s *SQLiteStore) UpdatePipelineTx(tx *sql.Tx, p *models.Pipeline) error {
-	f, err := marshalPipelineJSON(p)
-	if err != nil {
-		return wrapStoreErr("UpdatePipelineTx", p.ID, err)
-	}
-	result, err := tx.Exec(
-		`UPDATE pipelines SET ir_version=?, name=?, description=?, nodes=?, edges=?, schedule=?, schedule_timezone=?, webhook_url=?, params=?, tags=?, sla_deadline=?, sla_timezone=?, depends_on=?, dependency_rules=?, webhook_token=?, enabled=?, updated_at=?, pipeline_id=?, source=?, workspace_id=?, org_id=?, hooks=?, extensions=?, catchup=?, parameters=?, draft=?, max_instances=?
-		 WHERE id=?`,
-		p.IRVersion, p.Name, p.Description, string(f.nodesJSON), string(f.edgesJSON),
-		p.Schedule, p.ScheduleTimezone, p.WebhookURL, string(f.paramsJSON), string(f.tagsJSON), p.SLADeadline, p.SLATimezone, string(f.depsJSON), string(f.depRulesJSON), p.WebhookToken, boolToInt(p.Enabled), formatTime(p.UpdatedAt), p.PipelineID, p.Source, p.WorkspaceID, p.OrgID, string(f.hooksJSON), string(f.extensionsJSON), boolToInt(p.Catchup), string(f.parametersJSON), boolToInt(p.Draft), p.MaxInstances, p.ID,
-	)
-	if err != nil {
-		return wrapStoreErr("UpdatePipelineTx", p.ID, err)
-	}
-	return wrapStoreErr("UpdatePipelineTx", p.ID, checkRowsAffected(result, "pipeline", p.ID))
-}
-
-func (s *SQLiteStore) DeletePipeline(id string) error {
-	result, err := s.db.Exec(`DELETE FROM pipelines WHERE id=?`, id)
-	if err != nil {
-		return wrapStoreErr("DeletePipeline", id, err)
-	}
-	return wrapStoreErr("DeletePipeline", id, checkRowsAffected(result, "pipeline", id))
-}
-
 // --- Maintenance ---
 
+// PurgeRunsOlderThan also gives the space of the deleted runs back to the
+// disk, which SQLite keeps otherwise.
 func (s *SQLiteStore) PurgeRunsOlderThan(days int) (int64, error) {
-	cutoff := formatTime(time.Now().AddDate(0, 0, -days))
-	result, err := s.db.Exec(`DELETE FROM runs WHERE started_at < ? AND started_at IS NOT NULL`, cutoff)
-	if err != nil {
-		return 0, err
+	n, err := s.sqlStore.PurgeRunsOlderThan(days)
+	if n > 0 {
+		s.db.Exec("VACUUM") //nolint:errcheck // the runs are deleted all the same
 	}
-	// VACUUM to reclaim space
-	s.db.Exec("VACUUM")
-	return result.RowsAffected()
-}
-
-func (s *SQLiteStore) PurgeRunsOlderThanByOrg(days int, orgID string) (int64, error) {
-	cutoff := formatTime(time.Now().AddDate(0, 0, -days))
-	result, err := s.db.Exec(`DELETE FROM runs WHERE started_at < ? AND started_at IS NOT NULL AND org_id = ?`, cutoff, orgID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-// ListRunIDsOlderThan mirrors PurgeRunsOlderThan's WHERE clause exactly —
-// call before it to know which run IDs are about to be purged.
-func (s *SQLiteStore) ListRunIDsOlderThan(days int) ([]string, error) {
-	cutoff := formatTime(time.Now().AddDate(0, 0, -days))
-	return queryRunIDs(s.db, `SELECT id FROM runs WHERE started_at < ? AND started_at IS NOT NULL`, cutoff)
-}
-
-// ListRunIDsOlderThanByOrg mirrors PurgeRunsOlderThanByOrg's WHERE clause.
-func (s *SQLiteStore) ListRunIDsOlderThanByOrg(days int, orgID string) ([]string, error) {
-	cutoff := formatTime(time.Now().AddDate(0, 0, -days))
-	return queryRunIDs(s.db, `SELECT id FROM runs WHERE started_at < ? AND started_at IS NOT NULL AND org_id = ?`, cutoff, orgID)
-}
-
-// queryRunIDs runs a "SELECT id FROM runs WHERE ..." query and collects the
-// results into a slice — shared by both SQLiteStore's and PostgresStore's
-// ListRunIDsOlderThan(By/Org), since both hold a *sql.DB via database/sql.
-func queryRunIDs(db *sql.DB, query string, args ...any) ([]string, error) {
-	rows, err := db.Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return n, err
 }
 
 func (s *SQLiteStore) GetDBSize() (int64, error) {
@@ -1000,76 +746,6 @@ func (s *SQLiteStore) GetDBSize() (int64, error) {
 
 type scanner interface {
 	Scan(dest ...any) error
-}
-
-func scanPipelineFromScanner(sc scanner) (*models.Pipeline, error) {
-	var p models.Pipeline
-	var nodesJSON, edgesJSON, paramsJSON, tagsJSON, depsJSON, depRulesJSON, hooksJSON, extensionsJSON, parametersJSON, createdAt, updatedAt string
-	var enabled, catchup, draft int
-
-	if err := sc.Scan(&p.ID, &p.IRVersion, &p.Name, &p.Description, &nodesJSON, &edgesJSON, &p.Schedule, &p.ScheduleTimezone, &p.WebhookURL, &paramsJSON, &tagsJSON, &p.SLADeadline, &p.SLATimezone, &depsJSON, &depRulesJSON, &p.WebhookToken, &enabled, &createdAt, &updatedAt, &p.PipelineID, &p.Source, &p.WorkspaceID, &p.OrgID, &hooksJSON, &extensionsJSON, &catchup, &parametersJSON, &draft, &p.MaxInstances); err != nil {
-		return nil, err
-	}
-
-	if err := json.Unmarshal([]byte(nodesJSON), &p.Nodes); err != nil {
-		return nil, fmt.Errorf("unmarshal nodes: %w", err)
-	}
-	if err := json.Unmarshal([]byte(edgesJSON), &p.Edges); err != nil {
-		return nil, fmt.Errorf("unmarshal edges: %w", err)
-	}
-	if paramsJSON != "" && paramsJSON != "null" {
-		json.Unmarshal([]byte(paramsJSON), &p.Params)
-	}
-	if tagsJSON != "" && tagsJSON != "null" {
-		json.Unmarshal([]byte(tagsJSON), &p.Tags)
-	}
-	if depsJSON != "" && depsJSON != "null" {
-		json.Unmarshal([]byte(depsJSON), &p.DependsOn)
-	}
-	if depRulesJSON != "" && depRulesJSON != "null" {
-		json.Unmarshal([]byte(depRulesJSON), &p.DependencyRules)
-	}
-	if hooksJSON != "" && hooksJSON != "null" && hooksJSON != "{}" {
-		if err := json.Unmarshal([]byte(hooksJSON), &p.Hooks); err != nil {
-			return nil, fmt.Errorf("unmarshal hooks: %w", err)
-		}
-	}
-	if extensionsJSON != "" && extensionsJSON != "null" && extensionsJSON != "{}" {
-		if err := json.Unmarshal([]byte(extensionsJSON), &p.Extensions); err != nil {
-			return nil, fmt.Errorf("unmarshal extensions: %w", err)
-		}
-	}
-	if parametersJSON != "" && parametersJSON != "null" && parametersJSON != "{}" {
-		if err := json.Unmarshal([]byte(parametersJSON), &p.Parameters); err != nil {
-			return nil, fmt.Errorf("unmarshal parameters: %w", err)
-		}
-	}
-	if p.Tags == nil {
-		p.Tags = []string{}
-	}
-	if p.DependsOn == nil {
-		p.DependsOn = []string{}
-	}
-	if p.DependencyRules == nil {
-		p.DependencyRules = []models.DependencyRule{}
-	}
-	p.Enabled = enabled != 0
-	p.Catchup = catchup != 0
-	p.Draft = draft != 0
-	p.CreatedAt, _ = parseTime(createdAt)
-	p.UpdatedAt, _ = parseTime(updatedAt)
-	return &p, nil
-}
-
-func scanPipeline(row *sql.Row) (*models.Pipeline, error) {
-	return scanPipelineFromScanner(row)
-}
-
-func boolToInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 func checkRowsAffected(result sql.Result, entity, id string) error {

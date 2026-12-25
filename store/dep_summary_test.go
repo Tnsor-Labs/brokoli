@@ -55,6 +55,9 @@ func testListPipelineDepsByOrg(t *testing.T, s Store) {
 	if len(summaries) != 2 {
 		t.Fatalf("want 2 summaries for org-a, got %d", len(summaries))
 	}
+	if summaries[0].ID != "a1" || summaries[1].ID != "a2" {
+		t.Errorf("listed %s before %s", summaries[0].ID, summaries[1].ID)
+	}
 	// Summary must carry dep fields but need not load nodes/edges.
 	var a2 *models.PipelineDepSummary
 	for i := range summaries {

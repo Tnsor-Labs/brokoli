@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/Tnsor-Labs/brokoli/models"
 )
 
 // sqlStore is what SQLiteStore and PostgresStore do in the same way, which
@@ -19,9 +17,8 @@ import (
 // The two had a copy each before, and a fix made to one did not always
 // reach the other. What only one of them can do stays in its own file.
 type sqlStore struct {
-	db           *sql.DB
-	dialect      string
-	scanPipeline func(scanner) (*models.Pipeline, error)
+	db      *sql.DB
+	dialect string
 }
 
 func (s sqlStore) exec(statement string, args ...any) (sql.Result, error) {
@@ -93,6 +90,14 @@ func (s sqlStore) each(scan func(scanner) error, query string, args ...any) erro
 		}
 	}
 	return rows.Err()
+}
+
+// ids reads a query that selects one column of text.
+func (s sqlStore) ids(query string, args ...any) ([]string, error) {
+	return collect(s, func(row scanner) (*string, error) {
+		var id string
+		return &id, row.Scan(&id)
+	}, query, args...)
 }
 
 // collect reads every row of a query with scan.

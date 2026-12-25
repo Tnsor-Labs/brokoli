@@ -3,7 +3,6 @@ package store
 import (
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
 )
@@ -18,10 +17,8 @@ func (s sqlStore) PurgeRunsIn(scope tenancy.Scope, days int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	cutoff := s.at(time.Now().AddDate(0, 0, -days))
-	ids, err := queryRunIDs(s.db, rewritePlaceholders(s.dialect,
-		`SELECT r.id FROM runs r WHERE r.started_at < ? AND r.started_at IS NOT NULL AND `+filter),
-		append([]any{cutoff}, args...)...)
+	ids, err := s.ids(`SELECT r.id FROM runs r WHERE r.started_at < ? AND `+filter,
+		append([]any{s.startedBefore(days)}, args...)...)
 	if err != nil {
 		return nil, err
 	}

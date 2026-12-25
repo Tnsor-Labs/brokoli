@@ -154,10 +154,7 @@ func (s sqlStore) ChildRun(parentRunID, parentNodeID string) (*models.Run, error
 // ChildRunIDs returns the runs that a run's `call` nodes started, which are
 // cancelled with it.
 func (s sqlStore) ChildRunIDs(parentRunID string) ([]string, error) {
-	ids, err := collect(s, func(row scanner) (*string, error) {
-		var id string
-		return &id, row.Scan(&id)
-	}, `SELECT id FROM runs WHERE parent_run_id = ?`, parentRunID)
+	ids, err := s.ids(`SELECT id FROM runs WHERE parent_run_id = ?`, parentRunID)
 	return ids, wrapStoreErr("ChildRunIDs", parentRunID, err)
 }
 
