@@ -16,6 +16,7 @@
 # runs alongside the Go suite.
 
 import sys, json, os, csv, itertools
+from base64 import b64decode as _b64decode, b64encode as _b64encode
 
 # Resource ceilings (ADR-029 P0): applied first, before pyarrow/pandas
 # imports, so library allocations count under the cap. RLIMIT_AS is
@@ -45,6 +46,50 @@ _input_ndjson = os.environ.get("BROKED_INPUT_NDJSON", "")
 _output_ndjson = os.environ.get("BROKED_OUTPUT_NDJSON", "")
 _output_columns = os.environ.get("BROKED_OUTPUT_COLUMNS", "")
 _input_columns_env = os.environ.get("BROKED_INPUT_COLUMNS", "")
+
+# JSON has no bytes, so a cell of them travels as an object with this one key
+# and their base64 (BytesMark in pkg/common/binary.go). A script gets and
+# returns bytes.
+_BYTES_MARK = "$brokoli:bytes"
+_QUOTED_MARK = b'"$brokoli:bytes"'
+
+def _with_bytes(row):
+    """Put the bytes in place of their marks, in row itself."""
+    if isinstance(row, dict):
+        for _k, _v in row.items():
+            if type(_v) is dict and len(_v) == 1 and _BYTES_MARK in _v:
+                row[_k] = _b64decode(_v[_BYTES_MARK])
+    return row
+
+def _marked(row):
+    """The row with each cell of bytes marked: row itself if it has none."""
+    if not isinstance(row, dict):
+        return row
+    cells = {k: {_BYTES_MARK: _b64encode(v).decode("ascii")} for k, v in row.items()
+             if isinstance(v, (bytes, bytearray, memoryview))}
+    return {**row, **cells} if cells else row
+
+class _RowEncoder:
+    """json.dumps for the rows of one output.
+
+    Rows without bytes cost nothing extra: only when JSON refuses a row is it
+    looked at for bytes, and once one had some, the next are looked at first.
+    """
+    def __init__(self):
+        self.expect_bytes = False
+    def __call__(self, row):
+        if self.expect_bytes:
+            return json.dumps(_marked(row))
+        try:
+            return json.dumps(row)
+        except TypeError:
+            marked = _marked(row)
+            if marked is row:
+                raise
+            self.expect_bytes = True
+            return json.dumps(marked)
+
+_encode_row = _RowEncoder()
 
 # Journals outlive the passes that wrote them (they become the file later
 # passes read), so the last one is still needed when the script ends. Removing
@@ -135,7 +180,7 @@ class _Pass:
         if self.jf is not None:
             return True
         # A row does not notice an edit inside one of its values.
-        return self.nested is not None and json.loads(self.nested) != self.live
+        return self.nested is not None and _with_bytes(json.loads(self.nested)) != self.live
 
     def _open_journal(self):
         import tempfile
@@ -160,7 +205,7 @@ class _Pass:
             if self.jf is None and self.edited():
                 self._keep_edits()
             if self.jf is not None:
-                self.jf.write((json.dumps(self.live) + "\n").encode())
+                self.jf.write((_encode_row(self.live) + "\n").encode())
             for other in self.view._open:
                 if other is not self and other.live is self.live:
                     self.live._pass = other
@@ -202,9 +247,12 @@ def _parsed(path, end=0):
             if not lines:
                 return
             full = [line for line in lines if not line.isspace()]
-            data = json.loads(b"[" + b",".join(full) + b"]")
+            text = b"[" + b",".join(full) + b"]"
+            data = json.loads(text)
             if len(data) != len(full):
                 raise ValueError("a line of the input is not one JSON value")
+            if _QUOTED_MARK in text:
+                data = map(_with_bytes, data)
             data = iter(data)
             for line in lines:
                 if not line.isspace():
@@ -420,6 +468,9 @@ else:
     input_data = json.loads(_raw) if _raw.strip() else {"columns": [], "rows": [], "config": {}, "params": {}}
     columns = input_data.get("columns", [])
     rows = input_data.get("rows", [])
+    if _QUOTED_MARK.decode() in _raw:
+        for _row in rows:
+            _with_bytes(_row)
 
 # Config and params via env
 _config_json = os.environ.get("BROKED_CONFIG", "{}")
@@ -470,7 +521,7 @@ def emit(row):
         if not _output_ndjson:
             raise RuntimeError("emit() requires file-mode output; build output_data instead")
         _emit_state["f"] = open(_output_ndjson, 'w')
-    _emit_state["f"].write(json.dumps(row) + '\n')
+    _emit_state["f"].write(_encode_row(row) + '\n')
     if _emit_state["cols"] is None:
         try:
             _emit_state["cols"] = list(row.keys())
@@ -529,7 +580,7 @@ elif _output_ndjson and _out_rows is not None:
     else:
         with open(_output_ndjson, 'w') as _f:
             for row in _out_rows:
-                _f.write(json.dumps(row) + '\n')
+                _f.write(_encode_row(row) + '\n')
                 _written += 1
     if _written == 0:
         # Preserve the original contract exactly: no rows means no NDJSON
@@ -561,4 +612,8 @@ else:
     _rows_val = output_data.get("rows", [])
     if not isinstance(_rows_val, list):
         output_data["rows"] = [r for r in _rows_val]
-    print(json.dumps(output_data))
+    try:
+        _printed = json.dumps(output_data)
+    except TypeError:
+        _printed = json.dumps({**output_data, "rows": [_marked(r) for r in output_data["rows"]]})
+    print(_printed)

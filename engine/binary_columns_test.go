@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -231,14 +233,6 @@ func TestBinaryKeepsItsTypeInJSON(t *testing.T) {
 			t.Errorf("at once: %#v, %v", got, err)
 		}
 
-		// A script has no way to know the mark, and sees the text it always saw.
-		var staged bytes.Buffer
-		if err := writeRefAsNDJSON(outputs, ref, r, &staged); err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(staged.String(), bytesMark) || !strings.Contains(staged.String(), `"v":"abc"`) {
-			t.Errorf("a script gets %s", staged.String())
-		}
 	})
 	t.Run("a dataset in the database", func(t *testing.T) {
 		db := openFor(t, "sqlite://"+filepath.Join(t.TempDir(), "artifacts.db"))
@@ -292,6 +286,138 @@ func TestBinaryIsReadAsItsText(t *testing.T) {
 		}
 		if inText, _ := json.Marshal(common.DataRow{"v": s}); !bytes.Equal(inBinary, inText) {
 			t.Errorf("%q is %s in JSON, its text %s", s, inBinary, inText)
+		}
+	}
+}
+
+// TestScriptsWorkWithBytes: a code node gets a binary cell as bytes and returns
+// bytes, however the rows travel.
+func TestScriptsWorkWithBytes(t *testing.T) {
+	scripts := map[string]string{
+		"python": `
+for r in rows:
+    if r["v"] is not None:
+        assert type(r["v"]) is bytes, repr(r)
+        r["v"] = r["v"][::-1]
+output_data = {"columns": columns, "rows": rows}`,
+		"typescript": `
+for (const row of rows) {
+  if (row.v === null) continue;
+  if (!(row.v instanceof Uint8Array)) throw new Error(typeof row.v);
+  row.v = row.v.slice().reverse();
+}`,
+	}
+	values := append(append([]string{}, textBytes...), binaryBytes...)
+	paths := map[string]struct {
+		rows int
+		env  map[string]string
+	}{
+		"in the frame": {rows: 20, env: map[string]string{"BROKOLI_STREAM_THRESHOLD_BYTES": "-1"}},
+		"in a file":    {rows: fileModeThreshold, env: map[string]string{"BROKOLI_STREAM_THRESHOLD_BYTES": "-1"}},
+		"by reference": {rows: 20, env: map[string]string{"BROKOLI_SPILL_THRESHOLD_BYTES": "1", "BROKOLI_STREAM_THRESHOLD_BYTES": "1"}},
+		"as JSON":      {rows: 20, env: map[string]string{"BROKOLI_SPILL_THRESHOLD_BYTES": "1", "BROKOLI_STREAM_THRESHOLD_BYTES": "1", "BROKOLI_STREAM_CODEC": "ndjson"}},
+	}
+	for language, script := range scripts {
+		for _, pool := range []string{"1", "0"} {
+			if language == "typescript" {
+				if pool == "0" {
+					continue // it has no other way to run
+				}
+				if _, err := exec.LookPath("node"); err != nil {
+					t.Log("node is not installed")
+					continue
+				}
+			}
+			for path, how := range paths {
+				t.Run(fmt.Sprintf("%s/pool=%s/%s", language, pool, path), func(t *testing.T) {
+					t.Setenv("BROKOLI_CODE_POOL", pool)
+					for k, v := range how.env {
+						t.Setenv(k, v)
+					}
+					uri := "sqlite://" + filepath.Join(t.TempDir(), "bytes.db")
+					db := openFor(t, uri)
+					if _, err := db.Exec("CREATE TABLE source (id INT, v BLOB); CREATE TABLE target (id INT, v BLOB); INSERT INTO source VALUES (-1, NULL)"); err != nil {
+						t.Fatal(err)
+					}
+					seed, err := db.Begin()
+					if err != nil {
+						t.Fatal(err)
+					}
+					for i := range how.rows {
+						if _, err := seed.Exec("INSERT INTO source VALUES (?, ?)", i, []byte(values[i%len(values)])); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := seed.Commit(); err != nil {
+						t.Fatal(err)
+					}
+					eng, st := newExecCtxTestEngine(t)
+					eng.ArtifactStore = NewLocalDiskArtifactStore(filepath.Join(t.TempDir(), "artifacts"))
+					p := &models.Pipeline{ID: "script", Name: "script", Enabled: true, Nodes: []models.Node{
+						{ID: "read", Type: models.NodeTypeSourceDB, Name: "Read", Config: map[string]any{"uri": uri, "query": "SELECT id, v FROM source"}},
+						{ID: "code", Type: models.NodeTypeCode, Name: "Code", Config: map[string]any{"language": language, "script": script}},
+						{ID: "write", Type: models.NodeTypeSinkDB, Name: "Write", Config: map[string]any{"uri": uri, "table": "target"}},
+					}, Edges: []models.Edge{{From: "read", To: "code"}, {From: "code", To: "write"}}}
+					if err := st.CreatePipeline(p); err != nil {
+						t.Fatal(err)
+					}
+
+					preview, err := eng.PreviewPipeline(t.Context(), p, 5)
+					if err != nil || preview.Error != "" {
+						t.Fatal(preview, err)
+					}
+					if shown, _ := json.Marshal(preview.Nodes[1].Rows); len(preview.Nodes[1].Rows) != 5 || strings.Contains(string(shown), common.BytesMark) || !strings.Contains(string(shown), `"cba"`) {
+						t.Errorf("the preview shows %s", shown)
+					}
+					if _, err := eng.RunPipeline(p.ID); err != nil {
+						t.Fatal(err)
+					}
+					rows, err := db.Query("SELECT id, CAST(v AS BLOB) FROM target")
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer rows.Close()
+					n := 0
+					for ; rows.Next(); n++ {
+						var id int
+						var got []byte
+						if err := rows.Scan(&id, &got); err != nil {
+							t.Fatal(err)
+						}
+						if id < 0 {
+							if got != nil {
+								t.Errorf("a null became %q", got)
+							}
+							continue
+						}
+						slices.Reverse(got)
+						if want := values[id%len(values)]; string(got) != want {
+							t.Fatalf("row %d: stored the reverse of %q, want of %q", id, got, want)
+						}
+					}
+					if err := rows.Err(); err != nil || n != how.rows+1 {
+						t.Errorf("%d rows, %v", n, err)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestRowCounterFindsBytes: a chunk may end anywhere, also within the mark.
+func TestRowCounterFindsBytes(t *testing.T) {
+	marked := `{"v":"é"}` + "\n" + `{"v": {"$brokoli:bytes": "YQ=="}}` + "\n" + `{"v":1}`
+	for size := 1; size <= len(marked); size++ {
+		for text, want := range map[string]bool{marked: true, strings.ReplaceAll(marked, ":bytes", ":byte"): false} {
+			c := &ndjsonRowCounter{}
+			for chunk := range slices.Chunk([]byte(text), size) {
+				if _, err := c.Write(chunk); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.marked != want || c.finalCount() != 3 {
+				t.Errorf("in chunks of %d: marked %v, %d rows", size, c.marked, c.finalCount())
+			}
 		}
 	}
 }

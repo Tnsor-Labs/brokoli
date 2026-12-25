@@ -395,6 +395,9 @@ func DecodeStream(r io.Reader, handle func(Message) error) error {
 			continue
 		}
 		common.NormalizeJSONNumbers(m.Data)
+		if err := common.UnmarkBytes(m.Data); err != nil {
+			return fmt.Errorf("record: %w", err)
+		}
 		m.line = line
 		if err := handle(m); err != nil {
 			return err
@@ -428,7 +431,8 @@ func allWhitespace(b []byte) bool {
 }
 
 // writeRecords writes a MsgRecord line for each row, with the columns in
-// their order: many plugins pass on the order in which they read them.
+// their order: many plugins pass on the order in which they read them. A cell
+// of bytes is marked as one, so that a plugin that passes it on returns bytes.
 func writeRecords(w io.Writer, ds *common.DataSet) error {
 	// Each write to the plugin's pipe is a hand-over, so rows go in batches.
 	out := bufio.NewWriterSize(w, 1<<16)
@@ -448,7 +452,11 @@ func writeRecords(w io.Writer, ds *common.DataSet) error {
 				_ = out.WriteByte(',')
 			}
 			_, _ = out.Write(keys[i])
-			value, err := json.Marshal(row[col])
+			cell := row[col]
+			if b, ok := cell.(common.Binary); ok {
+				cell = b.Marked()
+			}
+			value, err := json.Marshal(cell)
 			if err != nil {
 				return fmt.Errorf("column %q: %w", col, err)
 			}

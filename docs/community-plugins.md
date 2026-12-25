@@ -177,6 +177,17 @@ The columns of a source are the keys of its records, in the order in which they 
 appear. An integer keeps its exact value up to 64 bits. A `state` and the `params` of a
 unit come back to the plugin with every number as it was written.
 
+JSON has no bytes, so a cell that holds them, such as an image from a `bytea` or a `BLOB`
+column, is an object with one key, `$brokoli:bytes`, and their base64:
+
+```json
+{"type": "record", "data": {"id": 7, "photo": {"$brokoli:bytes": "iVBORw0KGgo="}}}
+```
+
+A sink and a transform get such cells in this form, and a source or a transform that
+returns this form returns bytes. A transform that passes the object on unchanged keeps
+the bytes as they are. In Python, `base64.b64decode(cell["$brokoli:bytes"])` reads them.
+
 Two more say what the plugin is doing. They are in the run's log as soon as the plugin
 has written them, so somebody who watches a long read sees how far it is:
 

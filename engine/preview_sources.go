@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -243,17 +242,11 @@ func (r *Runner) previewCode(ctx context.Context, node models.Node, input *commo
 		return nodeExecutionResult{}, true, err
 	}
 	if out.outputPath == "" {
-		var parsed CodeNodeOutput
-		if err := json.Unmarshal(out.stdout, &parsed); err != nil {
-			return nodeExecutionResult{}, true, fmt.Errorf("script output is not valid JSON: %w", err)
+		ds, err := parseCodeOutput(out.stdout)
+		if err != nil {
+			return nodeExecutionResult{}, true, err
 		}
-		ds := &common.DataSet{Columns: parsed.Columns, Rows: make([]common.DataRow, 0, len(parsed.Rows))}
-		for i, row := range parsed.Rows {
-			if i >= r.dryRunMaxRows {
-				break
-			}
-			ds.Rows = append(ds.Rows, common.DataRow(row))
-		}
+		ds.Rows = ds.Rows[:min(len(ds.Rows), r.dryRunMaxRows)]
 		return nodeExecutionResult{output: ds, outputSchema: schema}, true, nil
 	}
 	defer os.Remove(out.outputPath)
@@ -267,14 +260,16 @@ func (r *Runner) previewCode(ctx context.Context, node models.Node, input *commo
 	return nodeExecutionResult{output: ds, outputSchema: schema}, true, nil
 }
 
-// readNDJSONHead reads the first n rows of an NDJSON file.
+// readNDJSONHead is ReadNDJSON for the first n rows of a file.
 func readNDJSONHead(path string, n int) (*common.DataSet, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	ds, err := NewNDJSONBatchReader(f, nil, n).Next()
+	batches := NewNDJSONBatchReader(f, nil, n)
+	batches.keptBytes = true
+	ds, err := batches.Next()
 	if err == io.EOF {
 		return &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}, nil
 	}

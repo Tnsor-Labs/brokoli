@@ -11,6 +11,20 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Changed
+
+- **A `code` node sees a binary value as bytes: `bytes` in Python and a `Uint8Array` in
+  TypeScript.** A cell of a `bytea`, a `BLOB`, a `BINARY` or a `VARBINARY` was text, in which
+  every byte that is not valid UTF-8 had become the replacement character, so a script that
+  only passed an image on wrote a broken one. A script can now read, change and return bytes,
+  also when it only passes them on. **If a script uses such a column as text,** decode it
+  first: `row["note"].decode()` in Python. In TypeScript, a cast in the query is the simple
+  way. #1256. _hc12r_
+- **A plugin gets a binary value as an object with its base64**,
+  `{"$brokoli:bytes": "iVBORw0KGgo="}`, and returns bytes in the same form. It was the text
+  described above, with some bytes lost. **If you wrote a sink that gets such a column,**
+  read the object. See `docs/community-plugins.md`. #1256. _hc12r_
+
 ## [0.33.0] - 2026-12-25
 
 ### Added

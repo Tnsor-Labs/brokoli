@@ -131,3 +131,43 @@ test("classifies output iterable failures as user exceptions", async () => {
     return true;
   });
 });
+
+const everyByte = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+const mark = (bytes) => ({ "$brokoli:bytes": Buffer.from(bytes).toString("base64") });
+const binaryRows = [{ id: 1, v: mark(everyByte) }, { id: 2, v: mark("") }, { id: 3, v: null }, { id: 4, v: "text" }];
+
+const binaryScripts = {
+  "untouched": ["", binaryRows.map((row) => row.v)],
+  "read": [`
+    for (const row of rows.slice(0, 2)) if (!(row.v instanceof Uint8Array)) throw new Error(typeof row.v);
+    if (rows[0].v.length !== 256 || rows[0].v.some((byte, i) => byte !== i)) throw new Error(String(rows[0].v));
+  `, binaryRows.map((row) => row.v)],
+  "edited": ["rows[0].v = rows[0].v.toReversed ? rows[0].v.toReversed() : new Uint8Array(rows[0].v).reverse();",
+    [mark(Buffer.from(everyByte).reverse()), ...binaryRows.slice(1).map((row) => row.v)]],
+  "a part of a larger array": ["output_data.rows = [{ v: rows[0].v.subarray(2, 4) }];", [mark([2, 3])]],
+  "streamed": ["for await (const row of rowsStream()) if (row.v instanceof Uint8Array) emit({ v: row.v });",
+    [mark(everyByte), mark("")]],
+};
+
+for (const [name, [script, want]] of Object.entries(binaryScripts)) {
+  test(`a binary cell is a Uint8Array: ${name}`, async (t) => {
+    const inline = await executeContract(message(script, { input: { mode: "inline", columns: ["id", "v"], rows: structuredClone(binaryRows) } }));
+    assert.deepEqual(inline.rows.map((row) => row.v), want);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "brokoli-js-contract-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const [input, output] = [path.join(dir, "input.ndjson"), path.join(dir, "output.ndjson")];
+    fs.writeFileSync(input, binaryRows.map((row) => `${JSON.stringify(row)}\n`).join(""));
+    await executeContract(message(script, {
+      input: { mode: "ndjson", columns: ["id", "v"], path: input },
+      output: { mode: "ndjson", path: output },
+    }));
+    assert.deepEqual(fs.readFileSync(output, "utf8").trim().split("\n").map((line) => JSON.parse(line).v), want);
+  });
+}
+
+test("a text or an object that names the mark is not bytes", async () => {
+  const rows = [{ v: JSON.stringify(mark("a")), o: { ...mark("a"), more: 1 } }];
+  const output = await executeContract(message("if (typeof rows[0].v !== 'string') throw new Error();", { input: { mode: "inline", columns: ["v", "o"], rows } }));
+  assert.deepEqual(output.rows, rows);
+});

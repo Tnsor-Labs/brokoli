@@ -380,7 +380,8 @@ func executeCodeNodeStreamed(parent context.Context, script string, bundle *code
 // The already-open ReadCloser is passed in rather than reopened, so the
 // NDJSON case stays a plain copy with no second GET.
 func writeRefAsNDJSON(outputs *nodeOutputs, ref *artifact.DatasetRef, rc io.Reader, w io.Writer) error {
-	if ref.Format == artifact.FormatNDJSON || ref.Format == "" {
+	switch ref.Format {
+	case artifact.FormatNDJSON, artifact.FormatNDJSONBytes, "":
 		if _, err := io.Copy(w, rc); err != nil {
 			return fmt.Errorf("stage input: %w", err)
 		}
@@ -406,7 +407,8 @@ func writeRefAsNDJSON(outputs *nodeOutputs, ref *artifact.DatasetRef, rc io.Read
 			return fmt.Errorf("stage input: read %s dataset: %w", ref.Format, err)
 		}
 		for _, row := range batch.Rows {
-			if err := enc.Encode(map[string]any(row)); err != nil {
+			row, _ = markBytes(row)
+			if err := enc.Encode(row); err != nil {
 				return fmt.Errorf("stage input: encode row: %w", err)
 			}
 		}
@@ -443,10 +445,11 @@ func stageRefToNDJSONFile(outputs *nodeOutputs, ref *artifact.DatasetRef) (strin
 }
 
 // storeNDJSONFileAsRef moves a finished NDJSON output file into the blob
-// store as a dataset reference, counting rows on the way through — again
-// disk to disk, no DataSet. columns, when non-nil, is the authoritative
-// order (the wrapper's sidecar); otherwise it is recovered from the first
-// row later, at first decode, exactly like ReadNDJSON would have.
+// store as a dataset reference, counting rows and looking for marked bytes on
+// the way through — again disk to disk, no DataSet. columns, when non-nil, is
+// the authoritative order (the wrapper's sidecar); otherwise it is recovered
+// from the first row later, at first decode, exactly like ReadNDJSON would
+// have.
 func storeNDJSONFileAsRef(outputs *nodeOutputs, path string, columns []string) (*artifact.DatasetRef, error) {
 	f, err := os.Open(path) // #nosec G304 -- temp path produced by executeCodeNodeStreamed, never caller input.
 	if err != nil {
@@ -465,9 +468,13 @@ func storeNDJSONFileAsRef(outputs *nodeOutputs, path string, columns []string) (
 	if columns == nil {
 		columns = []string{}
 	}
+	format := artifact.FormatNDJSON
+	if counter.marked {
+		format = artifact.FormatNDJSONBytes
+	}
 	return &artifact.DatasetRef{
 		ArtifactRef: *ref,
-		Format:      artifact.FormatNDJSON,
+		Format:      format,
 		Columns:     columns,
 		RowCount:    counter.finalCount(),
 	}, nil
@@ -476,22 +483,35 @@ func storeNDJSONFileAsRef(outputs *nodeOutputs, path string, columns []string) (
 // ndjsonRowCounter counts newline-terminated rows flowing through a
 // TeeReader — one line per row is EncodeNDJSON's (and the Python
 // wrapper's) invariant. A final line without a trailing newline is still
-// a row.
+// a row. It also sees whether any cell is marked as bytes; a cell of text
+// that holds the mark counts as well, which costs the reader a little time.
 type ndjsonRowCounter struct {
 	rows        int64
 	sawAnyByte  bool
 	lastNewline bool
+
+	marked bool
+	tail   []byte // the end of what came before, in case it cuts a mark in two
 }
 
+var quotedBytesMark = []byte(`"` + common.BytesMark + `"`)
+
 func (c *ndjsonRowCounter) Write(p []byte) (int, error) {
-	for _, ch := range p {
-		c.sawAnyByte = true
-		if ch == '\n' {
-			c.rows++
-			c.lastNewline = true
-		} else {
-			c.lastNewline = false
+	if len(p) == 0 {
+		return 0, nil
+	}
+	c.sawAnyByte = true
+	c.rows += int64(bytes.Count(p, []byte{'\n'}))
+	c.lastNewline = p[len(p)-1] == '\n'
+	if !c.marked {
+		keep := len(quotedBytesMark) - 1
+		seam := append(c.tail, p[:min(len(p), keep)]...)
+		c.marked = bytes.Contains(seam, quotedBytesMark) || bytes.Contains(p, quotedBytesMark)
+		end := p
+		if len(p) < keep {
+			end = seam
 		}
+		c.tail = append(c.tail[:0], end[max(0, len(end)-keep):]...)
 	}
 	return len(p), nil
 }
@@ -762,13 +782,9 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 	// No NDJSON file: the wrapper printed JSON on stdout (empty result, or
 	// a script that bypassed output_data) — same fallback ExecuteCodeNode
 	// implements.
-	var out CodeNodeOutput
-	if err := json.Unmarshal(res.stdout, &out); err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("script output is not valid JSON: %w", err)
-	}
-	ds := &common.DataSet{Columns: out.Columns, Rows: make([]common.DataRow, len(out.Rows))}
-	for i, row := range out.Rows {
-		ds.Rows[i] = common.DataRow(row)
+	ds, err := parseCodeOutput(res.stdout)
+	if err != nil {
+		return nodeExecutionResult{}, err
 	}
 	schema, schemaErr := declaredOutputSchema(node.Config)
 	if schemaErr != nil {

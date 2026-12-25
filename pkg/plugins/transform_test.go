@@ -58,6 +58,39 @@ sed 's/"zone":"eu"/"zone":"EU","seen":true/'`, acmeClean)
 	}
 }
 
+// A plugin that passes a cell of bytes on returns the same bytes.
+func TestATransformGetsBytes(t *testing.T) {
+	mgr := scriptManager(t, `
+[ "$1" = transform ] || exit 9
+read -r header
+while read -r line; do echo "got $line" >&2; echo "$line"; done
+echo '{"type":"record","data":{"v":{"$brokoli:bytes":"/w=="},"o":{"$brokoli:bytes":"/w==","more":1}}}'`, acmeClean)
+	all := make([]byte, 256)
+	for i := range all {
+		all[i] = byte(i)
+	}
+	input := &common.DataSet{Columns: []string{"v"}, Rows: []common.DataRow{{"v": common.Binary(all)}, {"v": common.Binary("")}, {"v": "text"}, {"v": nil}}}
+	res, err := mgr.Execute(transformNode(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []common.DataRow{{"v": common.Binary(all)}, {"v": common.Binary("")}, {"v": "text"}, {"v": nil},
+		{"v": common.Binary("\xff"), "o": map[string]any{"$brokoli:bytes": "/w==", "more": int64(1)}}}
+	for i, row := range want {
+		if got := res.OutputData.(*common.DataSet).Rows[i]; !reflect.DeepEqual(got["v"], row["v"]) || !reflect.DeepEqual(got["o"], row["o"]) {
+			t.Errorf("row %d: %#v", i, got)
+		}
+	}
+	if got := strings.Join(res.Logs, "\n"); !strings.Contains(got, `{"v":{"$brokoli:bytes":""}}`) {
+		t.Errorf("the plugin got %.300s", got)
+	}
+
+	mgr = scriptManager(t, `cat >/dev/null; echo '{"type":"record","data":{"v":{"$brokoli:bytes":"no base64"}}}'`, acmeClean)
+	if _, err := mgr.Execute(transformNode(input)); err == nil || !strings.Contains(err.Error(), `column "v": illegal base64`) {
+		t.Errorf("wrong base64: %v", err)
+	}
+}
+
 // The input is several times what the pipes hold. A plugin that answers each
 // record blocks unless the host reads while it writes.
 func TestATransformOfMoreThanAPipeHolds(t *testing.T) {

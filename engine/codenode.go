@@ -30,7 +30,35 @@ type CodeNodeInput struct {
 // CodeNodeOutput is the JSON structure expected from the Python script on stdout.
 type CodeNodeOutput struct {
 	Columns []string         `json:"columns"`
-	Rows    []map[string]any `json:"rows"`
+	Rows    []common.DataRow `json:"rows"`
+}
+
+// parseCodeOutput reads the rows that a script's wrapper printed.
+//
+// UseNumber for the same reason the NDJSON reader uses it (#334): a plain
+// decode turns every number into a float64, and a script returning an id of
+// 1000000 would have it rendered downstream as "1e+06". Normalising here keeps
+// a script's numbers the same shape as a database's.
+func parseCodeOutput(printed []byte) (*common.DataSet, error) {
+	var output CodeNodeOutput
+	dec := json.NewDecoder(bytes.NewReader(printed))
+	dec.UseNumber()
+	if err := dec.Decode(&output); err != nil {
+		return nil, fmt.Errorf("script output is not valid JSON: %w", err)
+	}
+	ds := &common.DataSet{Columns: output.Columns, Rows: output.Rows}
+	if ds.Rows == nil {
+		ds.Rows = []common.DataRow{}
+	}
+	for i, row := range ds.Rows {
+		for k, v := range row {
+			row[k] = common.NormalizeJSONNumbers(v)
+		}
+		if err := common.UnmarkBytes(row); err != nil {
+			return nil, fmt.Errorf("script output, row %d: %w", i+1, err)
+		}
+	}
+	return ds, nil
 }
 
 // Threshold: above this many rows, use file-based transfer instead of stdin/stdout.
@@ -124,12 +152,9 @@ func ExecuteCodeNodeProgress(parent context.Context, script string, input *commo
 		if input != nil {
 			inp := CodeNodeInput{
 				Columns: input.Columns,
+				Rows:    markedRows(input),
 				Config:  nodeConfig,
 				Params:  runParams,
-			}
-			inp.Rows = make([]map[string]any, len(input.Rows))
-			for i, row := range input.Rows {
-				inp.Rows[i] = map[string]any(row)
 			}
 			var err error
 			inputJSON, err = json.Marshal(inp)
@@ -260,31 +285,10 @@ func ExecuteCodeNodeProgress(parent context.Context, script string, input *commo
 		}
 	}
 
-	// JSON fallback. UseNumber for the same reason the NDJSON reader uses it
-	// (#334): a plain decode turns every number into a float64, and a script
-	// returning an id of 1000000 would have it rendered downstream as
-	// "1e+06". Normalising here keeps a script's numbers the same shape as a
-	// database's.
-	var output CodeNodeOutput
-	dec := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
-	dec.UseNumber()
-	if err := dec.Decode(&output); err != nil {
-		return nil, stderrStr, fmt.Errorf("script output is not valid JSON: %w\nstdout: %s", err, stdout.String())
+	ds, err := parseCodeOutput(stdout.Bytes())
+	if err != nil {
+		return nil, stderrStr, fmt.Errorf("%w\nstdout: %s", err, stdout.String())
 	}
-	for _, row := range output.Rows {
-		for k, v := range row {
-			row[k] = common.NormalizeJSONNumbers(v)
-		}
-	}
-
-	ds := &common.DataSet{
-		Columns: output.Columns,
-		Rows:    make([]common.DataRow, len(output.Rows)),
-	}
-	for i, row := range output.Rows {
-		ds.Rows[i] = common.DataRow(row)
-	}
-
 	return ds, stderrStr, nil
 }
 

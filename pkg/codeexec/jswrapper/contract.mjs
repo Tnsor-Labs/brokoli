@@ -1,6 +1,23 @@
 import fs from "node:fs";
 import vm from "node:vm";
-import { format } from "node:util";
+import { format, types } from "node:util";
+
+// JSON has no bytes, so a cell of them travels as an object with this one key
+// and their base64 (BytesMark in pkg/common/binary.go). A script gets and
+// returns a Uint8Array.
+const BYTES_MARK = "$brokoli:bytes";
+
+function withMarkedBytes(row) {
+  if (row === null || typeof row !== "object") return row;
+  let marked = row;
+  for (const key of Object.keys(row)) {
+    const value = row[key];
+    if (typeof value !== "object" || !types.isUint8Array(value)) continue;
+    if (marked === row) marked = { ...row };
+    marked[key] = { [BYTES_MARK]: Buffer.from(value).toString("base64") };
+  }
+  return marked;
+}
 
 export class ContractError extends Error {
   constructor(kind, message, options = {}) {
@@ -49,7 +66,7 @@ function userError(error) {
 
 function serializeRow(row) {
   try {
-    const encoded = JSON.stringify(row);
+    const encoded = JSON.stringify(withMarkedBytes(row));
     if (encoded === undefined) throw new TypeError("row is not JSON serializable");
     return encoded;
   } catch (error) {
@@ -152,15 +169,39 @@ export async function executeContract(message, hooks = {}) {
   const parseInContext = vm.runInContext("JSON.parse", context);
   const syncBridge = vm.runInContext("callback => (...args) => callback(...args)", context);
   const asyncBridge = vm.runInContext("callback => async (...args) => await callback(...args)", context);
-  const rowsGetter = vm.runInContext("load => { let rows; return () => rows ??= JSON.parse(load()); }", context)(loadRows);
-  const rowsStream = vm.runInContext(`makePull => () => (async function* () {
+  // Parses rows in the script's context, so that their bytes are its own
+  // Uint8Array. They cross as a string: no object of this side goes in.
+  const parseRows = vm.runInContext(`(mark, decode) => {
+    const bytes = (base64) => {
+      const text = decode(base64);
+      const array = new Uint8Array(text.length);
+      for (let i = 0; i < array.length; i++) array[i] = text.charCodeAt(i);
+      return array;
+    };
+    const withBytes = (row) => {
+      if (row === null || typeof row !== "object") return;
+      for (const key of Object.keys(row)) {
+        const value = row[key];
+        if (value === null || typeof value !== "object" || !Object.hasOwn(value, mark)) continue;
+        if (Object.keys(value).length === 1) row[key] = bytes(value[mark]);
+      }
+    };
+    const quoted = JSON.stringify(mark);
+    return (text, many) => {
+      const parsed = JSON.parse(text);
+      if (text.includes(quoted)) many ? parsed.forEach(withBytes) : withBytes(parsed);
+      return parsed;
+    };
+  }`, context)(BYTES_MARK, (base64) => Buffer.from(base64, "base64").toString("latin1"));
+  const rowsGetter = vm.runInContext("(load, parseRows) => { let rows; return () => rows ??= parseRows(load(), true); }", context)(loadRows, parseRows);
+  const rowsStream = vm.runInContext(`(makePull, parseRows) => () => (async function* () {
     const pull = makePull();
     for (;;) {
       const encoded = await pull();
       if (encoded === null) return;
-      yield JSON.parse(encoded);
+      yield parseRows(encoded, false);
     }
-  })()`, context)(makePull);
+  })()`, context)(makePull, parseRows);
   const columns = parseInContext(JSON.stringify(Array.isArray(input.columns) ? input.columns : []));
   const defaultOutput = vm.runInContext(`(columns, getRows) => {
     let assigned = false;

@@ -10,8 +10,8 @@ import (
 func TestWrapperVersionParses(t *testing.T) {
 	// The version is parsed from the embedded version.py; drift between
 	// the Go and Python sides is impossible only while this parse works.
-	if v := WrapperVersion(); v != 2 {
-		t.Fatalf("WrapperVersion() = %d, want 2", v)
+	if v := WrapperVersion(); v != 3 {
+		t.Fatalf("WrapperVersion() = %d, want 3", v)
 	}
 }
 
@@ -31,7 +31,7 @@ func TestWrapperPathMaterializes(t *testing.T) {
 	if string(got) != string(want) {
 		t.Fatal("materialized wrapper differs from the embedded one")
 	}
-	if !strings.Contains(filepath.Base(filepath.Dir(path)), "brokoli-pywrapper-v2-") {
+	if !strings.Contains(filepath.Base(filepath.Dir(path)), "brokoli-pywrapper-v3-") {
 		t.Fatalf("materialized dir not version-tagged: %s", path)
 	}
 	// Second call: same path, no error (idempotent).
