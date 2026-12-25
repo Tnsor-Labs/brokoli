@@ -128,7 +128,8 @@ type Runner struct {
 
 	// secretsID replaces the run's id in secretsKey, for a runner that does
 	// a part of a run.
-	secretsID string
+	secretsID  string
+	redactions *redactionSet // see holdSecrets
 	// requiredCapabilities is copied onto every physical WorkOrder emitted by
 	// this run so Nodus can place it only on compatible workers.
 	requiredCapabilities []string
@@ -417,7 +418,7 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 	// The credentials this run resolved are forgotten when it ends, by
 	// every exit path. Registered after savePhysicalInstances, so it runs
 	// before it; nothing after the run records text through the set.
-	defer dropRunSecretState(r.run.ID)
+	defer r.holdSecrets()()
 	span.SetAttributes(attribute.String("run_id", r.run.ID), attribute.String("trace_id", r.traceID))
 	common.SLog().Info("run started",
 		common.RunAttr(r.run.ID), common.PipelineAttr(r.pipe.ID), common.TraceAttr(r.traceID))
@@ -1550,8 +1551,21 @@ func (r *Runner) resolveVariablesWith(params map[string]string, startedAt time.T
 	r.varCtx.onSecret = func(value string) { addRunSecret(r.secretsKey(), value) }
 }
 
+// holdSecrets starts masking what this runner resolves, until long after the
+// function it returns has made this process forget it: a cancelled run is
+// reported before its nodes have ended, and what one of them still says is
+// logged.
+func (r *Runner) holdSecrets() (forget func()) {
+	key := r.secretsKey()
+	r.redactions = redactionsOf(key)
+	return func() { dropRunSecretState(key) }
+}
+
 // redact masks this run's resolved credentials in msg (run_redaction.go).
 func (r *Runner) redact(msg string) string {
+	if r.redactions != nil {
+		return r.redactions.mask(msg)
+	}
 	if r.run == nil {
 		return msg
 	}

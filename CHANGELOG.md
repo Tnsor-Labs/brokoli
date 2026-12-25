@@ -86,6 +86,12 @@ reconstruct from git archaeology.
   a paginated source for another one's run, over a connection whose credentials are in a
   secret store, kept their values in memory until it stopped. _hc12r_
 
+- **What a step still logs after its run was cancelled is masked too.** A cancelled run is
+  shown as cancelled at once, while its steps are given some seconds to stop. A credential
+  in a line that a step or a plugin wrote in that time was in the run's log in clear text.
+  **If you cancelled a run of a plugin that prints its credentials, look at the end of its
+  log, and replace what is there.** _hc12r_
+
 ### Removed
 
 - **`brokoli dev`.** It said that it would send every saved pipeline file to the server,

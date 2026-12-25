@@ -38,14 +38,19 @@ type redactionSet struct {
 	values []string // longest first, so a value containing another is masked whole
 }
 
+// redactionsOf is the redaction set of runID, a new one if it has none.
+func redactionsOf(runID string) *redactionSet {
+	v, _ := runRedactions.LoadOrStore(runID, &redactionSet{})
+	return v.(*redactionSet)
+}
+
 // addRunSecret records a resolved credential for runID. A no-op without a
 // run (code resolving outside one) or for a value too short to mask.
 func addRunSecret(runID, value string) {
 	if runID == "" || len(value) < minMaskableSecretBytes {
 		return
 	}
-	v, _ := runRedactions.LoadOrStore(runID, &redactionSet{})
-	set := v.(*redactionSet)
+	set := redactionsOf(runID)
 	set.mu.Lock()
 	defer set.mu.Unlock()
 	for _, form := range secretForms(value) {
@@ -167,7 +172,10 @@ func redactRun(runID, msg string) string {
 	if !ok {
 		return msg
 	}
-	set := v.(*redactionSet)
+	return v.(*redactionSet).mask(msg)
+}
+
+func (set *redactionSet) mask(msg string) string {
 	set.mu.RLock()
 	defer set.mu.RUnlock()
 	for _, s := range set.values {
@@ -184,10 +192,13 @@ func runSecrets(runID string) []string {
 	if !ok {
 		return nil
 	}
-	set := v.(*redactionSet)
+	return v.(*redactionSet).all()
+}
+
+func (set *redactionSet) all() []string {
 	set.mu.RLock()
 	defer set.mu.RUnlock()
-	return append([]string(nil), set.values...)
+	return slices.Clone(set.values)
 }
 
 // dropRunRedactions forgets runID's resolved credentials when the run ends.

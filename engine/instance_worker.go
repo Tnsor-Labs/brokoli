@@ -328,7 +328,7 @@ func (e *Engine) readUnit(ctx context.Context, job extensions.RunJob) (_ *common
 	// Not the run's id: this process may be reading other units of the run,
 	// or executing it, and this drops what is filed under the id.
 	r.secretsID = "workorder:" + common.NewID()
-	defer dropRunSecretState(r.secretsID)
+	defer r.holdSecrets()()
 	defer r.flushLogs()
 	defer func() {
 		if err != nil {
