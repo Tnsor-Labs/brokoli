@@ -32,6 +32,12 @@ reconstruct from git archaeology.
   `quality_check` before the sink, with the rule `row_count`, `min: 1` and
   `on_failure: block`: the run then stops there. #1212. _hc12r_
 
+- **`rows` in a Python `code` node can do what a list can, also from 10,000 rows on.** From
+  there on, or with a streamed input, it had no `sort`, `append`, `pop` or any other method
+  that changes a list, so a script failed when its input grew. These load all rows into
+  memory, as `len(rows)` does. An `output_data` that is not a dict with `columns` and `rows`
+  is now refused with that reason. _hc12r_
+
 - **The runs of a pipeline are listed without sorting all of them on SQLite.** For a
   pipeline with 20,000 runs, the newest 20 took about 80 ms and take 0.4 ms now.
   #1213. _hc12r_
