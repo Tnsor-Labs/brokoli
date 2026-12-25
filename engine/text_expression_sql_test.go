@@ -56,10 +56,33 @@ func runAddColumnDifferential(t *testing.T, db *sql.DB, uri, dialect, decimal, e
 
 	random := rand.New(rand.NewPCG(1, 2))
 	leaves := []string{"i", "big", "tiny", "s", "0", "1", "3", "0.1", "1e-7", "1e20", "123456789.125"}
-	var expression func(depth int) string
+	oneOf := func(s ...string) string { return s[random.IntN(len(s))] }
+	var expression, condition func(depth int) string
+	condition = func(depth int) string {
+		if depth > 0 && random.IntN(3) == 0 {
+			switch c := condition(depth - 1); random.IntN(3) {
+			case 0:
+				return "not (" + c + ")"
+			case 1:
+				return "(" + c + ") and (" + condition(depth-1) + ")"
+			default:
+				return "(" + c + ") or (" + condition(depth-1) + ")"
+			}
+		}
+		if random.IntN(6) == 0 {
+			return expression(depth) + oneOf(" = null", " != null")
+		}
+		return expression(depth) + oneOf(" = ", " == ", " != ", " <> ", " < ", " <= ", " > ", " >= ") + expression(depth)
+	}
 	expression = func(depth int) string {
 		if depth == 0 || random.IntN(5) == 0 {
-			return leaves[random.IntN(len(leaves))]
+			return oneOf(leaves...)
+		}
+		switch random.IntN(10) {
+		case 0:
+			return "if(" + condition(depth-1) + ", " + expression(depth-1) + oneOf("", ", null", ", "+expression(depth-1)) + ")"
+		case 1:
+			return "coalesce(" + expression(depth-1) + ", " + expression(depth-1) + oneOf("", ", null", ", 0") + ")"
 		}
 		op := []string{" + ", " - ", " * ", " / "}[random.IntN(4)]
 		e := expression(depth-1) + op + expression(depth-1)
@@ -73,7 +96,12 @@ func runAddColumnDifferential(t *testing.T, db *sql.DB, uri, dialect, decimal, e
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rules []TransformRule
+	// A column computed from another one, which can be a NaN itself.
+	rules := []TransformRule{
+		{Type: "add_column", Name: "own", Expression: "coalesce(tiny, i)"},
+		{Type: "add_column", Name: "own_product", Expression: "own * 3"},
+		{Type: "add_column", Name: "own_order", Expression: "if(own < 0.2, 1, 2)"},
+	}
 	tried := 0
 	for len(rules) < 300 {
 		if tried++; tried > 3000 {
@@ -112,7 +140,8 @@ func runAddColumnDifferential(t *testing.T, db *sql.DB, uri, dialect, decimal, e
 			}
 			x, isNumber := toAggFloat(a)
 			y, alsoNumber := toAggFloat(b)
-			if !isNumber || !alsoNumber || math.Float64bits(x) != math.Float64bits(y) {
+			same := math.Float64bits(x) == math.Float64bits(y) || math.IsNaN(x) && math.IsNaN(y)
+			if !isNumber || !alsoNumber || !same {
 				t.Errorf("%s\n  on %v %v %v %v: engine %v, database %v", rule.Expression,
 					want["i"], want["big"], want["tiny"], want["s"], a, b)
 			}
@@ -147,11 +176,8 @@ func TestCompileTextExpressionRefuses(t *testing.T) {
 		"t * 2":                              false,
 		"b * 2":                              false,
 		"i % 2":                              false,
-		"i > 2":                              false,
 		"i * null":                           false,
 		"i":                                  false, // a word, not the column
-		"(i)":                                false, // the column's own value, not a double
-		"(d)":                                false,
 		"(i + 1)":                            true,
 		"abs(i)":                             true,
 		"ceil(d) / 3":                        true,
@@ -160,14 +186,51 @@ func TestCompileTextExpressionRefuses(t *testing.T) {
 		"abs(t)":                             false,
 		"abs(i % 2)":                         false,
 		"round(d)":                           false,
-		"coalesce(i, 1)":                     false,
 		"1e290 / floor(d)":                   true,  // not closer to zero than 1
 		"1e200 * 1e99 * ceil(1e-90 * i) * i": false, // ceil can give 1
 		"i * " + strings.Repeat("(i - ", 150) + "i" + strings.Repeat(")", 150): true,
 		"i" + strings.Repeat(" - i", 1000):                                     false, // too long
+		"(i)":                                                                  true,
+		"(f)":                                                                  false,
+		"if(i > 2, d, i)":                                                      true,
+		"if(i > 2, null, 1)":                                                   true,
+		"if(i > 2 and not d = i, 1)":                                           true,
+		"if(d = null or true, 1)":                                              true,
+		"coalesce(d, 0) * i":                                                   true,
+		"if(i > 2, null)":                                                      false, // null has no type
+		"coalesce(null, null)":                                                 false,
+		"i > 2":                                                                false, // a boolean
+		"(i > 2) + 1":                                                          false,
+		"if(i, 1)":                                                             false,
+		"if(b, 1)":                                                             false,
+		"if(i > f, 1)":                                                         false,
+		"if(f = null, 1)":                                                      false,
+		"if(t = 'a', 1)":                                                       false,
+		"if(not t, 1)":                                                         false,
+		"if(i > 2 or t, 1)":                                                    false,
+		"if(i > 2, 'a', 'b')":                                                  false,
+		"if(i > 2, 1, t)":                                                      false,
+		"coalesce(t, 1)":                                                       false,
+		"if(i > 2, i, 1e290) * 1e20":                                           false, // past the largest double
+		"1 / if(i > 2, i, 1e-280) * 1e20":                                      false,
+		"if(null = i, 1)":                                                      true,
 	} {
 		if _, got := compileTextExpression(expr, names, cols, d); got != want {
 			t.Errorf("%.40s: compiled is %v, want %v", expr, got, want)
+		}
+	}
+}
+
+// The engine has a value that an expression only passes on in the column's own
+// type, "2.50" and not 2.5, so a filter on it stays with the engine.
+func TestAFilterOnAPassedOnValueIsNotCompiled(t *testing.T) {
+	kinds := map[string]sqlColumnKind{"d": kindDecimal}
+	for expr, want := range map[string]bool{"(d)": false, "coalesce(d, 0)": false, "if(d > 1, d, 0)": false, "d * 1": true} {
+		_, got := compilePrefixToSQLTyped([]TransformRule{
+			{Type: "add_column", Name: "x", Expression: expr}, {Type: "filter_rows", Condition: "x > 2"},
+		}, "SELECT d FROM t", []string{"d"}, "postgres", kinds)
+		if got != want {
+			t.Errorf("%s: compiled is %v, want %v", expr, got, want)
 		}
 	}
 }

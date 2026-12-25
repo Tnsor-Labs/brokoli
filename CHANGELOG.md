@@ -13,10 +13,11 @@ reconstruct from git archaeology.
 
 ### Added
 
-- **`abs`, `ceil` and `floor` of an `add_column` run in the database** when the segment
-  does, on the same columns as `+`, `-`, `*` and `/`: whole numbers, and decimals declared
-  with at most 38 digits. Until now one of them moved the whole transform to the engine.
-  #331. _hc12r_
+- **`abs`, `ceil`, `floor`, `coalesce` and `if` of an `add_column` run in the database** when
+  the segment does, on the same columns as `+`, `-`, `*` and `/`: whole numbers, and decimals
+  declared with at most 38 digits. The condition of an `if` can compare numbers, ask whether
+  one is null, and use `and`, `or` and `not`. Until now one of these moved the whole transform
+  to the engine. #331. _hc12r_
 
 ### Changed
 

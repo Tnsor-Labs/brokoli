@@ -120,6 +120,18 @@ func TestPushdownWritesTheSameRowsAsTheEngineMySQL(t *testing.T) {
 			destColumns: "id bigint, amount DECIMAL(40,20), total DOUBLE",
 		},
 		{
+			// The engine passes a chosen value on as it read it, a whole
+			// number past 2^53, and the column makes a double of it.
+			name:  "with one of two columns",
+			query: "SELECT id + 9007199254740000 AS id, IF(id % 5 = 0, NULL, amount) AS amount FROM brokoli_pd_src",
+			rules: []TransformRule{
+				{Type: "add_column", Name: "chosen", Expression: "if(id > 9007199254742000 and amount != null, id, coalesce(amount, 0))"},
+				{Type: "add_column", Name: "twice", Expression: "chosen * 2"},
+			},
+			wantPushed:  true,
+			destColumns: "id BIGINT, amount DECIMAL(40,20), chosen DOUBLE, twice DOUBLE",
+		},
+		{
 			name:  "a computed column that is not stored as a double",
 			query: "SELECT id, amount FROM brokoli_pd_src",
 			rules: []TransformRule{

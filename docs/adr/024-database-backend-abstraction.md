@@ -493,7 +493,13 @@ down.
 
 `add_column` compiles for `+`, `-`, `*`, `/`, `abs`, `ceil` and `floor`. The
 last three have an exact result, so only their bounds needed a rule: `ceil` and
-`floor` can make 1 of any number, however small. There is no second reading of
+`floor` can make 1 of any number, however small. `coalesce` and `if` compile
+too, with comparisons, `and`, `or` and `not` in the condition: an expression has
+the bounds of all that it can give. A decimal column of PostgreSQL can hold NaN,
+which the engine orders below every number and PostgreSQL above, so a comparison
+puts it where the engine has it. A value that is only passed on keeps its
+column's type in the engine, "2.50" and not 2.5, so a filter on it is not
+compiled. There is no second reading of
 the expression: each part that the engine's parser finds also says how it is
 written in SQL, or that it is not, and then the engine evaluates the whole
 expression.

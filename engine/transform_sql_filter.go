@@ -16,7 +16,8 @@ import (
 type sqlColumnRef struct {
 	Ident string
 	Kind  sqlColumnKind
-	Span  *numberSpan // of a column this prefix computes
+
+	Computed *sqlNumber // what a column is that this prefix computes
 }
 
 // compileFilterToSQL renders a filter condition as a SQL boolean expression
