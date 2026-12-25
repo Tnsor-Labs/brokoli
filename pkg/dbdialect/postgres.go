@@ -59,7 +59,9 @@ func (postgres) ClassifyType(name string) ColumnKind {
 	// where the Go matcher, comparing bytes, would not.
 	case "INT2", "INT4", "INT8", "SMALLINT", "INTEGER", "BIGINT":
 		return KindInteger
-	case "FLOAT4", "FLOAT8", "REAL", "DOUBLE PRECISION", "NUMERIC", "DECIMAL":
+	case "FLOAT8", "DOUBLE PRECISION":
+		return KindDouble
+	case "FLOAT4", "REAL", "NUMERIC", "DECIMAL":
 		return KindNumeric
 	default:
 		return KindUnclassified

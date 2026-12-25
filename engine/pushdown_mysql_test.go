@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,7 @@ func TestPushdownWritesTheSameRowsAsTheEngineMySQL(t *testing.T) {
 	cases := []struct {
 		name        string
 		rules       []TransformRule
+		query       string         // the source's, when it is not the usual one
 		filter      map[string]any // a filter node in place of the transform
 		wantPushed  bool
 		destColumns string
@@ -94,6 +96,20 @@ func TestPushdownWritesTheSameRowsAsTheEngineMySQL(t *testing.T) {
 			destColumns: "city TEXT, n BIGINT",
 		},
 		{
+			// The database rounds the half of a double to the even number, and
+			// the half of the text it is given up.
+			name:        "a double into an integer column",
+			query:       "SELECT id, city, CAST(amount AS DOUBLE) AS amount, note FROM brokoli_pd_src",
+			wantPushed:  false,
+			destColumns: "id BIGINT, city TEXT, amount BIGINT, note TEXT",
+		},
+		{
+			name:        "a double into a double column",
+			query:       "SELECT id, city, CAST(amount AS DOUBLE) / 3 AS amount, note FROM brokoli_pd_src",
+			wantPushed:  true,
+			destColumns: "id BIGINT, city TEXT, amount DOUBLE, note TEXT",
+		},
+		{
 			// sum is refused by the compiler, so the segment must fall back
 			// to the engine and still be correct.
 			name: "an uncompilable transform falls back and still works",
@@ -127,7 +143,7 @@ func TestPushdownWritesTheSameRowsAsTheEngineMySQL(t *testing.T) {
 
 				nodes := []models.Node{
 					{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]any{
-						"uri": uri, "query": "SELECT id, city, amount, note FROM brokoli_pd_src"}},
+						"uri": uri, "query": cmp.Or(tc.query, "SELECT id, city, amount, note FROM brokoli_pd_src")}},
 				}
 				edges := []models.Edge{}
 				last := "src"

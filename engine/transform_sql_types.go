@@ -26,6 +26,7 @@ const (
 	kindText         = sqlColumnKind(dbdialect.KindText)
 	kindNumeric      = sqlColumnKind(dbdialect.KindNumeric)
 	kindInteger      = sqlColumnKind(dbdialect.KindInteger)
+	kindDouble       = sqlColumnKind(dbdialect.KindDouble)
 )
 
 func (k sqlColumnKind) numeric() bool { return dbdialect.ColumnKind(k).Numeric() }

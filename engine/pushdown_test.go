@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
 	"os"
@@ -45,6 +46,7 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 	cases := []struct {
 		name        string
 		rules       []TransformRule
+		query       string         // the source's, when it is not the usual one
 		filter      map[string]any // a filter node in place of the transform
 		wantPushed  bool
 		destColumns string
@@ -102,6 +104,29 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 			destColumns: "city text, n bigint",
 		},
 		{
+			// PostgreSQL has no assignment from text to a number. The engine's
+			// rows are read by the column's own type, so they fit.
+			name:        "text into columns of other types",
+			query:       "SELECT id::text AS id, city, amount::text AS amount, '[1]'::text AS note FROM brokoli_pd_src",
+			wantPushed:  false,
+			destColumns: "id bigint, city text, amount numeric, note jsonb",
+		},
+		{
+			name:        "an average into a double column",
+			query:       "SELECT id, city FROM brokoli_pd_src WHERE id < 3000",
+			rules:       []TransformRule{{Type: "aggregate", GroupBy: []string{"city"}, AggFields: []AggField{{Function: "avg", Column: "id", Alias: "mean"}}}},
+			wantPushed:  true,
+			destColumns: "city text, mean double precision",
+		},
+		{
+			// The database would keep 15 digits of it.
+			name:        "an average into a numeric column",
+			query:       "SELECT id, city FROM brokoli_pd_src WHERE id < 3000",
+			rules:       []TransformRule{{Type: "aggregate", GroupBy: []string{"city"}, AggFields: []AggField{{Function: "avg", Column: "id", Alias: "mean"}}}},
+			wantPushed:  false,
+			destColumns: "city text, mean numeric",
+		},
+		{
 			// sum is refused by the compiler, so the segment must fall back
 			// to the engine and still be correct.
 			name: "an uncompilable transform falls back and still works",
@@ -139,7 +164,7 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 
 				nodes := []models.Node{
 					{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]any{
-						"uri": uri, "query": "SELECT id, city, amount, note FROM brokoli_pd_src"}},
+						"uri": uri, "query": cmp.Or(tc.query, "SELECT id, city, amount, note FROM brokoli_pd_src")}},
 				}
 				edges := []models.Edge{}
 				last := "src"
@@ -240,6 +265,54 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The engine cannot write half of something to an integer column, and says so.
+// The database rounds it, so it does not get to write it.
+func TestPushdownDoesNotRoundADoubleIntoAnInteger(t *testing.T) {
+	uri := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
+	if uri == "" {
+		t.Skip("BROKOLI_TEST_POSTGRES_URL not set")
+	}
+	db, err := sql.Open("pgx", uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE IF EXISTS brokoli_pd_whole`) })
+
+	for _, tc := range []struct {
+		value, want string // want is empty when the run fails
+	}{{"2.0", "2"}, {"2.5", ""}} {
+		for _, stmt := range []string{
+			`DROP TABLE IF EXISTS brokoli_pd_whole`,
+			`CREATE TABLE brokoli_pd_whole (n bigint)`,
+		} {
+			if _, err := db.Exec(stmt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		eng, st := newExecCtxTestEngine(t)
+		p := &models.Pipeline{ID: "p-pd-whole", Name: "whole", Enabled: true,
+			Nodes: []models.Node{
+				{ID: "src", Type: models.NodeTypeSourceDB, Name: "Src", Config: map[string]any{
+					"uri": uri, "query": "SELECT " + tc.value + "::double precision AS n"}},
+				{ID: "dst", Type: models.NodeTypeSinkDB, Name: "Dst", Config: map[string]any{
+					"uri": uri, "table": "brokoli_pd_whole", "mode": "append"}},
+			},
+			Edges: []models.Edge{{From: "src", To: "dst"}}}
+		if err := st.CreatePipeline(p); err != nil {
+			t.Fatal(err)
+		}
+		_, runErr := eng.RunPipeline(p.ID)
+		var got string
+		if err := db.QueryRow(`SELECT COALESCE(string_agg(n::text, ','), '') FROM brokoli_pd_whole`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want || (runErr == nil) != (tc.want != "") {
+			t.Errorf("%s was stored as %q with error %v, want %q", tc.value, got, runErr, tc.want)
+		}
 	}
 }
 
