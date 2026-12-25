@@ -458,7 +458,7 @@ func LoadBigQuery(ctx context.Context, uri, table, mode string, data *common.Dat
 	loader := client.Dataset(dataset).Table(table).LoaderFrom(source)
 	loader.CreateDisposition = bigquery.CreateIfNeeded
 	loader.WriteDisposition = bigquery.WriteAppend
-	if strings.EqualFold(strings.TrimSpace(mode), ModeOverwrite) || strings.EqualFold(strings.TrimSpace(mode), "replace") {
+	if overwrites(mode) {
 		loader.WriteDisposition = bigquery.WriteTruncateData
 	}
 	loader.Labels = map[string]string{"brokoli": "true"}

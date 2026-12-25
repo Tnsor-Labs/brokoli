@@ -68,6 +68,8 @@ Sink writes are load jobs:
 
 - `append` uses `WRITE_APPEND`.
 - `overwrite` uses `WRITE_TRUNCATE_DATA` and preserves the existing table schema.
+  A result without rows has nothing to load, so the table is emptied with
+  `TRUNCATE TABLE`, which keeps the schema too.
 - A table that does not exist is created.
 - `upsert` and unknown modes are refused. When the node names a `uri`, saving
   the pipeline already reports the upsert.
