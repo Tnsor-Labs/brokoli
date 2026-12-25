@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/store"
 	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
@@ -192,7 +194,15 @@ type channelJobQueue struct {
 func newChannelJobQueue() *channelJobQueue {
 	return &channelJobQueue{jobs: make(chan extensions.RunJob, 8)}
 }
-func (q *channelJobQueue) Enqueue(job extensions.RunJob) error { q.jobs <- job; return nil }
+func (q *channelJobQueue) Enqueue(job extensions.RunJob) error {
+	job, err := throughJSON(job)
+	if err != nil {
+		return err
+	}
+	q.jobs <- job
+	return nil
+}
+
 func (q *channelJobQueue) Dequeue() (extensions.RunJob, error) {
 	job, ok := <-q.jobs
 	if !ok {
@@ -503,5 +513,59 @@ func TestExecuteInstanceJob_CancellationStopsRunningWorkOrder(t *testing.T) {
 	}
 	if _, err := artifacts.ReadArtifact("run-cancel", "parse", "idx:0"); err == nil {
 		t.Fatal("cancelled WorkOrder must not write an artifact")
+	}
+}
+
+// An item that goes to another worker is the item the script would get here.
+func TestARemoteItemKeepsItsValues(t *testing.T) {
+	skipIfNoPython3(t)
+	s := newExpansionTestStore(t, "expand-remote-values").(*store.SQLiteStore)
+	uri := "sqlite://" + filepath.Join(t.TempDir(), "items.db")
+	db := openFor(t, uri)
+	if _, err := db.Exec(`CREATE TABLE items (id INTEGER, body BLOB); INSERT INTO items VALUES (9007199254740993, x'00ff89'), (2, NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	p := &models.Pipeline{
+		ID: "remote-values", Name: "Remote values", Enabled: true,
+		Nodes: []models.Node{
+			{ID: "items", Type: models.NodeTypeSourceDB, Name: "Items", Config: map[string]any{"uri": uri, "query": "SELECT id, body FROM items"}},
+			{ID: "copy", Type: models.NodeTypeCode, Name: "Copy", Config: map[string]any{
+				"script": `output_data = {"columns": columns + ["seen"], "rows": [dict(r, seen=repr(r)) for r in rows]}`,
+				"map":    map[string]any{"over": "items"},
+			}},
+		},
+		Edges: []models.Edge{{From: "items", To: "copy"}},
+	}
+	if err := s.CreatePipeline(p); err != nil {
+		t.Fatal(err)
+	}
+	copied := func(queue *channelJobQueue) []common.DataRow {
+		eng := drainEngineOnCleanup(t, NewEngine(s))
+		eng.ArtifactStore = NewLocalDiskArtifactStore(t.TempDir())
+		if queue != nil {
+			eng.InstanceJobQueue = queue
+			go runFakeInstanceWorkerLoop(t, queue, s, eng.ArtifactStore)
+			t.Cleanup(func() { queue.Close() })
+		}
+		run, err := eng.RunPipeline(p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ds, err := eng.ArtifactStore.ReadArtifact(run.ID, "copy", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ds.Rows
+	}
+	here, there := copied(nil), copied(newChannelJobQueue())
+	want := []common.DataRow{
+		{"id": int64(9007199254740993), "body": common.Binary("\x00\xff\x89"), "seen": `{'body': b'\x00\xff\x89', 'id': 9007199254740993}`},
+		{"id": int64(2), "body": nil, "seen": `{'body': None, 'id': 2}`},
+	}
+	if !reflect.DeepEqual(here, want) {
+		t.Errorf("here: %#v", here)
+	}
+	if !reflect.DeepEqual(there, want) {
+		t.Errorf("on a worker: %#v", there)
 	}
 }

@@ -807,7 +807,7 @@ const maxInlineTaskInputRows = 10000
 // or nothing at all when the node declares no input port (a task that
 // consumes nothing must not have rows attached just because an edge
 // happens to feed it).
-func taskWorkOrderInput(node models.Node, input *common.DataSet) ([]string, []map[string]any, error) {
+func taskWorkOrderInput(node models.Node, input *common.DataSet) ([]string, []common.WireRow, error) {
 	if _, declaresInput := portValueFromInterface(effectiveNodeInterface(node), "inputs", "input"); !declaresInput {
 		return nil, nil, nil
 	}
@@ -820,9 +820,9 @@ func taskWorkOrderInput(node models.Node, input *common.DataSet) ([]string, []ma
 		// from "broken" is what lets that happen.
 		return nil, nil, errTaskInputTooLargeToInline
 	}
-	rows := make([]map[string]any, 0, len(input.Rows))
-	for _, r := range input.Rows {
-		rows = append(rows, map[string]any(r))
+	rows := make([]common.WireRow, len(input.Rows))
+	for i, r := range input.Rows {
+		rows[i] = common.WireRow(r)
 	}
 	return input.Columns, rows, nil
 }
@@ -1002,9 +1002,9 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 		}
 		input = fetched
 	} else if len(wo.InputRows) > 0 {
-		rows := make([]common.DataRow, 0, len(wo.InputRows))
-		for _, r := range wo.InputRows {
-			rows = append(rows, common.DataRow(r))
+		rows := make([]common.DataRow, len(wo.InputRows))
+		for i, r := range wo.InputRows {
+			rows[i] = common.DataRow(r)
 		}
 		input = &common.DataSet{Columns: wo.InputColumns, Rows: rows}
 	}

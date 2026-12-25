@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // NodeTypeGateFunc checks if an org's plan allows a specific node type.
@@ -608,11 +610,9 @@ type RunJob struct {
 // by the engine: dynamic-expansion items and eligible source_api pagination
 // pages.
 //
-// ItemColumns/ItemRow inline common.DataSet's shape as plain JSON-safe
-// types rather than importing pkg/common here: this package deliberately
-// stays import-light (see ExecutionContext.InputData's own
-// any // *common.DataSet convention above) since it's a low-level
-// interface package many others import.
+// The rows it carries are common.WireRow, because an order goes through JSON on
+// its way to the worker, and a plain map would change large whole numbers and
+// bytes there.
 type InstanceWorkOrder struct {
 	// NodeType is the work unit's node type (e.g. "code") — a remote
 	// claimant needs this to know how to interpret Script/Config, mirroring
@@ -651,7 +651,7 @@ type InstanceWorkOrder struct {
 	// exceeds the cap is refused by name rather than silently producing
 	// an enormous job payload.
 	InputColumns []string         `json:"input_columns,omitempty"`
-	InputRows    []map[string]any `json:"input_rows,omitempty"`
+	InputRows    []common.WireRow `json:"input_rows,omitempty"`
 	// NodeInterface is the node's own ADR-032 Interface (models.Node.Interface),
 	// carried alongside Config for ADR-033's task-node dispatch: a remote
 	// claimant validates the task's returned value against its declared
@@ -663,7 +663,7 @@ type InstanceWorkOrder struct {
 	// ItemColumns/ItemRow is this instance's one-row input dataset (a
 	// dynamic-expansion item).
 	ItemColumns []string       `json:"item_columns,omitempty"`
-	ItemRow     map[string]any `json:"item_row,omitempty"`
+	ItemRow     common.WireRow `json:"item_row,omitempty"`
 	// RunParams carries the run's own params (${param.x} interpolation),
 	// mirroring RunJob.Params.
 	RunParams map[string]string `json:"run_params,omitempty"`

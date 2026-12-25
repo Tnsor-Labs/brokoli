@@ -2,7 +2,11 @@ package extensions
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // TestRunJob_WorkOrderRoundTripsThroughJSON proves InstanceWorkOrder
@@ -128,5 +132,36 @@ func TestRunJob_AttemptAndDeliveryCountAreIndependent(t *testing.T) {
 	}
 	if decoded.DeliveryCount != 3 {
 		t.Errorf("decoded.DeliveryCount = %d, want 3", decoded.DeliveryCount)
+	}
+}
+
+// The rows of a job arrive on the worker with the values they were sent with.
+func TestRunJob_RowsArriveUnchanged(t *testing.T) {
+	row := common.WireRow{
+		"id": int64(9007199254740993), "score": 0.5, "none": nil, "text": "a<b \u2028",
+		"body": common.Binary("\x00\xff\x89PNG"), "empty": common.Binary(""),
+		"nested": map[string]any{"ids": []any{int64(9007199254740995)}},
+	}
+	data, err := json.Marshal(RunJob{WorkOrder: &InstanceWorkOrder{ItemRow: row, InputRows: []common.WireRow{row, {}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, isBinary := row["body"].(common.Binary); !isBinary {
+		t.Error("sending the row changed it")
+	}
+	var job RunJob
+	if err := json.Unmarshal(data, &job); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(job.WorkOrder.ItemRow, row) {
+		t.Errorf("item row %#v", job.WorkOrder.ItemRow)
+	}
+	if !reflect.DeepEqual(job.WorkOrder.InputRows, []common.WireRow{row, {}}) {
+		t.Errorf("input rows %#v", job.WorkOrder.InputRows)
+	}
+
+	bad := `{"work_order":{"node_type":"code","item_row":{"body":{"$brokoli:bytes":"no base64"}}}}`
+	if err := json.Unmarshal([]byte(bad), &job); err == nil || !strings.Contains(err.Error(), `column "body"`) {
+		t.Errorf("wrong base64: %v", err)
 	}
 }

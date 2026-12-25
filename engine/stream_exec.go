@@ -407,7 +407,7 @@ func writeRefAsNDJSON(outputs *nodeOutputs, ref *artifact.DatasetRef, rc io.Read
 			return fmt.Errorf("stage input: read %s dataset: %w", ref.Format, err)
 		}
 		for _, row := range batch.Rows {
-			row, _ = markBytes(row)
+			row, _ = common.MarkBytes(row)
 			if err := enc.Encode(row); err != nil {
 				return fmt.Errorf("stage input: encode row: %w", err)
 			}
