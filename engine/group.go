@@ -121,6 +121,7 @@ func mappedGroupErrors(n models.Node) []string {
 	// produces the decision it is labelled against.
 	incoming := make(map[string]int, len(n.Nodes))
 	outgoing := make(map[string]int, len(n.Nodes))
+	routed := false
 	for _, e := range n.Edges {
 		if !ids[e.From] {
 			errs = append(errs, fmt.Sprintf("Node %q: inner edge references unknown node %q", n.Name, e.From))
@@ -131,6 +132,7 @@ func mappedGroupErrors(n models.Node) []string {
 		if e.Condition != nil && ids[e.From] && innerType[e.From] != models.NodeTypeCondition {
 			errs = append(errs, fmt.Sprintf("Node %q: inner edge %q -> %q carries a routing label but does not leave a condition node", n.Name, e.From, e.To))
 		}
+		routed = routed || e.Condition != nil
 		outgoing[e.From]++
 		incoming[e.To]++
 	}
@@ -139,11 +141,22 @@ func mappedGroupErrors(n models.Node) []string {
 	}
 	var entries, terminals int
 	for _, inner := range n.Nodes {
-		if incoming[inner.ID] == 0 {
+		inputs := incoming[inner.ID]
+		if inputs == 0 {
 			entries++
+			inputs = 1 // the item
 		}
 		if outgoing[inner.ID] == 0 {
 			terminals++
+		}
+		// Branches may meet in a node that reads one input, since an item
+		// takes only one of them: that is counted when the item runs. A join
+		// needs both its inputs for every item.
+		if routed && inputs > 1 && inner.Type != models.NodeTypeJoin {
+			continue
+		}
+		if problem := inputCountProblem(inner, inputs); problem != "" {
+			errs = append(errs, fmt.Sprintf("Node %q > %s", n.Name, problem))
 		}
 	}
 	if entries != 1 {
@@ -352,6 +365,9 @@ func (r *Runner) runGroupSubgraph(ctx context.Context, group models.Node, prepar
 			}
 			if len(allInputs) == 0 {
 				allInputs = []*common.DataSet{empty()}
+			}
+			if problem := inputCountProblem(inner, len(allInputs)); problem != "" {
+				return nil, fmt.Errorf("group %s (%s) item %s: %s", group.Name, group.ID, itemKey, problem)
 			}
 			input = allInputs[0]
 		}

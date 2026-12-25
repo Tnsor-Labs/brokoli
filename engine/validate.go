@@ -235,22 +235,17 @@ func validateEdgeSemantics(irVersion string, nodes []models.Node, edges []models
 		switch n.Type {
 		case models.NodeTypeCondition:
 			if models.IRVersionAtLeast(irVersion, models.ConditionalEdgesIRVersion) {
-				if count := inputDegree[n.ID]; count != 1 {
-					ve.Add(fmt.Sprintf("Node %q (condition) must have exactly 1 input, got %d", n.Name, count))
+				if problem := inputCountProblem(n, inputDegree[n.ID]); problem != "" {
+					ve.Add(problem)
 				}
 				expression, ok := n.Config["expression"].(string)
 				if !ok || !models.IsConditionExpressionSupported(expression) {
 					ve.Add(fmt.Sprintf("Node %q (condition) has an unsupported expression", n.Name))
 				}
 			}
-		case models.NodeTypeJoin:
-			count := inputDegree[n.ID]
-			if count != 2 {
-				ve.Add(fmt.Sprintf("Node %q (join) must have exactly 2 inputs, got %d", n.Name, count))
-			}
-		case models.NodeTypeProject, models.NodeTypeAggregate, models.NodeTypeFilter, models.NodeTypeContractGate:
-			if count := inputDegree[n.ID]; count != 1 {
-				ve.Add(fmt.Sprintf("Node %q (%s) must have exactly 1 input, got %d", n.Name, n.Type, count))
+		case models.NodeTypeJoin, models.NodeTypeProject, models.NodeTypeAggregate, models.NodeTypeFilter, models.NodeTypeContractGate:
+			if problem := inputCountProblem(n, inputDegree[n.ID]); problem != "" {
+				ve.Add(problem)
 			}
 		case models.NodeTypeUnion:
 			// Matches brokoli-sdk's own union()/collect() requirement
@@ -276,6 +271,31 @@ func validateEdgeSemantics(irVersion string, nodes []models.Node, edges []models
 			}
 		}
 	}
+}
+
+// exactInputs is how many inputs a node of these types reads. With fewer it
+// cannot run, and with more it would run without the rows of the others.
+var exactInputs = map[models.NodeType]int{
+	models.NodeTypeJoin:         2,
+	models.NodeTypeCondition:    1,
+	models.NodeTypeProject:      1,
+	models.NodeTypeAggregate:    1,
+	models.NodeTypeFilter:       1,
+	models.NodeTypeContractGate: 1,
+}
+
+// inputCountProblem says what is wrong with a node of n's type that has
+// count inputs, or nothing.
+func inputCountProblem(n models.Node, count int) string {
+	want, exact := exactInputs[n.Type]
+	if !exact || count == want {
+		return ""
+	}
+	plural := "s"
+	if want == 1 {
+		plural = ""
+	}
+	return fmt.Sprintf("Node %q (%s) must have exactly %d input%s, got %d", n.Name, n.Type, want, plural, count)
 }
 
 // validateEdgeAssignability checks one edge's producer output port against

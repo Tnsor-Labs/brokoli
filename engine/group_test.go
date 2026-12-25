@@ -225,6 +225,112 @@ func TestGroupValidationAcceptsSoundAndRefusesUnsupported(t *testing.T) {
 	}
 }
 
+const groupSameRows = `output_data = {"columns": ["path", "n"], "rows": rows}`
+
+// diamond is a group in which "last" gets what each of the branches returns.
+func diamond(last models.Node, routed bool, branches ...string) models.Node {
+	n := models.Node{
+		ID: "grp", Type: models.NodeTypeGroup, Name: "G", Collect: models.CollectUnion,
+		Config: map[string]any{"map": map[string]any{"over": "files", "key": "path"}},
+		Nodes:  []models.Node{{ID: "first", Type: models.NodeTypeCondition, Name: "First", Config: map[string]any{"expression": `max("n") >= 3`}}},
+	}
+	for i, id := range branches {
+		n.Nodes = append(n.Nodes, models.Node{ID: id, Type: models.NodeTypeCode, Name: id, Config: map[string]any{"script": groupSameRows}})
+		in := models.Edge{From: "first", To: id}
+		if taken := i == 0; routed {
+			in.Condition = &taken
+		}
+		n.Edges = append(n.Edges, in, models.Edge{From: id, To: last.ID})
+	}
+	n.Nodes = append(n.Nodes, last)
+	return n
+}
+
+func lastGate() models.Node {
+	return models.Node{ID: "last", Type: models.NodeTypeContractGate, Name: "Last", Config: map[string]any{"contract": map[string]any{
+		"ir_version": "1.0",
+		"contract":   map[string]any{"id": "files", "version": "1"},
+		"input":      map[string]any{"kind": "record-stream"},
+		"rules": []any{map[string]any{
+			"id": "unique-path", "kind": "stream", "path": "$.path",
+			"predicate": map[string]any{"op": "unique"},
+			"on_breach": map[string]any{"action": "reject"},
+		}},
+	}}}
+}
+
+func TestTheNodesOfAGroupHaveTheInputsTheyRead(t *testing.T) {
+	join := models.Node{ID: "last", Type: models.NodeTypeJoin, Name: "Last", Config: map[string]any{"left_key": "path", "right_key": "path"}}
+	gate := lastGate()
+	alone := func(n models.Node) models.Node {
+		g := diamond(n, false)
+		g.Nodes = g.Nodes[1:]
+		return g
+	}
+	for name, tc := range map[string]struct {
+		group models.Node
+		want  string
+	}{
+		"a join of two":                     {diamond(join, false, "a", "b"), ""},
+		"a join of three":                   {diamond(join, false, "a", "b", "c"), `Node "G" > Node "Last" (join) must have exactly 2 inputs, got 3`},
+		"a join of three, with branches":    {diamond(join, true, "a", "b", "c"), `Node "G" > Node "Last" (join) must have exactly 2 inputs, got 3`},
+		"a join that only gets the item":    {alone(join), `Node "G" > Node "Last" (join) must have exactly 2 inputs, got 1`},
+		"a gate that gets the item":         {alone(gate), ""},
+		"a gate of one":                     {diamond(gate, false, "a"), ""},
+		"a gate of two":                     {diamond(gate, false, "a", "b"), `Node "G" > Node "Last" (contract_gate) must have exactly 1 input, got 2`},
+		"a gate in which two branches meet": {diamond(gate, true, "a", "b"), ""},
+	} {
+		var got []string
+		for _, e := range mappedGroupErrors(tc.group) {
+			if strings.Contains(e, "must have exactly") && strings.Contains(e, "input") && strings.Contains(e, "Last") {
+				got = append(got, e)
+			}
+		}
+		if strings.Join(got, "|") != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// Two branches may meet in a node that reads one input. If an item has two
+// inputs for it after all, the run says so and loses no rows.
+func TestAGroupsNodeThatReadsOneInputGetsOnePerItem(t *testing.T) {
+	gate := lastGate()
+	for name, extra := range map[string][]models.Edge{"one": nil, "two": {{From: "always", To: "last"}}} {
+		t.Run(name, func(t *testing.T) {
+			real := newExpansionTestStore(t, "group-inputs-"+name).(*store.SQLiteStore)
+			dir := t.TempDir()
+			out := filepath.Join(dir, "out.csv")
+			g := diamond(gate, true, "a", "b")
+			if extra != nil {
+				g.Nodes = append([]models.Node{{ID: "always", Type: models.NodeTypeCode, Name: "Always", Config: map[string]any{"script": groupSameRows}}}, g.Nodes...)
+				g.Edges = append(g.Edges, models.Edge{From: "always", To: "first"})
+				g.Edges = append(g.Edges, extra...)
+			}
+			p := condGroupPipeline(t, "group-inputs-"+name, writeCSV(t, dir, "files.csv", "path,n\nx,1\ny,9\n"), out, g.Nodes, g.Edges)
+			if err := real.CreatePipeline(p); err != nil {
+				t.Fatal(err)
+			}
+			run, err := drainEngineOnCleanup(t, NewEngine(real)).RunPipeline(p.ID)
+			if extra != nil {
+				if run == nil || run.Status != models.RunStatusFailed {
+					t.Fatalf("run = %+v, err = %v; it cannot have succeeded with the rows of both inputs", run, err)
+				}
+				if msg := run.Error; !strings.Contains(msg, `Node "Last" (contract_gate) must have exactly 1 input, got 2`) {
+					t.Errorf("the run says %s", msg)
+				}
+				return
+			}
+			if err != nil || run.Status != models.RunStatusSuccess {
+				t.Fatalf("run = %+v, err = %v", run, err)
+			}
+			if ds, err := readCSVFile(out); err != nil || len(ds.Rows) != 2 {
+				t.Errorf("%v, %v", ds, err)
+			}
+		})
+	}
+}
+
 // A subgraph that tags each item's row with the branch it was routed down.
 const groupBranchHi = `
 output_data = {"columns": ["path", "n", "branch"], "rows": [{"path": rows[0]["path"], "n": rows[0]["n"], "branch": "hi"}]}
