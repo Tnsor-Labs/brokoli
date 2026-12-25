@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-25
+
 ### Added
 
 - **The units of a plugin source are read by several workers.** With
@@ -25,7 +27,6 @@ reconstruct from git archaeology.
 - **What a plugin says is in the run's log while it runs.** Its log and progress lines
   arrived all together when it had ended, so a long read looked as if it did nothing. The
   lines of a unit now start with its id. #39. _hc12r_
-
 - **A transform that calculates can run inside the database.** An `add_column` with `+`,
   `-`, `*` and `/` no longer keeps a copy between two tables of one PostgreSQL or MySQL
   server from being a single statement, when its columns are whole numbers or decimals of
@@ -40,17 +41,14 @@ reconstruct from git archaeology.
   in BigQuery. **If you count on an empty source not to empty your table,** put a
   `quality_check` before the sink, with the rule `row_count`, `min: 1` and
   `on_failure: block`: the run then stops there. #1212. _hc12r_
-
 - **`rows` in a Python `code` node can do what a list can, also from 10,000 rows on.** From
   there on, or with a streamed input, it had no `sort`, `append`, `pop` or any other method
   that changes a list, so a script failed when its input grew. These load all rows into
   memory, as `len(rows)` does. An `output_data` that is not a dict with `columns` and `rows`
   is now refused with that reason. _hc12r_
-
 - **The runs of a pipeline are listed without sorting all of them on SQLite.** For a
   pipeline with 20,000 runs, the newest 20 took about 80 ms and take 0.4 ms now.
   #1213. _hc12r_
-
 - **A Python `code` node takes a half to a seventh of the time for its rows**, from 10,000
   rows on or with a streamed input. For 200,000 rows of eight columns, a script that edits
   each row went from 13 to 4 seconds, and one that returns them as they are from 7 to 1.
@@ -58,6 +56,14 @@ reconstruct from git archaeology.
 - **A Python task reads and writes its rows in about half the time.** For 500,000 rows of
   eight columns, reading them went from 3.5 to 2 seconds and from 466 to 277 MB of memory,
   and writing them from 9 to 4 seconds. _hc12r_
+
+### Removed
+
+- **`brokoli dev`.** It said that it would send every saved pipeline file to the server,
+  and never sent one: it called an option and a command that do not exist. Start the
+  server with `brokoli serve`, and deploy with an SDK: `brokoli deploy pipeline.py --watch`
+  does what this command promised, from the next version of the Python and TypeScript
+  SDKs. #1175. _hc12r_
 
 ### Fixed
 
@@ -86,15 +92,20 @@ reconstruct from git archaeology.
   a zone was taken in the zone of the machine that Brokoli runs on, and is now in the
   column's. What was refused although it fits is now written: numbers into `Decimal` and
   `String`, booleans into numbers, and ISO dates. #1262. _hc12r_
-- **The steps and log lines of a run come in the order they happened.** The API returned
-  the steps in an order that depended on their status, or on nothing at all, and on
-  PostgreSQL lines logged in the same instant could change places. #1213. _hc12r_
 - **A Python `code` node keeps every edit of its rows, also from 10,000 rows on.** From
   there on, or with a streamed input, edits were lost without an error when the loop also
   used `len(rows)`, `rows[i]` or a slice, when they were made with `|=` or inside an object
   or a list, or through an iterator that was still open at the end. A loop that edited rows
   and ended with `break` wrote one row twice. **If you have such a script, check what it
   wrote.** #1233. _hc12r_
+- **A copy inside the database stores what the engine would.** The rows of a `source_db`
+  that go to a `sink_db` on the same server are written by the database itself. That failed
+  when a `text` column went into a `numeric` or a `jsonb` one, although the engine can write
+  it. And a `double precision`, such as an average, lost its digits after the 15th in a
+  `numeric` column and its fraction in a `bigint` one, on MySQL as well. The engine writes
+  these now. **If you count on a fraction being rounded into an integer column,** round it
+  in the query: the write fails now, as it does when the rows pass through the engine.
+  #1253. _hc12r_
 - **A binary column can be copied between databases.** An image or any other bytes in a
   `bytea`, a `BLOB`, a `BINARY` or a `VARBINARY` failed to be written when the rows passed
   through the engine, because they were sent as text. The bytes `\x` and `\x41` were stored
@@ -102,6 +113,9 @@ reconstruct from git archaeology.
   read, in PostgreSQL, MySQL and SQLite. A `code` node, a plugin and a preview see such a
   value as the same text as before. While a server and its workers are updated, an older
   one cannot read the rows of such a step from a newer one. #1256. _hc12r_
+- **The steps and log lines of a run come in the order they happened.** The API returned
+  the steps in an order that depended on their status, or on nothing at all, and on
+  PostgreSQL lines logged in the same instant could change places. #1213. _hc12r_
 - **A filter on a MySQL `FLOAT` column gives the same rows wherever it runs.** Inside the
   database, `price = 0.1` compared 0.10000000149011612 and found nothing. The engine
   compares the 0.1 that MySQL shows. _hc12r_
@@ -143,36 +157,14 @@ reconstruct from git archaeology.
 - **A run that waited shows what its steps did.** After a `wait` or a `call`, every step
   that had finished before it was shown as skipped, with no rows. It keeps its status and
   its row count now, and its output is not stored a second time. _hc12r_
-
 - **A worker forgets the secrets of a page it has fetched.** A worker that fetched a page of
   a paginated source for another one's run, over a connection whose credentials are in a
   secret store, kept their values in memory until it stopped. _hc12r_
-
 - **What a step still logs after its run was cancelled is masked too.** A cancelled run is
   shown as cancelled at once, while its steps are given some seconds to stop. A credential
   in a line that a step or a plugin wrote in that time was in the run's log in clear text.
   **If you cancelled a run of a plugin that prints its credentials, look at the end of its
   log, and replace what is there.** _hc12r_
-
-- **A copy inside the database stores what the engine would.** The rows of a `source_db`
-  that go to a `sink_db` on the same server are written by the database itself. That failed
-  when a `text` column went into a `numeric` or a `jsonb` one, although the engine can write
-  it. And a `double precision`, such as an average, lost its digits after the 15th in a
-  `numeric` column and its fraction in a `bigint` one, on MySQL as well. The engine writes
-  these now. **If you count on a fraction being rounded into an integer column,** round it
-  in the query: the write fails now, as it does when the rows pass through the engine.
-  #1253. _hc12r_
-
-### Removed
-
-- **`brokoli dev`.** It said that it would send every saved pipeline file to the server,
-  and never sent one: it called an option and a command that do not exist. Start the
-  server with `brokoli serve`, and deploy with an SDK: `brokoli deploy pipeline.py --watch`
-  does what this command promised, from the next version of the Python and TypeScript
-  SDKs. #1175. _hc12r_
-
-### Fixed
-
 - **A `call` or a `wait` in a group works.** The run failed when it was woken, with "already
   claimed or terminal". Each item now has a called run of its own, and at most `max_parallel`
   of them run at once. What an item did before it waited is not done again. An item whose
@@ -190,7 +182,6 @@ reconstruct from git archaeology.
   a pipeline is now refused when it is saved, and the run of one that was saved before
   fails and names the node. The two branches of a condition may still meet in one node.
   _hc12r_
-
 - **The unread alerts are found behind read ones.** With `unread=true` and a limit, only
   the newest alerts up to the limit were looked at. When you had read those, the list came
   back empty, although older alerts were unread and `unread_count` counted them. The limit
