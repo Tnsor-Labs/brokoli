@@ -2,6 +2,8 @@ package store
 
 import (
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,8 +53,11 @@ func TestScanRunEventsAcrossRuns(t *testing.T) {
 			t.Errorf("limit 1 gave %d", len(got))
 		}
 		// The recent margin brings back events below the cursor.
-		if got, _ := s.ScanRunEvents(ids[3], now.Add(-time.Minute), types, 10); len(got) != 2 {
-			t.Errorf("with a recent margin, past the cursor = %d events, want both terminal events", len(got))
+		// A shared database can have those of other tests too.
+		recent, _ := s.ScanRunEvents(ids[3], now.Add(-time.Minute), types, 1000)
+		recent = slices.DeleteFunc(recent, func(ev models.RunEvent) bool { return !strings.HasPrefix(ev.RunID, pid) })
+		if len(recent) != 2 {
+			t.Errorf("with a recent margin, past the cursor = %d events, want both terminal events", len(recent))
 		}
 		if got, _ := s.ScanRunEvents(0, future, nil, 10); len(got) != 0 {
 			t.Errorf("no types = %d events", len(got))
