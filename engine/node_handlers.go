@@ -1738,6 +1738,13 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		mode = ModeUpsert
 	}
 
+	// CDC writes its first copy and every change with an upsert, whatever the
+	// mode. A destination without one is refused below, before the capture
+	// creates a replication slot that would hold the source's log.
+	if boolConfig(node.Config["cdc"]) {
+		mode = ModeUpsert
+	}
+
 	if sourceURI == "" || sourceQuery == "" {
 		return nil, fmt.Errorf("migrate node requires source connection (source_conn_id or source_uri) and 'source_query'")
 	}

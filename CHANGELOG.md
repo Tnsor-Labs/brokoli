@@ -48,6 +48,15 @@ reconstruct from git archaeology.
   `call` nodes in a row is woken twice, and on a PostgreSQL server with many recorded
   runs the second wake could take the first of them for still waiting, start it once more,
   and fail the run with `claim execution attempt ...: already claimed or terminal`. _hc12r_
+- **Change data capture keeps reporting to the source while nothing arrives.** When the
+  connection brought nothing for a moment, the run reported nothing either, for up to 30
+  seconds, and a PostgreSQL with a short `wal_sender_timeout` ended the connection. The run
+  failed and the next one started again from the same position. _hc12r_
+- **Change data capture into a database without upsert is refused before it captures
+  anything.** With a ClickHouse or BigQuery target and any `mode` but `upsert`, the first run
+  failed after it had created the replication slot, and the source kept its log for a slot
+  that nothing would read. If you had such a run, delete the node or its pipeline, which
+  drops the slot. _hc12r_
 - **A step of more than 2,147,483,647 rows can be saved on PostgreSQL.** The record of such
   a step failed with `is greater than maximum value for int4`. The first start of this
   version adds a column to four tables, without rewriting them. A server of the version

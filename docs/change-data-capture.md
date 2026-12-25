@@ -53,6 +53,9 @@ No extension is installed on the source. The node reads Postgres's own `pgoutput
 | `delete_policy` | `soft_delete` keeps removed rows and stamps `__brokoli_deleted_at`. |
 | `cdc_max_batch` | How many changes one run applies before it stops. Default 10000. |
 
+The changes are written with an upsert, whatever `mode` says. A destination that has none,
+such as ClickHouse or BigQuery, is refused before anything is created on the source.
+
 `key_columns` must be the table's primary key. Postgres sends only the primary key of a
 deleted row. To use other columns, make the source send the whole old row:
 
@@ -82,6 +85,10 @@ Only the last state of a row that changed several times in a part is written.
 Under `delete_policy: soft_delete` it marks every row as removed instead. The run log says
 when it happens. On a large destination table this takes time, because the rows are
 deleted one by one: truncating the destination would lock out its readers.
+
+While a run reads or writes, it reports to the source every 10 seconds, so a slow
+destination does not end the connection. A source with a `wal_sender_timeout` below that
+does end it. The default is 60 seconds.
 
 Schema changes are not applied: a column added at the source must be added to the
 destination before a row that has it arrives.
