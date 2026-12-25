@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -30,20 +31,20 @@ import (
 // is the same class of bug as correctness varying with a memory threshold.
 //
 // Compiled: drop_columns and rename_columns, which move and remove columns
-// without inspecting a value; filters, where the column types allow it; and
-// apply_function's trim on a text column. Its upper, lower and title change
-// letters by rules of their own on each side (#326), and replace_values and
-// add_column are not compiled yet; see TestTransformSQLPrefixDifferential for
-// what each of them would have to account for.
+// without inspecting a value; filters, where the column types allow it;
+// apply_function's trim on a text column; and add_column with +, -, * and /
+// on numbers (see text_expression_sql.go). upper, lower and title change
+// letters by rules of their own on each side (#326), and replace_values is
+// not compiled yet; see TestTransformSQLPrefixDifferential for what it would
+// have to account for.
 type prefixSQL struct {
 	// Query is a SELECT wrapping the source query.
 	Query string
 	// Columns is the output column order, matching what the Go executor
 	// would produce.
 	Columns []string
-	// SourceOf maps each output column back to the source column it came
-	// from, so a later stage can still find its type after a rename.
-	SourceOf map[string]string
+	// Kinds are what is known of the output columns' types.
+	Kinds map[string]sqlColumnKind
 	// Requires are queries that must each answer true on the connection for
 	// Query to do what the engine would.
 	Requires []string
@@ -73,21 +74,21 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 
 	var wheres, requires []string
 
-	// projected is an output column: the source column it comes from, and the
-	// expression that computes it.
-	type projected struct{ out, src, expr string }
+	// projected is an output column and the expression that computes it.
+	type projected struct {
+		out string
+		sqlColumnRef
+	}
 	cols := make([]projected, 0, len(srcColumns))
 	for _, c := range srcColumns {
-		cols = append(cols, projected{out: c, src: c, expr: d.QuoteIdent(c)})
+		cols = append(cols, projected{c, sqlColumnRef{Ident: d.QuoteIdent(c), Kind: kinds[c]}})
 	}
 	// refs are the columns a filter can read, as they stand at this point in
 	// the prefix: under their current names, with the rules so far applied.
 	refs := func() map[string]sqlColumnRef {
 		current := make(map[string]sqlColumnRef, len(cols))
 		for _, c := range cols {
-			if k, ok := kinds[c.src]; ok {
-				current[c.out] = sqlColumnRef{Ident: c.expr, Kind: k}
-			}
+			current[c.out] = c.sqlColumnRef
 		}
 		return current
 	}
@@ -167,12 +168,27 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 				}
 				// The engine turns any other type into its text, in a
 				// spelling SQL would have to match.
-				if kinds[c.src] != kindText {
+				if c.Kind != kindText {
 					return prefixSQL{}, false
 				}
-				cols[i].expr = trimmer.TrimText(c.expr, trimmedSpace())
+				cols[i].Ident = trimmer.TrimText(c.Ident, trimmedSpace())
 				requires = []string{trimmer.ReadsCharsSQL(trimmedSpace())}
 			}
+
+		case "add_column":
+			names := make([]string, len(cols))
+			for i, c := range cols {
+				names[i] = c.out
+			}
+			// Under a name that is taken, the engine writes over that column.
+			if rule.Name == "" || slices.Contains(names, rule.Name) {
+				return prefixSQL{}, false
+			}
+			ref, ok := compileTextExpression(rule.Expression, names, refs(), d)
+			if !ok {
+				return prefixSQL{}, false
+			}
+			cols = append(cols, projected{rule.Name, ref})
 
 		default:
 			// Not proven equivalent yet.
@@ -186,18 +202,15 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 
 	parts := make([]string, 0, len(cols))
 	out := make([]string, 0, len(cols))
+	outKinds := make(map[string]sqlColumnKind, len(cols))
 	for _, c := range cols {
-		if name := d.QuoteIdent(c.out); c.expr == name {
+		if name := d.QuoteIdent(c.out); c.Ident == name {
 			parts = append(parts, name)
 		} else {
-			parts = append(parts, c.expr+" AS "+name)
+			parts = append(parts, c.Ident+" AS "+name)
 		}
 		out = append(out, c.out)
-	}
-
-	sourceOf := make(map[string]string, len(cols))
-	for _, c := range cols {
-		sourceOf[c.out] = c.src
+		outKinds[c.out] = c.Kind
 	}
 	query := fmt.Sprintf("SELECT %s FROM (%s) AS brokoli_src", strings.Join(parts, ", "), srcQuery)
 	if len(wheres) > 0 {
@@ -210,7 +223,7 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 	return prefixSQL{
 		Query:    query,
 		Columns:  out,
-		SourceOf: sourceOf,
+		Kinds:    outKinds,
 		Requires: requires,
 	}, true
 }
@@ -256,16 +269,7 @@ func compilePlanToSQL(plan transformStreamPlan, srcQuery string, srcColumns []st
 	}
 	visible := make(map[string]sqlColumnRef, len(base.Columns))
 	for _, c := range base.Columns {
-		kind := kindUnclassified
-		// Resolve through the rename map: the aggregate names a column as the
-		// prefix left it, while the types are keyed by what the source called
-		// it.
-		if src, ok := base.SourceOf[c]; ok {
-			if k, ok := kinds[src]; ok {
-				kind = k
-			}
-		}
-		visible[c] = sqlColumnRef{Ident: d.QuoteIdent(c), Kind: kind}
+		visible[c] = sqlColumnRef{Ident: d.QuoteIdent(c), Kind: base.Kinds[c]}
 	}
 
 	selectList, groupBy, outCols, ok := compileAggregateToSQL(*plan.agg, visible, d)

@@ -30,6 +30,7 @@ Rules run in order, so a later rule can use a column an earlier one added.
 - [Null values](#null-values)
 - [Joining text](#joining-text)
 - [In the editor](#in-the-editor)
+- [Where it is computed](#where-it-is-computed)
 - [Limits](#limits)
 
 ## Computation or text
@@ -139,6 +140,20 @@ When a part can be missing, say what to write instead:
 
 The **Add a column** rule on a Transform node shows the type the expression
 gives, and names it cannot find in the upstream columns.
+
+## Where it is computed
+
+The engine computes the expression for each row it moves. When the rows go
+from a table to another one on the same PostgreSQL or MySQL server, they do
+not have to leave it: the whole transform becomes part of one
+`INSERT ... SELECT`, and the run's log says "the engine moved no rows".
+
+An expression can be part of that when it uses only `+`, `-`, `*`, `/` and
+parentheses, on numbers, on whole number columns, and on decimal columns
+declared with at most 38 digits, such as `numeric(12, 2)`. The column it is
+written to has to be a `double precision` (`DOUBLE` on MySQL): a database
+rounds a double that goes into any other type. A transform with anything else
+in it runs in the engine, and gives the same values.
 
 ## Limits
 

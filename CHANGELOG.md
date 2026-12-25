@@ -22,6 +22,11 @@ reconstruct from git archaeology.
   arrived all together when it had ended, so a long read looked as if it did nothing. The
   lines of a unit now start with its id. #39. _hc12r_
 
+- **A transform that calculates can run inside the database.** An `add_column` with `+`,
+  `-`, `*` and `/` no longer keeps a copy between two tables of one PostgreSQL or MySQL
+  server from being a single statement, when its columns are whole numbers or decimals of
+  declared precision and the result goes into a double column. #331. _hc12r_
+
 ### Changed
 
 - **An overwrite without rows empties the table, always.** When a `sink_db` or a `migrate`
@@ -61,6 +66,9 @@ reconstruct from git archaeology.
   or a list, or through an iterator that was still open at the end. A loop that edited rows
   and ended with `break` wrote one row twice. **If you have such a script, check what it
   wrote.** #1233. _hc12r_
+- **A filter on a MySQL `FLOAT` column gives the same rows wherever it runs.** Inside the
+  database, `price = 0.1` compared 0.10000000149011612 and found nothing. The engine
+  compares the 0.1 that MySQL shows. _hc12r_
 - **A plugin's numbers and columns arrive as the plugin wrote them.** Every number became a
   float, so an id, a cursor or a page position past 2^53 came back as another number, and an
   incremental read could go on from the wrong place. The columns of a plugin source were in

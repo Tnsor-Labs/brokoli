@@ -127,6 +127,26 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 			destColumns: "city text, mean numeric",
 		},
 		{
+			name:  "with a computed column",
+			query: "SELECT id, amount::numeric(12,2) AS amount FROM brokoli_pd_src",
+			rules: []TransformRule{
+				{Type: "add_column", Name: "total", Expression: "amount * 1.17 / (id - 7)"},
+				{Type: "filter_rows", Condition: "total > 0.001"},
+			},
+			wantPushed:  true,
+			destColumns: "id bigint, amount numeric, total double precision",
+		},
+		{
+			name:  "a computed column that is not stored as a double",
+			query: "SELECT id, amount::numeric(12,2) AS amount FROM brokoli_pd_src",
+			rules: []TransformRule{
+				{Type: "add_column", Name: "total", Expression: "amount * 1.17 / (id - 7)"},
+				{Type: "filter_rows", Condition: "total > 0.001"},
+			},
+			wantPushed:  false,
+			destColumns: "id bigint, amount numeric, total numeric",
+		},
+		{
 			// sum is refused by the compiler, so the segment must fall back
 			// to the engine and still be correct.
 			name: "an uncompilable transform falls back and still works",
@@ -326,6 +346,12 @@ func transformRuleToMap(r TransformRule) map[string]any {
 	}
 	if r.Condition != "" {
 		m["condition"] = r.Condition
+	}
+	if r.Name != "" {
+		m["name"] = r.Name
+	}
+	if r.Expression != "" {
+		m["expression"] = r.Expression
 	}
 	if len(r.Columns) > 0 {
 		m["columns"] = toIfaceSlice(r.Columns)
