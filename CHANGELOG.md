@@ -52,6 +52,13 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A MySQL sink fails on a row that MySQL cannot store as it is.** It wrote 0 for text or
+  an empty string in a number column, cut strings that were too long, and left out rows
+  whose key was already there, all in a run that succeeded. This was so where the server
+  has `local_infile` on. The write now fails with what MySQL says about the row, and stores
+  nothing. **If you write to MySQL, compare the row counts, and look for zeros that should
+  not be there.** To store empty strings as nothing, turn them into null before the sink.
+  #1252. _hc12r_
 - **The steps and log lines of a run come in the order they happened.** The API returned
   the steps in an order that depended on their status, or on nothing at all, and on
   PostgreSQL lines logged in the same instant could change places. #1213. _hc12r_

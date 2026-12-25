@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -85,10 +86,16 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 	// than starting a load, failing, and reasoning about whether any rows
 	// were consumed before retrying. An unreadable variable is treated as
 	// disabled -- the statement fallback is always correct, only slower.
-	useLoadData := true
 	var localInfile int
-	if err := conn.QueryRowContext(ctx, "SELECT @@GLOBAL.local_infile").Scan(&localInfile); err != nil || localInfile != 1 {
-		useLoadData = false
+	var sqlMode string
+	err = conn.QueryRowContext(ctx, "SELECT @@GLOBAL.local_infile, @@SESSION.sql_mode").Scan(&localInfile, &sqlMode)
+	useLoadData := err == nil && localInfile == 1
+	if useLoadData {
+		// Notes, such as a decimal rounded to its column, are not problems
+		// for an INSERT either. Without them, every warning is one.
+		if _, err := conn.ExecContext(ctx, "SET SESSION sql_notes = 0"); err != nil {
+			return 0, fmt.Errorf("prepare the load: %w", err)
+		}
 	}
 
 	d := getDialect("mysql")
@@ -180,7 +187,7 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 
 	var affected int64
 	if useLoadData {
-		affected, err = execLoadData(ctx, tx, d, loadTarget, columns, next)
+		affected, err = execLoadData(ctx, tx, d, loadTarget, columns, strings.Contains(sqlMode, "STRICT_"), next)
 	} else {
 		affected, err = execInsertBatches(ctx, tx, d, loadTarget, columns, next)
 	}
@@ -223,10 +230,23 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 // execLoadData streams the batches through LOAD DATA LOCAL INFILE. The
 // format clause is explicit rather than relying on server defaults, so the
 // escape below and the server's parser agree by construction.
-func execLoadData(ctx context.Context, tx *sql.Tx, d dialect, table string, columns []string, next func() (*common.DataSet, error)) (int64, error) {
+//
+// LOCAL makes the server treat a bad row as LOAD DATA IGNORE does, whatever
+// its sql_mode: text in a number column is stored as 0, a string too long is
+// cut, and a row that breaks a unique key is dropped, each with only a
+// warning. An INSERT of the same rows fails, and so does this load.
+func execLoadData(ctx context.Context, tx *sql.Tx, d dialect, table string, columns []string, strict bool, next func() (*common.DataSet, error)) (int64, error) {
+	var sent int64
+	counted := func() (*common.DataSet, error) {
+		batch, err := next()
+		if err == nil {
+			sent += int64(len(batch.Rows))
+		}
+		return batch, err
+	}
 	name := fmt.Sprintf("brokoli-bulk-%d", mysqlBulkSeq.Add(1))
 	mysql.RegisterReaderHandler(name, func() io.Reader {
-		return mysqlLoadReader(columns, next)
+		return mysqlLoadReader(columns, counted)
 	})
 	defer mysql.DeregisterReaderHandler(name)
 
@@ -242,7 +262,41 @@ func execLoadData(ctx context.Context, tx *sql.Tx, d dialect, table string, colu
 	if err != nil {
 		return 0, fmt.Errorf("load data: %w", err)
 	}
-	return res.RowsAffected()
+	warning, err := firstMySQLWarning(ctx, tx)
+	if err != nil {
+		return 0, fmt.Errorf("load data: read its warnings: %w", err)
+	}
+	if strict && warning != nil {
+		return 0, fmt.Errorf("load data: %w", warning)
+	}
+	// A server that is not strict changes a bad value on an INSERT too, but
+	// it never leaves out a row.
+	stored, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if stored < sent {
+		if warning == nil {
+			return 0, fmt.Errorf("load data: MySQL stored %d of %d rows and gave no reason", stored, sent)
+		}
+		return 0, fmt.Errorf("load data: MySQL stored %d of %d rows: %w", stored, sent, warning)
+	}
+	return stored, nil
+}
+
+// firstMySQLWarning returns the first warning of the statement that ran
+// last, as the error an INSERT would have given, or nil.
+func firstMySQLWarning(ctx context.Context, tx *sql.Tx) (*mysql.MySQLError, error) {
+	var level string
+	var warning mysql.MySQLError
+	err := tx.QueryRowContext(ctx, "SHOW WARNINGS LIMIT 1").Scan(&level, &warning.Number, &warning.Message)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &warning, nil
 }
 
 // execInsertBatches is the fallback when the server disallows LOAD DATA

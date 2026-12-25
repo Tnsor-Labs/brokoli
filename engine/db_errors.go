@@ -133,6 +133,7 @@ var rowDataErrorMarkers = []string{
 	"violates", "value too long", "out of range", "invalid input",
 	"datatype mismatch", "cannot be cast", "numeric value out of range",
 	"conversion failed", "truncated", "check failed",
+	"value: '", "data too long", "cannot be null", // MySQL
 }
 
 // isRowDataError reports whether an error is one a single row caused, so the
