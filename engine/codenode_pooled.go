@@ -130,11 +130,7 @@ func executeCodeNodePooled(parent context.Context, script string, bundle *codeBu
 		req.InputNDJSON = inputPath
 		req.InputColumns = input.Columns
 	} else if input != nil {
-		rows := make([]map[string]any, len(input.Rows))
-		for i, row := range input.Rows {
-			rows[i] = map[string]any(row)
-		}
-		req.InlineRows = rows
+		req.InlineRows = markedRows(input)
 		req.InputColumns = input.Columns
 	}
 
@@ -174,7 +170,10 @@ func executeCodeNodePooled(parent context.Context, script string, bundle *codeBu
 		ds.Columns = []string{}
 	}
 	for i, row := range res.Rows {
-		ds.Rows[i] = common.DataRow(row)
+		if err := common.UnmarkBytes(row); err != nil {
+			return nil, stderrStr, fmt.Errorf("read code output, row %d: %w", i+1, err)
+		}
+		ds.Rows[i] = row
 	}
 	return ds, stderrStr, nil
 }

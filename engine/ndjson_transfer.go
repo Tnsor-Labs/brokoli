@@ -2,7 +2,6 @@ package engine
 
 import (
 	"bufio"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,16 +25,20 @@ const (
 
 // WriteNDJSON writes data as NDJSON (newline-delimited JSON) — 2-3x faster than regular JSON
 // for large datasets because pyarrow/pandas can stream-parse it line by line.
+// Cells of bytes are marked (see markBytes); ReadNDJSON and the wrappers of the
+// code node know the mark.
 func WriteNDJSON(path string, ds *common.DataSet) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	return errors.Join(EncodeNDJSON(f, ds), f.Close())
+	_, err = encodeNDJSONKeepingBytes(f, ds)
+	return errors.Join(err, f.Close())
 }
 
 // EncodeNDJSON writes ds to w in the same NDJSON encoding WriteNDJSON
-// produces on disk, so a stream and a file are byte-identical.
+// produces on disk, so that a stream and a file of rows without bytes are
+// identical.
 //
 // Split out so the artifact store can hand rows straight to a store without
 // staging them in a second file first — and so there is one definition of
@@ -45,7 +48,7 @@ func WriteNDJSON(path string, ds *common.DataSet) error {
 // was ever written here", a difference resume depends on.
 //
 // A cell of bytes is written as text, for whatever reads the file as plain
-// JSON. encodeNDJSONKeepingBytes is for a file that this package reads back.
+// JSON. encodeNDJSONKeepingBytes is for a reader that knows the mark.
 func EncodeNDJSON(w io.Writer, ds *common.DataSet) error {
 	return encodeNDJSON(w, ds, func(row common.DataRow) common.DataRow { return row })
 }
@@ -83,12 +86,8 @@ func encodeNDJSON(w io.Writer, ds *common.DataSet, spell func(common.DataRow) co
 	return buf.Flush()
 }
 
-// bytesMark is the key of the object that stands for a cell of bytes, whose
-// value is their base64.
-const bytesMark = "$brokoli:bytes"
-
-// markBytes returns row with each cell of bytes as an object with bytesMark,
-// and whether there was one. JSON text must be valid Unicode, so as text the
+// markBytes returns row with each cell of bytes as the object that stands for
+// it (see common.BytesMark), and whether there was one. JSON text must be valid Unicode, so as text the
 // bytes would be changed. It leaves row itself as it is.
 func markBytes(row common.DataRow) (common.DataRow, bool) {
 	marked := false
@@ -97,30 +96,10 @@ func markBytes(row common.DataRow) (common.DataRow, bool) {
 			if !marked {
 				row, marked = maps.Clone(row), true
 			}
-			row[col] = map[string][]byte{bytesMark: []byte(b)}
+			row[col] = b.Marked()
 		}
 	}
 	return row, marked
-}
-
-// unmarkBytes undoes markBytes, in row itself.
-func unmarkBytes(row common.DataRow) error {
-	for col, v := range row {
-		object, ok := v.(map[string]any)
-		if !ok || len(object) != 1 {
-			continue
-		}
-		text, ok := object[bytesMark].(string)
-		if !ok {
-			continue
-		}
-		b, err := base64.StdEncoding.DecodeString(text)
-		if err != nil {
-			return fmt.Errorf("column %q: %w", col, err)
-		}
-		row[col] = common.Binary(b)
-	}
-	return nil
 }
 
 // encodeBufferSize is the chunk size handed to the underlying writer.
@@ -158,14 +137,24 @@ func (b *NDJSONBatchReader) all() (*common.DataSet, error) {
 	return ds, nil
 }
 
-// ReadNDJSON is DecodeNDJSON for a file.
+// markedRows is the rows of ds as a script gets them, with each cell of bytes
+// marked.
+func markedRows(ds *common.DataSet) []map[string]any {
+	rows := make([]map[string]any, len(ds.Rows))
+	for i, row := range ds.Rows {
+		rows[i], _ = markBytes(row)
+	}
+	return rows
+}
+
+// ReadNDJSON reads what WriteNDJSON or a script wrote.
 func ReadNDJSON(path string) (*common.DataSet, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	ds, err := DecodeNDJSON(f, nil)
+	ds, err := newKeptBytesReader(f, nil).all()
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -242,7 +231,7 @@ func (b *NDJSONBatchReader) row() (common.DataRow, error) {
 	}
 	b.rows++
 	if b.keptBytes {
-		if b.err = unmarkBytes(row); b.err != nil {
+		if b.err = common.UnmarkBytes(row); b.err != nil {
 			b.err = fmt.Errorf("row %d: %w", b.rows, b.err)
 			return nil, b.err
 		}

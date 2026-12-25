@@ -12,12 +12,6 @@ import (
 
 type DataRow map[string]any
 
-// Binary is a cell from a column of bytes, such as a bytea or a BLOB. It is a
-// string and prints and encodes as one, so whatever reads a cell as text sees
-// what it always saw. The type of its own is for a writer, which must not send
-// arbitrary bytes as text.
-type Binary string
-
 type DataSet struct {
 	Columns []string
 	Rows    []DataRow

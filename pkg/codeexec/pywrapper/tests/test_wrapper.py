@@ -7,6 +7,8 @@ fails as a byte-diff inside a Go test. Run with pytest from this
 directory's parent (CI does).
 """
 
+import base64
+import copy
 import json
 import os
 import subprocess
@@ -341,6 +343,83 @@ output_data = {"columns": columns, "rows": rows}
     data[0]["a"] = -1
     with open(out, encoding="utf-8") as f:
         assert [json.loads(l) for l in f] == data
+
+
+def mark(value):
+    """A cell of bytes, the way the engine writes it."""
+    return {"$brokoli:bytes": base64.b64encode(value).decode()}
+
+
+BYTES = [bytes(range(256)), b"", b"abc", None]
+BYTES_SCRIPTS = {
+    "untouched": "pass",
+    "read": """
+got = [r["v"] for r in rows]
+assert got == [bytes(range(256)), b"", b"abc", None], got""",
+    "read one by one": """
+for r in rows:
+    assert r["v"] is None or type(r["v"]) is bytes, r""",
+    "edited": """
+for r in rows:
+    if r["v"] is not None:
+        r["v"] = r["v"][::-1]""",
+    "edited in some rows": """
+for r in rows:
+    if r["v"] == b"abc":
+        r["v"] = bytearray(b"\\xff")
+        break""",
+    "a value next to it": """
+for r in rows:
+    r["o"]["n"] += 1""",
+    "a list": "rows = [{**r, 'w': memoryview(b'\\x00')} for r in rows]",
+    "a generator": "rows = ({'v': b'\\xff' if r['v'] is None else 'text'} for r in rows)",
+}
+
+
+@pytest.mark.parametrize("script", BYTES_SCRIPTS.values(), ids=BYTES_SCRIPTS.keys())
+def test_a_binary_cell_is_bytes(script):
+    data = [{"v": v, "o": {"n": i}} for i, v in enumerate(BYTES)]
+    marked = [{**r, "v": r["v"] if r["v"] is None else mark(r["v"])} for r in data]
+    names = {"rows": copy.deepcopy(data)}
+    exec(script, names)
+    want = [{k: mark(bytes(v)) if isinstance(v, (bytes, bytearray, memoryview)) else v
+             for k, v in r.items()} for r in names["rows"]]
+
+    script += "\noutput_data = {'columns': columns, 'rows': rows}\n"
+    r = run_wrapper(script, stdin=stdin_payload(marked))
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["rows"] == want
+    tmp = tempfile.mkdtemp(prefix="brk-wrap-test-")
+    out = os.path.join(tmp, "out.ndjson")
+    r = run_wrapper(script, tmp=tmp, env={"BROKED_INPUT_NDJSON": write_ndjson(tmp, marked), "BROKED_OUTPUT_NDJSON": out})
+    assert r.returncode == 0, r.stderr
+    with open(out) as f:
+        assert [json.loads(l) for l in f] == want
+
+
+def test_bytes_can_be_emitted():
+    tmp = tempfile.mkdtemp(prefix="brk-wrap-test-")
+    out = os.path.join(tmp, "out.ndjson")
+    r = run_wrapper("emit({'v': 'a'})\nemit({'v': b'\\xff'})\nemit({'v': 1})", tmp=tmp, env={"BROKED_OUTPUT_NDJSON": out})
+    assert r.returncode == 0, r.stderr
+    with open(out) as f:
+        assert [json.loads(l)["v"] for l in f] == ["a", mark(b"\xff"), 1]
+
+
+@pytest.mark.parametrize("cell", ["{'inside': b'a'}", "[b'a']", "{1}"])
+def test_what_no_cell_can_hold_is_refused(cell):
+    script = "output_data = {'columns': ['v'], 'rows': [{'v': b'a'}, {'v': %s}]}" % cell
+    for env in ({}, {"BROKED_OUTPUT_NDJSON": os.path.join(tempfile.mkdtemp(prefix="brk-wrap-test-"), "out.ndjson")}):
+        r = run_wrapper(script, env=env)
+        assert r.returncode == 1
+        assert "is not JSON serializable" in r.stderr
+
+
+def test_a_text_with_the_mark_stays_text():
+    data = [{"v": '{"$brokoli:bytes": "YQ=="}', "o": {"$brokoli:bytes": "YQ==", "more": 1}}]
+    r = run_wrapper("assert isinstance(rows[0]['v'], str)", stdin=stdin_payload(data))
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["rows"] == data
 
 
 def test_a_line_that_is_not_one_row_is_refused():
