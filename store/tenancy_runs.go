@@ -2,7 +2,7 @@ package store
 
 import (
 	"fmt"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
@@ -25,18 +25,13 @@ func (s sqlStore) PurgeRunsIn(scope tenancy.Scope, days int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	const chunk = 500
-	for start := 0; start < len(ids); start += chunk {
-		end := min(start+chunk, len(ids))
-		batch := ids[start:end]
-		params := make([]any, len(batch))
-		for i, id := range batch {
-			params[i] = id
+	deleted := 0
+	for batch := range slices.Chunk(ids, 500) {
+		marks, args := inList(batch)
+		if _, err := s.exec(`DELETE FROM runs WHERE id IN `+marks, args...); err != nil {
+			return ids[:deleted], fmt.Errorf("purge runs: %w", err)
 		}
-		query := `DELETE FROM runs WHERE id IN (?` + strings.Repeat(",?", len(batch)-1) + `)`
-		if _, err := s.exec(query, params...); err != nil {
-			return ids[:start], fmt.Errorf("purge runs: %w", err)
-		}
+		deleted += len(batch)
 	}
 	return ids, nil
 }
