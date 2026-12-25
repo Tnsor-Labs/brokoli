@@ -215,7 +215,69 @@ for r in rows: r['c'] = 2""",
 n = len(rows)
 kept = [r for r in rows]
 kept[1]['b'] = n""",
+    "with sort": "rows.sort(key=lambda r: -r['a'])",
+    "with sort in a loop that edits": """
+for r in rows:
+    r['b'] = 1
+    if r['a'] == 1: rows.sort(key=lambda r: -r['a'])""",
+    "with reverse": "rows.reverse()",
+    "with append and a later edit": """
+rows.append({'a': 9})
+for r in rows: r['b'] = r['a']""",
+    "with append in a loop": """
+for r in rows:
+    if r['a'] < 2: rows.append({'a': r['a'] + 10})""",
+    "with extend and insert": """
+rows.extend([{'a': 7}, {'a': 8}])
+rows.insert(0, {'a': 6})""",
+    "with pop and remove": """
+gone = rows.pop()
+rows.remove({'a': 1})
+rows[0]['gone'] = gone['a']""",
+    "with a row or a slice replaced or deleted": """
+rows[0] = {'a': 5}
+rows[1:3] = [{'a': 6}]
+del rows[-1]""",
+    "with +=": """
+same = rows
+rows += [{'a': 7}]
+rows += rows
+rows *= 2
+assert same is rows""",
+    "with clear": """
+rows.clear()
+assert not rows
+rows.append({'a': 1})""",
+    "with +, * and copy": """
+more = rows + [{'a': 5}]
+more = [{'a': 6}] + more + rows * 2 + 1 * rows
+assert rows.copy() == rows and rows == rows.copy() and rows == rows and rows != more
+rows.copy().clear()
+rows = more + (rows + rows)""",
+    "with questions": """
+rows[0]['b'] = [rows.count({'a': 1}), rows.index({'a': 2}), {'a': 3} in rows,
+                [r['a'] for r in reversed(rows)], str(rows), rows == []]""",
 }
+
+
+def test_the_rows_of_a_file_can_do_what_a_list_can():
+    r = run_wrapper("""
+# "in" reads the rows one by one, so it needs no method.
+missing = {name for name in dir(list) if not hasattr(rows, name)}
+assert missing <= {"__contains__", "__class_getitem__"}, missing
+""", env={"BROKED_INPUT_NDJSON": write_ndjson(tempfile.mkdtemp(prefix="brk-wrap-test-"), [{"a": 1}])})
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("lazy", [False, True], ids=["list", "file"])
+@pytest.mark.parametrize("script, kind", [("rows", "list"), ("[1]", "list"), ("None", "NoneType")])
+def test_an_output_without_columns_and_rows_is_explained(script, kind, lazy):
+    data, tmp = [{"a": 1}], tempfile.mkdtemp(prefix="brk-wrap-test-")
+    r = run_wrapper("output_data = " + script, stdin=None if lazy else stdin_payload(data),
+                    env={"BROKED_INPUT_NDJSON": write_ndjson(tmp, data)} if lazy else None)
+    assert r.returncode == 1
+    assert ('TypeError: output_data must be a dict with the columns and the rows, such as '
+            '{"columns": columns, "rows": rows}, and it is a ' + kind) in r.stderr
 
 
 @pytest.mark.parametrize("script", EDITS.values(), ids=EDITS.keys())

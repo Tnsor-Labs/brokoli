@@ -223,9 +223,10 @@ class _LazyRows:
 
     Iterating streams the NDJSON file in constant memory, and
     every fresh iteration is a fresh pass over the file -- so a script that
-    loops over rows twice still works. len(rows), rows[i], and slicing
-    transparently materialize the whole list first. A loop that is running
-    when that happens goes on in the list, which has its edits so far.
+    loops over rows twice still works. Anything else that a list can do, such
+    as len(rows), rows[i] or rows.sort(), loads the whole list first. A loop
+    that is running when that happens goes on in the list, which has its edits
+    so far.
 
     Mutations survive. A row written to during a pass is journaled to disk as
     the pass moves past it, and the journal becomes the file later passes
@@ -317,16 +318,34 @@ class _LazyRows:
                 p.live._pass = _InList
             self._m = m
         return self._m
-    def __len__(self):
-        return len(self._force())
-    def __getitem__(self, i):
-        return self._force()[i]
     def __bool__(self):
         if self._m is not None:
             return bool(self._m)
         for _ in self:
             return True
         return False
+    def __iadd__(self, more):
+        self.extend(more)
+        return self
+    def __imul__(self, n):
+        self[:] = self * n
+        return self
+    def __radd__(self, before):
+        return before + self._force()
+
+def _of_the_list(name):
+    method = getattr(list, name)
+    def call(self, *args, **kwargs):
+        # list + rows and rows == rows need a list on both sides.
+        args = [a._force() if isinstance(a, _LazyRows) else a for a in args]
+        return method(self._force(), *args, **kwargs)
+    return call
+
+for _name in ("__len__", "__getitem__", "__setitem__", "__delitem__", "__reversed__",
+              "__add__", "__mul__", "__rmul__", "__eq__", "__repr__",
+              "append", "clear", "copy", "count", "extend", "index", "insert",
+              "pop", "remove", "reverse", "sort"):
+    setattr(_LazyRows, _name, _of_the_list(_name))
 
 def _brokoli_excepthook(etype, value, tb):
     if etype is _MutationAfterPass:
@@ -474,6 +493,11 @@ if _script_path:
         pass
 
 # Write output
+if not _emit_state["mode"] and not isinstance(output_data, dict):
+    raise TypeError(
+        'output_data must be a dict with the columns and the rows, such as '
+        '{"columns": columns, "rows": rows}, and it is a %s'
+        % ("list" if isinstance(output_data, _LazyRows) else type(output_data).__name__))
 if _emit_state["mode"]:
     if _emit_state["f"] is not None:
         _emit_state["f"].close()
