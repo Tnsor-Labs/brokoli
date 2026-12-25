@@ -182,6 +182,12 @@ type ExecutionContext struct {
 	InputData  any // *common.DataSet
 	PipelineID string
 
+	// CursorConfig is the part of Config that says what a source reads, to
+	// tell whether a stored cursor still applies. Secrets, and values that
+	// change with every run, are in it as the references they came from.
+	// Nil: all of Config.
+	CursorConfig map[string]any
+
 	// Attempt mirrors models.NodeRun.Attempt / models.ExecutionAttempt.Attempt:
 	// 0 for the first try, 1+ for retries of this node within the run.
 	Attempt int

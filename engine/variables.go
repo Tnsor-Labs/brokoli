@@ -452,28 +452,48 @@ func refuseFilter(key, reason string) string {
 
 // ResolveConfig deep-resolves all string values in a config map.
 func (vc *VariableContext) ResolveConfig(config map[string]any) map[string]any {
-	resolved := make(map[string]any, len(config))
-	for k, v := range config {
-		resolved[k] = vc.resolveValue(v)
-	}
-	return resolved
+	return mapStrings(config, vc.Resolve)
 }
 
-func (vc *VariableContext) resolveValue(v any) any {
+// mapStrings is a copy of config with f applied to every string in it.
+func mapStrings(config map[string]any, f func(string) string) map[string]any {
+	out := make(map[string]any, len(config))
+	for k, v := range config {
+		out[k] = mapStringsIn(v, f)
+	}
+	return out
+}
+
+func mapStringsIn(v any, f func(string) string) any {
 	switch val := v.(type) {
 	case string:
-		return vc.Resolve(val)
+		return f(val)
 	case map[string]any:
-		return vc.ResolveConfig(val)
+		return mapStrings(val, f)
 	case []any:
-		result := make([]any, len(val))
+		out := make([]any, len(val))
 		for i, item := range val {
-			result[i] = vc.resolveValue(item)
+			out[i] = mapStringsIn(item, f)
 		}
-		return result
+		return out
 	default:
 		return v
 	}
+}
+
+// resolveLasting is Resolve for what stays the same from one run to the next:
+// a reference to a secret, to the run or to its interval is left as written.
+func (vc *VariableContext) resolveLasting(s string) string {
+	return varPattern.ReplaceAllStringFunc(s, func(match string) string {
+		key := match[2 : len(match)-1]
+		if strings.HasPrefix(key, "run.") || strings.HasPrefix(key, "interval.") {
+			return match
+		}
+		if value := vc.resolveKey(key); !slices.Contains(vc.resolvedSecrets(), value) {
+			return value
+		}
+		return match
+	})
 }
 
 // pipelineEnvAllowEnv names the operator's allowlist for ${env.*}.

@@ -176,8 +176,14 @@ The `state` a source returns is its cursor. Brokoli stores it when the whole run
 has succeeded, and passes it to the next run's `read` as `state`. When a later
 node fails, the cursor stays where it was and the next run reads the same rows
 again, so a sink may receive rows more than once but never misses any.
-Resuming the failed run applies the cursor its source returned. Changing the
-node's config resets the cursor.
+Resuming the failed run applies the cursor its source returned.
+
+Changing the node's config resets the cursor, because the source may then read
+something else. So does a new value of a plain variable or a parameter that the
+config refers to. The cursor stays when a secret in the config is rotated, when a
+value belongs to the run (`${run.date}`, `${interval.start}`), and when you change how
+the node is run: `timeout`, `max_retries`, `retry_delay`, `retry_backoff`, `pool` or
+`execution`.
 
 A plugin can be written in any language. Its `runtime` class is one of
 `python`, `node`, `jvm`, or `native` (a compiled binary). Interpreted runtimes
