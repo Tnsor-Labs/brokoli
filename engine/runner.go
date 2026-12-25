@@ -66,6 +66,10 @@ type Runner struct {
 	// from several goroutines at once.
 	instancesUsed atomic.Int64
 	skipNodes     map[string]bool
+	// recorded has the nodes a woken run has records of, from before it
+	// parked. What they say stands: a node that is skipped now, because it
+	// had succeeded or its branch is inactive, needs no other.
+	recorded map[string]bool
 	// conditionResults restores durable IR 2.1 decisions for condition
 	// nodes skipped during resume.
 	conditionResults map[string]bool
@@ -566,7 +570,7 @@ func (r *Runner) reuseNode(node models.Node, outputs *nodeOutputs, readyAt time.
 		}
 		// Carry the artifact into this run so a resume-of-a-resume can
 		// restore from its immediate parent without losing lineage.
-		if r.artifactStore != nil {
+		if r.artifactStore != nil && !r.recorded[node.ID] {
 			if err := r.writeOutputArtifact(node.ID, ds, outputs); err != nil {
 				return nil, fmt.Errorf("carry resumed artifact for node %s: %w", node.Name, err)
 			}
@@ -689,6 +693,9 @@ func (r *Runner) recordDryRun(res *DryRunNodeResult) {
 }
 
 func (r *Runner) persistSkippedOutcome(node models.Node, readyAt time.Time, reused bool, conditionResult *bool, artifactRunID string) error {
+	if r.recorded[node.ID] {
+		return nil
+	}
 	if r.dryRun {
 		r.recordDryRun(&DryRunNodeResult{NodeID: node.ID, Name: node.Name, Status: string(models.RunStatusSkipped)})
 		return nil

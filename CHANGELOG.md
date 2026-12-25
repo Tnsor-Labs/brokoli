@@ -30,6 +30,9 @@ reconstruct from git archaeology.
   `call` nodes in a row is woken twice, and on a PostgreSQL server with many recorded
   runs the second wake could take the first of them for still waiting, start it once more,
   and fail the run with `claim execution attempt ...: already claimed or terminal`. _hc12r_
+- **A run that waited shows what its steps did.** After a `wait` or a `call`, every step
+  that had finished before it was shown as skipped, with no rows. It keeps its status and
+  its row count now, and its output is not stored a second time. _hc12r_
 
 ### Removed
 

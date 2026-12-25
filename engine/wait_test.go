@@ -7,10 +7,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/store"
 	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
@@ -121,6 +124,91 @@ func TestWaitNodeParksAndWatcherWakesTheSameRun(t *testing.T) {
 	}
 	if n, _ := st.CountParkedWaits(); n != 0 {
 		t.Fatalf("park row leaked: %d", n)
+	}
+}
+
+// artifactWrites counts the writes of each node's output.
+type artifactWrites struct {
+	*LocalDiskArtifactStore
+	mu    sync.Mutex
+	count map[string]int
+}
+
+func (a *artifactWrites) add(nodeID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.count[nodeID]++
+}
+
+func (a *artifactWrites) WriteArtifactRef(runID, nodeID, instanceKey string, ref *artifact.DatasetRef) error {
+	a.add(nodeID)
+	return a.LocalDiskArtifactStore.WriteArtifactRef(runID, nodeID, instanceKey, ref)
+}
+
+func (a *artifactWrites) WriteArtifact(runID, nodeID, instanceKey string, ds *common.DataSet) error {
+	a.add(nodeID)
+	return a.LocalDiskArtifactStore.WriteArtifact(runID, nodeID, instanceKey, ds)
+}
+
+// What a node did before the run parked is still what it did: the woken run
+// adds no record that says it was skipped, and does not store its output
+// again.
+func TestAWokenRunKeepsTheRecordsOfTheNodesBeforeTheWait(t *testing.T) {
+	st, eng, dir := waitTestEngine(t)
+	writes := &artifactWrites{LocalDiskArtifactStore: NewLocalDiskArtifactStore(filepath.Join(dir, "artifacts")), count: map[string]int{}}
+	eng.ArtifactStore = writes
+	gate := filepath.Join(dir, "ready.flag")
+	csv := filepath.Join(dir, "in.csv")
+	if err := os.WriteFile(csv, []byte("id\n7\n8\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &models.Pipeline{
+		ID: "p", Name: "p", Enabled: true, IRVersion: models.ConditionalEdgesIRVersion, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+		Nodes: []models.Node{
+			{ID: "src", Name: "S", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": csv, "format": "csv"}},
+			{ID: "check", Name: "C", Type: models.NodeTypeCondition, Config: map[string]any{"expression": "always_true"}},
+			{ID: "no", Name: "N", Type: models.NodeTypeSinkFile, Config: map[string]any{"path": filepath.Join(dir, "no.csv"), "format": "csv"}},
+			{ID: "gate", Name: "G", Type: models.NodeTypeWait, Config: map[string]any{"condition": "file_exists", "path": gate, "poll_interval": "50ms"}},
+			{ID: "sink", Name: "K", Type: models.NodeTypeSinkFile, Config: map[string]any{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
+		},
+		Edges: []models.Edge{
+			{From: "src", To: "check"},
+			{From: "check", To: "no", Condition: new(false)},
+			{From: "check", To: "gate", Condition: new(true)},
+			{From: "gate", To: "sink"},
+		},
+	}
+	if err := st.CreatePipeline(p); err != nil {
+		t.Fatal(err)
+	}
+	run, err := eng.RunPipeline("p")
+	if err != nil || run.Status != models.RunStatusWaiting {
+		t.Fatalf("run is %+v, %v, want it to wait", run, err)
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if run = drainUntilTerminal(t, eng, st, run.ID); run.Status != models.RunStatusSuccess {
+		t.Fatalf("woken run finished %s: %s", run.Status, run.Error)
+	}
+
+	events, err := st.ListEventsByRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for from, nodeRuns := range map[string][]models.NodeRun{"stored": run.NodeRuns, "projected": ProjectRun(run.ID, events).NodeRuns} {
+		got := map[string]string{}
+		for _, nr := range nodeRuns {
+			if nr.Status != models.RunStatusWaiting {
+				got[nr.NodeID] += fmt.Sprintf("%s %d;", nr.Status, nr.RowCount)
+			}
+		}
+		if want := map[string]string{"src": "success 2;", "check": "success 2;", "no": "skipped 0;", "gate": "success 2;", "sink": "success 2;"}; !maps.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", from, got, want)
+		}
+	}
+	if writes.count["src"] != 1 || writes.count["check"] != 1 {
+		t.Errorf("outputs were stored %v times, want once", writes.count)
 	}
 }
 
