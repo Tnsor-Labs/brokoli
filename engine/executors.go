@@ -125,7 +125,7 @@ func (r *Runner) readInUnits(ctx context.Context, node models.Node, exec extensi
 		if deadline, ok := ctx.Deadline(); ok {
 			timeout = time.Until(deadline)
 		}
-		return int(timeout.Seconds())
+		return max(1, int(timeout.Seconds())) // to a worker, 0 is no limit
 	}
 	authored, capability := r.remoteUnits(ctx, node, exec, parallel)
 	remote := authored != nil
