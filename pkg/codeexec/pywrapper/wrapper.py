@@ -15,7 +15,7 @@
 # installed from PyPI. Tested by the pytest suite in tests/, which CI
 # runs alongside the Go suite.
 
-import sys, json, os, csv
+import sys, json, os, csv, itertools
 
 # Resource ceilings (ADR-029 P0): applied first, before pyarrow/pandas
 # imports, so library allocations count under the cap. RLIMIT_AS is
@@ -52,13 +52,16 @@ _input_columns_env = os.environ.get("BROKED_INPUT_COLUMNS", "")
 # mutating node execution.
 _journals = set()
 
+def _drop_journal(path):
+    _journals.discard(path)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
 def _drop_journals():
     for _p in list(_journals):
-        try:
-            os.remove(_p)
-        except OSError:
-            pass
-    _journals.clear()
+        _drop_journal(_p)
 
 import atexit
 atexit.register(_drop_journals)
@@ -70,18 +73,18 @@ class _Row(dict):
     """A row that tells its pass when it is written to.
 
     Reading is a plain dict. Writing marks the pass dirty so the edit is kept
-    instead of being discarded the next time the file is read.
+    instead of being discarded the next time the file is read. The pass that
+    makes a row sets its _pass.
     """
     __slots__ = ("_pass",)
-    def __init__(self, data, owner):
-        dict.__init__(self, data)
-        self._pass = owner
     def __setitem__(self, k, v):
         self._pass._touched(self); dict.__setitem__(self, k, v)
     def __delitem__(self, k):
         self._pass._touched(self); dict.__delitem__(self, k)
     def update(self, *a, **kw):
         self._pass._touched(self); return dict.update(self, *a, **kw)
+    def __ior__(self, other):
+        self.update(other); return self
     def setdefault(self, k, d=None):
         self._pass._touched(self); return dict.setdefault(self, k, d)
     def pop(self, *a):
@@ -97,6 +100,9 @@ class _Pass:
     State lives here rather than on the view so that nested iteration --
     for a in rows: for b in rows: -- gives each loop its own cursor instead of
     the inner one trampling the outer one's position.
+
+    Only one pass at a time can keep edits in a journal. When a row is edited
+    and another pass is open too, the view loads the rows as a list instead.
     """
     def __init__(self, view, src):
         self.view = view
@@ -104,8 +110,10 @@ class _Pass:
         self.jf = None          # journal handle, opened on the first edit
         self.jpath = None
         self.live = None        # row currently yielded
+        self.nested = None      # that row's line, if it has a list or an object
+        self.index = -1         # that row's place among the rows
         self.live_at = None     # byte offset of that row's line
-        self.resume_at = 0      # byte offset just past the last settled row
+        self.resume_at = 0      # byte offset just past that row's line
 
     def _touched(self, row):
         if row is not self.live:
@@ -114,12 +122,26 @@ class _Pass:
             # writing it anywhere else would be inventing an ordering.
             raise _MutationAfterPass()
         if self.jf is None:
+            self._keep_edits()
+
+    def _keep_edits(self):
+        if len(self.view._open) > 1:
+            self.view._force()
+        else:
             self._open_journal()
+
+    def edited(self):
+        """Whether the pass has an edit that is not in the view's file."""
+        if self.jf is not None:
+            return True
+        # A row does not notice an edit inside one of its values.
+        return self.nested is not None and json.loads(self.nested) != self.live
 
     def _open_journal(self):
         import tempfile
         fd, jpath = tempfile.mkstemp(prefix="brokoli-rows-", suffix=".ndjson")
         os.close(fd)
+        _journals.add(jpath)
         # Rows before the first edit are untouched, so copy their bytes rather
         # than decoding and re-encoding them.
         with open(self.src, "rb") as src, open(jpath, "wb") as dst:
@@ -129,38 +151,81 @@ class _Pass:
                 if not chunk:
                     break
                 dst.write(chunk); left -= len(chunk)
-        self.jf = open(jpath, "a")
+        self.jf = open(jpath, "ab")
         self.jpath = jpath
 
     def settle(self):
-        if self.jf is not None and self.live is not None:
-            self.jf.write(json.dumps(self.live) + "\n")
-        self.live = None
+        """Keep the live row if it was edited. It is not the live one after."""
+        if self.live is not None and self.view._m is None:
+            if self.jf is None and self.edited():
+                self._keep_edits()
+            if self.jf is not None:
+                self.jf.write((json.dumps(self.live) + "\n").encode())
+            for other in self.view._open:
+                if other is not self and other.live is self.live:
+                    self.live._pass = other
+        self.live = self.nested = None
 
     def finish(self):
+        self.settle()
+        if self in self.view._open:
+            self.view._open.remove(self)
         if self.jf is None:
-            self.live = None
             return
         # A pass abandoned early (break) leaves rows unread. They are unchanged
         # but still part of the dataset, so carry them over verbatim.
-        with open(self.src, "rb") as src:
-            src.seek(self.resume_at)
-            while True:
-                chunk = src.read(1 << 20)
-                if not chunk:
-                    break
-                self.jf.write(chunk.decode("utf-8"))
+        if self.view._m is None:
+            with open(self.src, "rb") as src:
+                src.seek(self.resume_at)
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    self.jf.write(chunk)
         self.jf.close(); self.jf = None
-        self.view._adopt(self.jpath)
+        if self.view._m is None:
+            self.view._adopt(self.jpath)
+        else:
+            _drop_journal(self.jpath)   # the list has the edits
         self.jpath = None
+
+def _parsed(path, end=0):
+    """Yield where each row of the file starts, its line, and the row.
+
+    Lines are parsed in groups of about a megabyte. That is twice as fast as
+    a call per line, and the rows share one copy of each column's name.
+    """
+    with open(path, "rb") as f:
+        f.seek(end)
+        while True:
+            lines = f.readlines(1 << 20)
+            if not lines:
+                return
+            full = [line for line in lines if not line.isspace()]
+            data = json.loads(b"[" + b",".join(full) + b"]")
+            if len(data) != len(full):
+                raise ValueError("a line of the input is not one JSON value")
+            data = iter(data)
+            for line in lines:
+                if not line.isspace():
+                    yield end, line, next(data)
+                end += len(line)
+
+class _InList:
+    """The _pass of a row that is in the list _LazyRows loaded: an edit of
+    the row is an edit of the list, whenever it is made."""
+    @staticmethod
+    def _touched(row):
+        pass
 
 class _LazyRows:
     """A disk-backed, re-iterable, MUTABLE view of the input.
 
-    Iterating streams the NDJSON file line by line in constant memory, and
+    Iterating streams the NDJSON file in constant memory, and
     every fresh iteration is a fresh pass over the file -- so a script that
     loops over rows twice still works. len(rows), rows[i], and slicing
-    transparently materialize the whole list first.
+    transparently materialize the whole list first. A loop that is running
+    when that happens goes on in the list, which has its edits so far.
 
     Mutations survive. A row written to during a pass is journaled to disk as
     the pass moves past it, and the journal becomes the file later passes
@@ -182,18 +247,14 @@ class _LazyRows:
         self._path = path
         self._m = None
         self._owned = None      # a journal this view created and may delete
+        self._open = []         # the passes that have not ended
 
     def _adopt(self, jpath):
         old = self._owned
         self._path = jpath
         self._owned = jpath
-        _journals.add(jpath)
-        if old and old != jpath:
-            _journals.discard(old)
-            try:
-                os.remove(old)
-            except OSError:
-                pass
+        if old:
+            _drop_journal(old)
 
     def __iter__(self):
         if self._m is not None:
@@ -201,31 +262,60 @@ class _LazyRows:
         return self._stream()
 
     def _stream(self):
+        if self._m is not None or any(p.edited() for p in self._open):
+            yield from self._force()
+            return
         p = _Pass(self, self._path)
+        self._open.append(p)
         try:
-            with open(p.src, "r") as f:
-                while True:
-                    at = f.tell()
-                    line = f.readline()
-                    if not line:
-                        break
-                    if not line.strip():
-                        p.resume_at = f.tell()
-                        continue
-                    p.settle()
-                    p.resume_at = at
-                    row = _Row(json.loads(line), p)
-                    p.live, p.live_at = row, at
-                    yield row
-                    p.resume_at = f.tell()
+            for at, line, data in _parsed(p.src):
                 p.settle()
+                if self._m is not None:
+                    break
+                p.index += 1
+                # Another loop that is at this row has it already, and an edit
+                # in one is seen in the other.
+                row = next((q.live for q in self._open if q is not p and q.index == p.index), None)
+                if row is None:
+                    row = _Row(data)
+                    row._pass = p
+                p.live, p.live_at, p.resume_at = row, at, at + len(line)
+                p.nested = line if b"[" in line or line.find(b"{", 1) > 0 else None
+                yield row
+            if self._m is not None:
+                yield from itertools.islice(self._m, p.index + 1, None)
         finally:
-            p.settle()
             p.finish()
 
+    def _copy_to(self, path):
+        """Write the rows to path as they are in the file, and count them."""
+        for p in list(self._open):  # an iterator the script still holds
+            p.finish()
+        n = 0
+        with open(self._path, "rb") as src, open(path, "wb") as dst:
+            for line in src:
+                if not line.isspace():
+                    dst.write(line)
+                    n += 1
+        return n
+
     def _force(self):
+        """Load the rows as a list, with the edits of the open passes."""
         if self._m is None:
-            self._m = [dict(r) for r in self]
+            journaled = next((p for p in self._open if p.jf is not None), None)
+            if journaled is None:
+                m = [row for _, _, row in _parsed(self._path)]
+            else:
+                journaled.jf.flush()
+                m = [row for _, _, row in _parsed(journaled.jpath)]
+                m.append(journaled.live)
+                m.extend(row for _, _, row in _parsed(journaled.src, journaled.resume_at))
+            # The row a loop is at goes into the list itself, so that what the
+            # loop does to it next is not lost.
+            for p in self._open:
+                m[p.index] = p.live
+                p.live._pass = _InList
+            self._m = m
         return self._m
     def __len__(self):
         return len(self._force())
@@ -408,12 +498,15 @@ if _emit_state["mode"]:
 elif _output_ndjson and _out_rows is not None:
     # Iterated, not len()'d: _out_rows may be a list, a generator (a
     # fully-streaming script), or the untouched lazy passthrough — all
-    # write in constant memory here.
+    # write in constant memory here. The lazy one is a file already.
     _written = 0
-    with open(_output_ndjson, 'w') as _f:
-        for row in _out_rows:
-            _f.write(json.dumps(row) + '\n')
-            _written += 1
+    if isinstance(_out_rows, _LazyRows) and _out_rows._m is None:
+        _written = _out_rows._copy_to(_output_ndjson)
+    else:
+        with open(_output_ndjson, 'w') as _f:
+            for row in _out_rows:
+                _f.write(json.dumps(row) + '\n')
+                _written += 1
     if _written == 0:
         # Preserve the original contract exactly: no rows means no NDJSON
         # file, and the result travels as stdout JSON instead.

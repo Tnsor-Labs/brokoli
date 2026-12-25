@@ -123,6 +123,26 @@ output_data = {"columns": ["name"], "rows": [{"name": v} for v in seen]}
 			want: []string{"ALICE", "BOB", "CAROL"},
 		},
 		{
+			name: "edit with len() in the loop",
+			script: `
+for i, r in enumerate(rows):
+    r["name"] = r["name"].upper() + str(i) + "/" + str(len(rows))
+output_data = {"columns": columns, "rows": rows}
+`,
+			want: []string{"ALICE0/3", "BOB1/3", "CAROL2/3"},
+		},
+		{
+			name: "edit and break",
+			script: `
+for r in rows:
+    if r["name"] == "bob":
+        r["name"] = "BOB"
+        break
+output_data = {"columns": ["names"], "rows": [{"names": "-".join(r["name"] for r in rows)}]}
+`,
+			want: []string{"alice-BOB-carol"},
+		},
+		{
 			name: "edit after len() materialized the rows",
 			script: `
 total = len(rows)

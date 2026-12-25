@@ -25,6 +25,10 @@ reconstruct from git archaeology.
   pipeline with 20,000 runs, the newest 20 took about 80 ms and take 0.4 ms now.
   #1213. _hc12r_
 
+- **A Python `code` node takes a half to a seventh of the time for its rows**, from 10,000
+  rows on or with a streamed input. For 200,000 rows of eight columns, a script that edits
+  each row went from 13 to 4 seconds, and one that returns them as they are from 7 to 1.
+  #1233. _hc12r_
 - **A Python task reads and writes its rows in about half the time.** For 500,000 rows of
   eight columns, reading them went from 3.5 to 2 seconds and from 466 to 277 MB of memory,
   and writing them from 9 to 4 seconds. _hc12r_
@@ -34,6 +38,12 @@ reconstruct from git archaeology.
 - **The steps and log lines of a run come in the order they happened.** The API returned
   the steps in an order that depended on their status, or on nothing at all, and on
   PostgreSQL lines logged in the same instant could change places. #1213. _hc12r_
+- **A Python `code` node keeps every edit of its rows, also from 10,000 rows on.** From
+  there on, or with a streamed input, edits were lost without an error when the loop also
+  used `len(rows)`, `rows[i]` or a slice, when they were made with `|=` or inside an object
+  or a list, or through an iterator that was still open at the end. A loop that edited rows
+  and ended with `break` wrote one row twice. **If you have such a script, check what it
+  wrote.** #1233. _hc12r_
 - **A run that waits more than once finishes on PostgreSQL.** A run with two `wait` or
   `call` nodes in a row is woken twice, and on a PostgreSQL server with many recorded
   runs the second wake could take the first of them for still waiting, start it once more,

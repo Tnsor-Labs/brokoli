@@ -14,6 +14,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 WRAPPER = str(Path(__file__).resolve().parent.parent / "wrapper.py")
 
 
@@ -154,6 +156,139 @@ kept[0]["a"] = 99
     })
     assert r.returncode == 3, (r.returncode, r.stderr)
     assert "BROKOLI_ERROR" in r.stderr
+
+
+# Up to 10,000 rows a script gets a plain list, and from there on the lazy
+# view of a file. The number of rows must not change what a script does, so
+# these run on both and must give the same.
+
+EDITS = {
+    "every row": "for r in rows: r['b'] = r['a'] * 2",
+    "one row, then break": """
+for r in rows:
+    if r['a'] == 1:
+        r['a'] = 10
+        break""",
+    "break after the edited row": """
+for r in rows:
+    if r['a'] == 0: r['a'] = 10
+    if r['a'] == 2: break""",
+    "with |=": "for r in rows: r |= {'b': 1}",
+    "inside an object": "for r in rows: r['o']['c'] = r['a']",
+    "inside a list": "for r in rows: r['l'].append(r['a'])",
+    "with len(rows)": "for i, r in enumerate(rows): r['share'] = (i + 1) / len(rows)",
+    "with rows[i] after some edits": """
+for i, r in enumerate(rows):
+    r['b'] = 1
+    if i > 1: r['before'] = rows[i - 1]['b']""",
+    "of another row": "for i, r in enumerate(rows): rows[0]['last'] = i",
+    "with a second loop that reads": """
+for r in rows:
+    r['a'] += 1
+    r['sum'] = sum(q['a'] for q in rows)""",
+    "with a second loop that edits": """
+for r in rows:
+    for q in rows: q['n'] = q.get('n', 0) + 1
+    r['b'] = 1""",
+    "inside an object, with a second loop": """
+for r in rows:
+    for q in rows: q['o']['c'] = q['a']
+    r['b'] = 1""",
+    "of the row of the outer loop": """
+for r in rows:
+    for q in rows:
+        if q['a'] == 3: r['b'] = 1""",
+    "of a row that another loop left": """
+for r in rows:
+    if r['a'] == 0:
+        it = iter(rows)
+        first = next(it)
+    if r['a'] == 2: first['b'] = 1""",
+    "through an iterator alone": """
+it = iter(rows)
+next(it)['b'] = 1""",
+    "through an iterator that stays open": """
+it = iter(rows)
+next(it)['b'] = 1
+for r in rows: r['c'] = 2""",
+    "of rows kept after len(rows)": """
+n = len(rows)
+kept = [r for r in rows]
+kept[1]['b'] = n""",
+}
+
+
+@pytest.mark.parametrize("script", EDITS.values(), ids=EDITS.keys())
+def test_edits_do_not_depend_on_how_the_rows_arrive(script):
+    tmp = tempfile.mkdtemp(prefix="brk-wrap-test-")
+    data = [{"a": i} for i in range(4)]
+    for row in data:
+        if "['o']" in script:
+            row["o"] = {"c": "\u00e9"}
+        if "['l']" in script:
+            row["l"] = []
+    script += "\noutput_data = {'columns': columns, 'rows': rows}\n"
+    as_list = run_wrapper(script, stdin=stdin_payload(data))
+    assert as_list.returncode == 0, as_list.stderr
+    out = os.path.join(tmp, "out.ndjson")
+    r = run_wrapper(script, tmp=tmp, env={
+        "BROKED_INPUT_NDJSON": write_ndjson(tmp, data),
+        "BROKED_OUTPUT_NDJSON": out,
+        "TMPDIR": tmp,
+    })
+    assert r.returncode == 0, r.stderr
+    assert r.stderr.count("Exception") == 0, r.stderr
+    assert [json.loads(l) for l in open(out)] == json.loads(as_list.stdout)["rows"]
+    assert not [p for p in os.listdir(tmp) if p.startswith("brokoli-rows-")]
+
+
+def test_only_the_last_journal_stays_on_disk():
+    # Each has the size of the input.
+    tmp = tempfile.mkdtemp(prefix="brk-wrap-test-")
+    r = run_wrapper("""
+import tempfile
+journals = lambda: len([p for p in os.listdir(tempfile.gettempdir()) if p.startswith("brokoli-rows-")])
+for r in rows: r["a"] = 1
+for r in rows: r["a"] = 2
+assert journals() == 1, journals()
+for r in rows:
+    r["a"] = 3
+    len(rows)
+assert journals() == 1, journals()
+output_data = {"columns": columns, "rows": []}
+""", tmp=tmp, env={"BROKED_INPUT_NDJSON": write_ndjson(tmp, [{"a": 0}]), "TMPDIR": tmp})
+    assert r.returncode == 0, r.stderr
+
+
+def test_an_edit_and_a_break_keep_the_rest_of_a_large_file():
+    # More than is read or copied at once, and nearly all of it characters of
+    # three bytes, so that some lie across a border.
+    tmp = tempfile.mkdtemp(prefix="brk-wrap-test-")
+    data = [{"a": i, "n": "\u4e2d" * (90 + i % 5)} for i in range(20000)]
+    inp, out = os.path.join(tmp, "in.ndjson"), os.path.join(tmp, "out.ndjson")
+    with open(inp, "w", encoding="utf-8") as f:
+        for row in data:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n\n")
+    r = run_wrapper("""
+for r in rows:
+    r["a"] = -1
+    break
+output_data = {"columns": columns, "rows": rows}
+""", tmp=tmp, env={"BROKED_INPUT_NDJSON": inp, "BROKED_OUTPUT_NDJSON": out})
+    assert r.returncode == 0, r.stderr
+    data[0]["a"] = -1
+    with open(out, encoding="utf-8") as f:
+        assert [json.loads(l) for l in f] == data
+
+
+def test_a_line_that_is_not_one_row_is_refused():
+    tmp = tempfile.mkdtemp(prefix="brk-wrap-test-")
+    inp = os.path.join(tmp, "in.ndjson")
+    with open(inp, "w") as f:
+        f.write('{"a": 1},{"a": 2}\n')
+    r = run_wrapper("print(len(rows))", tmp=tmp, env={"BROKED_INPUT_NDJSON": inp})
+    assert r.returncode != 0
+    assert "not one JSON value" in r.stderr
 
 
 # ── emit mode ──────────────────────────────────────────────────────────
