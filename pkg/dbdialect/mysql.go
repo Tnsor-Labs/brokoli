@@ -59,6 +59,8 @@ func (mysqld) QuoteLiteral(s string) string {
 //     value, but a literal in a generated statement is in the connection
 //     character set, and equality between the two is not the byte equality
 //     Go performs. Each would need its own demonstration.
+//   - FLOAT: the server shows six digits of it, so Go reads 0.1 where SQL
+//     compares 0.10000000149011612.
 //   - DATE, DATETIME, TIMESTAMP, TIME, YEAR: rendering depends on the
 //     session time zone for TIMESTAMP, and none have a proven agreement.
 //   - JSON, ENUM, SET, BIT, GEOMETRY, VECTOR: no comparison story at all.
@@ -76,7 +78,7 @@ func (mysqld) ClassifyType(name string) ColumnKind {
 		return KindInteger
 	case "DOUBLE":
 		return KindDouble
-	case "FLOAT", "DECIMAL":
+	case "DECIMAL":
 		return KindNumeric
 	default:
 		return KindUnclassified

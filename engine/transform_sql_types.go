@@ -27,9 +27,17 @@ const (
 	kindNumeric      = sqlColumnKind(dbdialect.KindNumeric)
 	kindInteger      = sqlColumnKind(dbdialect.KindInteger)
 	kindDouble       = sqlColumnKind(dbdialect.KindDouble)
+
+	// kindDecimal is a kindNumeric column declared with at most
+	// maxDecimalDigits digits, before the point and after it.
+	kindDecimal = kindDouble + 1
 )
 
-func (k sqlColumnKind) numeric() bool { return dbdialect.ColumnKind(k).Numeric() }
+const maxDecimalDigits = 38
+
+func (k sqlColumnKind) numeric() bool {
+	return k == kindDecimal || dbdialect.ColumnKind(k).Numeric()
+}
 
 // describeQueryColumns asks the server what a query's columns are without
 // running it. LIMIT 0 returns the row description and no rows, so this costs a
@@ -57,7 +65,12 @@ func describeQueryColumns(ctx context.Context, uri, query string, d dbdialect.Di
 	}
 	out := make(map[string]sqlColumnKind, len(types))
 	for _, ct := range types {
-		out[ct.Name()] = sqlColumnKind(d.ClassifyType(ct.DatabaseTypeName()))
+		kind := sqlColumnKind(d.ClassifyType(ct.DatabaseTypeName()))
+		if precision, scale, ok := ct.DecimalSize(); ok && kind == kindNumeric &&
+			precision <= maxDecimalDigits && scale >= 0 && scale <= maxDecimalDigits {
+			kind = kindDecimal
+		}
+		out[ct.Name()] = kind
 	}
 	return out, rows.Err()
 }

@@ -61,7 +61,7 @@ func TestMySQLClassifyType(t *testing.T) {
 		"TINYTEXT": KindText, "MEDIUMTEXT": KindText, "LONGTEXT": KindText,
 		"TINYINT": KindInteger, "INT": KindInteger, "BIGINT": KindInteger,
 		"MEDIUMINT": KindInteger, "DECIMAL": KindNumeric, "DOUBLE": KindDouble,
-		"FLOAT": KindNumeric, "UNSIGNED BIGINT": KindNumeric, "UNSIGNED INT": KindInteger,
+		"FLOAT": KindUnclassified, "UNSIGNED BIGINT": KindNumeric, "UNSIGNED INT": KindInteger,
 		// Bytes are not text: a literal is in the connection charset and
 		// equality with a binary column's raw bytes is not Go's equality.
 		"BINARY": KindUnclassified, "VARBINARY": KindUnclassified, "BLOB": KindUnclassified,

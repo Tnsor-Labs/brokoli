@@ -110,6 +110,26 @@ func TestPushdownWritesTheSameRowsAsTheEngineMySQL(t *testing.T) {
 			destColumns: "id BIGINT, city TEXT, amount DOUBLE, note TEXT",
 		},
 		{
+			name:  "with a computed column",
+			query: "SELECT id, amount FROM brokoli_pd_src",
+			rules: []TransformRule{
+				{Type: "add_column", Name: "total", Expression: "amount * 1.17 / (id - 7)"},
+				{Type: "filter_rows", Condition: "total > 0.001"},
+			},
+			wantPushed:  true,
+			destColumns: "id bigint, amount DECIMAL(40,20), total DOUBLE",
+		},
+		{
+			name:  "a computed column that is not stored as a double",
+			query: "SELECT id, amount FROM brokoli_pd_src",
+			rules: []TransformRule{
+				{Type: "add_column", Name: "total", Expression: "amount * 1.17 / (id - 7)"},
+				{Type: "filter_rows", Condition: "total > 0.001"},
+			},
+			wantPushed:  false,
+			destColumns: "id bigint, amount DECIMAL(40,20), total DECIMAL(40,20)",
+		},
+		{
 			// sum is refused by the compiler, so the segment must fall back
 			// to the engine and still be correct.
 			name: "an uncompilable transform falls back and still works",

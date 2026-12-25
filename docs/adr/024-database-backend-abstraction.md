@@ -488,3 +488,23 @@ existing pipelines produce, and it does not depend on a database's collation or
 on where a transform happens to run. A letter is mapped on its own, to one
 letter. The cost is that a transform with one of these three is not pushed
 down.
+
+## Update (2026-12-25): arithmetic is compiled (#331)
+
+`add_column` compiles for `+`, `-`, `*` and `/`. There is no second reading of
+the expression: each part that the engine's parser finds also says how it is
+written in SQL, or that it is not, and then the engine evaluates the whole
+expression.
+
+Both sides compute with IEEE doubles, so one operation on two of them gives the
+same bits. They differ at the ends of the range. The engine makes a result that
+is not finite null, where both databases fail the statement, PostgreSQL also
+for a result too close to zero. A plan cannot be allowed to fail on data that
+the engine would have handled, so every part of an expression carries a bound,
+in powers of two, on how large it can be and on what it is a multiple of. An
+expression whose bounds leave the range is not compiled. The bounds of a column
+come from its type: a whole number, or a decimal declared with at most 38
+digits. A column of doubles has none.
+
+A MySQL `FLOAT` is unclassified now. The server shows six digits of it, so the
+engine compared 0.1 where the compiled filter compared 0.10000000149011612.

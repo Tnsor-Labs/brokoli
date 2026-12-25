@@ -32,6 +32,7 @@ import (
 type textExpression struct {
 	eval    func(common.DataRow) any
 	columns []string // the columns it reads, each once
+	sql     sqlForm  // nil when only the engine can evaluate it
 }
 
 // parseTextExpression parses expr against the columns the rows have. It
@@ -51,7 +52,7 @@ func parseTextExpression(expr string, columns []string) (*textExpression, error)
 	if !p.computes && (len(p.columns) == 0 || !p.structured) {
 		return nil, errors.New("not a computation")
 	}
-	return &textExpression{eval: n.eval, columns: p.columns}, nil
+	return &textExpression{eval: n.eval, columns: p.columns, sql: n.sql}, nil
 }
 
 // expressionNode is one parsed part. text says it is text by its form.
@@ -59,6 +60,7 @@ type expressionNode struct {
 	eval func(common.DataRow) any
 	text bool
 	null bool // the literal null
+	sql  sqlForm
 }
 
 // maxExpressionDepth bounds nesting, and with it the parser's recursion.
@@ -291,7 +293,7 @@ func (p *expressionParser) unary() (expressionNode, error) {
 	if err != nil || !negate {
 		return n, err
 	}
-	return arithmetic("-", expressionNode{eval: func(common.DataRow) any { return 0.0 }}, n)
+	return arithmetic("-", literalNode(0.0), n)
 }
 
 func (p *expressionParser) primary() (expressionNode, error) {
@@ -333,7 +335,7 @@ func (p *expressionParser) primary() (expressionNode, error) {
 			if !slices.Contains(p.columns, name) {
 				p.columns = append(p.columns, name)
 			}
-			return expressionNode{eval: func(row common.DataRow) any { return row[name] }}, nil
+			return expressionNode{eval: func(row common.DataRow) any { return row[name] }, sql: columnSQL(name)}, nil
 		}
 	}
 	for keyword, value := range map[string]any{"true": true, "false": false, "null": nil} {
@@ -364,7 +366,7 @@ func (p *expressionParser) number(rest string) (expressionNode, error) {
 
 func literalNode(v any) expressionNode {
 	_, text := v.(string)
-	return expressionNode{eval: func(common.DataRow) any { return v }, text: text, null: v == nil}
+	return expressionNode{eval: func(common.DataRow) any { return v }, text: text, null: v == nil, sql: literalSQL(v)}
 }
 
 // arithmetic builds the node of one operator. Its result is null when an
@@ -387,7 +389,7 @@ func arithmetic(op string, left, right expressionNode) (expressionNode, error) {
 		apply = math.Mod
 	}
 	l, r := left.eval, right.eval
-	return expressionNode{eval: func(row common.DataRow) any {
+	return expressionNode{sql: arithmeticSQL(op, left.sql, right.sql), eval: func(row common.DataRow) any {
 		a, aok := toAggFloat(l(row))
 		b, bok := toAggFloat(r(row))
 		if !aok || !bok {
