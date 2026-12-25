@@ -214,7 +214,10 @@ func maskRecordedSQL(statement string, secrets []string) string {
 // not encrypting it was a choice.
 func (r *Runner) recordedSQLSecrets() []string {
 	var out []string
-	if r.run != nil {
+	switch {
+	case r.redactions != nil:
+		out = r.redactions.all()
+	case r.run != nil:
 		out = runSecrets(r.secretsKey())
 	}
 	if r.varCtx != nil {
