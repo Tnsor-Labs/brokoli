@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -140,6 +141,130 @@ func TestMySQLBulkEquivalence(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("row %d differs:\n  bulk:      %s\n  statement: %s", i, got[i], want[i])
 		}
+	}
+}
+
+// LOAD DATA LOCAL turns the errors of an INSERT into warnings, so the bulk
+// path once stored 0 for text in a number column, cut long strings and
+// dropped duplicate keys, all with a successful run. Each of these rows must
+// fail the write with what an INSERT says, and leave the table as it was.
+func TestMySQLBulkRefusesWhatAnInsertRefuses(t *testing.T) {
+	uri := mysqlTestURI(t)
+	db := openMySQLForTest(t, uri)
+	good := common.DataRow{"id": 2, "n": "7", "v": "ok"}
+
+	for _, tc := range []struct {
+		name string
+		row  common.DataRow
+		want string // what MySQL says; empty when it stores the row
+		load string // what it says of a load, when that differs
+	}{
+		{"text in a number column", common.DataRow{"id": 3, "n": "a", "v": "x"}, "Incorrect integer value: 'a' for column 'n'", ""},
+		{"an empty string in a number column", common.DataRow{"id": 3, "n": "", "v": "x"}, "Incorrect integer value: '' for column 'n'", ""},
+		{"a string that is too long", common.DataRow{"id": 3, "n": 1, "v": "123456"}, "Data too long for column 'v'", "Data truncated for column 'v'"},
+		{"a number out of range", common.DataRow{"id": 3, "n": int64(3000000000), "v": "x"}, "Out of range value for column 'n'", ""},
+		{"a key that is already there", common.DataRow{"id": 1, "n": 1, "v": "x"}, "Duplicate entry '1' for key", ""},
+		{"a key twice in the rows", common.DataRow{"id": 2, "n": 1, "v": "x"}, "Duplicate entry '2' for key", ""},
+		{"a null in a not null column", common.DataRow{"id": 3, "n": 1, "v": nil}, "Column 'v' cannot be null", "NULL supplied to NOT NULL column 'v'"},
+		{"a number that is rounded", common.DataRow{"id": 3, "n": "7.6", "v": "x"}, "", ""},
+		{"spaces past the end of the column", common.DataRow{"id": 3, "n": 1, "v": "1234    "}, "", ""},
+		{"a null for the server to number", common.DataRow{"id": nil, "n": 1, "v": "x"}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := &common.DataSet{Columns: []string{"id", "n", "v"}, Rows: []common.DataRow{good, tc.row}}
+			cfg := SQLGenConfig{Dialect: "mysql", Table: "bulk_refuse", Mode: ModeAppend}
+			reset := func() {
+				t.Helper()
+				for _, stmt := range []string{
+					"DROP TABLE IF EXISTS bulk_refuse",
+					"CREATE TABLE bulk_refuse (id INT AUTO_INCREMENT PRIMARY KEY, n INT, v VARCHAR(5) NOT NULL)",
+					"INSERT INTO bulk_refuse VALUES (1, 1, 'old')",
+				} {
+					if _, err := db.Exec(stmt); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			t.Cleanup(func() { db.Exec("DROP TABLE IF EXISTS bulk_refuse") })
+
+			reset()
+			stmt, err := GenerateSQL(cfg, ds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, insertErr := ExecuteSQL(uri, stmt)
+
+			reset()
+			before := mysqlComLoad(t, uri)
+			_, loadErr := bulkWriteRows(loadBatchesToMySQL, uri, cfg, ds)
+			if after := mysqlComLoad(t, uri); after <= before {
+				t.Fatal("the rows did not take LOAD DATA, so this proves nothing")
+			}
+
+			wantRows := 3
+			if tc.want != "" {
+				wantRows = 1
+				for _, got := range []struct {
+					path, want string
+					err        error
+				}{{"INSERT", tc.want, insertErr}, {"LOAD DATA", cmp.Or(tc.load, tc.want), loadErr}} {
+					if got.err == nil || !strings.Contains(got.err.Error(), got.want) {
+						t.Errorf("%s gave %v, want %q", got.path, got.err, got.want)
+					} else if !isRowDataError(got.err) {
+						t.Errorf("the error of %s is not seen as one row's fault: %v", got.path, got.err)
+					}
+				}
+			} else if insertErr != nil || loadErr != nil {
+				t.Errorf("INSERT gave %v and LOAD DATA %v, want both to store the row", insertErr, loadErr)
+			}
+			var n int
+			if err := db.QueryRow("SELECT COUNT(*) FROM bulk_refuse").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n != wantRows {
+				t.Errorf("the table has %d rows, want %d", n, wantRows)
+			}
+		})
+	}
+}
+
+// A server that is not strict stores a changed value on an INSERT as well,
+// so the load does too. It never leaves a row out.
+func TestMySQLBulkOnALenientServer(t *testing.T) {
+	uri := mysqlTestURI(t)
+	separator := "?"
+	if strings.Contains(uri, "?") {
+		separator = "&"
+	}
+	lenient := uri + separator + "sql_mode=%27%27"
+	db := openMySQLForTest(t, uri)
+	t.Cleanup(func() { db.Exec("DROP TABLE IF EXISTS bulk_lenient") })
+	for _, stmt := range []string{
+		"DROP TABLE IF EXISTS bulk_lenient",
+		"CREATE TABLE bulk_lenient (id INT PRIMARY KEY, n INT)",
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := SQLGenConfig{Dialect: "mysql", Table: "bulk_lenient", Mode: ModeAppend}
+	write := func(rows ...common.DataRow) error {
+		_, err := bulkWriteRows(loadBatchesToMySQL, lenient, cfg, &common.DataSet{Columns: []string{"id", "n"}, Rows: rows})
+		return err
+	}
+	if err := write(common.DataRow{"id": 1, "n": "a"}); err != nil {
+		t.Errorf("a changed value failed the write on a server that allows it: %v", err)
+	}
+	err := write(common.DataRow{"id": 2, "n": "b"}, common.DataRow{"id": 1, "n": 5})
+	if err == nil || !strings.Contains(err.Error(), "stored 1 of 2 rows") {
+		t.Errorf("a dropped row gave %v, want an error", err)
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM bulk_lenient").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("the table has %d rows, want the 1 of the first write", n)
 	}
 }
 
