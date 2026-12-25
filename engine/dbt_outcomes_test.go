@@ -190,6 +190,7 @@ func TestDBTWithoutArtifactsStillReports(t *testing.T) {
 	}
 	defer st.Close()
 	r := &Runner{ctx: nil, store: st, run: &models.Run{ID: "no-artifacts"}}
+	t.Cleanup(r.flushLogs)
 
 	// A directory with no target/ at all.
 	summary, ok := r.recordDBTModelOutcomesFromProject(
