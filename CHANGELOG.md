@@ -18,6 +18,9 @@ reconstruct from git archaeology.
   declared with at most 38 digits. The condition of an `if` can compare numbers, ask whether
   one is null, and use `and`, `or` and `not`. Until now one of these moved the whole transform
   to the engine. #331. _hc12r_
+- **`replace_values` on a text column runs in the database** when the segment does. A mapping
+  with a backslash or a control character stays in the engine, as does one with letters beyond
+  ASCII on MySQL. #331. _hc12r_
 
 ### Changed
 
@@ -50,6 +53,8 @@ reconstruct from git archaeology.
   copies now. It is slower than the database, and nothing changes when the types are the
   same, or both whole numbers, decimals or text. **If you have a pipeline that copies between
   two types on one server, check what it stores after the update.** #1271. _hc12r_
+- **A filter on a column of PostgreSQL's one-byte `"char"` type no longer fails** when it runs
+  in the database. _hc12r_
 - **A filter on a PostgreSQL `char(n)` keeps the same rows everywhere.** The server ignores
   the spaces at its end when it compares it, and the engine does not. Such a filter runs in
   the engine now, so `f = x` on a `char(6)` no longer matches: trim the column first. #1271.

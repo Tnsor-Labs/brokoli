@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -32,11 +33,10 @@ import (
 //
 // Compiled: drop_columns and rename_columns, which move and remove columns
 // without inspecting a value; filters, where the column types allow it;
-// apply_function's trim on a text column; and add_column with +, -, *, /,
-// abs, ceil, floor, coalesce and if on numbers (see text_expression_sql.go). upper, lower and title change
-// letters by rules of their own on each side (#326), and replace_values is
-// not compiled yet; see TestTransformSQLPrefixDifferential for what it would
-// have to account for.
+// apply_function's trim and replace_values on a text column; and add_column
+// with +, -, *, /, abs, ceil, floor, coalesce and if on numbers (see
+// text_expression_sql.go). upper, lower and title change letters by rules of
+// their own on each side (#326).
 type prefixSQL struct {
 	// Query is a SELECT wrapping the source query.
 	Query string
@@ -73,6 +73,11 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 	}
 
 	var wheres, requires []string
+	require := func(query string) {
+		if !slices.Contains(requires, query) {
+			requires = append(requires, query)
+		}
+	}
 
 	// projected is an output column and the expression that computes it.
 	type projected struct {
@@ -172,7 +177,24 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 					return prefixSQL{}, false
 				}
 				cols[i].Ident = trimmer.TrimText(c.Ident, trimmedSpace())
-				requires = []string{trimmer.ReadsCharsSQL(trimmedSpace())}
+				require(trimmer.ReadsCharsSQL(trimmedSpace()))
+			}
+
+		case "replace_values", "replace":
+			if len(rule.Mapping) == 0 {
+				return prefixSQL{}, false
+			}
+			for i, c := range cols {
+				if c.out != rule.Column {
+					continue
+				}
+				// As for a trim, any other type is looked up by its text.
+				if c.Kind != kindText {
+					return prefixSQL{}, false
+				}
+				if cols[i].Ident, ok = replaceTextSQL(c.Ident, rule.Mapping, d, require); !ok {
+					return prefixSQL{}, false
+				}
 			}
 
 		case "add_column":
@@ -226,6 +248,47 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 		Kinds:    outKinds,
 		Requires: requires,
 	}, true
+}
+
+// replaceTextSQL is a text column with the values of a mapping replaced. The
+// column is made text first: PostgreSQL would cut a replacement to what a name
+// holds, or to one letter for a "char".
+func replaceTextSQL(ident string, mapping map[string]string, d dbdialect.Dialect, require func(query string)) (string, bool) {
+	literal := func(s string) (string, bool) {
+		if strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == '\\' || r == unicode.ReplacementChar }) {
+			return "", false // a server's settings decide on how it reads some of these
+		}
+		if strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) {
+			reader, ok := d.(dbdialect.TextTrimmer)
+			if !ok {
+				return "", false
+			}
+			require(reader.ReadsCharsSQL(s))
+		}
+		return d.QuoteLiteral(s), true
+	}
+	text := d.CastToText(ident)
+	var whens strings.Builder
+	null := ""
+	for _, from := range slices.Sorted(maps.Keys(mapping)) {
+		key, ok := literal(from)
+		if !ok {
+			return "", false
+		}
+		to, ok := literal(mapping[from])
+		if !ok {
+			return "", false
+		}
+		if from == nilRendering {
+			null = "WHEN " + ident + " IS NULL THEN " + to + " "
+		}
+		whens.WriteString(" WHEN " + key + " THEN " + to)
+	}
+	expr := "CASE " + d.ByteOrderedText(text) + whens.String() + " ELSE " + text + " END"
+	if null != "" {
+		expr = "CASE " + null + "ELSE " + expr + " END"
+	}
+	return "(" + expr + ")", len(expr) <= maxCompiledExpression
 }
 
 // trimmedSpace is every character strings.TrimSpace removes, so that a
