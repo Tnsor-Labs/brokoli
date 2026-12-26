@@ -287,8 +287,8 @@ var prefixDiffCorpus = []prefixDiffCase{
 	{
 		name:     "add_column with a function",
 		rules:    []TransformRule{{Type: "add_column", Name: "n", Expression: "round(id / 3, 1)"}},
-		compiled: no(),
-		why:      because("the engine rounds the decimal form of a number; no function here is proven equal yet"),
+		compiled: onlyPostgres(),
+		why:      because("the engine rounds the decimal form of a number, and this server drops digits when it makes one of a double"),
 	},
 	{
 		name:     "add_column that can leave the range of a double",

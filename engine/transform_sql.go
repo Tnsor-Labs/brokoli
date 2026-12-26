@@ -34,7 +34,7 @@ import (
 // Compiled: drop_columns and rename_columns, which move and remove columns
 // without inspecting a value; filters, where the column types allow it;
 // apply_function's trim and replace_values on a text column; and add_column
-// with +, -, *, /, abs, ceil, floor, coalesce and if on numbers (see
+// with +, -, *, /, abs, ceil, floor, round, coalesce and if on numbers (see
 // text_expression_sql.go). upper, lower and title change letters by rules of
 // their own on each side (#326).
 type prefixSQL struct {
@@ -206,7 +206,7 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 			if rule.Name == "" || slices.Contains(names, rule.Name) {
 				return prefixSQL{}, false
 			}
-			ref, ok := compileTextExpression(rule.Expression, names, refs(), d)
+			ref, ok := compileTextExpression(rule.Expression, names, sqlScope{Dialect: d, cols: refs(), require: require})
 			if !ok {
 				return prefixSQL{}, false
 			}

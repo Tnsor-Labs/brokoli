@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
 
@@ -78,7 +80,11 @@ func runAddColumnDifferential(t *testing.T, db *sql.DB, uri, dialect, decimal, e
 		if depth == 0 || random.IntN(5) == 0 {
 			return oneOf(leaves...)
 		}
-		switch random.IntN(10) {
+		switch random.IntN(12) {
+		case 2:
+			if dialect == "postgres" {
+				return "round(" + expression(depth-1) + oneOf("", ", 2", ", 15", ", 7 - 3") + ")"
+			}
 		case 0:
 			return "if(" + condition(depth-1) + ", " + expression(depth-1) + oneOf("", ", null", ", "+expression(depth-1)) + ")"
 		case 1:
@@ -102,8 +108,17 @@ func runAddColumnDifferential(t *testing.T, db *sql.DB, uri, dialect, decimal, e
 		{Type: "add_column", Name: "own_product", Expression: "own * 3"},
 		{Type: "add_column", Name: "own_order", Expression: "if(own < 0.2, 1, 2)"},
 	}
+	if dialect == "postgres" {
+		// Halves, what is just below one, and the digits past a double's.
+		for i, e := range []string{"s + 0.5", "s - 0.5", "s * 0.49999999999999994", "s * 1.005", "s * 2.675", "s * 0.285", "s * 1.115", "s * 4503599627370497.5", "own * 1.005", "s * -0.3"} {
+			for j, places := range []string{"", ", 1", ", 2", ", 3", ", 14"} {
+				rules = append(rules, TransformRule{Type: "add_column", Name: fmt.Sprintf("round_%d_%d", i, j), Expression: "round(" + e + places + ")"})
+			}
+		}
+	}
+	first := len(rules)
 	tried := 0
-	for len(rules) < 300 {
+	for len(rules) < first+300 {
 		if tried++; tried > 3000 {
 			t.Fatalf("only %d of %d expressions compiled", len(rules), tried)
 		}
@@ -162,6 +177,7 @@ func TestCompileTextExpressionRefuses(t *testing.T) {
 		"t": {Ident: `"t"`, Kind: kindText}, "b": {Ident: `"b"`},
 	}
 	names := []string{"i", "f", "n", "d", "t", "b"}
+	scope := sqlScope{Dialect: d, cols: cols, require: func(string) {}}
 	for expr, want := range map[string]bool{
 		"i * 2":                              true,
 		"d / i":                              true,
@@ -185,7 +201,22 @@ func TestCompileTextExpressionRefuses(t *testing.T) {
 		"floor(f)":                           false,
 		"abs(t)":                             false,
 		"abs(i % 2)":                         false,
-		"round(d)":                           false,
+		"round(d)":                           true,
+		"round(i / 3, 2)":                    true,
+		"round(d, 3 - 1)":                    true,
+		"round(d, -2)":                       false,
+		"round(d, '2')":                      true,
+		"round(d, i)":                        false,
+		"round(d, coalesce(i, 2))":           false,
+		"round(d, 1.5)":                      false, // always null
+		"round(d, 16)":                       false,
+		"round(d, null)":                     false,
+		"round(f)":                           false,
+		"round(t, 2)":                        false,
+		"round(i * 1e275, 10)":               false, // past the largest double on the way
+		"1e255 / round(d, 2) * i":            true,  // a rounded number is at least 0.01
+		"1e255 / round(d, 15) * i":           false,
+		"round(1e-200 * i) * 1e299 * 100":    false, // and can be larger than what it was
 		"1e290 / floor(d)":                   true,  // not closer to zero than 1
 		"1e200 * 1e99 * ceil(1e-90 * i) * i": false, // ceil can give 1
 		"i * " + strings.Repeat("(i - ", 150) + "i" + strings.Repeat(")", 150): true,
@@ -215,7 +246,7 @@ func TestCompileTextExpressionRefuses(t *testing.T) {
 		"1 / if(i > 2, i, 1e-280) * 1e20":                                      false,
 		"if(null = i, 1)":                                                      true,
 	} {
-		if _, got := compileTextExpression(expr, names, cols, d); got != want {
+		if _, got := compileTextExpression(expr, names, scope); got != want {
 			t.Errorf("%.40s: compiled is %v, want %v", expr, got, want)
 		}
 	}
@@ -231,6 +262,36 @@ func TestAFilterOnAPassedOnValueIsNotCompiled(t *testing.T) {
 		}, "SELECT d FROM t", []string{"d"}, "postgres", kinds)
 		if got != want {
 			t.Errorf("%s: compiled is %v, want %v", expr, got, want)
+		}
+	}
+}
+
+// With this setting PostgreSQL writes a double with 15 digits, and a number
+// rounded from that text can be another one.
+func TestRoundRunsInTheEngineWhenDoublesAreCut(t *testing.T) {
+	uri := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
+	if uri == "" {
+		t.Skip("BROKOLI_TEST_POSTGRES_URL not set")
+	}
+	at, err := url.Parse(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := at.RawQuery
+	transform := models.Node{ID: "clean", Type: models.NodeTypeTransform, Config: map[string]any{"rules": []any{
+		map[string]any{"type": "add_column", "name": "r", "expression": "if(round(i / 3, 2) > 1, 1, 2)"},
+	}}}
+	r := &Runner{ctx: context.Background(), pipe: &models.Pipeline{
+		Nodes: []models.Node{transform, {ID: "save", Type: models.NodeTypeSinkDB}},
+		Edges: []models.Edge{{From: "clean", To: "save"}},
+	}}
+	for setting, want := range map[string]bool{"": true, "&extra_float_digits=3": true, "&extra_float_digits=0": false} {
+		at.RawQuery = options + setting
+		_, got := r.composeTransformOntoTableRef(transform, &TableRef{
+			ConnURI: at.String(), Query: "SELECT 5::bigint AS i", Columns: []string{"i"}, Dialect: "postgres",
+		})
+		if got != want {
+			t.Errorf("with %q it is pushed down: %v, want %v", setting, got, want)
 		}
 	}
 }

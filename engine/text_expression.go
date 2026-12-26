@@ -61,6 +61,8 @@ type expressionNode struct {
 	text bool
 	null bool // the literal null
 
+	constant bool // eval reads no row
+
 	// Its SQL, for a part that is a number and for one that is true or false.
 	// Both are nil when only the engine can evaluate it.
 	sql  sqlForm
@@ -370,7 +372,7 @@ func (p *expressionParser) number(rest string) (expressionNode, error) {
 
 func literalNode(v any) expressionNode {
 	_, text := v.(string)
-	return expressionNode{eval: func(common.DataRow) any { return v }, text: text, null: v == nil, sql: literalSQL(v), cond: truthSQL(v)}
+	return expressionNode{eval: func(common.DataRow) any { return v }, text: text, null: v == nil, constant: true, sql: literalSQL(v), cond: truthSQL(v)}
 }
 
 // arithmetic builds the node of one operator. Its result is null when an
@@ -393,7 +395,7 @@ func arithmetic(op string, left, right expressionNode) (expressionNode, error) {
 		apply = math.Mod
 	}
 	l, r := left.eval, right.eval
-	return expressionNode{sql: arithmeticSQL(op, left.sql, right.sql), eval: func(row common.DataRow) any {
+	return expressionNode{constant: left.constant && right.constant, sql: arithmeticSQL(op, left.sql, right.sql), eval: func(row common.DataRow) any {
 		a, aok := toFloat(l(row))
 		b, bok := toFloat(r(row))
 		if !aok || !bok {
@@ -496,19 +498,19 @@ var expressionFunctions = map[string]expressionFunction{
 	"lower":  ofText(true, func(s string) any { return strings.ToLower(s) }),
 	"trim":   ofText(true, func(s string) any { return strings.TrimSpace(s) }),
 	"length": ofText(false, func(s string) any { return utf8.RuneCountInString(s) }),
-	"round": {least: 1, most: 2, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
+	"round": {least: 1, most: 2, sql: roundSQL, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
 		return func(row common.DataRow) any {
 			x, ok := toFloat(args[0](row))
 			if !ok {
 				return nil
 			}
-			places := 0.0
+			places := 0
 			if len(args) == 2 {
-				if places, ok = toFloat(args[1](row)); !ok || places != math.Trunc(places) || math.Abs(places) > 15 {
+				if places, ok = roundingPlaces(args[1](row)); !ok {
 					return nil
 				}
 			}
-			return finite(roundTo(x, int(places)))
+			return finite(roundTo(x, places))
 		}
 	}},
 	"coalesce": {least: 1, most: -1, yields: 1, sql: coalesceSQL, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
@@ -541,10 +543,20 @@ var expressionFunctions = map[string]expressionFunction{
 	}},
 }
 
+// roundingPlaces reads the second argument of round. ok is false for one that
+// makes the result null.
+func roundingPlaces(v any) (places int, ok bool) {
+	f, ok := toFloat(v)
+	return int(f), ok && f == math.Trunc(f) && math.Abs(f) <= 15
+}
+
 // roundTo rounds half away from zero, as SQL does. It rounds the decimal
 // form of x, so 1.005 to two places is 1.01 and not the 1 that its binary
 // value, slightly below, would give.
 func roundTo(x float64, places int) float64 {
+	if places >= 0 && math.Abs(x) >= wholeFrom(places) {
+		return x
+	}
 	shifted, err := strconv.ParseFloat(shiftDecimal(x, places), 64)
 	if err != nil {
 		return x
@@ -553,8 +565,12 @@ func roundTo(x float64, places int) float64 {
 	if err != nil {
 		return x
 	}
-	return f
+	return f + 0 // and not -0, for -0.3
 }
+
+// wholeFrom is the size from which on a double has no digits after that many
+// places.
+func wholeFrom(places int) float64 { return (1 << doubleDigits) / math.Pow10(places) }
 
 // shiftDecimal writes x with its decimal exponent moved by places.
 func shiftDecimal(x float64, places int) string {

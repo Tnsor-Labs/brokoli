@@ -91,6 +91,18 @@ func (p postgres) ReadsCharsSQL(chars string) string {
 	return fmt.Sprintf("SELECT char_length(%s) = %d", p.QuoteLiteral(chars), utf8.RuneCountInString(chars))
 }
 
+// DoubleToDecimal goes through text, since a cast of a double to NUMERIC keeps
+// 15 digits only.
+func (p postgres) DoubleToDecimal(expr string) string {
+	return "CAST(" + p.CastToText(expr) + " AS NUMERIC)"
+}
+
+// KeepsDoublesSQL is false before PostgreSQL 12, and with an
+// extra_float_digits of 0 or less.
+func (p postgres) KeepsDoublesSQL() string {
+	return "SELECT " + p.CastToText(p.CastToFloat("0.1")) + " = '0.1' AND " + p.CastToText(p.CastToFloat("0.30000000000000004")) + " = '0.30000000000000004'"
+}
+
 // SameServer reports whether two resolved URIs address the same database on
 // the same Postgres server.
 //

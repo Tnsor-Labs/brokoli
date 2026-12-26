@@ -18,6 +18,9 @@ reconstruct from git archaeology.
   declared with at most 38 digits. The condition of an `if` can compare numbers, ask whether
   one is null, and use `and`, `or` and `not`. Until now one of these moved the whole transform
   to the engine. #331. _hc12r_
+- **`round` of an `add_column` runs in the database** on PostgreSQL 12 or newer, with a fixed
+  number of places from 0 to 15. MySQL drops digits when it makes a decimal of a double, so
+  there it stays in the engine. #331. _hc12r_
 - **`replace_values` on a text column runs in the database** when the segment does. A mapping
   with a backslash or a control character stays in the engine, as does one with letters beyond
   ASCII on MySQL. #331. _hc12r_
@@ -76,6 +79,8 @@ reconstruct from git archaeology.
   `add_column` gave null, and a `min`, `max` or `range` quality check passed whatever the
   values were, all without an error. In ClickHouse only `Int64` was right. **If you have one
   of these rules on such a column, check its earlier results.** #1272. _hc12r_
+- **`round(-0.3)` in an `add_column` is 0 and not -0.** A number too large to have digits at
+  the place it is rounded to is now left as it is. _hc12r_
 - **A `BIGINT UNSIGNED` above 2^63 keeps its digits.** The engine rounded it, or failed to
   write it, once the rows had been stored between two nodes or passed through a `code` node.
   #1272. _hc12r_
