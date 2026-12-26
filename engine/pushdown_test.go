@@ -127,6 +127,17 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 			destColumns: "city text, mean numeric",
 		},
 		{
+			name:  "with computed text",
+			query: "SELECT id, city, note FROM brokoli_pd_src",
+			rules: []TransformRule{
+				{Type: "add_column", Name: "kind", Expression: "if(city = 'city3', 'third', coalesce(note, 'none'))"},
+				{Type: "add_column", Name: "label", Expression: "concat(trim(city), ' / ', id)"},
+				{Type: "filter_rows", Condition: "kind != none"},
+			},
+			wantPushed:  true,
+			destColumns: "id bigint, city text, note text, kind text, label varchar(80)",
+		},
+		{
 			name:  "with a computed column",
 			query: "SELECT id, amount::numeric(12,2) AS amount FROM brokoli_pd_src",
 			rules: []TransformRule{

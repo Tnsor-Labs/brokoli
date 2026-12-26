@@ -11,6 +11,14 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **Text in an `add_column` runs in the database** when the segment does: a constant such as
+  `shop-a`, `if(status = 'paid', amount, 0)`, `if(total >= 1000, 'large', 'small')`, and
+  `coalesce(note, 'none')`. On PostgreSQL so do `concat`, `trim` and a `+` that joins text.
+  Until now one of these moved every row to the engine and back. `docs/add-column.md` lists
+  what stays there. #331. _hc12r_
+
 ## [0.34.0] - 2026-12-26
 
 ### Added

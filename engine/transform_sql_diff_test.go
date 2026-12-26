@@ -275,8 +275,8 @@ var prefixDiffCorpus = []prefixDiffCase{
 	{
 		name:     "add_column that joins text",
 		rules:    []TransformRule{{Type: "add_column", Name: "n", Expression: "id + 1"}},
-		compiled: no(),
-		why:      because("a + on its own joins text, in the engine's spelling of each value"),
+		compiled: onlyPostgres(),
+		why:      because("a joined text past max_allowed_packet is null on this server, without an error"),
 	},
 	{
 		name:     "add_column on text that may be a number",

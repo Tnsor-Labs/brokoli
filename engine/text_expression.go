@@ -31,8 +31,9 @@ import (
 // is text by its form: a quoted string, or a function that returns text.
 type textExpression struct {
 	eval    func(common.DataRow) any
-	columns []string // the columns it reads, each once
-	sql     sqlForm  // nil when only the engine can evaluate it
+	columns []string    // the columns it reads, each once
+	sql     sqlForm     // nil when it cannot be a number that the database computes
+	str     sqlTextForm // the same for a text
 }
 
 // parseTextExpression parses expr against the columns the rows have. It
@@ -52,7 +53,7 @@ func parseTextExpression(expr string, columns []string) (*textExpression, error)
 	if !p.computes && (len(p.columns) == 0 || !p.structured) {
 		return nil, errors.New("not a computation")
 	}
-	return &textExpression{eval: n.eval, columns: p.columns, sql: n.sql}, nil
+	return &textExpression{eval: n.eval, columns: p.columns, sql: n.sql, str: n.str}, nil
 }
 
 // expressionNode is one parsed part. text says it is text by its form.
@@ -63,9 +64,10 @@ type expressionNode struct {
 
 	constant bool // eval reads no row
 
-	// Its SQL, for a part that is a number and for one that is true or false.
-	// Both are nil when only the engine can evaluate it.
+	// Its SQL, for a part that is a number, a text, and true or false. All
+	// are nil when only the engine can evaluate it.
 	sql  sqlForm
+	str  sqlTextForm
 	cond sqlCondition
 }
 
@@ -232,7 +234,7 @@ func (p *expressionParser) compare() (expressionNode, error) {
 			return holds(1)
 		}}, nil
 	}
-	return expressionNode{cond: compareSQL(op, left.sql, right.sql), eval: func(row common.DataRow) any {
+	return expressionNode{cond: compareSQL(op, left, right), eval: func(row common.DataRow) any {
 		lv, rv := l(row), r(row)
 		if lv == nil || rv == nil {
 			return nil
@@ -341,7 +343,7 @@ func (p *expressionParser) primary() (expressionNode, error) {
 			if !slices.Contains(p.columns, name) {
 				p.columns = append(p.columns, name)
 			}
-			return expressionNode{eval: func(row common.DataRow) any { return row[name] }, sql: columnSQL(name)}, nil
+			return expressionNode{eval: func(row common.DataRow) any { return row[name] }, sql: columnSQL(name), str: columnTextSQL(name)}, nil
 		}
 	}
 	for keyword, value := range map[string]any{"true": true, "false": false, "null": nil} {
@@ -372,7 +374,7 @@ func (p *expressionParser) number(rest string) (expressionNode, error) {
 
 func literalNode(v any) expressionNode {
 	_, text := v.(string)
-	return expressionNode{eval: func(common.DataRow) any { return v }, text: text, null: v == nil, constant: true, sql: literalSQL(v), cond: truthSQL(v)}
+	return expressionNode{eval: func(common.DataRow) any { return v }, text: text, null: v == nil, constant: true, sql: literalSQL(v), str: literalTextSQL(v), cond: truthSQL(v)}
 }
 
 // arithmetic builds the node of one operator. Its result is null when an
@@ -415,7 +417,7 @@ func finite(f float64) any {
 }
 
 func joinText(parts ...expressionNode) expressionNode {
-	return expressionNode{text: true, eval: func(row common.DataRow) any {
+	return expressionNode{text: true, str: joinTextSQL(parts), eval: func(row common.DataRow) any {
 		var b strings.Builder
 		for _, part := range parts {
 			v := part.eval(row)
@@ -463,7 +465,12 @@ type expressionFunction struct {
 	text        bool // it returns text
 	yields      int  // it may return its arguments from this one on, counted from 1
 	build       func(args []func(common.DataRow) any) func(common.DataRow) any
-	sql         func(args []expressionNode) sqlForm // nil when only the engine can evaluate it
+
+	// Its SQL, as in expressionNode. choice is for one that gives one of
+	// several values, as it is, whether numbers or text.
+	sql    func(args []expressionNode) sqlForm
+	str    func(args []expressionNode) sqlTextForm
+	choice func(args []expressionNode) sqlChoice
 }
 
 // ofNumber and ofText build functions of one value, null for null.
@@ -490,13 +497,19 @@ func ofText(returnsText bool, f func(string) any) expressionFunction {
 	}}
 }
 
+var trimFunction = func() expressionFunction {
+	fn := ofText(true, func(s string) any { return strings.TrimSpace(s) })
+	fn.str = trimTextSQL
+	return fn
+}()
+
 var expressionFunctions = map[string]expressionFunction{
 	"abs":    ofNumber(math.Abs, "ABS"),
 	"ceil":   ofNumber(math.Ceil, "CEIL"),
 	"floor":  ofNumber(math.Floor, "FLOOR"),
 	"upper":  ofText(true, func(s string) any { return strings.ToUpper(s) }),
 	"lower":  ofText(true, func(s string) any { return strings.ToLower(s) }),
-	"trim":   ofText(true, func(s string) any { return strings.TrimSpace(s) }),
+	"trim":   trimFunction,
 	"length": ofText(false, func(s string) any { return utf8.RuneCountInString(s) }),
 	"round": {least: 1, most: 2, sql: roundSQL, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
 		return func(row common.DataRow) any {
@@ -513,7 +526,7 @@ var expressionFunctions = map[string]expressionFunction{
 			return finite(roundTo(x, places))
 		}
 	}},
-	"coalesce": {least: 1, most: -1, yields: 1, sql: coalesceSQL, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
+	"coalesce": {least: 1, most: -1, yields: 1, choice: coalesceSQL, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
 		return func(row common.DataRow) any {
 			for _, arg := range args {
 				if v := arg(row); v != nil {
@@ -523,14 +536,14 @@ var expressionFunctions = map[string]expressionFunction{
 			return nil
 		}
 	}},
-	"concat": {least: 1, most: -1, text: true, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
+	"concat": {least: 1, most: -1, text: true, str: joinTextSQL, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
 		parts := make([]expressionNode, len(args))
 		for i, arg := range args {
 			parts[i].eval = arg
 		}
 		return joinText(parts...).eval
 	}},
-	"if": {least: 2, most: 3, yields: 2, sql: ifSQL, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
+	"if": {least: 2, most: 3, yields: 2, choice: ifSQL, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
 		return func(row common.DataRow) any {
 			if yes, _ := truth(args[0](row)); yes {
 				return args[1](row)
@@ -614,6 +627,13 @@ func (p *expressionParser) call(name string, fn expressionFunction) (expressionN
 	node := expressionNode{eval: fn.build(args), text: text}
 	if fn.sql != nil {
 		node.sql = fn.sql(nodes)
+	}
+	if fn.str != nil {
+		node.str = fn.str(nodes)
+	}
+	if fn.choice != nil {
+		choice := fn.choice(nodes)
+		node.sql, node.str = choice.number(), choice.text()
 	}
 	return node, nil
 }

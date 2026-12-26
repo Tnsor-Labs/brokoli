@@ -91,6 +91,10 @@ func (p postgres) ReadsCharsSQL(chars string) string {
 	return fmt.Sprintf("SELECT char_length(%s) = %d", p.QuoteLiteral(chars), utf8.RuneCountInString(chars))
 }
 
+func (postgres) JoinTextSQL(parts []string) string {
+	return "(" + strings.Join(parts, " || ") + ")"
+}
+
 // DoubleToDecimal goes through text, since a cast of a double to NUMERIC keeps
 // 15 digits only.
 func (p postgres) DoubleToDecimal(expr string) string {

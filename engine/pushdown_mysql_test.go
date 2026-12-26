@@ -66,6 +66,16 @@ func TestPushdownWritesTheSameRowsAsTheEngineMySQL(t *testing.T) {
 			destColumns: "id BIGINT, city TEXT, amount DECIMAL(13,2), note TEXT",
 		},
 		{
+			name:  "with computed text",
+			query: "SELECT id, city, note FROM brokoli_pd_src",
+			rules: []TransformRule{
+				{Type: "add_column", Name: "kind", Expression: "if(city = 'city3', 'third', coalesce(note, 'none'))"},
+				{Type: "filter_rows", Condition: "kind != none"},
+			},
+			wantPushed:  true,
+			destColumns: "id BIGINT, city TEXT, note TEXT, kind VARCHAR(80)",
+		},
+		{
 			name:        "with a filter node",
 			filter:      map[string]any{"op": "gte", "left": nativeColumn("id"), "right": nativeLiteralExpr(4000)},
 			wantPushed:  true,

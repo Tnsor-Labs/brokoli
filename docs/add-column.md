@@ -154,13 +154,27 @@ An expression can be part of that when it uses only `+`, `-`, `*`, `/`, `abs`,
 columns, and on decimal columns declared with at most 38 digits, such as
 `numeric(12, 2)`. The condition of an `if` can compare such numbers, ask
 whether one is null, and use `and`, `or` and `not`. On PostgreSQL 12 or newer,
-`round` can be part of it too, with a fixed number of places from 0 to 15. A
-result that is true or false, or text, is not part of it, and neither is a
-filter on a column that `coalesce` or `if` took from another one as it is. The
+`round` can be part of it too, with a fixed number of places from 0 to 15. The
 result has to go into a `double precision` column (`DOUBLE` on MySQL) or, on
 PostgreSQL 12 or newer, into a `numeric` one: a database rounds a double that
-goes into any other type. A transform with anything else in it runs in the
-engine, and gives the same values.
+goes into any other type.
+
+Text columns and quoted text can be part of it as well:
+
+| Expression | PostgreSQL | MySQL |
+| --- | --- | --- |
+| `if(status = 'paid', amount, 0)`: `=` or `!=` with a word | yes | yes |
+| `if(total >= 1000, 'large', 'small')`, `coalesce(note, 'none')` | yes | yes |
+| `concat(country, '-', id)`, `+` that joins text, `trim(code)` | yes | no |
+| `status = '10'`, `status < 'b'`, or one column with another | no | no |
+| `upper`, `lower`, `length`, a joined text with a calculated number in it | no | no |
+
+A comparison with text that looks like a number stays in the engine, because
+`'10'` equals `'10.0'` there and not in a database.
+
+A result that is true or false is not part of it, and neither is a filter on a
+column that `coalesce` or `if` took from a number column as it is. A transform
+with anything else in it runs in the engine, and gives the same values.
 
 ## Limits
 
