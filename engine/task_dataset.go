@@ -259,7 +259,8 @@ func writeTaskInputDataset(dir string, input *common.DataSet) (string, error) {
 }
 
 // encodeTaskRows writes the rows of a task's input. A cell of bytes has the
-// form a task's contract gives it, {"$bptd":"bytes",...} (ADR-032 section 4).
+// form a task's contract gives it, {"$bptd":"bytes",...} (ADR-032 section 4),
+// and a NaN or an infinity is its text, as in every other place.
 // EncodeNDJSON would mark an empty dataset in a way that no harness knows.
 func encodeTaskRows(w io.Writer, input *common.DataSet) error {
 	buf := bufio.NewWriterSize(w, encodeBufferSize)
@@ -267,7 +268,7 @@ func encodeTaskRows(w io.Writer, input *common.DataSet) error {
 	enc.SetEscapeHTML(false)
 	for i, row := range input.Rows {
 		row, _ = common.TagBytes(row)
-		if err := enc.Encode(row); err != nil { // Encode writes its own newline
+		if err := common.WriteJSON(row, enc.Encode); err != nil { // Encode writes its own newline
 			return fmt.Errorf("row %d: %w", i, err)
 		}
 	}

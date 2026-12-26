@@ -13,8 +13,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskharness"
 )
 
 // JSON has no number for a NaN, and rows are written as JSON in several places.
@@ -262,4 +264,78 @@ func TestADryRunAndARejectedRowCanHaveANaN(t *testing.T) {
 	if out, err := json.Marshal(results["read"].Rows); err != nil || string(out) != `[{"id":1,"v":1.5},{"id":2,"v":"NaN"},{"id":3,"v":"+Inf"}]` {
 		t.Errorf("the dry run answers %s, %v", out, err)
 	}
+}
+
+// A task declares a number as float64, which is finite by its contract. An
+// input that declares no types gets the text, as a script does.
+func TestATaskWithANaNInItsInput(t *testing.T) {
+	skipIfNoPython3(t)
+	skipIfNoNode(t)
+	ds := &common.DataSet{Columns: []string{"v", "list"}, Rows: []common.DataRow{
+		{"v": 1.5, "list": nil},
+		{"v": math.NaN(), "list": []any{int64(1), math.Inf(-1)}},
+		{"v": math.Inf(1), "list": nil},
+	}}
+	e := newTaskEngine(t)
+	digests := map[string]string{
+		"python": e.bundle(t, "def run(input):\n    return [{**r, 'w': float(r['v'])  > 1} for r in input]\n"),
+		"node":   e.nodeBundle(t, "export function run({ input }) {\n  return input.map((r) => ({ ...r, w: Number(r.v.toString().replace('Inf', 'Infinity')) > 1 }));\n}\n"),
+	}
+	port := func(row map[string]any) map[string]any {
+		return map[string]any{
+			"contract": "brokoli.task-interface/v1",
+			"inputs":   map[string]any{"input": map[string]any{"value": map[string]any{"kind": "dataset", "row": row}}},
+			"outputs":  map[string]any{"result": map[string]any{"value": map[string]any{"kind": "dataset"}}},
+		}
+	}
+	run := func(digest string, row map[string]any) (*common.DataSet, error) {
+		return executeTaskBundle(t.Context(), e.s, nil, taskOrg, "run", "task-"+digest[7:15], digest, map[string]any{}, port(row), nil, nil, ds, 60, taskharness.Handlers{})
+	}
+	for name, digest := range digests {
+		got, err := run(digest, map[string]any{"kind": "unknown"})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var values []any
+		for _, row := range got.Rows {
+			values = append(values, row["v"], row["list"], row["w"])
+		}
+		if text := fmt.Sprint(values); text != "[1.5 <nil> true NaN [1 -Inf] false +Inf <nil> true]" {
+			t.Errorf("%s: %s", name, text)
+		}
+		_, err = run(digest, map[string]any{"kind": "record", "additional_fields": true, "fields": []any{
+			map[string]any{"name": "v", "required": true, "type": map[string]any{"kind": "float64"}},
+		}})
+		if !errors.Is(err, ErrTaskInputContractViolation) || !strings.Contains(err.Error(), "NaN is not a finite number") {
+			t.Errorf("%s, declared: %v", name, err)
+		}
+	}
+
+	t.Run("on a worker", func(t *testing.T) {
+		var staged bytes.Buffer
+		if err := encodeTaskRows(&staged, ds); err != nil {
+			t.Fatal(err)
+		}
+		byReference, err := decodeNDJSONRows(&staged)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, inline, err := taskWorkOrderInput(models.Node{Type: models.NodeTypeTask, Interface: port(map[string]any{"kind": "unknown"})}, ds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent, err := json.Marshal(extensions.RunJob{WorkOrder: &extensions.InstanceWorkOrder{InputRows: inline, ItemRow: inline[1]}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var job extensions.RunJob
+		if err := json.Unmarshal(sent, &job); err != nil {
+			t.Fatal(err)
+		}
+		const want = "[map[list:<nil> v:1.5] map[list:[1 -Inf] v:NaN] map[list:<nil> v:+Inf]]"
+		if a, b := fmt.Sprint(byReference), fmt.Sprint(job.WorkOrder.InputRows); a != want || b != want || fmt.Sprint(job.WorkOrder.ItemRow) != "map[list:[1 -Inf] v:NaN]" {
+			t.Errorf("by reference %s, in the order %s, an item %v", a, b, job.WorkOrder.ItemRow)
+		}
+	})
 }
