@@ -191,6 +191,58 @@ def _find_nonfinite(value, path):
     return None
 
 
+# One encoder: json.dumps with options makes a new one for every row.
+_encode = json.JSONEncoder(separators=(",", ":"), allow_nan=False, default=_write_bytes).encode
+
+_ROWS_AT_ONCE = 100
+
+
+def _ndjson(rows):
+    """Yield the text of the rows, one per line.
+
+    The rows of a list are encoded a hundred at a time, which takes half as
+    long. Any other iterable goes row by row, since it can yield one object
+    again and again with other values in it.
+    """
+    if type(rows) not in (list, tuple):
+        for i, row in enumerate(rows):
+            yield _ndjson_line(i, row)
+        return
+    for start in range(0, len(rows), _ROWS_AT_ONCE):
+        group = rows[start:start + _ROWS_AT_ONCE]
+        text = ""
+        if all(isinstance(row, dict) for row in group):
+            try:
+                text = _encode(group)
+            except Exception:
+                pass  # the row that it is about says so below
+        # Between two rows is "},{". When there are more, one is in a value.
+        if text and text.count("},{") == len(group) - 1:
+            yield text[1:-1].replace("},{", "}\n{") + "\n"
+        else:
+            for i, row in enumerate(group, start):
+                yield _ndjson_line(i, row)
+
+
+def _ndjson_line(i, row):
+    if not isinstance(row, dict):
+        raise TypeError(
+            "task declares a dataset output but row %d is %s; every "
+            "row must be an object" % (i, type(row).__name__)
+        )
+    try:
+        return _encode(row) + "\n"
+    except ValueError:
+        # The encoder refuses a non-finite float and does not say
+        # which. Only then is the row searched for it.
+        bad = _find_nonfinite(row, "result[%d]" % i)
+        if bad is None:
+            raise
+        raise TypeError(
+            "%s is %s, expected a finite number" % (bad[0], bad[1])
+        )
+
+
 def write_dataset_output(staging_dir, rows):
     """Serialize rows to NDJSON in staging_dir and describe them by reference.
 
@@ -212,29 +264,12 @@ def write_dataset_output(staging_dir, rows):
     path = os.path.join(staging_dir, DATASET_FILENAME)
     digest = hashlib.sha256()
     size = 0
-    # One encoder: json.dumps with options makes a new one for every row.
-    encode = json.JSONEncoder(separators=(",", ":"), allow_nan=False, default=_write_bytes).encode
     with open(path, "wb") as f:
-        for i, row in enumerate(rows):
-            if not isinstance(row, dict):
-                raise TypeError(
-                    "task declares a dataset output but row %d is %s; every "
-                    "row must be an object" % (i, type(row).__name__)
-                )
-            try:
-                line = (encode(row) + "\n").encode("utf-8")
-            except ValueError:
-                # The encoder refuses a non-finite float and does not say
-                # which. Only then is the row searched for it.
-                bad = _find_nonfinite(row, "result[%d]" % i)
-                if bad is None:
-                    raise
-                raise TypeError(
-                    "%s is %s, expected a finite number" % (bad[0], bad[1])
-                )
-            f.write(line)
-            digest.update(line)
-            size += len(line)
+        for text in _ndjson(rows):
+            data = text.encode("utf-8")
+            f.write(data)
+            digest.update(data)
+            size += len(data)
     return {
         "kind": "dataset",
         "path": DATASET_FILENAME,

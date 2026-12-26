@@ -102,3 +102,33 @@ func TestANonFiniteNumberIsNamedWhereverItIs(t *testing.T) {
 		}
 	}
 }
+
+// The rows of a list are encoded in groups, and it must not show.
+func TestRowsWrittenInGroups(t *testing.T) {
+	var want strings.Builder
+	for i := range 250 {
+		fmt.Fprintf(&want, `{"id":%d,"text":"a"}`+"\n", i)
+	}
+	plain := want.String()
+	const rows = "[{'id': i, 'text': 'a'} for i in range(250)]"
+	const oneByOne = "def run(input):\n    import __main__\n    __main__._ndjson_line = None\n    return "
+	for name, tc := range map[string]struct{ source, want, failure string }{
+		"a list, never row by row":  {oneByOne + rows, plain, ""},
+		"a tuple, never row by row": {oneByOne + "tuple(" + rows + ")", plain, ""},
+		"one object again and again": {"def run(input):\n    row = {}\n    for i in range(250):\n" +
+			"        row['id'] = i\n        row['text'] = 'a'\n        yield row", plain, ""},
+		"a separator in a text": {"def run(input):\n    rows = " + rows + "\n    rows[120]['text'] = 'x},{y'\n    return rows",
+			strings.Replace(plain, `{"id":120,"text":"a"}`, `{"id":120,"text":"x},{y"}`, 1), ""},
+		"objects in a list": {"def run(input):\n    rows = " + rows + "\n    rows[249]['text'] = [{}, {}]\n    return rows",
+			strings.Replace(plain, `{"id":249,"text":"a"}`, `{"id":249,"text":[{},{}]}`, 1), ""},
+		"empty objects": {"def run(input):\n    return [{}] * 101", strings.Repeat("{}\n", 101), ""},
+		"a NaN":         {"def run(input):\n    rows = " + rows + "\n    rows[150]['text'] = float('nan')\n    return rows", "", "result[150].text is NaN, expected"},
+		"no object":     {"def run(input):\n    rows = " + rows + "\n    rows[230] = [1]\n    return rows", "", "row 230 is list; every row"},
+		"only a number": {"def run(input):\n    return [5]", "", "row 0 is int; every row"},
+	} {
+		got, failure := runOnRows(t, tc.source+"\n", "")
+		if got != tc.want || !strings.Contains(failure, tc.failure) || (failure == "") != (tc.failure == "") {
+			t.Errorf("%s: %d bytes, want %d; failure %q, want %q", name, len(got), len(tc.want), failure, tc.failure)
+		}
+	}
+}
