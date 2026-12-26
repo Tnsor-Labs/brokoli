@@ -84,6 +84,13 @@ reconstruct from git archaeology.
   of these rules on such a column, check its earlier results.** #1272. _hc12r_
 - **`round(-0.3)` in an `add_column` is 0 and not -0.** A number too large to have digits at
   the place it is rounded to is now left as it is. _hc12r_
+- **A NaN or an infinity in a column no longer fails the run.** PostgreSQL allows both in a
+  `double precision`, and JSON has no number for them. One such value in the first 50 rows
+  failed the run while its preview was saved, and one further down failed a `code` node or a
+  JSON file. Where rows are written as JSON, it is now the text `NaN`, `+Inf` or `-Inf`, as in
+  a CSV file, and PostgreSQL and ClickHouse still store the number. A script gets the text
+  too, and a Python script can return a `float("nan")`. The profile of a node leaves such
+  values out of the mean, the smallest and the largest. #1279. _hc12r_
 - **A `BIGINT UNSIGNED` above 2^63 keeps its digits.** The engine rounded it, or failed to
   write it, once the rows had been stored between two nodes or passed through a `code` node.
   #1272. _hc12r_

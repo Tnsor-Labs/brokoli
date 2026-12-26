@@ -468,7 +468,7 @@ func estimateEncodedSize(ds *common.DataSet) int64 {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false) // match EncodeNDJSON, so the estimate tracks the real encoding
 	for i := range sample {
-		if err := enc.Encode(ds.Rows[i]); err != nil {
+		if err := common.WriteJSON(ds.Rows[i], enc.Encode); err != nil {
 			// A row that will not encode here will not encode when spilled
 			// either. Report zero so the caller keeps it in memory and the
 			// real failure surfaces where it can be reported properly.

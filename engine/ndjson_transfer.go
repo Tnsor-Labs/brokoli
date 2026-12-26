@@ -78,8 +78,9 @@ func encodeNDJSON(w io.Writer, ds *common.DataSet, spell func(common.DataRow) co
 	buf := bufio.NewWriterSize(w, encodeBufferSize)
 	enc := json.NewEncoder(buf)
 	enc.SetEscapeHTML(false) // Faster serialization
+	encode := enc.Encode     // once, since each use of a method as a value allocates
 	for _, row := range ds.Rows {
-		if err := enc.Encode(spell(row)); err != nil {
+		if err := common.WriteJSON(spell(row), encode); err != nil {
 			return err
 		}
 	}
@@ -121,12 +122,13 @@ func (b *NDJSONBatchReader) all() (*common.DataSet, error) {
 	return ds, nil
 }
 
-// markedRows is the rows of ds as a script gets them, with each cell of bytes
-// marked.
+// markedRows is the few rows of ds as a script gets them outside a file, with
+// each cell of bytes marked and each NaN as text.
 func markedRows(ds *common.DataSet) []map[string]any {
 	rows := make([]map[string]any, len(ds.Rows))
 	for i, row := range ds.Rows {
-		rows[i], _ = common.MarkBytes(row)
+		row, _ = common.MarkBytes(row)
+		rows[i] = common.FloatsAsText(map[string]any(row)).(map[string]any)
 	}
 	return rows
 }
@@ -302,8 +304,8 @@ func decodeRow(dec *json.Decoder, row *common.DataRow) error {
 // empty-dataset sentinel below is part of that contract. Both streaming
 // producers had their own copy of this loop; this is that copy, once.
 type ndjsonStreamEncoder struct {
-	buf *bufio.Writer
-	enc *json.Encoder
+	buf    *bufio.Writer
+	encode func(any) error // of a JSON encoder over buf
 
 	keepBytes bool // write as encodeNDJSONKeepingBytes does
 	marked    bool // and there were bytes to keep
@@ -316,7 +318,7 @@ func newNDJSONStreamEncoder(w io.Writer) *ndjsonStreamEncoder {
 	buf := bufio.NewWriterSize(w, encodeBufferSize)
 	enc := json.NewEncoder(buf)
 	enc.SetEscapeHTML(false) // match EncodeNDJSON byte-for-byte
-	return &ndjsonStreamEncoder{buf: buf, enc: enc}
+	return &ndjsonStreamEncoder{buf: buf, encode: enc.Encode}
 }
 
 // WriteBatch returns how many rows it wrote, so a caller counting rows
@@ -332,7 +334,7 @@ func (n *ndjsonStreamEncoder) WriteBatch(ds *common.DataSet) (int64, error) {
 			row, marked = common.MarkBytes(row)
 			n.marked = n.marked || marked
 		}
-		if err := n.enc.Encode(row); err != nil {
+		if err := common.WriteJSON(row, n.encode); err != nil {
 			return written, err
 		}
 		written++

@@ -397,7 +397,7 @@ func writeRefAsNDJSON(outputs *nodeOutputs, ref *artifact.DatasetRef, rc io.Read
 	defer closer.Close()
 
 	buf := bufio.NewWriterSize(w, encodeBufferSize)
-	enc := json.NewEncoder(buf)
+	encode := json.NewEncoder(buf).Encode
 	for {
 		batch, err := batches.Next()
 		if err == io.EOF {
@@ -408,7 +408,7 @@ func writeRefAsNDJSON(outputs *nodeOutputs, ref *artifact.DatasetRef, rc io.Read
 		}
 		for _, row := range batch.Rows {
 			row, _ = common.MarkBytes(row)
-			if err := enc.Encode(row); err != nil {
+			if err := common.WriteJSON(row, encode); err != nil {
 				return fmt.Errorf("stage input: encode row: %w", err)
 			}
 		}

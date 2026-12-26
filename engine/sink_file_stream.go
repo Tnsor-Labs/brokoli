@@ -113,7 +113,11 @@ func streamJSONArray(w io.Writer, next func() (*common.DataSet, error)) (int64, 
 			return 0, err
 		}
 		for _, row := range batch.Rows {
-			encoded, err := json.MarshalIndent(row, "  ", "  ")
+			var encoded []byte
+			err := common.WriteJSON(row, func(row any) (err error) {
+				encoded, err = json.MarshalIndent(row, "  ", "  ")
+				return err
+			})
 			if err != nil {
 				return 0, err
 			}

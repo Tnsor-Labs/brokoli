@@ -53,7 +53,7 @@ func (s sqlStore) SaveNodePreview(runID, nodeID string, preview NodePreview) err
 	if err != nil {
 		return fmt.Errorf("marshal columns: %w", err)
 	}
-	rowsJSON, err := json.Marshal(rows[:min(len(rows), NodePreviewRowLimit)])
+	rowsJSON, err := common.MarshalJSON(rows[:min(len(rows), NodePreviewRowLimit)])
 	if err != nil {
 		return fmt.Errorf("marshal rows: %w", err)
 	}

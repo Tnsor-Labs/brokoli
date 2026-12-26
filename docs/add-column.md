@@ -107,6 +107,7 @@ A result that cannot be computed is null. It is never text, so a later `sum`
 skips it instead of adding up something wrong:
 
 - arithmetic with null, or with text that is not a number;
+- arithmetic with the NaN or the infinity of a `double precision` column;
 - a division by zero, or a result too large for a float;
 - a comparison with a null value.
 

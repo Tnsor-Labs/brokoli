@@ -604,9 +604,14 @@ func (d dialect) formatValue(v any) string {
 		}
 		return d.quoteString(t)
 	case int, int8, int16, int32, int64,
-		uint, uint8, uint16, uint32, uint64,
-		float32, float64:
+		uint, uint8, uint16, uint32, uint64:
 		return fmt.Sprintf("%v", t)
+	case float32, float64:
+		text := fmt.Sprintf("%v", t)
+		if strings.ContainsAny(text, "NI") { // NaN, +Inf or -Inf, which a database takes for a name
+			return d.quoteString(text)
+		}
+		return text
 	case json.Number:
 		return t.String()
 	default:

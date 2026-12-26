@@ -1213,7 +1213,10 @@ func (r *Runner) runSinkFile(ctx context.Context, node models.Node, input *commo
 		sqlText, err = GenerateSQL(sinkFileSQLConfig(node), input)
 		content = []byte(sqlText)
 	default: // json
-		content, err = json.MarshalIndent(input.Rows, "", "  ")
+		err = common.WriteJSON(input.Rows, func(rows any) (err error) {
+			content, err = json.MarshalIndent(rows, "", "  ")
+			return err
+		})
 	}
 
 	if err != nil {
