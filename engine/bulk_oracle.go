@@ -251,6 +251,10 @@ type oracleMerge struct {
 // newOracleMerge makes the temporary table. It is gone when the transaction
 // ends, and making it commits nothing.
 func newOracleMerge(ctx context.Context, conn *sql.Conn, table string, into, have []oracleColumn, cfg SQLGenConfig) (*oracleMerge, error) {
+	policy, err := cfg.dedup()
+	if err != nil {
+		return nil, err
+	}
 	keys, err := oracleColumns(have, table, cfg.KeyColumns)
 	if err != nil {
 		return nil, err
@@ -261,7 +265,7 @@ func newOracleMerge(ctx context.Context, conn *sql.Conn, table string, into, hav
 		}
 	}
 	d := getDialect("oracle")
-	m := &oracleMerge{table: table, keys: keys, policy: strings.ToLower(strings.TrimSpace(cfg.DedupPolicy))}
+	m := &oracleMerge{table: table, keys: keys, policy: policy}
 	columns := make([]string, len(into))
 	for i, c := range into {
 		name := d.quotePart(c.name)
@@ -307,20 +311,20 @@ func (m *oracleMerge) run(ctx context.Context, tx *sql.Tx) (int64, error) {
 		null[i] = keys[i] + " IS NULL"
 	}
 	order := " DESC"
-	if m.policy == "first" {
+	if m.policy == dedupFirst {
 		order = ""
 	}
 	// A row that is not kept has another one before it, or after it.
 	staged := "SELECT " + strings.Join(names, ", ") + ", CASE WHEN " + strings.Join(null, " OR ") + " THEN 1 ELSE ROW_NUMBER() OVER (PARTITION BY " +
 		strings.Join(keys, ", ") + " ORDER BY " + d.quotePart(oracleStageSeq) + order + ") END AS nth FROM " + oracleStage
 
-	if m.policy == "fail" {
-		var twice int64
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM ("+staged+") WHERE nth > 1").Scan(&twice); err != nil {
-			return 0, fmt.Errorf("look for a key that is there twice: %w", err)
+	if m.policy == dedupFail {
+		var rows int64
+		if err := tx.QueryRowContext(ctx, upsertDuplicateCountSQL(oracleStage, keys)).Scan(&rows); err != nil {
+			return 0, fmt.Errorf("check for duplicate keys in %s: %w", m.table, err)
 		}
-		if twice > 0 {
-			return 0, duplicateKeysError(twice, m.table)
+		if rows > 0 {
+			return 0, duplicateKeysError(rows, m.table)
 		}
 	}
 	merge := "MERGE INTO " + m.table + " t USING (SELECT * FROM (" + staged + ") WHERE nth = 1) s ON (" + strings.Join(on, " AND ") + ")"

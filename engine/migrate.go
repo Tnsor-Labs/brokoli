@@ -414,7 +414,7 @@ func (m *migration) copyUnread(ctx context.Context) (*common.DataSet, error) {
 	cfg := m.write
 	if canMigratePostgresSameServer(m.sourceURI, m.destURI, cfg.Dialect, cfg.Mode, m.query) {
 		m.log(models.LogLevelInfo, "Migration: staging the source query inside PostgreSQL")
-		affected, err := migratePostgresSameServer(ctx, m.destURI, m.query, cfg.Table, cfg.KeyColumns, m.args, cfg.Partitioned)
+		affected, err := migratePostgresSameServer(ctx, m.destURI, m.query, m.args, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -453,6 +453,11 @@ func (m *migration) replaysRows(err error) bool {
 	}
 	if bulkOnly(m.write.Dialect) {
 		m.log(models.LogLevelWarning, "a row stopped the write to %s, and Oracle has no way to set it aside: nothing was written", m.write.Table)
+		return false
+	}
+	if policy, err := m.write.dedup(); err != nil || policy != dedupLatest {
+		// Row by row, the last row of a key would win.
+		m.log(models.LogLevelWarning, "a row stopped the write to %s, and dedup_policy %q does not allow a write row by row to set it aside: nothing was written", m.write.Table, m.write.DedupPolicy)
 		return false
 	}
 	m.log(models.LogLevelWarning,
