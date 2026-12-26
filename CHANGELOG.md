@@ -59,6 +59,15 @@ reconstruct from git archaeology.
   the spaces at its end when it compares it, and the engine does not. Such a filter runs in
   the engine now, so `f = x` on a `char(6)` no longer matches: trim the column first. #1271.
   _hc12r_
+- **ClickHouse integers of 128 and 256 bits, `Array(UInt8)` and IP addresses are read as what
+  they are.** Such an integer was `{}` once the rows had been stored between two nodes, the
+  list was text with those bytes, and an address had quotes in a file. An integer that does
+  not fit in 64 bits is text with every digit, as a large decimal is. One inside a map or a
+  tuple is refused, with what to select instead: the driver cannot read it. #1274. _hc12r_
+- **A `sink_db` can write a ClickHouse `Map`, and an `Array` of dates or of large integers.**
+  Each value in a list or a map is now checked like one in a column of its own: 300 in an
+  `Array(UInt8)` is refused, and was stored as 44. Text for these columns has to be JSON.
+  #1274. _hc12r_
 - **A decimal goes into an integer column of PostgreSQL when it is a whole number.** `3.00`
   was refused. `2.55` still is, and the database no longer rounds it when it makes the copy.
   #1271. _hc12r_

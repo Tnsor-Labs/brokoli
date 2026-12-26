@@ -575,8 +575,8 @@ type rowScanner struct {
 	columns []string
 	values  []any
 	ptrs    []any
-	// decode, when set, converts a column's scanned value; nil entries
-	// keep the value as scanned.
+	// decode, when set, converts a column's value as the driver has it; nil
+	// entries keep it.
 	decode []func(any) any
 	// binary says which columns hold bytes rather than text.
 	binary []bool
@@ -599,11 +599,21 @@ func newRowScannerFor(driver string, rows *sql.Rows, columns []string) (*rowScan
 			break
 		}
 		s.binary[i] = isBinaryType(ct.DatabaseTypeName())
-		if driver == "oracle" && ct.DatabaseTypeName() == "NUMBER" {
+		var decode func(any) any
+		switch {
+		case driver == "oracle" && ct.DatabaseTypeName() == "NUMBER":
+			decode = decodeDecimalText
+		case driver == "clickhouse":
+			if err := checkClickHouseColumn(columns[i], ct.DatabaseTypeName()); err != nil {
+				return nil, err
+			}
+			decode = clickhouseValue
+		}
+		if decode != nil {
 			if s.decode == nil {
 				s.decode = make([]func(any) any, len(columns))
 			}
-			s.decode[i] = decodeDecimalText
+			s.decode[i] = decode
 		}
 	}
 	return s, nil
@@ -723,15 +733,15 @@ func (s *rowScanner) next(rows *sql.Rows) (common.DataRow, error) {
 	row := make(common.DataRow, len(s.columns))
 	for i, col := range s.columns {
 		v := s.values[i]
+		if s.decode != nil && s.decode[i] != nil {
+			v = s.decode[i](v)
+		}
 		if b, ok := v.([]byte); ok {
 			if s.binary[i] {
 				v = common.Binary(b)
 			} else {
 				v = string(b)
 			}
-		}
-		if s.decode != nil && s.decode[i] != nil {
-			v = s.decode[i](v)
 		}
 		row[col] = v
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +21,9 @@ import (
 type clickhouseColumn struct {
 	typ  string
 	args []string
-	zone func() (*time.Location, error)
+	// item converts for one of a list or a value of a map, and key for a key.
+	item, key func(any) (any, error)
+	zone      func() (*time.Location, error)
 }
 
 // clickhouseConverters returns, for each column, what makes a value fit for it.
@@ -74,6 +77,16 @@ func newClickHouseColumn(declared string, serverZone func() (*time.Location, err
 	}
 	name, rest, _ := strings.Cut(declared, "(")
 	c := clickhouseColumn{typ: name}
+	switch rest := strings.TrimSuffix(rest, ")"); name {
+	case "Array":
+		c.item = newClickHouseColumn(rest, serverZone).converter()
+		return c
+	case "Map":
+		key, value, _ := strings.Cut(rest, ", ")
+		c.key = newClickHouseColumn(key, serverZone).converter()
+		c.item = newClickHouseColumn(value, serverZone).converter()
+		return c
+	}
 	if rest != "" {
 		for _, a := range strings.Split(strings.TrimSuffix(rest, ")"), ",") {
 			c.args = append(c.args, strings.TrimSpace(a))
@@ -100,6 +113,9 @@ var clickhouseIntBits = map[string]int{
 }
 
 func (c clickhouseColumn) converter() func(any) (any, error) {
+	if c.item != nil {
+		return c.nested
+	}
 	convert := func(v any) (any, error) { return v, nil }
 	switch c.typ {
 	case "Float32", "Float64":
@@ -133,6 +149,66 @@ func (c clickhouseColumn) converter() func(any) (any, error) {
 		}
 		return convert(v)
 	}
+}
+
+// nested converts for an Array or a Map column, value by value: the driver
+// would write 300 as 44 there too. Text is JSON, as a file has it.
+func (c clickhouseColumn) nested(v any) (any, error) {
+	switch t := v.(type) {
+	case nil:
+		return nil, nil
+	case common.Binary:
+		return []byte(t), nil
+	case string:
+		var err error
+		if v, err = common.DecodeJSONValue([]byte(t)); err != nil || v == nil {
+			return nil, c.refuse(t, "it is not JSON")
+		}
+	}
+	value := reflect.ValueOf(v)
+	switch {
+	case c.key == nil && (value.Kind() == reflect.Slice || value.Kind() == reflect.Array):
+		out := make([]any, value.Len())
+		for i := range out {
+			var err error
+			if out[i], err = c.item(value.Index(i).Interface()); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	case c.key != nil && value.Kind() == reflect.Map:
+		out := make(clickhouseMap, value.Len())
+		for entries := value.MapRange(); entries.Next(); {
+			key, err := c.key(entries.Key().Interface())
+			if err != nil {
+				return nil, err
+			}
+			item, err := c.item(entries.Value().Interface())
+			if err != nil {
+				return nil, err
+			}
+			out.Put(key, item)
+		}
+		return out, nil
+	}
+	return nil, c.refuse(v, "it is of another kind")
+}
+
+// clickhouseMap is a map as the driver's OrderedMap, which it writes entry by
+// entry. It takes a Go map only when its type is exactly the column's, which no
+// map from JSON has.
+type clickhouseMap map[any]any
+
+func (m clickhouseMap) Get(key any) (any, bool) { v, ok := m[key]; return v, ok }
+func (m clickhouseMap) Put(key, value any)      { m[key] = value }
+
+func (m clickhouseMap) Keys() <-chan any {
+	keys := make(chan any, len(m))
+	for key := range m {
+		keys <- key
+	}
+	close(keys)
+	return keys
 }
 
 // refuse says that a value cannot be converted for the column.
