@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.34.1] - 2026-12-26
+
 ### Added
 
 - **Text in an `add_column` runs in the database** when the segment does: a constant such as
