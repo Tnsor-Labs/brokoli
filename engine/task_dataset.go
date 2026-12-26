@@ -22,6 +22,7 @@ package engine
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -168,28 +169,31 @@ func readTaskDatasetOutput(stagingDir, rel, codec string, wantSize int64, wantCh
 // only form of that error a task author can act on.
 func decodeNDJSONRows(r io.Reader) ([]common.DataRow, error) {
 	var rows []common.DataRow
+	var parser rowParser
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), maxTaskDatasetBytes)
 	line := 0
 	for sc.Scan() {
 		line++
-		raw := strings.TrimSpace(sc.Text())
-		if raw == "" {
+		raw := bytes.TrimSpace(sc.Bytes())
+		if len(raw) == 0 {
 			continue
 		}
 		if len(rows) >= maxTaskDatasetRows {
 			return nil, fmt.Errorf("more than %d rows, over this server's cap", maxTaskDatasetRows)
 		}
-		var row common.DataRow
 		// decodeRow, not json.Unmarshal: plain unmarshalling turns every
 		// number into a float64, which cannot hold an integer above
 		// 2^53 -- a 64-bit id of 9007199254740993 came back as
 		// ...992, altered and unflagged. The spilled-dataset path has
 		// always used this decoder; the two disagreeing meant the same
 		// bytes decoded differently depending on which path read them.
-		dec := json.NewDecoder(strings.NewReader(raw))
-		if err := decodeRow(dec, &row); err != nil {
-			return nil, fmt.Errorf("line %d is not a JSON object: %w", line, err)
+		row, ok := parser.parse(raw)
+		if !ok {
+			row = nil
+			if err := decodeRow(json.NewDecoder(bytes.NewReader(raw)), &row); err != nil {
+				return nil, fmt.Errorf("line %d is not a JSON object: %w", line, err)
+			}
 		}
 		if err := common.UntagBytes(row); err != nil {
 			return nil, fmt.Errorf("line %d: %w", line, err)
