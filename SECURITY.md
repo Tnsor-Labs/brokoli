@@ -8,7 +8,9 @@ Security fixes are applied to the latest release of Brokoli and to the `main` br
 
 Please do not report security vulnerabilities through public GitHub issues.
 
-Instead, email the maintainers at brokoli@orkestri.site, the monitored inbox already listed in the Code of Conduct. If GitHub private vulnerability reporting is enabled for this repository, you may also use the "Report a vulnerability" option under the Security tab.
+Instead, email the maintainers at brokoli@orkestri.site, the monitored inbox already listed in the Code of Conduct. You can also report privately through GitHub: [Report a vulnerability](https://github.com/Tnsor-Labs/brokoli/security/advisories/new).
+
+A bug that is not a security problem belongs in the [issue tracker](https://github.com/Tnsor-Labs/brokoli/issues), not here.
 
 A useful report includes:
 
@@ -21,7 +23,7 @@ Please remove real credentials, tokens, and other secrets from anything you shar
 
 ## What to expect
 
-The maintainers will acknowledge your report, investigate, and work on a fix. Please give them a reasonable opportunity to release a fix before disclosing the issue publicly. Reporters who act in good faith will be credited in the release notes unless they prefer to remain anonymous.
+The maintainers will reply within 5 working days and aim to release a fix, or agree a plan and timeline with you, within 30 days. Please give them a reasonable opportunity to release a fix before disclosing the issue publicly. Reporters who act in good faith will be credited in the release notes unless they prefer to remain anonymous.
 
 ## Scope
 
