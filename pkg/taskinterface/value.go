@@ -266,6 +266,9 @@ func validateFloat64Value(raw any, t Type, path string) error {
 	if err != nil {
 		return err
 	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return fmt.Errorf("%s: %v is not a finite number, which a float64 has to be", path, f)
+	}
 	check := func(label string, bound *float64, cmp func(f, b float64) bool) error {
 		if bound == nil {
 			return nil

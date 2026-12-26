@@ -19,6 +19,15 @@ reconstruct from git archaeology.
   Until now one of these moved every row to the engine and back. `docs/add-column.md` lists
   what stays there. #331. _hc12r_
 
+### Fixed
+
+- **A task can read rows that hold a NaN or an infinity.** 0.34.0 fixed this for every node
+  except a task: when its input came from a source whose rows are kept in the Arrow format, the
+  run failed with `stage task input dataset: row 0: json: unsupported value: +Inf`. The task now
+  gets the text `NaN`, `+Inf` or `-Inf`, as a `code` node does. An item of a mapped node that
+  runs on a worker can hold one too. A column that a task declares as `float64` still refuses
+  them, because the contract says such a number is finite, and the error now says so. _hc12r_
+
 ## [0.34.0] - 2026-12-26
 
 ### Added

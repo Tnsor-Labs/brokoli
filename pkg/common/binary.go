@@ -103,10 +103,11 @@ func readBytes(row map[string]any, find func(object map[string]any) (string, boo
 // are replaced.
 type WireRow map[string]any
 
-// MarshalJSON marks the cells of bytes.
+// MarshalJSON marks the cells of bytes, and writes a NaN or an infinity as its
+// text.
 func (r WireRow) MarshalJSON() ([]byte, error) {
 	marked, _ := MarkBytes(map[string]any(r))
-	return json.Marshal(marked)
+	return MarshalJSON(marked)
 }
 
 // UnmarshalJSON reads numbers as the other rows of the engine have them, and

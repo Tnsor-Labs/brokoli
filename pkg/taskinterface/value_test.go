@@ -2,6 +2,8 @@ package taskinterface
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
@@ -108,6 +110,16 @@ func TestValidateValue_Float64_RangeConstraint(t *testing.T) {
 	}
 	if err := ValidateValue(mustJSON(t, `1.5`), ty, "$"); err == nil {
 		t.Error("expected 1.5 to violate maximum 1")
+	}
+}
+
+// JSON has no number for these, so the task would get a text.
+func TestValidateValue_Float64_RefusesWhatIsNotFinite(t *testing.T) {
+	ty := mustType(t, `{"kind": "float64"}`)
+	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if err := ValidateValue(v, ty, "$.v"); err == nil || !strings.Contains(err.Error(), "$.v: "+fmt.Sprint(v)+" is not a finite number") {
+			t.Errorf("%v: %v", v, err)
+		}
 	}
 }
 
