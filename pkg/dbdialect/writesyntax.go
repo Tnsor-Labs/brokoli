@@ -28,7 +28,7 @@ type WriteSyntax struct {
 	// "1"/"0", "true"/"false").
 	BoolTrue, BoolFalse string
 	// TypeMap renders an inferred pseudo-type (INTEGER, FLOAT, BOOLEAN,
-	// TEXT, TIMESTAMP) as this backend's DDL spelling. This is the
+	// TEXT, TIMESTAMP, BINARY) as this backend's DDL spelling. This is the
 	// value-sniffing fallback only; real column types go through
 	// TypeRenderer (#360, #362).
 	TypeMap map[string]string
@@ -58,6 +58,8 @@ type WriteSyntax struct {
 	// plain one cannot be in an index. MySQL refuses TEXT there, and
 	// rejects a value longer than the column rather than cutting it.
 	KeyTextType string
+	// KeyBinaryType is the same for a column of bytes.
+	KeyBinaryType string
 }
 
 // StatementWriter is the write-vocabulary capability. Every registered
@@ -74,7 +76,7 @@ func (postgres) WriteSyntax() WriteSyntax {
 		BoolTrue: "TRUE", BoolFalse: "FALSE",
 		TypeMap: map[string]string{
 			"INTEGER": "INTEGER", "BIGINT": "BIGINT", "FLOAT": "DOUBLE PRECISION", "BOOLEAN": "BOOLEAN",
-			"TEXT": "TEXT", "TIMESTAMP": "TIMESTAMP"},
+			"TEXT": "TEXT", "TIMESTAMP": "TIMESTAMP", "BINARY": "BYTEA"},
 		TSLayout: "2006-01-02 15:04:05.999999-07:00", TSUTC: false,
 		CreateIfNotExists: true,
 	}
@@ -86,9 +88,9 @@ func (mysqld) WriteSyntax() WriteSyntax {
 		BoolTrue: "TRUE", BoolFalse: "FALSE", BackslashEscapes: true,
 		TypeMap: map[string]string{
 			"INTEGER": "INT", "BIGINT": "BIGINT", "FLOAT": "DOUBLE", "BOOLEAN": "BOOLEAN",
-			"TEXT": "TEXT", "TIMESTAMP": "DATETIME"},
+			"TEXT": "TEXT", "TIMESTAMP": "DATETIME", "BINARY": "LONGBLOB"},
 		TSLayout: "2006-01-02 15:04:05.999999", TSUTC: true,
-		CreateIfNotExists: true, KeyTextType: "VARCHAR(255)",
+		CreateIfNotExists: true, KeyTextType: "VARCHAR(255)", KeyBinaryType: "VARBINARY(255)",
 	}
 }
 
@@ -98,7 +100,7 @@ func (clickhouse) WriteSyntax() WriteSyntax {
 		BoolTrue: "true", BoolFalse: "false", BackslashEscapes: true,
 		TypeMap: map[string]string{
 			"INTEGER": "Int64", "BIGINT": "Int64", "FLOAT": "Float64", "BOOLEAN": "Bool",
-			"TEXT": "String", "TIMESTAMP": "DateTime64(6, 'UTC')"},
+			"TEXT": "String", "TIMESTAMP": "DateTime64(6, 'UTC')", "BINARY": "String"},
 		TSLayout: "2006-01-02 15:04:05.999999", TSUTC: true,
 		CreateIfNotExists: true,
 		CreateTableSuffix: " ENGINE = MergeTree ORDER BY tuple()",
@@ -111,7 +113,7 @@ func (sqlited) WriteSyntax() WriteSyntax {
 		BoolTrue: "1", BoolFalse: "0",
 		TypeMap: map[string]string{
 			"INTEGER": "INTEGER", "BIGINT": "INTEGER", "FLOAT": "REAL", "BOOLEAN": "INTEGER",
-			"TEXT": "TEXT", "TIMESTAMP": "TEXT"},
+			"TEXT": "TEXT", "TIMESTAMP": "TEXT", "BINARY": "BLOB"},
 		TSLayout: "2006-01-02T15:04:05.999999Z07:00", TSUTC: false,
 		CreateIfNotExists: true,
 	}
@@ -123,7 +125,7 @@ func (sqlserver) WriteSyntax() WriteSyntax {
 		BoolTrue: "1", BoolFalse: "0",
 		TypeMap: map[string]string{
 			"INTEGER": "INT", "BIGINT": "BIGINT", "FLOAT": "FLOAT", "BOOLEAN": "BIT",
-			"TEXT": "NVARCHAR(MAX)", "TIMESTAMP": "DATETIME2"},
+			"TEXT": "NVARCHAR(MAX)", "TIMESTAMP": "DATETIME2", "BINARY": "VARBINARY(MAX)"},
 		TSLayout: "2006-01-02 15:04:05.9999999", TSUTC: true,
 	}
 }
@@ -137,7 +139,7 @@ func (snowflake) WriteSyntax() WriteSyntax {
 		BoolTrue: "TRUE", BoolFalse: "FALSE", BackslashEscapes: true,
 		TypeMap: map[string]string{
 			"INTEGER": "INTEGER", "BIGINT": "BIGINT", "FLOAT": "FLOAT", "BOOLEAN": "BOOLEAN",
-			"TEXT": "VARCHAR", "TIMESTAMP": "TIMESTAMP_NTZ"},
+			"TEXT": "VARCHAR", "TIMESTAMP": "TIMESTAMP_NTZ", "BINARY": "BINARY"},
 		TSLayout: "2006-01-02 15:04:05.999999", TSUTC: true,
 		CreateIfNotExists: true,
 	}
@@ -153,7 +155,7 @@ func (databricks) WriteSyntax() WriteSyntax {
 		BoolTrue: "TRUE", BoolFalse: "FALSE", BackslashEscapes: true,
 		TypeMap: map[string]string{
 			"INTEGER": "INT", "BIGINT": "BIGINT", "FLOAT": "DOUBLE", "BOOLEAN": "BOOLEAN",
-			"TEXT": "STRING", "TIMESTAMP": "TIMESTAMP"},
+			"TEXT": "STRING", "TIMESTAMP": "TIMESTAMP", "BINARY": "BINARY"},
 		TSLayout: "2006-01-02 15:04:05.999999", TSUTC: true,
 		CreateIfNotExists: true,
 	}
@@ -165,7 +167,7 @@ func (generic) WriteSyntax() WriteSyntax {
 		BoolTrue: "TRUE", BoolFalse: "FALSE",
 		TypeMap: map[string]string{
 			"INTEGER": "INTEGER", "BIGINT": "BIGINT", "FLOAT": "FLOAT", "BOOLEAN": "BOOLEAN",
-			"TEXT": "TEXT", "TIMESTAMP": "TIMESTAMP"},
+			"TEXT": "TEXT", "TIMESTAMP": "TIMESTAMP", "BINARY": "BLOB"},
 		TSLayout: "2006-01-02 15:04:05.999999", TSUTC: true,
 	}
 }

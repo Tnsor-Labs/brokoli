@@ -623,6 +623,7 @@ func newRowScannerFor(driver string, rows *sql.Rows, columns []string) (*rowScan
 // that holds bytes. Drivers return text as []byte too, so the value alone does
 // not say.
 func isBinaryType(name string) bool {
+	name, _, _ = strings.Cut(name, "(") // VARBINARY(MAX)
 	switch strings.ToUpper(name) {
 	case "BYTEA", // PostgreSQL
 		"BINARY", "VARBINARY", "TINYBLOB", "BLOB", "MEDIUMBLOB", "LONGBLOB", // MySQL, SQLite, SQL Server and others

@@ -259,7 +259,8 @@ func TestBinaryKeepsItsTypeInJSON(t *testing.T) {
 }
 
 // TestBinaryIsReadAsItsText: whatever looks at a cell sees the text it saw
-// when a binary cell was a string.
+// when a binary cell was a string. Only the type of a column to create is one
+// of bytes.
 func TestBinaryIsReadAsItsText(t *testing.T) {
 	for _, s := range append([]string{"12.5", "7", "true", "2026-12-25", "b", "é"}, textBytes...) {
 		b := common.Binary(s)
@@ -275,10 +276,6 @@ func TestBinaryIsReadAsItsText(t *testing.T) {
 		bf, bok := toFloat(b)
 		if sf, sok := toFloat(s); bf != sf || bok != sok {
 			t.Errorf("%q is not the number its text is", s)
-		}
-		bk, _ := inferKind(b)
-		if sk, _ := inferKind(s); bk != sk {
-			t.Errorf("%q is of another kind than its text", s)
 		}
 		inBinary, err := json.Marshal(common.DataRow{"v": b})
 		if err != nil {

@@ -1850,8 +1850,6 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 
-	tableCreated := false
-
 	// #360: create the destination from the source's REAL column types
 	// rather than from a sample of its values. The source is already asked
 	// this question for pushdown; here the answer is kept. Falls back to
@@ -1929,9 +1927,10 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	// CREATE TABLE a second time.
 	writeCfg.CreateTable = createTable && typedDDL == ""
 	writeCfg.CreateDDL = typedDDL
-	writeCfg, cerr := bulkCreateReady(writeCfg, sourceDS)
-	if cerr != nil {
-		return nil, fmt.Errorf("migrate: %w", cerr)
+	if len(sourceDS.Rows) > 0 { // only rows tell what types to infer
+		if writeCfg, err = bulkCreateReady(writeCfg, sourceDS); err != nil {
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
 	}
 
 	// #376: a migration is a bulk load, and used to be the one write path
@@ -1977,15 +1976,22 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 		// fall through to the statement path, which routes rejects
 	}
 
-	// No bulk writer for this destination: the DDL, if one was rendered,
-	// has to run on its own before the chunked statement path.
+	// No bulk writer for this destination: the table is created on its own,
+	// before the chunked statement path. Its types come from the source or from
+	// all of the rows, since a later chunk may have what the first does not.
+	if writeCfg.CreateTable && len(sourceDS.Rows) > 0 {
+		if writeCfg.CreateDDL, err = createTableDDL(getDialect(dialect), writeCfg, sourceDS); err != nil {
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
+	}
 	if writeCfg.CreateDDL != "" {
+		if err := writeCfg.validateIdentifiers(sourceDS.Columns); err != nil {
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
 		if _, err := ExecuteSQLContext(ctx, destURI, writeCfg.CreateDDL); err != nil {
 			return nil, fmt.Errorf("migrate: create %s: %w", destTable, err)
 		}
-		r.log(node.ID, models.LogLevelInfo, "Created %s from the source's column types, unless it was there", destTable)
-		createTable = false
-		tableCreated = true
+		r.log(node.ID, models.LogLevelInfo, "Created %s, unless it was there", destTable)
 	}
 
 	// The first chunk of an overwrite clears the table, so a source without
@@ -2026,7 +2032,6 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 			Dialect:     dialect,
 			Table:       destTable,
 			BatchSize:   chunkSize,
-			CreateTable: createTable && !tableCreated,
 			Mode:        chunkMode,
 			KeyColumns:  keyColumns,
 			DedupPolicy: getStr(node.Config, "dedup_policy"),
@@ -2043,7 +2048,6 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 			if werr != nil {
 				return nil, humanizeOr(werr, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, fmt.Sprintf("execute chunk %d", chunkNum))
 			}
-			tableCreated = true
 			totalMigrated += written
 			totalRejected += rejected
 			if rejected > 0 {
@@ -2065,7 +2069,6 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 			return nil, humanizeOr(err, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, fmt.Sprintf("execute chunk %d", chunkNum))
 		}
 
-		tableCreated = true
 		totalMigrated += int(affected)
 		r.log(node.ID, models.LogLevelInfo, "Chunk %d/%d: %d rows written (%d total)", chunkNum, totalChunks, affected, totalMigrated)
 	}

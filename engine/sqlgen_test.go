@@ -193,6 +193,8 @@ func TestTypeInference(t *testing.T) {
 		{"dates", []any{"2024-01-01", "2024-02-15", "2024-03-20"}, "TIMESTAMP"},
 		{"text", []any{"hello", "world", "foo"}, "TEXT"},
 		{"empty", []any{nil, nil, nil}, "TEXT"},
+		{"bytes", []any{common.Binary("1"), nil, common.Binary("")}, "BINARY"},
+		{"text_among_bytes", []any{common.Binary("a"), "a"}, "TEXT"},
 		// The type holds every value, not most of them.
 		{"one_text_among_integers", []any{"1", "2", "3", "4", "5", "6", "7", "8", "9", "n/a"}, "TEXT"},
 		{"one_float_among_integers", []any{1, 2, 3, 4, 5, 6, 7, 8, 9, 1.5}, "FLOAT"},

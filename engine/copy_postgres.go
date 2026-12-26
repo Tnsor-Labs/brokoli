@@ -430,10 +430,15 @@ func copyFields(ctx context.Context, conn *pgx.Conn, table string, quotedColumns
 }
 
 // binaryColumnsOf returns which columns of cfg's table hold bytes, for a write
-// of ds that is made of statements. Without an answer, as for a table that
-// does not exist yet, bytes are written as text.
+// of ds that is made of statements. It returns nil without an answer, as for a
+// table that does not exist yet.
 func binaryColumnsOf(ctx context.Context, uri string, cfg SQLGenConfig, ds *common.DataSet) map[string]bool {
-	if (cfg.Dialect != "postgres" && cfg.Dialect != "sqlite") || !holdsBytes(ds) {
+	switch cfg.Dialect {
+	case "postgres", "sqlite", "sqlserver", "mssql":
+	default: // the same literal fits a column of bytes and one of text
+		return nil
+	}
+	if !holdsBytes(ds) {
 		return nil
 	}
 	driver, dsn, err := DetectDriver(uri)
@@ -451,7 +456,7 @@ func binaryColumnsOf(ctx context.Context, uri string, cfg SQLGenConfig, ds *comm
 		quoted[i] = d.quoteIdent(c)
 	}
 	// #nosec G202 -- names only, each of them quoted.
-	rows, err := db.QueryContext(ctx, "SELECT "+strings.Join(quoted, ", ")+" FROM "+d.quoteIdent(cfg.Table)+" LIMIT 0")
+	rows, err := db.QueryContext(ctx, "SELECT "+strings.Join(quoted, ", ")+" FROM "+d.quoteIdent(cfg.Table)+" WHERE 1 = 0")
 	if err != nil {
 		return nil
 	}
