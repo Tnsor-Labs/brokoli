@@ -38,8 +38,7 @@ import (
 // cmd/serve.go — this store activates alongside the same opt-in, since
 // remote instance dispatch is precisely the case that needs it.
 //
-// Rows hold plain text — the same NDJSON EncodeNDJSON/DecodeNDJSON
-// already produce for LocalDiskArtifactStore — not a binary column, so
+// Rows hold plain text — the NDJSON of encodeNDJSON — not a binary column, so
 // there is no dialect-specific BYTEA/BLOB handling to maintain. Schema is
 // created lazily on first use (CREATE TABLE IF NOT EXISTS), matching
 // LocalDiskArtifactStore's own lazy directory creation, rather than being
@@ -268,7 +267,7 @@ func (s *SQLArtifactStore) WriteArtifact(runID, nodeID, instanceKey string, ds *
 		return fmt.Errorf("write artifact: runID and nodeID are required")
 	}
 	var buf bytes.Buffer
-	if _, err := encodeNDJSONKeepingBytes(&buf, ds); err != nil {
+	if _, err := encodeNDJSON(&buf, ds); err != nil {
 		return fmt.Errorf("write artifact: encode: %w", err)
 	}
 	if limit := sqlArtifactMaxBytes(); limit > 0 && int64(buf.Len()) > limit {
@@ -306,7 +305,7 @@ func (s *SQLArtifactStore) WriteArtifactFenced(runID, nodeID, instanceKey string
 		return false, fmt.Errorf("write artifact: runID and nodeID are required")
 	}
 	var buf bytes.Buffer
-	if _, err := encodeNDJSONKeepingBytes(&buf, ds); err != nil {
+	if _, err := encodeNDJSON(&buf, ds); err != nil {
 		return false, fmt.Errorf("write artifact: encode: %w", err)
 	}
 	cols := []string{}
@@ -481,7 +480,7 @@ func ndjsonBytesForTextColumn(r io.Reader, ref *artifact.DatasetRef, nodeID stri
 		return nil, fmt.Errorf("decode %s blob: %w", ref.Format, err)
 	}
 	var buf bytes.Buffer
-	if _, err := encodeNDJSONKeepingBytes(&buf, ds); err != nil {
+	if _, err := encodeNDJSON(&buf, ds); err != nil {
 		return nil, fmt.Errorf("re-encode %s blob as ndjson: %w", ref.Format, err)
 	}
 	if limit := sqlArtifactMaxBytes(); limit > 0 && int64(buf.Len()) > limit {

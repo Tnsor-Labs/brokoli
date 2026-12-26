@@ -117,7 +117,7 @@ func TestReadingLinesGivesWhatReadingAStreamGives(t *testing.T) {
 			ds.Rows = append(ds.Rows, row)
 		}
 		var out bytes.Buffer
-		if err := EncodeNDJSON(&out, ds); err != nil {
+		if _, err := encodeNDJSON(&out, ds); err != nil {
 			t.Fatal(err)
 		}
 		compareNDJSONReaders(t, out.Bytes())

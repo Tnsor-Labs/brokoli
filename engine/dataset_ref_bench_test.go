@@ -38,7 +38,7 @@ func benchRefDataset(rows int) *common.DataSet {
 // NDJSON arm has to be constructed rather than coaxed.
 func spillAs(b *testing.B, outputs *nodeOutputs, ds *common.DataSet, format string) *artifact.DatasetRef {
 	b.Helper()
-	encode := func(w io.Writer) error { return EncodeNDJSON(w, ds) }
+	encode := func(w io.Writer) error { _, err := encodeNDJSON(w, ds); return err }
 	mediaType := artifact.MediaTypeNDJSON
 	if format == artifact.FormatArrowIPC {
 		encode = func(w io.Writer) error { return EncodeArrowIPC(w, ds) }
@@ -100,7 +100,7 @@ func TestDatasetRefEncodedSizes(t *testing.T) {
 		outputs := newNodeOutputs(artifact.NewLocalDiskStore(t.TempDir()), "sizes", 1)
 		sizes := map[string]int64{}
 		for _, format := range []string{artifact.FormatNDJSON, artifact.FormatArrowIPC} {
-			encode := func(w io.Writer) error { return EncodeNDJSON(w, ds) }
+			encode := func(w io.Writer) error { _, err := encodeNDJSON(w, ds); return err }
 			if format == artifact.FormatArrowIPC {
 				encode = func(w io.Writer) error { return EncodeArrowIPC(w, ds) }
 			}

@@ -153,7 +153,7 @@ func TestATransformTreatsAStoredNaNAsTheNumber(t *testing.T) {
 			}
 			for _, rule := range rules {
 				var stored bytes.Buffer
-				if _, err := encodeNDJSONKeepingBytes(&stored, rows()); err != nil {
+				if _, err := encodeNDJSON(&stored, rows()); err != nil {
 					t.Fatal(err)
 				}
 				got, err := newKeptBytesReader(&stored, []string{"g", "v"}).all()

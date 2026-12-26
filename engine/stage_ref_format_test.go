@@ -38,7 +38,7 @@ func stagedRows(t *testing.T, path string) []common.DataRow {
 		if len(line) == 0 {
 			continue
 		}
-		// The empty-dataset sentinel EncodeNDJSON writes.
+		// The empty-dataset sentinel encodeNDJSON writes.
 		if string(line) == "[]" {
 			return nil
 		}
