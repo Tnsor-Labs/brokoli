@@ -20,6 +20,7 @@ import (
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 )
 
 // S3Scheme is the URI scheme S3Store stamps into the references it
@@ -205,12 +206,7 @@ func (s *S3Store) Put(ctx context.Context, namespace string, r io.Reader, opts P
 	// with identical bytes, the same no-op-in-substance behavior
 	// LocalDiskStore.Put's os.Rename has when the destination already
 	// exists.
-	_, err = s.client.CopyObject(ctx, &s3.CopyObjectInput{
-		Bucket:     aws.String(s.bucket),
-		CopySource: aws.String(copySource(s.bucket, staging)),
-		Key:        aws.String(final),
-	})
-	if err != nil {
+	if err := s.copy(ctx, staging, final, size); err != nil {
 		_ = s.deleteKey(context.Background(), staging)
 		return nil, fmt.Errorf("artifact: publish blob: %w", err)
 	}
@@ -235,10 +231,72 @@ func (s *S3Store) Put(ctx context.Context, namespace string, r io.Reader, opts P
 	}, nil
 }
 
+const (
+	// uploadPart is the size of the parts a blob is uploaded in. S3 takes
+	// 10,000 of them, so a blob can have 156 GiB. They have to be of one size
+	// for Cloudflare R2. Up to four are in memory.
+	uploadPart         = 16 << 20
+	uploadPartsAtOnce  = 3
+	copiedPartsAtOnce  = 8
+	abortUploadTimeout = 30 * time.Second
+)
+
+var (
+	// maxCopy is the largest object that S3 copies in one request.
+	maxCopy int64 = 5_000_000_000
+	// copiedPart is the size of the parts in which it copies a larger one.
+	copiedPart int64 = 512 << 20
+)
+
+// copy has S3 copy an object of that size within the bucket.
+func (s *S3Store) copy(ctx context.Context, from, to string, size int64) error {
+	bucket, source := aws.String(s.bucket), aws.String(copySource(s.bucket, from))
+	if size <= maxCopy {
+		_, err := s.client.CopyObject(ctx, &s3.CopyObjectInput{Bucket: bucket, CopySource: source, Key: aws.String(to)})
+		return err
+	}
+	upload, err := s.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: bucket, Key: aws.String(to)})
+	if err != nil {
+		return err
+	}
+	parts := make([]s3types.CompletedPart, (size+copiedPart-1)/copiedPart)
+	copies, copyCtx := errgroup.WithContext(ctx)
+	copies.SetLimit(copiedPartsAtOnce)
+	for i := range parts {
+		copies.Go(func() error {
+			number, first := aws.Int32(int32(i+1)), int64(i)*copiedPart //nolint:gosec // S3 has at most 10,000 parts
+			part, err := s.client.UploadPartCopy(copyCtx, &s3.UploadPartCopyInput{
+				Bucket: bucket, Key: aws.String(to), UploadId: upload.UploadId, PartNumber: number, CopySource: source,
+				CopySourceRange: aws.String(fmt.Sprintf("bytes=%d-%d", first, min(first+copiedPart, size)-1)),
+			})
+			if err != nil {
+				return err
+			}
+			if part.CopyPartResult == nil {
+				return fmt.Errorf("S3 says nothing about the copy of part %d", i+1)
+			}
+			parts[i] = s3types.CompletedPart{PartNumber: number, ETag: part.CopyPartResult.ETag}
+			return nil
+		})
+	}
+	if err = copies.Wait(); err == nil {
+		_, err = s.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+			Bucket: bucket, Key: aws.String(to), UploadId: upload.UploadId,
+			MultipartUpload: &s3types.CompletedMultipartUpload{Parts: parts},
+		})
+	}
+	if err != nil {
+		// Its parts take space until then, also when ctx is what ended it.
+		abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortUploadTimeout)
+		defer cancel()
+		_, _ = s.client.AbortMultipartUpload(abortCtx, &s3.AbortMultipartUploadInput{Bucket: bucket, Key: aws.String(to), UploadId: upload.UploadId})
+	}
+	return err
+}
+
 // uploadCounting uploads r to key via a genuine streaming multipart
-// upload — manager.Uploader reads r in bounded part-size chunks (5 MiB by
-// default) and uploads each as it's read, never buffering the whole value
-// in memory. This is the property ADR-012 exists to protect: an artifact
+// upload — manager.Uploader reads r in parts of uploadPart and uploads
+// each as it's read, never buffering the whole value in memory. This is the property ADR-012 exists to protect: an artifact
 // large enough to be worth spilling must never be held in memory to store
 // it, on write or on this path.
 //
@@ -248,7 +306,9 @@ func (s *S3Store) Put(ctx context.Context, namespace string, r io.Reader, opts P
 func (s *S3Store) uploadCounting(ctx context.Context, key string, r io.Reader) (int64, error) {
 	cr := &countingReader{r: r}
 	//lint:ignore SA1019 moving to feature/s3/transfermanager is a change of its own
-	uploader := manager.NewUploader(s.client)
+	uploader := manager.NewUploader(s.client, func(u *manager.Uploader) {
+		u.PartSize, u.Concurrency = uploadPart, uploadPartsAtOnce
+	})
 	//lint:ignore SA1019 moving to feature/s3/transfermanager is a change of its own
 	_, err := uploader.Upload(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket),

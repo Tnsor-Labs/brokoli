@@ -2,10 +2,14 @@ package artifact
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -28,8 +32,12 @@ func newTestS3Store(t *testing.T) *S3Store {
 
 func newTestS3StoreOn(t *testing.T, backend gofakes3.Backend, prefix string) *S3Store {
 	t.Helper()
-	faker := gofakes3.New(backend)
-	ts := httptest.NewServer(faker.Server())
+	return newTestS3StoreServedBy(t, backend, gofakes3.New(backend).Server(), prefix)
+}
+
+func newTestS3StoreServedBy(t *testing.T, backend gofakes3.Backend, server http.Handler, prefix string) *S3Store {
+	t.Helper()
+	ts := httptest.NewServer(server)
 	t.Cleanup(ts.Close)
 
 	const bucket = "test-bucket"
@@ -266,9 +274,9 @@ func TestS3Store_RejectsForeignURI(t *testing.T) {
 // value to a single Read call the way io.ReadAll(r)-then-upload would.
 // maxReadReader records the biggest single []byte a caller ever requested;
 // a genuinely streaming multipart upload reads in bounded, part-sized
-// chunks (5 MiB by default), while a buffer-then-upload implementation
+// chunks (uploadPart), while a buffer-then-upload implementation
 // would drive its reader to fill one allocation sized for the whole input.
-// 24 MiB is comfortably more than one part, so this also exercises a
+// Four parts and a half are comfortably more than one, so this also exercises a
 // real multi-part upload, not just a single-part happy path.
 type maxReadReader struct {
 	r       io.Reader
@@ -284,7 +292,7 @@ func (m *maxReadReader) Read(p []byte) (int, error) {
 
 func TestS3Store_PutStreamsRatherThanBuffers(t *testing.T) {
 	st := newTestS3Store(t)
-	const size = 24 * 1024 * 1024 // 24 MiB — several multipart parts at the SDK's 5 MiB default
+	const size = uploadPart * 9 / 2
 
 	tracked := &maxReadReader{r: io.LimitReader(zeroReader{}, size)}
 	ref, err := st.Put(context.Background(), "run-1", tracked, PutOptions{})
@@ -301,15 +309,14 @@ func TestS3Store_PutStreamsRatherThanBuffers(t *testing.T) {
 	// single request stay well under the total size is a direct,
 	// deterministic (no GC-timing-dependent memory sampling) signal that
 	// the SDK is consuming this reader in bounded chunks instead.
-	const boundedChunkCeiling = 8 * 1024 * 1024 // generous margin above the 5 MiB default part size
-	if tracked.maxRead > boundedChunkCeiling {
+	if tracked.maxRead > uploadPart {
 		t.Errorf("largest single Read request was %d bytes (%.1f%% of the %d-byte payload) — looks like the whole value was buffered instead of streamed in bounded chunks",
 			tracked.maxRead, 100*float64(tracked.maxRead)/float64(size), size)
 	}
 }
 
 // zeroReader is an infinite source of zero bytes, wrapped in io.LimitReader
-// above — avoids allocating a 24 MiB buffer in the test itself just to
+// above — avoids allocating a buffer of that size in the test itself just to
 // prove the code under test doesn't allocate one either.
 type zeroReader struct{}
 
@@ -535,4 +542,110 @@ func (refusesDeletes) DeleteMultiVersions(_ string, objects ...gofakes3.ObjectID
 		result.Error = append(result.Error, gofakes3.ErrorResult{Key: object.Key, Code: "AccessDenied", Message: "Access Denied"})
 	}
 	return result, nil
+}
+
+// partCopies adds to gofakes3 what a copy in parts needs, and like S3 it does
+// not copy an object over the limit in one request.
+type partCopies struct {
+	http.Handler
+	backend gofakes3.Backend
+	source  string // what the parts hold
+	refuse  string // the range that it does not copy
+
+	mu      sync.Mutex
+	parts   map[string]string
+	aborted bool
+}
+
+func (b *partCopies) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	refused := func() { http.Error(w, `<Error><Code>InvalidRequest</Code></Error>`, http.StatusBadRequest) }
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch q, part := r.URL.Query(), r.URL.Query().Get("partNumber"); {
+	case q.Has("uploads"):
+		_, _ = io.WriteString(w, `<InitiateMultipartUploadResult><UploadId>u</UploadId></InitiateMultipartUploadResult>`)
+	case part != "":
+		var first, last int
+		span := r.Header.Get("X-Amz-Copy-Source-Range")
+		if _, err := fmt.Sscanf(span, "bytes=%d-%d", &first, &last); err != nil || span == b.refuse || !strings.Contains(r.Header.Get("X-Amz-Copy-Source"), "/.incoming/") {
+			refused()
+			return
+		}
+		b.parts[part] = b.source[first : last+1]
+		_, _ = fmt.Fprintf(w, `<CopyPartResult><ETag>"tag%s"</ETag></CopyPartResult>`, part)
+	case q.Has("uploadId") && r.Method == http.MethodDelete:
+		b.aborted = true
+		w.WriteHeader(http.StatusNoContent)
+	case q.Has("uploadId"):
+		var list struct {
+			Part []struct{ PartNumber, ETag string }
+		}
+		_ = xml.NewDecoder(r.Body).Decode(&list)
+		var whole string
+		for _, p := range list.Part {
+			if p.ETag == `"tag`+p.PartNumber+`"` {
+				whole += b.parts[p.PartNumber]
+			}
+		}
+		bucket, key, _ := strings.Cut(r.URL.Path[1:], "/")
+		if _, err := b.backend.PutObject(bucket, key, nil, strings.NewReader(whole), int64(len(whole)), nil); err != nil {
+			refused()
+			return
+		}
+		_, _ = io.WriteString(w, `<CompleteMultipartUploadResult><ETag>"w"</ETag></CompleteMultipartUploadResult>`)
+	case r.Header.Get("X-Amz-Copy-Source") != "" && int64(len(b.source)) > maxCopy:
+		refused()
+	default:
+		b.Handler.ServeHTTP(w, r)
+	}
+}
+
+func TestS3Store_PublishesWhatS3DoesNotCopyInOneRequest(t *testing.T) {
+	limit, part := maxCopy, copiedPart
+	t.Cleanup(func() { maxCopy, copiedPart = limit, part })
+	maxCopy, copiedPart = 40, 7
+	for name, tc := range map[string]struct {
+		size   int
+		refuse string
+		parts  int
+	}{
+		"in one request":          {40, "", 0},
+		"in parts":                {80, "", 12},
+		"in parts that are whole": {84, "", 12},
+		"with a part refused":     {80, "bytes=77-79", -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := strings.Repeat("0123456789abc", 7)[:tc.size]
+			backend := s3mem.New()
+			bucket := &partCopies{Handler: gofakes3.New(backend).Server(), backend: backend, source: content, refuse: tc.refuse, parts: map[string]string{}}
+			st := newTestS3StoreServedBy(t, backend, bucket, "")
+			ref, err := st.Put(t.Context(), "run", strings.NewReader(content), PutOptions{})
+			if tc.parts < 0 {
+				if err == nil || !bucket.aborted {
+					t.Errorf("got %v, aborted: %v", err, bucket.aborted)
+				}
+			} else {
+				if err != nil || bucket.aborted || len(bucket.parts) != tc.parts {
+					t.Fatalf("got %v, aborted: %v, %d parts, want %d", err, bucket.aborted, len(bucket.parts), tc.parts)
+				}
+				rc, err := st.Open(t.Context(), ref)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer rc.Close() //nolint:errcheck
+				if got, err := io.ReadAll(rc); err != nil || string(got) != content {
+					t.Errorf("read %q, %v, want %q", got, err, content)
+				}
+			}
+			left, err := backend.ListBucket("test-bucket", &gofakes3.Prefix{}, gofakes3.ListBucketPage{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, o := range left.Contents {
+				if strings.Contains(o.Key, "/.incoming/") {
+					t.Errorf("left %s behind", o.Key)
+				}
+			}
+		})
+	}
 }
