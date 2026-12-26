@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -207,10 +208,44 @@ var prefixDiffCorpus = []prefixDiffCase{
 	}, compiled: onlyPostgres(), why: noTrimSet},
 	{
 		name:     "replace_values",
-		rules:    []TransformRule{{Type: "replace_values", Column: "city", Mapping: map[string]string{"porto": "Porto"}}},
-		compiled: no(),
-		why:      because("Go replaces on the stringified value and leaves the column a Go string; the SQL form has to agree on what a non-text column becomes"),
+		rules:    []TransformRule{{Type: "replace_values", Column: "city", Mapping: map[string]string{"porto": "Porto", "LISBON": "no", "Faro ": "no", "9": "10", "10": "9"}}},
+		compiled: yes(),
 	},
+	{
+		name:     "replace_values of a null and an empty text",
+		rules:    []TransformRule{{Type: "replace_values", Column: "note", Mapping: map[string]string{"<nil>": "it's none", "": "<nil>", "first": ""}}},
+		compiled: yes(),
+	},
+	{
+		name:     "replace_values of a column that is not there",
+		rules:    []TransformRule{{Type: "replace_values", Column: "gone", Mapping: map[string]string{"a": "b", "<nil>": "c"}}},
+		compiled: yes(),
+	},
+	{
+		name:     "replace_values with letters beyond ASCII",
+		rules:    []TransformRule{{Type: "replace_values", Column: "city", Mapping: map[string]string{"Braga": "São João 你好", "é": "e"}}},
+		compiled: onlyPostgres(),
+		why:      because("nothing asks this server whether the connection reads the letters as they are"),
+	},
+	{
+		name:     "replace_values with a backslash is refused",
+		rules:    []TransformRule{{Type: "replace_values", Column: "city", Mapping: map[string]string{"Braga": `a\b`}}},
+		compiled: no(),
+		why:      because("a setting of the server decides whether a backslash escapes"),
+	},
+	{
+		name:     "replace_values on a number is refused",
+		rules:    []TransformRule{{Type: "replace_values", Column: "amount", Mapping: map[string]string{"99": "x"}}},
+		compiled: no(),
+		why:      because("the engine looks a number up by its text, in a spelling SQL would have to match, and leaves numbers and text in one column"),
+	},
+	{name: "replace_values twice, a rename and filters in turn", rules: []TransformRule{
+		{Type: "filter_rows", Condition: "city != Faro"},
+		{Type: "replace_values", Column: "city", Mapping: map[string]string{"porto": "Faro", "<nil>": "Braga"}},
+		{Type: "rename_columns", Mapping: map[string]string{"city": "town"}},
+		{Type: "replace_values", Column: "town", Mapping: map[string]string{"Braga": "B", "lisbon": "Lisbon"}},
+		{Type: "filter_rows", Condition: "town != Lisbon"},
+	}, compiled: yes()},
 	{
 		name:     "add_column on an integer",
 		rules:    []TransformRule{{Type: "add_column", Name: "n", Expression: "-(id - 3) * 0.1 / (id - 4)"}},
@@ -644,6 +679,7 @@ func TestATrimTheDatabaseWouldMisreadRunsInTheEngine(t *testing.T) {
 	}
 
 	trim := TransformRule{Type: "apply_function", Column: "v", Function: "trim"}
+	replace := TransformRule{Type: "replace_values", Column: "v", Mapping: map[string]string{"x": "你好"}}
 	count := TransformRule{Type: "aggregate", GroupBy: []string{"v"}, AggFields: []AggField{{Function: "count", Column: "v", Alias: "n"}}}
 	pushed := func(uri string, rules ...TransformRule) bool {
 		maps := make([]any, len(rules))
@@ -674,11 +710,117 @@ func TestATrimTheDatabaseWouldMisreadRunsInTheEngine(t *testing.T) {
 		if got := pushed(at.String(), trim); got != c.want {
 			t.Errorf("in %s%s the trim was pushed down: %v, want %v", c.database, c.options, got, c.want)
 		}
+		if got := pushed(at.String(), replace); got != c.want {
+			t.Errorf("in %s%s the replacement was pushed down: %v, want %v", c.database, c.options, got, c.want)
+		}
 		if got := pushed(at.String(), trim, count); got != c.want {
 			t.Errorf("in %s%s the trim and count were pushed down: %v, want %v", c.database, c.options, got, c.want)
 		}
 		if !pushed(at.String(), count) {
 			t.Errorf("in %s%s a transform that trims nothing was not pushed down", c.database, c.options)
 		}
+	}
+}
+
+// The types that count as text have limits of their own, and a replacement is
+// not cut to them.
+func TestReplaceValuesOnEveryTextType(t *testing.T) {
+	long := strings.Repeat("x", 100)
+	rules := []TransformRule{{Type: "replace_values", Column: "v", Mapping: map[string]string{"a": long, "<nil>": "none"}}}
+	for _, c := range []struct {
+		dialect, env string
+		types        []string
+	}{
+		{"postgres", "BROKOLI_TEST_POSTGRES_URL", []string{"text", "varchar(3)", "name"}},
+		{"mysql", "BROKOLI_TEST_MYSQL_URL", []string{"TEXT", "LONGTEXT", "VARCHAR(3)", "CHAR(3)", "VARCHAR(3) CHARACTER SET latin1"}},
+	} {
+		uri := os.Getenv(c.env)
+		if uri == "" {
+			t.Logf("%s not set", c.env)
+			continue
+		}
+		driver, dsn, err := DetectDriver(uri)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open(driver, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		d, _ := dbdialect.For(c.dialect)
+		for _, typ := range c.types {
+			t.Run(c.dialect+" "+typ, func(t *testing.T) {
+				for _, statement := range []string{
+					"DROP TABLE IF EXISTS brokoli_replace", "CREATE TABLE brokoli_replace (id INT, v " + typ + ")",
+					"INSERT INTO brokoli_replace VALUES (1, 'a'), (2, 'b'), (3, NULL), (4, 'é')",
+				} {
+					if _, err := db.Exec(statement); err != nil {
+						t.Fatalf("%s: %v", statement, err)
+					}
+				}
+				defer func() { _, _ = db.Exec("DROP TABLE brokoli_replace") }()
+				const src = "SELECT id, v FROM brokoli_replace"
+				kinds, err := describeQueryColumns(context.Background(), uri, src, d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, more := range [][]TransformRule{nil, {{Type: "filter_rows", Condition: "v != b"}}} {
+					all := slices.Concat(more, rules, more)
+					compiled, ok := compilePrefixToSQLTyped(all, src, []string{"id", "v"}, c.dialect, kinds)
+					if !ok {
+						t.Fatalf("not compiled, the kind is %v", kinds["v"])
+					}
+					inSQL, err := QueryDatabase(uri, compiled.Query)
+					if err != nil {
+						t.Fatalf("%s: %v", compiled.Query, err)
+					}
+					inGo, err := QueryDatabase(uri, src)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := ApplyTransforms(all, inGo); err != nil {
+						t.Fatal(err)
+					}
+					if a, b := normalize(compiled.Columns, inSQL.Rows), normalize(inGo.Columns, inGo.Rows); !reflect.DeepEqual(a, b) {
+						t.Errorf("in SQL %v\nin the engine %v", a, b)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestReplaceTextSQLRefuses(t *testing.T) {
+	d := pgDialect(t)
+	many := map[string]string{}
+	for i := range 1000 {
+		many[fmt.Sprintf("key %d", i)] = "value"
+	}
+	for name, mapping := range map[string]map[string]string{
+		"a NUL": {"a": "\x00"}, "a line break": {"a\n": "b"}, "broken UTF-8": {"a": "\xff"}, "a backslash": {`\`: "b"}, "too many": many,
+	} {
+		if expr, ok := replaceTextSQL(`"v"`, mapping, d, func(string) {}); ok {
+			t.Errorf("%s compiled to %.80s", name, expr)
+		}
+	}
+}
+
+// PostgreSQL's one-byte "char" takes no collation, so a filter on it that
+// compares bytes in the database would fail.
+func TestAFilterOnTheOneByteCharIsNotCompiled(t *testing.T) {
+	uri := os.Getenv("BROKOLI_TEST_POSTGRES_URL")
+	if uri == "" {
+		t.Skip("BROKOLI_TEST_POSTGRES_URL not set")
+	}
+	const src = `SELECT 'a'::"char" AS v`
+	kinds, err := describeQueryColumns(context.Background(), uri, src, pgDialect(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := []TransformRule{{Type: "filter_rows", Condition: "v = a"}}
+	if compiled, ok := compilePrefixToSQLTyped(filter, src, []string{"v"}, "postgres", kinds); ok {
+		_, err := QueryDatabase(uri, compiled.Query)
+		t.Errorf("compiled to %s, which gives %v", compiled.Query, err)
 	}
 }

@@ -112,11 +112,13 @@ func compileFilterToSQL(cond string, cols map[string]sqlColumnRef, d dbdialect.D
 	return fmt.Sprintf("CASE WHEN %s IS NULL THEN %s ELSE (%s) END", col, nullBranch, live), true
 }
 
+// nilRendering is the text a null has where a rule looks at text.
+const nilRendering = "<nil>"
+
 // goOutcomeForNil computes what the Go matcher returns for a row whose value
 // is absent, where it renders as the string "<nil>" and is compared like any
 // other value. ok is false for a form this compiler does not handle.
 func goOutcomeForNil(pc parsedCondition) (bool, bool) {
-	const nilRendering = "<nil>"
 	switch pc.Op {
 	case "=", "==":
 		return nilRendering == pc.Target, true
