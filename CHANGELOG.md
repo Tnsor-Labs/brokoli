@@ -41,6 +41,22 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A copy inside the database stores what the engine would, also between two types.** When a
+  `source_db` and a `sink_db` are on the same server, the database writes the rows itself.
+  Into a column of another type it could store another value than the engine, without an
+  error: a `timestamptz` into a `timestamp` in the zone of the session, a time into a text
+  column in its own spelling, a PostgreSQL `char(n)` into a `text` without the spaces at its
+  end, a MySQL `FLOAT` into a `DOUBLE` with digits it never had. The engine makes these
+  copies now. It is slower than the database, and nothing changes when the types are the
+  same, or both whole numbers, decimals or text. **If you have a pipeline that copies between
+  two types on one server, check what it stores after the update.** #1271. _hc12r_
+- **A filter on a PostgreSQL `char(n)` keeps the same rows everywhere.** The server ignores
+  the spaces at its end when it compares it, and the engine does not. Such a filter runs in
+  the engine now, so `f = x` on a `char(6)` no longer matches: trim the column first. #1271.
+  _hc12r_
+- **A decimal goes into an integer column of PostgreSQL when it is a whole number.** `3.00`
+  was refused. `2.55` still is, and the database no longer rounds it when it makes the copy.
+  #1271. _hc12r_
 - **Whole numbers past 2^53 and bytes reach another worker unchanged.** With
   `BROKOLI_INSTANCE_DISPATCH=1`, the items of a mapped `code` node, and the input of a task
   of up to 10,000 rows, are sent inside the job. There an id such as `9007199254740993`

@@ -516,3 +516,21 @@ digits. A column of doubles has none.
 
 A MySQL `FLOAT` is unclassified now. The server shows six digits of it, so the
 engine compared 0.1 where the compiled filter compared 0.10000000149011612.
+
+## Update (2026-12-26): a copy keeps its types (#1271)
+
+The last step of a pushed segment, the `INSERT ... SELECT`, converts too: from
+the types of the query to those of the table. A copy of difficult values between
+every pair of 25 PostgreSQL types, and of 22 MySQL ones, was made by the database
+and by the engine. 26 pairs stored another value, and with 99 more one of the two
+failed. A database reads a `timestamptz` in the zone of the session, spells a time
+its own way, and rounds what does not fit.
+
+So a segment is pushed down only when each column goes into one of the same
+type, or the pair is one of a few that agree: text into text, a whole number
+into any number or text, a decimal into a decimal, a double or text. The same
+type is always left to the database, also where the engine would lose something:
+MySQL shows six digits of a `FLOAT`.
+
+`char(n)` of PostgreSQL is unclassified for the same reason as `CITEXT`. It
+compares without the spaces at its end, and the engine compares with them.

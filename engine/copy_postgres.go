@@ -396,6 +396,18 @@ func appendCopyBytea(dst []byte, v any) []byte {
 	return appendCopyField(dst, v)
 }
 
+// appendCopyWhole is appendCopyField for a column of whole numbers. A decimal
+// is read as text with the digits of its column, and PostgreSQL does not take
+// "3.00" for a whole number. It refuses "2.55" too, and that is right.
+func appendCopyWhole(dst []byte, v any) []byte {
+	if text, ok := v.(string); ok {
+		if whole, fraction, found := strings.Cut(text, "."); found && whole != "" && fraction != "" && strings.Trim(fraction, "0") == "" {
+			v = whole
+		}
+	}
+	return appendCopyField(dst, v)
+}
+
 // copyFields picks the writer of each column of the table a COPY loads.
 func copyFields(ctx context.Context, conn *pgx.Conn, table string, quotedColumns []string) ([]fieldWriter, error) {
 	target, err := conn.Prepare(ctx, "", "SELECT "+strings.Join(quotedColumns, ", ")+" FROM "+table)
@@ -405,8 +417,11 @@ func copyFields(ctx context.Context, conn *pgx.Conn, table string, quotedColumns
 	fields := make([]fieldWriter, len(target.Fields))
 	for i, f := range target.Fields {
 		fields[i] = appendCopyField
-		if f.DataTypeOID == pgtype.ByteaOID {
+		switch f.DataTypeOID {
+		case pgtype.ByteaOID:
 			fields[i] = appendCopyBytea
+		case pgtype.Int2OID, pgtype.Int4OID, pgtype.Int8OID:
+			fields[i] = appendCopyWhole
 		}
 	}
 	return fields, nil

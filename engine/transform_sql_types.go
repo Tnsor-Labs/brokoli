@@ -43,6 +43,23 @@ func (k sqlColumnKind) numeric() bool {
 // running it. LIMIT 0 returns the row description and no rows, so this costs a
 // round trip rather than the query.
 func describeQueryColumns(ctx context.Context, uri, query string, d dbdialect.Dialect) (map[string]sqlColumnKind, error) {
+	types, err := queryColumnTypes(ctx, uri, query, d)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]sqlColumnKind, len(types))
+	for _, ct := range types {
+		kind := sqlColumnKind(d.ClassifyType(ct.DatabaseTypeName()))
+		if precision, scale, ok := ct.DecimalSize(); ok && kind == kindNumeric &&
+			precision <= maxDecimalDigits && scale >= 0 && scale <= maxDecimalDigits {
+			kind = kindDecimal
+		}
+		out[ct.Name()] = kind
+	}
+	return out, nil
+}
+
+func queryColumnTypes(ctx context.Context, uri, query string, d dbdialect.Dialect) ([]*sql.ColumnType, error) {
 	driver, dsn, err := DetectDriver(uri)
 	if err != nil {
 		return nil, err
@@ -63,14 +80,5 @@ func describeQueryColumns(ctx context.Context, uri, query string, d dbdialect.Di
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]sqlColumnKind, len(types))
-	for _, ct := range types {
-		kind := sqlColumnKind(d.ClassifyType(ct.DatabaseTypeName()))
-		if precision, scale, ok := ct.DecimalSize(); ok && kind == kindNumeric &&
-			precision <= maxDecimalDigits && scale >= 0 && scale <= maxDecimalDigits {
-			kind = kindDecimal
-		}
-		out[ct.Name()] = kind
-	}
-	return out, rows.Err()
+	return types, rows.Err()
 }

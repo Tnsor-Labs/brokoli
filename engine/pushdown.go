@@ -196,26 +196,56 @@ func (r *Runner) sinkAcceptsTableRef(node models.Node, in *TableRef) bool {
 	return ok && r.columnsFit(d, uri, table, in)
 }
 
-// columnsFit reports whether the database can assign the reference's columns
-// to the table's without changing a value. PostgreSQL does not assign text to
-// a number at all, where the engine's rows go through the column's own
-// reader. And each database rounds a double that goes into anything else.
+// columnsFit reports whether the database stores in the table's columns what
+// the engine would have. PostgreSQL does not assign text to a number at all,
+// where the engine's rows go through the column's own reader.
 func (r *Runner) columnsFit(d dbdialect.Dialect, uri, table string, in *TableRef) bool {
-	from, err := describeQueryColumns(r.ctx, uri, in.Query, d)
+	from, err := queryColumnTypes(r.ctx, uri, in.Query, d)
 	if err != nil {
 		return false
 	}
-	to, err := describeQueryColumns(r.ctx, uri,
+	to, err := queryColumnTypes(r.ctx, uri,
 		"SELECT "+quoteIdents(d, in.Columns)+" FROM "+d.QuoteQualifiedIdent(table), d)
-	if err != nil {
+	if err != nil || len(from) != len(to) {
 		return false
 	}
-	for _, c := range in.Columns {
-		if from[c] == kindDouble && to[c] != kindDouble {
+	byName := make(map[string]string, len(from))
+	for _, c := range from {
+		byName[c.Name()] = c.DatabaseTypeName()
+	}
+	for i, c := range in.Columns {
+		if !keepsValue(d, byName[c], to[i].DatabaseTypeName()) {
 			return false
 		}
 	}
 	return prepares(r.ctx, uri, insertFromTableRef(d, table, in))
+}
+
+// keepsValue reports whether a value of one column type is stored in another
+// as the engine would store it. Between most types it is not: a database
+// spells a time in its own way, reads one in the session's zone, and rounds a
+// number that does not fit. TestCopiesBetweenTypes compares the pairs that are
+// here.
+func keepsValue(d dbdialect.Dialect, from, to string) bool {
+	if from == to {
+		return from != ""
+	}
+	target := d.ClassifyType(to)
+	if from == "BIT" && target == dbdialect.KindInteger {
+		return true // the engine has only its bytes, and fails to write them
+	}
+	switch d.ClassifyType(from) {
+	case dbdialect.KindText:
+		return target == dbdialect.KindText
+	case dbdialect.KindInteger:
+		return target != dbdialect.KindUnclassified
+	case dbdialect.KindNumeric:
+		// Not a REAL, which the server and the engine spell differently.
+		exact := from == "NUMERIC" || from == "DECIMAL"
+		return exact && (target == dbdialect.KindNumeric || target == dbdialect.KindDouble || target == dbdialect.KindText)
+	default:
+		return false
+	}
 }
 
 func quoteIdents(d dbdialect.Dialect, names []string) string {
