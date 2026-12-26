@@ -47,7 +47,7 @@ func (a *nodeAttempt) keepOutput(result nodeExecutionResult, in *nodeInputs, out
 	if r.dryRun {
 		rows := make([]map[string]any, len(output.Rows))
 		for i, row := range output.Rows {
-			rows[i] = map[string]any(row)
+			rows[i] = map[string]any(common.FloatsAsText(row).(common.DataRow))
 		}
 		r.recordDryRun(&DryRunNodeResult{NodeID: id, Name: a.node.Name, Status: "success", Columns: output.Columns, Rows: rows})
 		return nil

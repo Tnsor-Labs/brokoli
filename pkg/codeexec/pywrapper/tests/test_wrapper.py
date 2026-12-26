@@ -415,6 +415,40 @@ def test_what_no_cell_can_hold_is_refused(cell):
         assert "is not JSON serializable" in r.stderr
 
 
+NOT_FINITE = """
+nan, inf = float("nan"), float("inf")
+made = [{"v": nan, "b": None}, {"v": 1.5, "b": b"a"}, {"v": [inf, {"x": -inf}], "b": b"b"}, {"v": (nan,), "b": None}]
+"""
+
+
+@pytest.mark.parametrize("script", [
+    "output_data = {'columns': ['v', 'b'], 'rows': made}",
+    "output_data = {'columns': ['v', 'b'], 'rows': (r for r in made)}",
+    "for r in made: emit(r)",
+])
+def test_a_nan_is_written_as_text(script):
+    want = [{"v": "NaN", "b": None}, {"v": 1.5, "b": mark(b"a")}, {"v": ["+Inf", {"x": "-Inf"}], "b": mark(b"b")},
+            {"v": ["NaN"], "b": None}]
+    out = os.path.join(tempfile.mkdtemp(prefix="brk-wrap-test-"), "out.ndjson")
+    r = run_wrapper(NOT_FINITE + script, env={"BROKED_OUTPUT_NDJSON": out})
+    assert r.returncode == 0, r.stderr
+    with open(out) as f:
+        assert [json.loads(l) for l in f] == want
+    if "emit" not in script:
+        r = run_wrapper(NOT_FINITE + script)
+        assert r.returncode == 0, r.stderr
+        assert json.loads(r.stdout)["rows"] == want
+        r = run_wrapper(NOT_FINITE + "output_data = {'columns': ['v'], 'rows': made[:1]}")
+        assert r.returncode == 0, r.stderr
+        assert json.loads(r.stdout)["rows"] == want[:1]
+
+
+def test_a_row_that_holds_itself_is_refused():
+    r = run_wrapper("row = {}\nrow['v'] = row\noutput_data = {'columns': ['v'], 'rows': [row]}")
+    assert r.returncode == 1
+    assert "Circular reference" in r.stderr.strip().splitlines()[-1]
+
+
 def test_a_text_with_the_mark_stays_text():
     data = [{"v": '{"$brokoli:bytes": "YQ=="}', "o": {"$brokoli:bytes": "YQ==", "more": 1}}]
     r = run_wrapper("assert isinstance(rows[0]['v'], str)", stdin=stdin_payload(data))

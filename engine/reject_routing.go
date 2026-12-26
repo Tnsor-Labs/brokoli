@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -118,7 +117,7 @@ func (r *Runner) quarantineRow(
 	for _, c := range columns {
 		ordered[c] = row[c]
 	}
-	payload, merr := json.Marshal(ordered)
+	payload, merr := common.MarshalJSON(ordered)
 	if merr != nil {
 		payload = []byte(fmt.Sprintf("%v", row))
 	}

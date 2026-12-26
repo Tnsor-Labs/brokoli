@@ -3,7 +3,6 @@ package engine
 import (
 	"bufio"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -103,7 +102,7 @@ func appendCell(b []byte, v any) ([]byte, error) {
 		}
 		return appendText(append(b, cellTime), text), nil
 	}
-	text, err := json.Marshal(v)
+	text, err := common.MarshalJSON(v)
 	if err != nil {
 		return b, err
 	}

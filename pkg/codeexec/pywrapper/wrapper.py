@@ -69,8 +69,29 @@ def _marked(row):
              if isinstance(v, (bytes, bytearray, memoryview))}
     return {**row, **cells} if cells else row
 
+_strict_dumps = json.JSONEncoder(allow_nan=False).encode
+
+def _dumps(value):
+    """json.dumps, with a NaN or an infinity as the text that the engine gives
+    it. JSON has no number for them, and json.dumps writes what is no JSON."""
+    try:
+        return _strict_dumps(value)
+    except ValueError as e:
+        if "Out of range float" not in str(e):
+            raise
+        return _strict_dumps(_floats_as_text(value))
+
+def _floats_as_text(v):
+    if isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
+        return "NaN" if v != v else "+Inf" if v > 0 else "-Inf"
+    if isinstance(v, dict):
+        return {k: _floats_as_text(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_floats_as_text(x) for x in v]
+    return v
+
 class _RowEncoder:
-    """json.dumps for the rows of one output.
+    """_dumps for the rows of one output.
 
     Rows without bytes cost nothing extra: only when JSON refuses a row is it
     looked at for bytes, and once one had some, the next are looked at first.
@@ -79,15 +100,15 @@ class _RowEncoder:
         self.expect_bytes = False
     def __call__(self, row):
         if self.expect_bytes:
-            return json.dumps(_marked(row))
+            return _dumps(_marked(row))
         try:
-            return json.dumps(row)
+            return _dumps(row)
         except TypeError:
             marked = _marked(row)
             if marked is row:
                 raise
             self.expect_bytes = True
-            return json.dumps(marked)
+            return _dumps(marked)
 
 _encode_row = _RowEncoder()
 
@@ -613,7 +634,7 @@ else:
     if not isinstance(_rows_val, list):
         output_data["rows"] = [r for r in _rows_val]
     try:
-        _printed = json.dumps(output_data)
+        _printed = _dumps(output_data)
     except TypeError:
-        _printed = json.dumps({**output_data, "rows": [_marked(r) for r in output_data["rows"]]})
+        _printed = _dumps({**output_data, "rows": [_marked(r) for r in output_data["rows"]]})
     print(_printed)

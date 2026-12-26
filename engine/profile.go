@@ -83,9 +83,9 @@ func profileColumn(name string, rows []common.DataRow) ColumnProfile {
 	uniqueSet := make(map[string]struct{})
 	var samples []string
 
-	var numericCount int
-	var numSum, numMin, numMax float64
-	numMinSet := false
+	var finiteCount int
+	var numSum float64
+	numMin, numMax := math.Inf(1), math.Inf(-1)
 	allNumeric := true
 
 	for _, row := range rows {
@@ -107,23 +107,15 @@ func profileColumn(name string, rows []common.DataRow) ColumnProfile {
 		}
 
 		f, err := toFloat64(val)
-		if err != nil {
+		switch {
+		case err != nil:
 			allNumeric = false
-		} else {
-			numericCount++
+		case math.IsNaN(f) || math.IsInf(f, 0):
+			// A number, and none that a mean or a smallest value can count.
+		default:
+			finiteCount++
 			numSum += f
-			if !numMinSet {
-				numMin = f
-				numMax = f
-				numMinSet = true
-			} else {
-				if f < numMin {
-					numMin = f
-				}
-				if f > numMax {
-					numMax = f
-				}
-			}
+			numMin, numMax = min(numMin, f), max(numMax, f)
 		}
 	}
 
@@ -138,12 +130,17 @@ func profileColumn(name string, rows []common.DataRow) ColumnProfile {
 	// Determine type: numeric if all non-null values parse as numbers.
 	if nonNull == 0 {
 		p.Type = "null"
-	} else if allNumeric && numericCount > 0 {
+	} else if allNumeric {
 		p.Type = "number"
 		p.IsNumeric = true
-		p.MinVal = strconv.FormatFloat(numMin, 'f', -1, 64)
-		p.MaxVal = strconv.FormatFloat(numMax, 'f', -1, 64)
-		p.MeanVal = roundPct(numSum / float64(numericCount))
+		if finiteCount > 0 {
+			p.MinVal = strconv.FormatFloat(numMin, 'f', -1, 64)
+			p.MaxVal = strconv.FormatFloat(numMax, 'f', -1, 64)
+			// Of numbers near the largest double, the sum can be past it.
+			if mean := roundPct(numSum / float64(finiteCount)); !math.IsInf(mean, 0) {
+				p.MeanVal = mean
+			}
+		}
 	} else if isBooleanColumn(rows, name) {
 		p.Type = "boolean"
 	} else {
