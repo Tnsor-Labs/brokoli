@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-26
+
 ### Added
 
 - **`abs`, `ceil`, `floor`, `coalesce` and `if` of an `add_column` run in the database** when
