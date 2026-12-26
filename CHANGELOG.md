@@ -11,6 +11,16 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **`BROKOLI_BLOB_S3_PREFIX`** keeps the blobs that pods share under a key prefix of their bucket,
+  for a bucket with other things in it or credentials that reach only a part of it. _hc12r_
+
+### Fixed
+
+- **Deleting the blobs of a run from S3 says when some remain.** S3 answers such a request with
+  success and names the objects it refused to delete in the reply, which was not read. _hc12r_
+
 ### Changed
 
 - **The server reads the rows of a script or a task two to four times faster.** It has its own

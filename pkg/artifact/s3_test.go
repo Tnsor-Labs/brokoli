@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/johannesboyne/gofakes3"
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
 )
@@ -21,18 +23,23 @@ import (
 // dependency in CI.
 func newTestS3Store(t *testing.T) *S3Store {
 	t.Helper()
-	backend := s3mem.New()
+	return newTestS3StoreOn(t, s3mem.New(), "")
+}
+
+func newTestS3StoreOn(t *testing.T, backend gofakes3.Backend, prefix string) *S3Store {
+	t.Helper()
 	faker := gofakes3.New(backend)
 	ts := httptest.NewServer(faker.Server())
 	t.Cleanup(ts.Close)
 
 	const bucket = "test-bucket"
-	if err := backend.CreateBucket(bucket); err != nil {
+	if err := backend.CreateBucket(bucket); err != nil && !gofakes3.HasErrorCode(err, gofakes3.ErrBucketAlreadyExists) {
 		t.Fatalf("create test bucket: %v", err)
 	}
 
 	st, err := NewS3Store(context.Background(), S3StoreConfig{
 		Bucket:          bucket,
+		Prefix:          prefix,
 		Region:          "us-east-1",
 		Endpoint:        ts.URL,
 		AccessKeyID:     "test",
@@ -452,4 +459,80 @@ func TestS3Store_ResolveDigestRejectsMalformedInput(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Every key a store touches is under its prefix, since credentials for one
+// prefix are refused elsewhere.
+func TestS3Store_StaysUnderItsPrefix(t *testing.T) {
+	backend := s3mem.New()
+	keys := func() (all []string) {
+		list, err := backend.ListBucket("test-bucket", nil, gofakes3.ListBucketPage{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, object := range list.Contents {
+			all = append(all, object.Key)
+		}
+		return all
+	}
+	put := func(st *S3Store) *ArtifactRef {
+		ref, err := st.Put(t.Context(), "run-1", strings.NewReader("content"), PutOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+	a, b := newTestS3StoreOn(t, backend, "/tenants/a b+c%2F/"), newTestS3StoreOn(t, backend, "tenants/other")
+	ref := put(a)
+	if got := keys(); len(got) != 1 || !strings.HasPrefix(got[0], "tenants/a b+c%2F/") {
+		t.Fatalf("keys %q", got)
+	}
+	if strings.Contains(ref.URI, "tenants") {
+		t.Errorf("the reference %s holds the prefix", ref.URI)
+	}
+	if rc, err := b.Open(t.Context(), ref); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another prefix has the blob: %v, %v", rc, err)
+	}
+	put(b)
+	if err := b.DeleteNamespace(t.Context(), "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := a.ResolveDigest("run-1", ref.Checksum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := a.Open(t.Context(), resolved)
+	if err != nil {
+		t.Fatalf("the other store deleted it: %v", err)
+	}
+	defer rc.Close()
+	if got, err := io.ReadAll(rc); err != nil || string(got) != "content" {
+		t.Errorf("read %q, %v", got, err)
+	}
+	if err := a.DeleteNamespace(t.Context(), "run-1"); err != nil || len(keys()) != 0 {
+		t.Errorf("left %q, %v", keys(), err)
+	}
+}
+
+// S3 answers 200 to a request that deletes many objects, and says in the body
+// which of them it did not delete.
+func TestS3Store_DeleteNamespaceReportsWhatRemains(t *testing.T) {
+	st := newTestS3StoreOn(t, refusesDeletes{s3mem.New()}, "")
+	if _, err := st.client.PutObject(t.Context(), &s3.PutObjectInput{
+		Bucket: aws.String(st.bucket), Key: aws.String(st.blobKey(st.namespacePrefix("run-1"), "00")), Body: strings.NewReader("x"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteNamespace(t.Context(), "run-1"); err == nil || !strings.Contains(err.Error(), "1 of 1 remain, the first with AccessDenied") {
+		t.Errorf("got %v", err)
+	}
+}
+
+type refusesDeletes struct{ *s3mem.Backend }
+
+func (refusesDeletes) DeleteMultiVersions(_ string, objects ...gofakes3.ObjectID) (result gofakes3.MultiDeleteResult, err error) {
+	for _, object := range objects {
+		result.Error = append(result.Error, gofakes3.ErrorResult{Key: object.Key, Code: "AccessDenied", Message: "Access Denied"})
+	}
+	return result, nil
 }

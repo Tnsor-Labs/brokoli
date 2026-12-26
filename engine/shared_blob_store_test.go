@@ -2,6 +2,8 @@ package engine
 
 import (
 	"database/sql"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
@@ -82,5 +85,27 @@ func TestStagingRefusesWithoutASharedStore(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err.Error(), want)
 		}
+	}
+}
+
+// The bucket's settings reach the store: a blob is stored under the prefix.
+func TestSharedBlobStoreTakesAPrefix(t *testing.T) {
+	var path string
+	s3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer s3.Close()
+	for name, value := range map[string]string{
+		"BUCKET": "shared", "REGION": "eu-west-1", "ENDPOINT": s3.URL, "PATH_STYLE": "true",
+		"ACCESS_KEY_ID": "id", "SECRET_ACCESS_KEY": "secret", "PREFIX": "brokoli",
+	} {
+		t.Setenv("BROKOLI_BLOB_S3_"+name, value)
+	}
+	if _, err := sharedBlobStoreFromEnv().Put(t.Context(), "run", strings.NewReader("x"), artifact.PutOptions{}); err == nil {
+		t.Error("the refusal of the bucket was lost")
+	}
+	if !strings.HasPrefix(path, "/shared/brokoli/") {
+		t.Errorf("stored at %q", path)
 	}
 }
