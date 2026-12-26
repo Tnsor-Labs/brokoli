@@ -156,6 +156,8 @@ type azureBlobFileClient struct {
 	container *container.Client
 	name      string
 	limit     int64
+	// partSize is that of an upload.
+	partSize int64
 }
 
 func newAzureBlobFileClient(conn *models.Connection) (*azureBlobFileClient, error) {
@@ -194,6 +196,7 @@ func newAzureBlobFileClient(conn *models.Connection) (*azureBlobFileClient, erro
 		container: client.ServiceClient().NewContainerClient(cfg.Container),
 		name:      cfg.Container,
 		limit:     cfg.MaxDownloadBytes,
+		partSize:  defaultPartSize,
 	}, nil
 }
 
@@ -292,7 +295,8 @@ func (c *azureBlobFileClient) upload(ctx context.Context, blobName string, write
 		return 0, fmt.Errorf("Azure Blob name is required")
 	}
 	return uploadWritten(write, func(body io.Reader) error {
-		_, err := c.container.NewBlockBlobClient(blobName).UploadStream(ctx, body, nil)
+		_, err := c.container.NewBlockBlobClient(blobName).UploadStream(ctx, inParts(body, c.partSize, maxAzureParts),
+			&azblob.UploadStreamOptions{BlockSize: c.partSize, Concurrency: partsInFlight})
 		if err != nil {
 			return fmt.Errorf("upload Azure blob %q: %w", blobName, explainAzureError(err))
 		}
@@ -377,11 +381,12 @@ type azureBlobTransport struct {
 	connID string
 }
 
-func newAzureBlobTransport(conn *models.Connection, connID string) (fileTransport, error) {
+func newAzureBlobTransport(conn *models.Connection, connID string, partSize int64) (fileTransport, error) {
 	client, err := newAzureBlobFileClient(conn)
 	if err != nil {
 		return nil, fmt.Errorf("conn_id %q: %w", connID, err)
 	}
+	client.partSize = partSize
 	return &azureBlobTransport{client: client, connID: connID}, nil
 }
 

@@ -31,7 +31,7 @@ func TestS3UploadEndsWhenTheBucketRefusesIt(t *testing.T) {
 		_, _ = io.WriteString(w, `<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>`)
 	}))
 	defer bucket.Close()
-	c := &s3FileClient{bucket: "b", client: s3.New(s3.Options{Region: "eu-west-1", BaseEndpoint: aws.String(bucket.URL),
+	c := &s3FileClient{bucket: "b", partSize: defaultPartSize, client: s3.New(s3.Options{Region: "eu-west-1", BaseEndpoint: aws.String(bucket.URL),
 		UsePathStyle: true, Credentials: credentials.NewStaticCredentialsProvider("id", "secret", "")})}
 	err := returnsInTime(t, func() error {
 		_, err := c.upload(t.Context(), "out.csv", func(w io.Writer) error {

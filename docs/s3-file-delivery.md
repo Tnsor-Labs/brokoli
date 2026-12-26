@@ -138,6 +138,10 @@ key before execution.
   loader. The staged copy is removed when the node finishes.
 - `sink_file` streams the encoded output through the AWS multipart uploader.
   It does not materialize the complete output in memory.
+- A file goes up in parts of 16 MiB, up to three at once, so an upload takes up to 64 MiB of
+  memory. S3 accepts 10,000 parts, which is a file of 156 GiB. For a larger one, set
+  `part_size_mb` on the node, from 5 to 1024: with 64 the file can have 625 GiB. The run
+  fails with a message that names the setting when a file does not fit.
 - A source never deletes or changes the S3 object.
 - A sink writes the requested key. Existing objects may be replaced according
   to the S3 service's normal object-write semantics.

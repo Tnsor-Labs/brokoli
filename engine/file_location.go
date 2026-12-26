@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -82,21 +81,12 @@ func SFTPConfig(conn *models.Connection) (sftpclient.Config, error) {
 	str := func(k string) string { s, _ := extra[k].(string); return s }
 	cfg.PrivateKey = str("private_key")
 	cfg.Passphrase = str("passphrase")
-	switch v := extra["max_download_bytes"].(type) {
-	case nil:
-	case float64:
-		if v < 1 || v != float64(int64(v)) {
-			return cfg, fmt.Errorf("max_download_bytes must be a positive whole number of bytes")
-		}
-		cfg.MaxDownloadBytes = int64(v)
-	case string:
-		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-		if err != nil || n < 1 {
+	if value := extra["max_download_bytes"]; value != nil {
+		n, err := positiveWholeNumber(value)
+		if err != nil {
 			return cfg, fmt.Errorf("max_download_bytes must be a positive whole number of bytes")
 		}
 		cfg.MaxDownloadBytes = n
-	default:
-		return cfg, fmt.Errorf("max_download_bytes must be a positive whole number of bytes")
 	}
 	if cfg.HostKey != "" || cfg.InsecureSkipHostKeyCheck {
 		return cfg, nil

@@ -1086,9 +1086,10 @@ func uncompressedPath(node models.Node) string {
 	return path
 }
 
-// sinkFileErrors refuses a format or a compression that sink_file does not
-// have, which it would otherwise replace with another or ignore. A save checks
-// what is already known (withoutReferences), a run the resolved values.
+// sinkFileErrors refuses a format, a compression or a size of the parts that
+// sink_file does not have, which it would otherwise replace with another or
+// ignore. A save checks what is already known (withoutReferences), a run the
+// resolved values.
 func sinkFileErrors(node models.Node) []string {
 	var errs []string
 	switch format := getStr(node.Config, "format"); format {
@@ -1100,6 +1101,9 @@ func sinkFileErrors(node models.Node) []string {
 	case nil, "", "gzip":
 	default:
 		errs = append(errs, fmt.Sprintf("Node %q: sink_file cannot compress with %v; use gzip, or leave compress out", node.Name, compress))
+	}
+	if _, err := uploadPartSize(node); err != nil {
+		errs = append(errs, fmt.Sprintf("Node %q: sink_file: %v", node.Name, err))
 	}
 	return errs
 }

@@ -626,7 +626,8 @@ function SinkFile({ ctx }: TypeFormProps) {
   const effective = str(ctx.get('format')) || inferred
   const connId = str(ctx.get('conn_id'))
   const remote = !!connId
-  const location = FILE_LOCATIONS[useConnectionType(connId) ?? '']
+  const connType = useConnectionType(connId)
+  const location = FILE_LOCATIONS[connType ?? '']
   return (
     <Section title="File">
       <ConnectionField
@@ -669,6 +670,17 @@ function SinkFile({ ctx }: TypeFormProps) {
             : undefined
         }
       />
+      {(connType === 's3' || connType === 'azure_blob') && (
+        <NumberField
+          ctx={ctx}
+          name="part_size_mb"
+          label="Part size (MiB)"
+          defaultValue={16}
+          min={5}
+          max={1024}
+          hint={`A file can have ${connType === 's3' ? '10,000' : '50,000'} parts. Set a larger size for a file over ${connType === 's3' ? '156' : '781'} GiB; an upload holds up to four parts in memory.`}
+        />
+      )}
       {path.toLowerCase().endsWith('.tsv') && (
         <p className="ps-form-warning">.tsv files are written comma-separated.</p>
       )}
