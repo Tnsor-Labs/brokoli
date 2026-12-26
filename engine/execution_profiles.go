@@ -36,12 +36,14 @@ func executionProfileErrors(config map[string]any) []string {
 		if _, ok := strict.(bool); !ok {
 			errors = append(errors, "'execution.profile.strict' must be boolean")
 		}
-		if strictValue, ok := strict.(bool); ok && strictValue {
-			pagination, _ := config["pagination"].(map[string]any)
-			strategy, _ := pagination["strategy"].(string)
-			if maxConcurrency, ok := numericInt(execution["max_concurrency"]); ok && maxConcurrency > 1 &&
-				(strategy == "cursor" || strategy == "next_link" || strategy == "link_header") {
-				errors = append(errors, fmt.Sprintf("strict execution profile cannot request concurrency for sequential pagination strategy %q", strategy))
+		if strictExecution(config) {
+			// Every run would fail on these.
+			if idle := idleConcurrency(config); idle != "" {
+				errors = append(errors, "strict execution profile sets "+idle)
+			}
+			_, paginated := config["pagination"].(map[string]any)
+			if every, ok := execConfigInt(execution, "checkpoint_every"); ok && every > 0 && !paginated {
+				errors = append(errors, fmt.Sprintf("strict execution profile sets checkpoint_every=%d, which has no effect without a pagination", every))
 			}
 		}
 	}
@@ -70,6 +72,27 @@ func numericInt(value any) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// idleConcurrency says why the max_concurrency of a source_api has no effect,
+// and is empty when it has one. Only "offset" and "numbered" pages are fetched
+// several at once: the other strategies find the next request in the response
+// before it. A concurrency of one is what they do.
+func idleConcurrency(config map[string]any) string {
+	execution, _ := config["execution"].(map[string]any)
+	n, ok := execConfigInt(execution, "max_concurrency")
+	if !ok || n <= 1 {
+		return ""
+	}
+	pagination, ok := config["pagination"].(map[string]any)
+	if !ok {
+		return fmt.Sprintf("max_concurrency=%d, which has no effect without a pagination", n)
+	}
+	switch strategy, _ := pagination["strategy"].(string); strategy {
+	case "cursor", "next_link", "link_header":
+		return fmt.Sprintf("max_concurrency=%d, which has no effect with the pagination strategy %q: each request needs the response before it", n, strategy)
+	}
+	return ""
 }
 
 func strictExecution(config map[string]any) bool {

@@ -56,6 +56,10 @@ reconstruct from git archaeology.
   bucket that refuses it, for a missing permission for example, and the streamed output of a node on
   a disk that is full, both waited forever. The run now fails with the reason. A bulk load that
   PostgreSQL refuses no longer leaves a goroutine behind either. _hc12r_
+- **A `source_api` with the `strict` profile works with every pagination.** With `cursor`, `next_link`
+  or `link_header` it was saved, and then every run failed on the profile's own `max_concurrency` of 1.
+  One request at a time is what those do. Without a pagination the profile is now refused when the
+  pipeline is saved. @DarzVadckawy found it. _hc12r_
 - **A blob that pods share can be larger than 5 GB.** S3 does not copy a larger object in one
   request, and such a blob failed after its upload. It can have up to 156 GiB. #1293. _hc12r_
 - **A password that a connection holds without a reference is hidden from the log of a run.** Only

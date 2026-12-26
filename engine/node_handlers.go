@@ -184,27 +184,12 @@ func (r *Runner) runSourceAPI(ctx context.Context, node models.Node) (*common.Da
 	paginationCfg, hasPagination := node.Config["pagination"].(map[string]any)
 	execCfg, _ := node.Config["execution"].(map[string]any)
 
-	// max_concurrency is implemented for the "offset" and "numbered"
-	// pagination strategies (fetchPaginated dispatches a bounded concurrent
-	// batch of pages for those two) but not for "cursor"/"next_link"/
-	// "link_header", which can only compute their next request from the
-	// current response and so stay sequential regardless of this setting.
-	// Warn rather than silently ignoring a setting that has no effect.
-	if v, ok := execCfg["max_concurrency"]; ok {
-		if !hasPagination {
-			if strictExecution(node.Config) {
-				return nil, fmt.Errorf("strict execution profile sets max_concurrency without pagination")
-			}
-			r.log(node.ID, models.LogLevelWarning, "source_api execution.max_concurrency=%v has no effect without a pagination config — ignoring", v)
-		} else {
-			switch strategy, _ := paginationCfg["strategy"].(string); strategy {
-			case "cursor", "next_link", "link_header":
-				if strictExecution(node.Config) {
-					return nil, fmt.Errorf("strict execution profile sets max_concurrency=%v for sequential pagination strategy %q", v, strategy)
-				}
-				r.log(node.ID, models.LogLevelWarning, "source_api execution.max_concurrency=%v is not applicable to pagination strategy %q — each page's request depends on the previous page's response, so pages run sequentially regardless of this setting", v, strategy)
-			}
+	// Say it rather than ignore a setting that has no effect.
+	if idle := idleConcurrency(node.Config); idle != "" {
+		if strictExecution(node.Config) {
+			return nil, fmt.Errorf("strict execution profile sets %s", idle)
 		}
+		r.log(node.ID, models.LogLevelWarning, "source_api execution sets %s: ignoring it", idle)
 	}
 
 	// retry_scope="page" (the only value documented for pagination — RFC
