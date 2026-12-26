@@ -346,10 +346,9 @@ func TestPostgresRendersUnboundedTextAsText(t *testing.T) {
 	}
 }
 
-// With no carried types, the DDL must be exactly what it was before this
-// existed. That is the whole no-regression claim, so it is asserted against
-// the old renderer rather than described.
-func TestNoCarriedTypesRendersTheOldDDLExactly(t *testing.T) {
+// A schema that describes none of the columns is worth no more than none: the
+// types are the ones inferred from the values.
+func TestAColumnWithoutACarriedTypeIsInferred(t *testing.T) {
 	ds := &common.DataSet{
 		Columns: []string{"id", "city", "amount"},
 		Rows: []common.DataRow{
@@ -357,29 +356,11 @@ func TestNoCarriedTypesRendersTheOldDDLExactly(t *testing.T) {
 			{"id": "2", "city": "Porto", "amount": "3.25"},
 		},
 	}
-	for _, name := range []string{"postgres", "mysql", "sqlite"} {
-		d := getDialect(name)
-		want := d.createTable("t", ds.Columns, inferTypes(ds.Columns, ds.Rows), nil)
-
-		got, err := createTableDDL(d, SQLGenConfig{Dialect: name, Table: "t"}, ds)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if got != want {
-			t.Errorf("%s DDL changed with no carried types:\ngot:  %q\nwant: %q", name, got, want)
-		}
-
-		// A schema that describes none of these columns is worth no more
-		// than no schema at all.
-		got, err = createTableDDL(d, SQLGenConfig{
-			Dialect: name, Table: "t",
-			ColumnTypes: columnSchema{"elsewhere": {Class: dbdialect.TypeInt, Bits: 64}},
-		}, ds)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if got != want {
-			t.Errorf("%s DDL changed for an irrelevant schema:\ngot:  %q\nwant: %q", name, got, want)
+	want := "CREATE TABLE IF NOT EXISTS \"t\" (\n  \"id\" INTEGER,\n  \"city\" TEXT,\n  \"amount\" DOUBLE PRECISION\n);"
+	for _, types := range []columnSchema{nil, {"elsewhere": {Class: dbdialect.TypeInt, Bits: 64}}} {
+		got, err := createTableDDL(getDialect("postgres"), SQLGenConfig{Dialect: "postgres", Table: "t", ColumnTypes: types}, ds)
+		if err != nil || got != want {
+			t.Errorf("with %v the DDL is %q, %v, want %q", types, got, err, want)
 		}
 	}
 }

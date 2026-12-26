@@ -175,34 +175,36 @@ func createTableDDL(d dialect, cfg SQLGenConfig, ds *common.DataSet) (string, er
 	if cfg.TableEngine != "" && d.createTableSuffix != "" {
 		d.createTableSuffix = " ENGINE = " + cfg.TableEngine
 	}
-	// An upsert needs a key to merge on, so the created table carries a
-	// PRIMARY KEY over key_columns.
-	var keys []string
+	columns, err := createdColumns(d, cfg, ds)
+	if err != nil {
+		return "", err
+	}
+	return d.createTableFrom(d.createTableHead(cfg.Table), columns, cfg.createdKey()), nil
+}
+
+// createdKey is the PRIMARY KEY of a table that the write creates: an upsert
+// needs one to merge on.
+func (cfg SQLGenConfig) createdKey() []string {
 	if strings.EqualFold(cfg.Mode, ModeUpsert) {
-		keys = cfg.KeyColumns
+		return cfg.KeyColumns
+	}
+	return nil
+}
+
+// createdColumns are the columns that createTableDDL gives the table.
+func createdColumns(d dialect, cfg SQLGenConfig, ds *common.DataSet) ([]columnDef, error) {
+	// Rendering carried types needs the dialect that owns them. Without one
+	// they are inferred rather than refused.
+	var renderer dbdialect.TypeRenderer
+	if dd, ok := dbdialect.For(cfg.Dialect); ok {
+		renderer, _ = dd.(dbdialect.TypeRenderer)
 	}
 	inferred := inferTypes(ds.Columns, ds.Rows)
-	if !cfg.ColumnTypes.anyKnown(ds.Columns) {
-		return d.createTable(cfg.Table, ds.Columns, inferred, keys), nil
-	}
-
-	// Rendering canonical types needs the dialect that owns them. Without
-	// one there is nothing to render with, so fall back rather than fail:
-	// the caller asked for a table, not for a lecture about capabilities.
-	dd, ok := dbdialect.For(cfg.Dialect)
-	if !ok {
-		return d.createTable(cfg.Table, ds.Columns, inferred, keys), nil
-	}
-	renderer, ok := dd.(dbdialect.TypeRenderer)
-	if !ok {
-		return d.createTable(cfg.Table, ds.Columns, inferred, keys), nil
-	}
-
-	defs := make([]columnDef, 0, len(ds.Columns))
-	for _, col := range ds.Columns {
+	defs := make([]columnDef, len(ds.Columns))
+	for i, col := range ds.Columns {
 		ct, known := cfg.ColumnTypes.known(col)
-		if !known {
-			defs = append(defs, d.inferredColumn(col, inferred))
+		if !known || renderer == nil {
+			defs[i] = d.inferredColumn(col, inferred)
 			continue
 		}
 		sqlType, renderable := renderer.DDLType(ct)
@@ -211,12 +213,12 @@ func createTableDDL(d dialect, cfg SQLGenConfig, ds *common.DataSet) (string, er
 			// substitute something lossy for a type we actually know
 			// -- silently, and after the table exists. #360 is the
 			// record of what that costs.
-			return "", fmt.Errorf(
+			return nil, fmt.Errorf(
 				"column %q is %s upstream and %s has no type that holds it without losing "+
 					"information; create %s yourself and choose how to store it",
 				col, ct, cfg.Dialect, cfg.Table)
 		}
-		defs = append(defs, columnDef{name: col, sqlType: sqlType, notNull: !ct.Nullable})
+		defs[i] = columnDef{name: col, sqlType: sqlType, notNull: !ct.Nullable}
 	}
-	return d.createTableFrom(d.createTableHead(cfg.Table), defs, keys), nil
+	return defs, nil
 }

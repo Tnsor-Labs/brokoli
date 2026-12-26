@@ -86,9 +86,10 @@ type SQLGenConfig struct {
 	// over a wire has no upstream to have learned it from.
 	ColumnTypes columnSchema `json:"-"`
 
-	// BinaryColumns are the columns of a Postgres or SQLite table that hold
-	// bytes. Bytes are written to one in another way than to a column of
-	// text, and a statement cannot ask. See binaryColumnsOf.
+	// BinaryColumns are the columns of the table that hold bytes, in a
+	// database where a statement writes bytes to one in another way than to a
+	// column of text. Nil when that is not known, as for a table that is still
+	// to be created. See binaryColumnsOf.
 	BinaryColumns map[string]bool `json:"-"`
 
 	// Truncate clears an overwrite's table with TRUNCATE instead of
@@ -165,15 +166,8 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 	// needs a quote character or a statement terminator in it. quoteIdent
 	// also doubles any quote it is handed, as a second layer for paths
 	// that quote names this check never saw.
-	for _, id := range append([]string{cfg.Table}, ds.Columns...) {
-		if err := validateIdentifier(id); err != nil {
-			return "", fmt.Errorf("invalid identifier %q: %w", id, err)
-		}
-	}
-	for _, id := range cfg.KeyColumns {
-		if err := validateIdentifier(id); err != nil {
-			return "", fmt.Errorf("invalid key column %q: %w", id, err)
-		}
+	if err := cfg.validateIdentifiers(ds.Columns); err != nil {
+		return "", err
 	}
 
 	mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
@@ -192,11 +186,17 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 	var sb strings.Builder
 
 	if cfg.CreateTable {
-		ddl, err := createTableDDL(d, cfg, ds)
+		columns, err := createdColumns(d, cfg, ds)
 		if err != nil {
 			return "", err
 		}
-		sb.WriteString(ddl)
+		if d.binaryColumns == nil { // the table is not there to ask
+			d.binaryColumns = make(map[string]bool)
+			for _, c := range columns {
+				d.binaryColumns[c.name] = isBinaryType(c.sqlType)
+			}
+		}
+		sb.WriteString(d.createTableFrom(d.createTableHead(cfg.Table), columns, cfg.createdKey()))
 		sb.WriteString("\n\n")
 	}
 
@@ -224,6 +224,21 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 	return sb.String(), nil
 }
 
+// validateIdentifiers checks the names that statements for columns contain.
+func (cfg SQLGenConfig) validateIdentifiers(columns []string) error {
+	for _, id := range append([]string{cfg.Table}, columns...) {
+		if err := validateIdentifier(id); err != nil {
+			return fmt.Errorf("invalid identifier %q: %w", id, err)
+		}
+	}
+	for _, id := range cfg.KeyColumns {
+		if err := validateIdentifier(id); err != nil {
+			return fmt.Errorf("invalid key column %q: %w", id, err)
+		}
+	}
+	return nil
+}
+
 // --- Type inference ---
 
 func inferTypes(columns []string, rows []common.DataRow) map[string]string {
@@ -237,7 +252,7 @@ func inferTypes(columns []string, rows []common.DataRow) map[string]string {
 // inferColumnType returns a type that holds every value of the column in rows.
 // A type that only fits most of them creates a table which refuses the rest.
 func inferColumnType(col string, rows []common.DataRow) string {
-	var intCount, floatCount, boolCount, dateCount, total int
+	var intCount, floatCount, boolCount, dateCount, bytesCount, total int
 	// wide records that at least one integer does not fit in 32 bits.
 	// Without it the column was declared INTEGER, which every dialect
 	// renders as a 32-bit type, so a table created from a bigint column
@@ -263,6 +278,8 @@ func inferColumnType(col string, rows []common.DataRow) string {
 			boolCount++
 		case kindDate:
 			dateCount++
+		case kindBytes:
+			bytesCount++
 		}
 	}
 
@@ -280,6 +297,8 @@ func inferColumnType(col string, rows []common.DataRow) string {
 		return "BOOLEAN"
 	case dateCount:
 		return "TIMESTAMP"
+	case bytesCount:
+		return "BINARY"
 	}
 	return "TEXT"
 }
@@ -299,10 +318,12 @@ const (
 	kindFloat
 	kindBool
 	kindDate
+	kindBytes
 )
 
 // inferKind classifies one value for inferColumnType, as its %v text reads:
 // an integer (returned as n), a float, a boolean, a date, or none of them.
+// Bytes are bytes, whatever they read as.
 // The checks are tried in that order, and each value lands in the first
 // that matches.
 //
@@ -330,6 +351,8 @@ func inferKind(val any) (int, int64) {
 		return kindFloat, 0
 	case string:
 		s = v
+	case common.Binary:
+		return kindBytes, 0
 	default:
 		s = fmt.Sprintf("%v", val)
 	}
@@ -461,8 +484,8 @@ type dialect struct {
 	createTableSuffix string
 	// createIfNotExists: see dbdialect.WriteSyntax.CreateIfNotExists.
 	createIfNotExists bool
-	// keyTextType: see dbdialect.WriteSyntax.KeyTextType.
-	keyTextType string
+	// keyTextType and keyBinaryType: see dbdialect.WriteSyntax.
+	keyTextType, keyBinaryType string
 }
 
 func getDialect(name string) dialect {
@@ -498,7 +521,7 @@ func getDialect(name string) dialect {
 		terminator: ws.Terminator, boolTrue: ws.BoolTrue, boolFalse: ws.BoolFalse,
 		typeMap: ws.TypeMap, tsLayout: ws.TSLayout, tsUTC: ws.TSUTC,
 		backslashEscapes: ws.BackslashEscapes, createTableSuffix: ws.CreateTableSuffix,
-		createIfNotExists: ws.CreateIfNotExists, keyTextType: ws.KeyTextType,
+		createIfNotExists: ws.CreateIfNotExists, keyTextType: ws.KeyTextType, keyBinaryType: ws.KeyBinaryType,
 	}
 }
 
@@ -700,14 +723,6 @@ func (d dialect) createTableHead(table string) string {
 	}
 }
 
-func (d dialect) createTable(table string, columns []string, types map[string]string, keyColumns []string) string {
-	defs := make([]columnDef, len(columns))
-	for i, col := range columns {
-		defs[i] = d.inferredColumn(col, types)
-	}
-	return d.createTableFrom(d.createTableHead(table), defs, keyColumns)
-}
-
 // columnDef is one column of a CREATE TABLE.
 type columnDef struct {
 	name, sqlType string
@@ -728,8 +743,13 @@ func (d dialect) inferredColumn(col string, inferred map[string]string) columnDe
 func (d dialect) createTableFrom(head string, columns []columnDef, keyColumns []string) string {
 	lines := make([]string, 0, len(columns)+1)
 	for _, c := range columns {
-		if c.sqlType == "TEXT" && d.keyTextType != "" && slices.Contains(keyColumns, c.name) {
-			c.sqlType = d.keyTextType
+		if slices.Contains(keyColumns, c.name) {
+			switch {
+			case c.sqlType == "TEXT" && d.keyTextType != "":
+				c.sqlType = d.keyTextType
+			case d.keyBinaryType != "" && isBinaryType(c.sqlType):
+				c.sqlType = d.keyBinaryType
+			}
 		}
 		line := "  " + d.quoteIdent(c.name) + " " + c.sqlType
 		if c.notNull {
@@ -770,6 +790,8 @@ func (d dialect) insertBatch(table string, columns []string, rows []common.DataR
 				vals[j] = d.formatValue(row[col])
 			case d.name == "postgres":
 				vals[j] = fmt.Sprintf(`'\x%x'`, string(b))
+			case d.name == "sqlserver":
+				vals[j] = fmt.Sprintf("0x%x", string(b))
 			default:
 				vals[j] = fmt.Sprintf("x'%x'", string(b))
 			}

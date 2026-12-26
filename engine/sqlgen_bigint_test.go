@@ -42,12 +42,11 @@ func TestInferColumnTypeWidensPastInt32(t *testing.T) {
 }
 
 // A pseudo-type missing from a dialect's TypeMap renders as TEXT rather
-// than failing, so a dialect that forgot BIGINT would silently declare a
-// numeric column as text. Check the whole registry rather than the
+// than failing, so a dialect that forgot one would silently declare a column
+// of numbers or bytes as text. Check the whole registry rather than the
 // handful of dialects that happened to come to mind.
-func TestEveryDialectRendersBigint(t *testing.T) {
-	names := []string{"postgres", "mysql", "sqlite", "sqlserver", "clickhouse", "generic"}
-	for _, name := range names {
+func TestEveryDialectRendersEveryInferredType(t *testing.T) {
+	for _, name := range []string{"postgres", "mysql", "sqlite", "sqlserver", "clickhouse", "snowflake", "databricks", "generic"} {
 		d, ok := dbdialect.For(name)
 		if !ok {
 			t.Fatalf("dialect %q is not registered; update this list or the registry", name)
@@ -57,14 +56,13 @@ func TestEveryDialectRendersBigint(t *testing.T) {
 			t.Fatalf("dialect %q has no write vocabulary", name)
 		}
 		tm := sw.WriteSyntax().TypeMap
-		got, present := tm["BIGINT"]
-		if !present || got == "" {
-			t.Errorf("dialect %q has no BIGINT in its TypeMap; a column past int32 "+
-				"would silently render as TEXT", name)
-			continue
-		}
-		if strings.EqualFold(got, "TEXT") {
-			t.Errorf("dialect %q maps BIGINT to %q", name, got)
+		for _, inferred := range []string{"INTEGER", "BIGINT", "FLOAT", "BOOLEAN", "TIMESTAMP", "BINARY", "TEXT"} {
+			got := tm[inferred]
+			isText := strings.EqualFold(got, "TEXT")
+			// SQLite has no type for a date.
+			if mayBeText := inferred == "TEXT" || (name == "sqlite" && inferred == "TIMESTAMP"); got == "" || (isText && !mayBeText) {
+				t.Errorf("dialect %q renders %s as %q", name, inferred, got)
+			}
 		}
 	}
 }

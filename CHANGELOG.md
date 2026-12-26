@@ -29,6 +29,13 @@ reconstruct from git archaeology.
 
 - **Deleting the blobs of a run from S3 says when some remain.** S3 answers such a request with
   success and names the objects it refused to delete in the reply, which was not read. _hc12r_
+- **A table that a write creates has a column of bytes for a column of bytes.** With `create_table`,
+  `sink_db` and `migrate` made it a column of text, so bytes that are not UTF-8 failed on PostgreSQL
+  and MySQL, and the others arrived as text. SQL Server also takes bytes in a write that is made of
+  statements. #1300. _hc12r_
+- **`migrate` creates its table for all the rows.** Where it writes with statements, as for an
+  upsert, it took the types from the first chunk, so a later value that did not fit them failed the
+  run. _hc12r_
 - **Bytes stay bytes in a `BLOB` column of SQLite.** `sink_db` and `migrate` wrote a value that is
   also valid text, an empty one included, as text, and a task that declares the column as bytes
   then refused it. The type of the column now decides. Rows written before keep what they have:
