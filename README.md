@@ -169,6 +169,10 @@ Brokoli Cloud builds on the open-source core with team and governance features â
 
 ---
 
+## Security
+
+Please do not report security vulnerabilities through public GitHub issues. See [SECURITY.md](SECURITY.md) for how to report one privately.
+
 ## License
 
 Apache 2.0 â€” see [LICENSE](LICENSE).
