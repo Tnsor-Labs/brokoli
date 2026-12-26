@@ -21,7 +21,24 @@ import pytest
 WRAPPER = str(Path(__file__).resolve().parent.parent / "wrapper.py")
 
 
-def run_wrapper(script, *, stdin=None, env=None, tmp=None):
+def changed_wrapper(*changes):
+    """A copy of the wrapper with each (old, new) text replaced."""
+    source = Path(WRAPPER).read_text()
+    for old, new in changes:
+        assert source.count(old) == 1, old
+        source = source.replace(old, new)
+    path = os.path.join(tempfile.mkdtemp(prefix="brk-wrap-test-"), "wrapper.py")
+    with open(path, "w") as f:
+        f.write(source)
+    return path
+
+
+def small_groups():
+    """The wrapper with groups of two or three rows, not of thousands."""
+    return changed_wrapper(("_READ_BYTES = 1 << 20", "_READ_BYTES = 20"), ("_WRITE_ROWS = 100", "_WRITE_ROWS = 2"))
+
+
+def run_wrapper(script, *, stdin=None, env=None, tmp=None, wrapper=WRAPPER):
     """Execute the wrapper with `script` as the user script."""
     tmp = tmp or tempfile.mkdtemp(prefix="brk-wrap-test-")
     script_path = os.path.join(tmp, "user_script.py")
@@ -36,7 +53,7 @@ def run_wrapper(script, *, stdin=None, env=None, tmp=None):
     if env:
         full_env.update(env)
     return subprocess.run(
-        [sys.executable, WRAPPER],
+        [sys.executable, wrapper],
         input=stdin if stdin is not None else "{}",
         capture_output=True,
         text=True,
@@ -299,11 +316,35 @@ def test_edits_do_not_depend_on_how_the_rows_arrive(script):
         "BROKED_INPUT_NDJSON": write_ndjson(tmp, data),
         "BROKED_OUTPUT_NDJSON": out,
         "TMPDIR": tmp,
-    })
+    }, wrapper=small_groups())
     assert r.returncode == 0, r.stderr
     assert r.stderr.count("Exception") == 0, r.stderr
     assert [json.loads(l) for l in open(out)] == json.loads(as_list.stdout)["rows"]
     assert not [p for p in os.listdir(tmp) if p.startswith("brokoli-rows-")]
+
+
+def test_an_edit_and_a_break_keep_the_lines_around_them():
+    # A blank line is no row, and is kept where rows are copied as bytes.
+    lines = ["", '{"a": 0}', "", " ", '{"a": 1}', "", " ", '{"a": 2, "l": []}', '{"a": 3}', "", '{"a": 4}', '{"a": 5}']
+    for at in range(6):
+        tmp = tempfile.mkdtemp(prefix="brk-wrap-test-")
+        inp, out = os.path.join(tmp, "in.ndjson"), os.path.join(tmp, "out.ndjson")
+        with open(inp, "w") as f:
+            f.write("\n".join(lines))
+        r = run_wrapper("""
+seen = []
+for r in rows:
+    seen.append(r["a"])
+    if r["a"] == %d:
+        r["b"] = seen
+        break
+output_data = {"columns": columns, "rows": [*rows]}
+""" % at, tmp=tmp, env={"BROKED_INPUT_NDJSON": inp, "BROKED_OUTPUT_NDJSON": out}, wrapper=small_groups())
+        assert r.returncode == 0, r.stderr
+        want = [json.loads(line) for line in lines if line.strip()]
+        want[at]["b"] = list(range(at + 1))
+        with open(out) as f:
+            assert [json.loads(line) for line in f] == want
 
 
 def test_only_the_last_journal_stays_on_disk():
@@ -443,10 +484,85 @@ def test_a_nan_is_written_as_text(script):
         assert json.loads(r.stdout)["rows"] == want[:1]
 
 
+# What a list writes in groups must be what a generator writes row by row, and
+# what both write without the C encoder.
+ROWS = """
+one = {"a": 1}
+made = [
+    one, one, {}, {"t": "}, {"}, {"t": "x"}, {"l": [{"a": 1}, {"b": 2}]}, {"t": "\\u00e9 \\n \\" [{"},
+    {1: 2, None: 3, True: 4, 1.5: 5}, {"n": float("nan")}, {"n": 1e300, "i": 2**70}, {"d": {"e": {}}},
+    {"b": b"\\xff"}, {"t": "after bytes"}, {"n": float("inf"), "b": b"a"}, {"t": (1, 2)}, one,
+]
+"""
+
+
+@pytest.mark.parametrize("script", [
+    "output_data = {'columns': ['a'], 'rows': made}",
+    "output_data = {'columns': ['a'], 'rows': (r for r in made)}",
+    "for r in made: emit(r)",
+])
+@pytest.mark.parametrize("wrapper", [
+    lambda: WRAPPER,
+    small_groups,
+    lambda: changed_wrapper(("json.encoder.c_make_encoder(\n", "json.encoder.no_such_name(\n")),
+    lambda: changed_wrapper(('None, ": ", ", ", False', 'None, ":", ",", False')),
+], ids=["as it is", "in small groups", "without the C encoder", "with a C encoder that differs"])
+def test_rows_are_written_the_same_in_every_way(script, wrapper):
+    out = os.path.join(tempfile.mkdtemp(prefix="brk-wrap-test-"), "out.ndjson")
+    r = run_wrapper(ROWS + script, env={"BROKED_OUTPUT_NDJSON": out}, wrapper=wrapper())
+    assert r.returncode == 0, r.stderr
+    with open(out) as f:
+        assert f.read().splitlines() == [
+            '{"a": 1}', '{"a": 1}', "{}", '{"t": "}, {"}', '{"t": "x"}', '{"l": [{"a": 1}, {"b": 2}]}',
+            '{"t": "\\u00e9 \\n \\" [{"}', '{"1": 4, "null": 3, "1.5": 5}', '{"n": "NaN"}',
+            '{"n": 1e+300, "i": 1180591620717411303424}', '{"d": {"e": {}}}', '{"b": {"$brokoli:bytes": "/w=="}}',
+            '{"t": "after bytes"}', '{"n": "+Inf", "b": {"$brokoli:bytes": "YQ=="}}', '{"t": [1, 2]}', '{"a": 1}',
+        ]
+
+
+def test_a_row_that_is_no_object_does_not_split_the_next_one():
+    out = os.path.join(tempfile.mkdtemp(prefix="brk-wrap-test-"), "out.ndjson")
+    r = run_wrapper("output_data = {'columns': [], 'rows': [5, {'t': '}, {'}]}", env={"BROKED_OUTPUT_NDJSON": out})
+    assert r.returncode == 0, r.stderr
+    with open(out) as f:
+        assert f.read() == '5\n{"t": "}, {"}\n'
+
+
+def test_a_generator_may_reuse_one_row():
+    out = os.path.join(tempfile.mkdtemp(prefix="brk-wrap-test-"), "out.ndjson")
+    r = run_wrapper("""
+def numbers():
+    row = {}
+    for i in range(5):
+        row["i"] = i
+        yield row
+output_data = {"columns": ["i"], "rows": numbers()}
+""", env={"BROKED_OUTPUT_NDJSON": out})
+    assert r.returncode == 0, r.stderr
+    with open(out) as f:
+        assert [json.loads(line)["i"] for line in f] == [0, 1, 2, 3, 4]
+
+
+def test_a_row_can_be_written_after_one_that_was_refused():
+    # The C encoder remembers the objects that it is in the middle of.
+    out = os.path.join(tempfile.mkdtemp(prefix="brk-wrap-test-"), "out.ndjson")
+    r = run_wrapper("""
+row = {"v": {1, 2}}
+try:
+    emit(row)
+except TypeError:
+    row["v"] = [1, 2]
+    emit(row)
+""", env={"BROKED_OUTPUT_NDJSON": out})
+    assert r.returncode == 0, r.stderr
+    with open(out) as f:
+        assert f.read() == '{"v": [1, 2]}\n'
+
+
 def test_a_row_that_holds_itself_is_refused():
     r = run_wrapper("row = {}\nrow['v'] = row\noutput_data = {'columns': ['v'], 'rows': [row]}")
     assert r.returncode == 1
-    assert "Circular reference" in r.stderr.strip().splitlines()[-1]
+    assert "ValueError: Circular reference detected" in r.stderr
 
 
 def test_a_text_with_the_mark_stays_text():
