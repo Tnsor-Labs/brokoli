@@ -241,33 +241,18 @@ func (c *s3FileClient) upload(ctx context.Context, key string, write func(io.Wri
 	if key == "" {
 		return 0, fmt.Errorf("S3 object key is required")
 	}
-	reader, writer := io.Pipe()
-	//lint:ignore SA1019 moving to feature/s3/transfermanager is a change of its own
-	uploader := manager.NewUploader(c.client)
-	result := make(chan error, 1)
-	go func() {
+	return uploadWritten(write, func(body io.Reader) error {
+		//lint:ignore SA1019 moving to feature/s3/transfermanager is a change of its own
+		uploader := manager.NewUploader(c.client)
 		//lint:ignore SA1019 moving to feature/s3/transfermanager is a change of its own
 		_, err := uploader.Upload(ctx, &s3.PutObjectInput{
-			Bucket: aws.String(c.bucket), Key: aws.String(key), Body: reader,
+			Bucket: aws.String(c.bucket), Key: aws.String(key), Body: body,
 		})
-		result <- err
-	}()
-
-	counted := &countingWriter{w: writer}
-	writeErr := write(counted)
-	if writeErr != nil {
-		_ = writer.CloseWithError(writeErr)
-	} else {
-		_ = writer.Close()
-	}
-	uploadErr := <-result
-	if writeErr != nil {
-		return 0, writeErr
-	}
-	if uploadErr != nil {
-		return 0, fmt.Errorf("upload S3 object %q: %w", key, uploadErr)
-	}
-	return counted.n, nil
+		if err != nil {
+			return fmt.Errorf("upload S3 object %q: %w", key, err)
+		}
+		return nil
+	})
 }
 
 // maxS3Copy is the largest object S3 copies in one request.

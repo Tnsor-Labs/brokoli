@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -154,4 +155,31 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
 	return n, err
+}
+
+// uploadWritten passes what write writes to upload, as it is written, and
+// returns how many bytes that was.
+//
+// Either side can fail first, and the other then fails on the pipe between
+// them. The error is of the one that was the cause.
+func uploadWritten(write func(io.Writer) error, upload func(io.Reader) error) (int64, error) {
+	reader, writer := io.Pipe()
+	uploaded := make(chan error, 1)
+	go func() {
+		err := upload(reader)
+		_ = reader.CloseWithError(err) // or the write waits for a reader forever
+		uploaded <- err
+	}()
+
+	counted := &countingWriter{w: writer}
+	writeErr := write(counted)
+	_ = writer.CloseWithError(writeErr) // a nil error is the end of the file
+	uploadErr := <-uploaded
+	if writeErr != nil && (uploadErr == nil || errors.Is(uploadErr, writeErr)) {
+		return 0, writeErr
+	}
+	if uploadErr != nil {
+		return 0, uploadErr
+	}
+	return counted.n, nil
 }

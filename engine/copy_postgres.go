@@ -234,7 +234,9 @@ func copyBatchesToPostgres(ctx context.Context, uri string, cfg SQLGenConfig, co
 		if err != nil {
 			return fmt.Errorf("copy: %w", err)
 		}
-		tag, err := pgxConn.PgConn().CopyFrom(ctx, textRowReader(columns, fields, next), copyStmt)
+		rows := textRowReader(columns, fields, next)
+		tag, err := pgxConn.PgConn().CopyFrom(ctx, rows, copyStmt)
+		_ = rows.Close() // ends the encoder if the server stopped early
 		if err != nil {
 			return fmt.Errorf("copy: %w", err)
 		}
@@ -299,7 +301,7 @@ type fieldWriter func(dst []byte, v any) []byte
 // row-by-row costs one scheduler round-trip per row: 25k rows spent
 // ~490ms in handoffs alone, which swamped the COPY it was meant to
 // accelerate. Batching into 256 KiB chunks turns 25k handoffs into ~8.
-func textRowReader(columns []string, fields []fieldWriter, next func() (*common.DataSet, error)) io.Reader {
+func textRowReader(columns []string, fields []fieldWriter, next func() (*common.DataSet, error)) io.ReadCloser {
 	pr, pw := io.Pipe()
 	go func() {
 		buf := bufio.NewWriterSize(pw, copyStreamBufferSize)

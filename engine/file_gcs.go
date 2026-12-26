@@ -245,34 +245,14 @@ func (c *gcsFileClient) upload(ctx context.Context, key string, write func(io.Wr
 	if key == "" {
 		return 0, fmt.Errorf("GCS object name is required")
 	}
-	reader, writer := io.Pipe()
-	result := make(chan error, 1)
-	go func() {
+	return uploadWritten(write, func(body io.Reader) error {
 		_, err := c.svc.Objects.Insert(c.bucket, &storagev1.Object{Name: key}).
-			Media(reader, googleapi.ChunkSize(gcsUploadChunk)).Context(ctx).Do()
-		// Unblock the writer if the upload stopped reading early.
-		_ = reader.CloseWithError(err)
-		result <- err
-	}()
-
-	counted := &countingWriter{w: writer}
-	writeErr := write(counted)
-	if writeErr != nil {
-		_ = writer.CloseWithError(writeErr)
-	} else {
-		_ = writer.Close()
-	}
-	uploadErr := <-result
-	// The node's own failure is the cause when the upload stopped on it;
-	// when the service failed first, the write then fails on the closed
-	// pipe, and the service's reason is the one worth reporting.
-	if writeErr != nil && (uploadErr == nil || errors.Is(uploadErr, writeErr)) {
-		return 0, writeErr
-	}
-	if uploadErr != nil {
-		return 0, fmt.Errorf("upload GCS object %q: %w", key, explainGCSError(uploadErr))
-	}
-	return counted.n, nil
+			Media(body, googleapi.ChunkSize(gcsUploadChunk)).Context(ctx).Do()
+		if err != nil {
+			return fmt.Errorf("upload GCS object %q: %w", key, explainGCSError(err))
+		}
+		return nil
+	})
 }
 
 // version is the object's generation, or "" when there is none.

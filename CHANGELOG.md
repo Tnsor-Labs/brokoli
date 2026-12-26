@@ -20,6 +20,10 @@ reconstruct from git archaeology.
 
 - **Deleting the blobs of a run from S3 says when some remain.** S3 answers such a request with
   success and names the objects it refused to delete in the reply, which was not read. _hc12r_
+- **A run no longer hangs when what it writes is refused.** A file larger than a few MiB to an S3
+  bucket that refuses it, for a missing permission for example, and the streamed output of a node on
+  a disk that is full, both waited forever. The run now fails with the reason. A bulk load that
+  PostgreSQL refuses no longer leaves a goroutine behind either. _hc12r_
 
 ### Changed
 

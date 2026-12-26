@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"sync"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -172,131 +170,19 @@ func (o *nodeOutputs) spill(ds *common.DataSet, preferred string) (*artifact.Dat
 	return putDataset(context.Background(), o.blobs, o.namespace, ds, preferred)
 }
 
-// PutStream writes a node's output to the blob store as it is produced,
-// without the whole dataset ever existing.
-//
-// spill takes a *common.DataSet, which means the dataset had to fit in
-// memory before it could be got out of memory — fine for a node whose
-// result is already in hand, useless for a source reading a table larger
-// than the worker. produce is handed an emit function instead and calls it
-// per batch; the rows are encoded and streamed into the blob as they
-// arrive, so the resident set is one batch no matter how many rows pass
-// through.
-//
-// The returned ref carries the row count produce actually emitted, counted
-// here rather than trusted from the caller, since it is what every
-// downstream consumer reports as the node's row count. columns is called
-// after production finishes, because a source does not learn its column
-// list until the query has begun returning rows.
-//
-// Arrow or NDJSON, decided from the first batch the same way spill decides
-// from the whole dataset. This wrote NDJSON unconditionally, which meant
-// the largest outputs in the product were the only ones that never got the
-// faster codec. See arrow_stream_encode.go for why the decision has to
-// happen before the first byte and what happens if a later batch disagrees
-// with it.
+// PutStream writes a node's output to the blob store as produce emits it, for
+// a source that reads a table larger than the worker. See streamOut. columns
+// is called after production finishes.
 func (o *nodeOutputs) PutStream(produce func(emit func(*common.DataSet) error) error, columns func() []string) (*artifact.DatasetRef, error) {
 	if !o.spillEnabled() {
 		return nil, fmt.Errorf("stream output: spilling is not enabled")
 	}
-
-	pr, pw := io.Pipe()
-	type produced struct {
-		rows int64
-		err  error
-	}
-	// The producer reports through a channel rather than shared variables:
-	// on the error path Put can return before the goroutine has finished,
-	// and reading its results then would be a data race.
-	done := make(chan produced, 1)
-
-	// The codec is chosen from the first batch and has to be known here,
-	// before Put, because the media type labelling the blob is an
-	// argument to it. The producer therefore reports its decision on a
-	// second channel before writing a byte. Buffered so the producer
-	// never blocks on it, and sent exactly once on every path including
-	// a producer that fails before its first batch, so the receive below
-	// cannot hang.
-	writer := newDatasetStreamWriter(pw, streamCodecFromEnv())
-	type decision struct {
-		mediaType string
-		err       error
-	}
-	decided := make(chan decision, 1)
-
-	go func() {
-		decide := func(first *common.DataSet) error {
-			mediaType, derr := writer.Decide(first)
-			decided <- decision{mediaType: mediaType, err: derr}
-			return derr
+	return streamOut(o, func(write func(*common.DataSet) error) ([]string, error) {
+		if err := produce(write); err != nil || columns == nil {
+			return nil, err
 		}
-		sentFirst := false
-		err := produce(func(batch *common.DataSet) error {
-			if !sentFirst {
-				sentFirst = true
-				if derr := decide(batch); derr != nil {
-					return derr
-				}
-			}
-			return writer.WriteBatch(batch)
-		})
-		if !sentFirst {
-			// No batch ever arrived, so nothing chose a codec. An empty
-			// output is NDJSON's "[]" sentinel, which is what every other
-			// empty output in the product is.
-			if derr := decide(nil); derr != nil && err == nil {
-				err = derr
-			}
-		}
-		rows, closeErr := writer.Close()
-		if err == nil {
-			err = closeErr
-		}
-		_ = pw.CloseWithError(err)
-		done <- produced{rows: rows, err: err}
-	}()
-
-	choice := <-decided
-	if choice.err != nil {
-		// Unblock the producer, which is either already returning this
-		// same error or about to block writing into a pipe nobody reads.
-		_ = pr.CloseWithError(choice.err)
-		<-done
-		return nil, choice.err
-	}
-
-	ref, putErr := o.blobs.Put(context.Background(), o.namespace, pr, artifact.PutOptions{
-		MediaType: choice.mediaType,
+		return columns(), nil
 	})
-	if putErr != nil {
-		// Unblock the producer so the wait below cannot hang.
-		_ = pr.CloseWithError(putErr)
-	}
-	res := <-done
-
-	// A genuine producer error (a failing query, a bad row) is the root
-	// cause even though it also surfaces as a Put error through the closed
-	// pipe. But a producer error that IS a pipe error means the consumer
-	// died first, and Put's own error is the root cause there.
-	if res.err != nil && !errors.Is(res.err, io.ErrClosedPipe) {
-		return nil, res.err
-	}
-	if putErr != nil {
-		return nil, putErr
-	}
-
-	cols := []string{}
-	if columns != nil {
-		if c := columns(); c != nil {
-			cols = c
-		}
-	}
-	return &artifact.DatasetRef{
-		ArtifactRef: *ref,
-		Format:      writer.Format(),
-		Columns:     cols,
-		RowCount:    res.rows,
-	}, nil
 }
 
 // Get returns a node's output, reading it back from the artifact store if it

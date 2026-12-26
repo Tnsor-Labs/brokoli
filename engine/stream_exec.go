@@ -43,29 +43,20 @@ import (
 // sized for a mechanism that only parks memory already paid for.
 const DefaultStreamThresholdBytes int64 = 8 << 20 // 8 MiB
 
-// streamTransformToRef applies row-local rules to a referenced input,
-// batch by batch, writing the result straight into the blob store —
-// neither the input nor the output dataset ever materializes. The
-// returned ref's RowCount and Columns reflect the transformed output.
-//
-// The per-rule logging runTransform does (rows dropped by filters, etc.)
-// is summarized rather than replicated per batch — one line for the
-// whole streamed pass, so a 100-batch input doesn't produce 100x the log
-// volume of its batch equivalent.
 // streamOut runs produce, writing whatever it emits into one blob, and
-// returns the ref describing it.
+// returns the ref describing it. The dataset is never in memory as a whole:
+// the rows are encoded and stored batch by batch.
 //
-// It owns the parts that are easy to get subtly wrong and were worth
-// getting right once: the codec cannot be chosen until the first batch
-// exists (arrow_stream_encode.go), the Put that drains the pipe must not
-// start before then, an empty result still needs its sentinel, and a
-// producer error outranks the Put error it causes -- unless the producer
-// error IS a closed pipe, which means the consumer died first and its
-// error is the root cause.
+// The codec is chosen from the first batch (see arrow_stream_encode.go), and
+// the media type of the blob with it, so the Put starts only then. An empty
+// result still gets its sentinel.
 //
-// produce reports the output column order; the row count is taken from
-// what actually went through write, so a caller cannot report one number
-// and emit another.
+// produce reports the output column order, once it is done, since a source
+// learns it from its first rows. The row count is taken from what went
+// through write, so a caller cannot report one number and emit another.
+//
+// Either side can fail first, and the other then fails on the pipe between
+// them. The error is of the one that was the cause.
 func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) error) ([]string, error)) (*artifact.DatasetRef, error) {
 	pr, pw := io.Pipe()
 	type putResult struct {
@@ -73,20 +64,20 @@ func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) er
 		err error
 	}
 	putDone := make(chan putResult, 1)
-
 	writer := newDatasetStreamWriter(pw, streamCodecFromEnv())
 	started := false
 	startPut := func(first *common.DataSet) error {
 		started = true
 		mediaType, err := writer.Decide(first)
 		if err != nil {
+			_ = pr.CloseWithError(err)
+			putDone <- putResult{} // there is none to wait for
 			return err
 		}
 		go func() {
-			ref, perr := outputs.blobs.Put(context.Background(), outputs.namespace, pr, artifact.PutOptions{
-				MediaType: mediaType,
-			})
-			putDone <- putResult{ref, perr}
+			ref, err := outputs.blobs.Put(context.Background(), outputs.namespace, pr, artifact.PutOptions{MediaType: mediaType})
+			_ = pr.CloseWithError(err) // or write waits for a reader forever
+			putDone <- putResult{ref, err}
 		}()
 		return nil
 	}
@@ -117,10 +108,7 @@ func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) er
 	}
 	_ = pw.CloseWithError(streamErr)
 	put := <-putDone
-	if streamErr != nil && !errors.Is(streamErr, io.ErrClosedPipe) {
-		return nil, streamErr
-	}
-	if put.err != nil {
+	if put.err != nil && (streamErr == nil || errors.Is(streamErr, put.err)) {
 		return nil, fmt.Errorf("store streamed output: %w", put.err)
 	}
 	if streamErr != nil {
@@ -137,6 +125,15 @@ func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) er
 	}, nil
 }
 
+// streamTransformToRef applies row-local rules to a referenced input,
+// batch by batch, writing the result straight into the blob store —
+// neither the input nor the output dataset ever materializes. The
+// returned ref's RowCount and Columns reflect the transformed output.
+//
+// The per-rule logging runTransform does (rows dropped by filters, etc.)
+// is summarized rather than replicated per batch — one line for the
+// whole streamed pass, so a 100-batch input doesn't produce 100x the log
+// volume of its batch equivalent.
 func streamTransformToRef(outputs *nodeOutputs, inputRef *artifact.DatasetRef, plan transformStreamPlan) (*artifact.DatasetRef, error) {
 	var aggState *streamAggState
 	if plan.agg != nil {
