@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -362,9 +361,6 @@ func executeCodeNodeStreamed(parent context.Context, script string, bundle *code
 	return res, nil
 }
 
-// stageRefToNDJSONFile stream-copies a blob-referenced dataset into a temp
-// NDJSON file for a code node's Python subprocess — disk to disk through
-// an I/O buffer, never a Go DataSet. Caller removes the returned file.
 // writeRefAsNDJSON copies a referenced dataset to w as NDJSON, decoding
 // first when the blob is not already NDJSON.
 //
@@ -379,46 +375,32 @@ func executeCodeNodeStreamed(parent context.Context, script string, bundle *code
 //
 // The already-open ReadCloser is passed in rather than reopened, so the
 // NDJSON case stays a plain copy with no second GET.
-func writeRefAsNDJSON(outputs *nodeOutputs, ref *artifact.DatasetRef, rc io.Reader, w io.Writer) error {
+func writeRefAsNDJSON(ref *artifact.DatasetRef, rc io.Reader, w io.Writer) error {
 	switch ref.Format {
 	case artifact.FormatNDJSON, artifact.FormatNDJSONBytes, "":
 		if _, err := io.Copy(w, rc); err != nil {
 			return fmt.Errorf("stage input: %w", err)
 		}
 		return nil
-	}
-
-	// Batch at a time, never the whole dataset: this function exists so a
-	// dataset too large to materialise can still reach a script.
-	batches, closer, err := outputs.OpenBatches(ref)
-	if err != nil {
-		return fmt.Errorf("stage input: open %s dataset: %w", ref.Format, err)
-	}
-	defer closer.Close()
-
-	buf := bufio.NewWriterSize(w, encodeBufferSize)
-	encode := json.NewEncoder(buf).Encode
-	for {
-		batch, err := batches.Next()
-		if err == io.EOF {
-			break
-		}
+	case artifact.FormatArrowIPC:
+		// Batch at a time, never the whole dataset: this function exists so
+		// a dataset too large to materialise can still reach a script.
+		batches, err := NewArrowBatchReader(rc, ref.Columns)
 		if err != nil {
-			return fmt.Errorf("stage input: read %s dataset: %w", ref.Format, err)
+			return fmt.Errorf("stage input: open %s dataset: %w", ref.Format, err)
 		}
-		for _, row := range batch.Rows {
-			row, _ = common.MarkBytes(row)
-			if err := common.WriteJSON(row, encode); err != nil {
-				return fmt.Errorf("stage input: encode row: %w", err)
-			}
+		defer batches.Release()
+		if err := batches.WriteNDJSON(w); err != nil {
+			return fmt.Errorf("stage input: %w", err)
 		}
+		return nil
 	}
-	if err := buf.Flush(); err != nil {
-		return fmt.Errorf("stage input: flush: %w", err)
-	}
-	return nil
+	return fmt.Errorf("stage input: %w", errUnknownFormat(ref))
 }
 
+// stageRefToNDJSONFile stream-copies a blob-referenced dataset into a temp
+// NDJSON file for a code node's Python subprocess — disk to disk through
+// an I/O buffer, never a Go DataSet. Caller removes the returned file.
 func stageRefToNDJSONFile(outputs *nodeOutputs, ref *artifact.DatasetRef) (string, error) {
 	rc, err := outputs.blobs.Open(context.Background(), &ref.ArtifactRef)
 	if err != nil {
@@ -432,7 +414,7 @@ func stageRefToNDJSONFile(outputs *nodeOutputs, ref *artifact.DatasetRef) (strin
 		return "", fmt.Errorf("create staged input: %w", err)
 	}
 	path := f.Name()
-	if err := writeRefAsNDJSON(outputs, ref, rc, f); err != nil {
+	if err := writeRefAsNDJSON(ref, rc, f); err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
 		return "", err
