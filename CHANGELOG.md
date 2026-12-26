@@ -36,6 +36,9 @@ reconstruct from git archaeology.
 - **`migrate` creates its table for all the rows.** Where it writes with statements, as for an
   upsert, it took the types from the first chunk, so a later value that did not fit them failed the
   run. _hc12r_
+- **`migrate` honours `table_engine` when it infers the types.** A table that it created in
+  ClickHouse from the types of the values, as for a source in SQLite or SQL Server, had the default
+  engine. _hc12r_
 - **Bytes stay bytes in a `BLOB` column of SQLite.** `sink_db` and `migrate` wrote a value that is
   also valid text, an empty one included, as text, and a task that declares the column as bytes
   then refused it. The type of the column now decides. Rows written before keep what they have:

@@ -70,7 +70,7 @@ func mappedSinkErrors(n models.Node) []string {
 			add("a mapped sink_db needs \"mode\": \"upsert\": its items commit one by one, so a resumed run writes some of them again")
 		}
 		for _, setting := range []string{"create_table", "truncate"} {
-			if configBool(n.Config[setting]) {
+			if boolConfig(n.Config[setting]) {
 				add("'%s' cannot be used with 'map': every item would do it to the same table", setting)
 			}
 		}

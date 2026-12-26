@@ -179,7 +179,7 @@ func (r *Runner) sinkStatement(node models.Node, in *TableRef) (insert string, o
 	if uri == "" || table == "" || in == nil || len(in.Columns) == 0 || dataPlaneInterpreted() {
 		return "", false
 	}
-	if configBool(node.Config["create_table"]) {
+	if boolConfig(node.Config["create_table"]) {
 		// The statement writes to a table that exists. The engine's path
 		// creates it, and knows the types of its columns.
 		return "", false
