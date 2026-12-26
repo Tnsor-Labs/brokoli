@@ -86,10 +86,10 @@ type SQLGenConfig struct {
 	// over a wire has no upstream to have learned it from.
 	ColumnTypes columnSchema `json:"-"`
 
-	// ByteaColumns are the columns of a Postgres table that are a bytea.
-	// Bytes are written to one in another way than to a column of text, and
-	// a statement cannot ask. See byteaColumnsOf.
-	ByteaColumns map[string]bool `json:"-"`
+	// BinaryColumns are the columns of a Postgres or SQLite table that hold
+	// bytes. Bytes are written to one in another way than to a column of
+	// text, and a statement cannot ask. See binaryColumnsOf.
+	BinaryColumns map[string]bool `json:"-"`
 
 	// Truncate clears an overwrite's table with TRUNCATE instead of
 	// DELETE.
@@ -185,7 +185,7 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 
 	d := getDialect(cfg.Dialect)
 	d.emptyStringAsNull = cfg.EmptyStringAsNull
-	d.byteaColumns = cfg.ByteaColumns
+	d.binaryColumns = cfg.BinaryColumns
 	if cfg.TableEngine != "" && d.createTableSuffix != "" {
 		d.createTableSuffix = " ENGINE = " + cfg.TableEngine
 	}
@@ -449,8 +449,8 @@ type dialect struct {
 	// and not a property of the dialect.
 	emptyStringAsNull bool
 
-	// byteaColumns is SQLGenConfig.ByteaColumns.
-	byteaColumns map[string]bool
+	// binaryColumns is SQLGenConfig.BinaryColumns.
+	binaryColumns map[string]bool
 
 	// createTableSuffix is what this dialect requires after the column
 	// list of a CREATE TABLE. Empty for every backend but ClickHouse,
@@ -625,7 +625,8 @@ func (d dialect) formatValue(v any) string {
 // that stores the same bytes, since it also fits a column of text, and as a
 // literal of bytes where it does not: a string must be valid UTF-8, and SQLite
 // ends one at a NUL. Postgres turns bytes into their hexadecimal spelling for
-// a column of text, so there the column decides: see byteaColumns.
+// a column of text, and SQLite keeps what the literal is and not what the
+// column is declared as, so there the column decides: see binaryColumns.
 func (d dialect) formatBinary(s string) string {
 	valid := utf8.ValidString(s)
 	switch d.name {
@@ -763,11 +764,15 @@ func (d dialect) insertBatch(table string, columns []string, rows []common.DataR
 	for i, row := range rows {
 		vals := make([]string, len(columns))
 		for j, col := range columns {
-			if b, ok := row[col].(common.Binary); ok && d.byteaColumns[col] {
+			b, ok := row[col].(common.Binary)
+			switch {
+			case !ok || !d.binaryColumns[col]:
+				vals[j] = d.formatValue(row[col])
+			case d.name == "postgres":
 				vals[j] = fmt.Sprintf(`'\x%x'`, string(b))
-				continue
+			default:
+				vals[j] = fmt.Sprintf("x'%x'", string(b))
 			}
-			vals[j] = d.formatValue(row[col])
 		}
 		sb.WriteString("  (" + strings.Join(vals, ", ") + ")")
 		if i < len(rows)-1 {
