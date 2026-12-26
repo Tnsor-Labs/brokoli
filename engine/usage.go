@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/plugins"
 )
 
 // NodeUsesConnection reports whether a node, or one inside the group it is,
@@ -21,6 +22,9 @@ func namesConnection(v any, connID string) bool {
 			if v[key] == any(connID) {
 				return true
 			}
+		}
+		if slices.Contains(plugins.ConnectionIDs(v), connID) {
+			return true
 		}
 		for _, inner := range v {
 			if namesConnection(inner, connID) {

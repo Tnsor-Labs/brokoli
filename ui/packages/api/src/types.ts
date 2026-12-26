@@ -653,7 +653,7 @@ export interface Variable {
 
 export interface PluginNodeType {
   type: string
-  kind: 'source' | 'sink' | 'transform' | (string & {})
+  kind: 'source' | 'sink' | 'transform' | 'action' | (string & {})
   display_name?: string
 }
 

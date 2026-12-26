@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
+	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
@@ -340,6 +341,19 @@ func (m *Manager) invocation(ctx extensions.ExecutionContext) (*invocation, erro
 	return inv, nil
 }
 
+// connect gives the call the connections its node names, if the plugin asks
+// for them.
+func (inv *invocation) connect(ctx extensions.ExecutionContext) error {
+	if decl := inv.man.nodeType(ctx.NodeType); decl == nil || !decl.Connections {
+		return nil
+	}
+	var err error
+	if inv.runner.connections, err = connectionsOf(ctx); err != nil {
+		return fmt.Errorf("plugin %s: %w", inv.man.Name, err)
+	}
+	return nil
+}
+
 // input is the data that goes into a sink or a transform.
 func (inv *invocation) input(ctx extensions.ExecutionContext) (*common.DataSet, error) {
 	input, _ := ctx.InputData.(*common.DataSet)
@@ -351,10 +365,14 @@ func (inv *invocation) input(ctx extensions.ExecutionContext) (*common.DataSet, 
 
 // Execute runs a pipeline node through its plugin. The plugin's
 // declared Kind determines whether it's a source (read records),
-// a sink (write records), or a transform (read + write).
+// a sink (write records), a transform (read + write) or an action (run,
+// with what it has for input).
 func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.ExecutionResult, error) {
 	inv, err := m.invocation(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := inv.connect(ctx); err != nil {
 		return nil, err
 	}
 	switch inv.kind {
@@ -393,6 +411,17 @@ func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.Executio
 		}
 		return inv.result(res), nil
 
+	case KindAction:
+		input, _ := ctx.InputData.(*common.DataSet)
+		res, err := inv.runner.Action(inv.ctx, inv.cfg, RunInfo{
+			ID: ctx.RunID, PipelineID: ctx.PipelineID, NodeID: ctx.NodeID,
+			Attempt: ctx.Attempt, IdempotencyKey: ctx.IdempotencyKey,
+		}, input)
+		if err != nil {
+			return &extensions.ExecutionResult{Logs: inv.logs}, err
+		}
+		return inv.result(res), nil
+
 	default:
 		return nil, fmt.Errorf("plugin %s: unknown node kind %q", inv.man.Name, inv.kind)
 	}
@@ -416,7 +445,9 @@ func (m *Manager) DeclaredCapabilities(nodeType string) ([]string, bool) {
 	case KindSink:
 		return []string{"sink"}, true
 	case KindTransform:
-		return []string{"compute"}, true
+		return []string{models.CapabilityCompute}, true
+	case KindAction:
+		return []string{models.CapabilityCompute, models.CapabilityAction}, true
 	default:
 		return nil, false
 	}
@@ -427,10 +458,8 @@ func (m *Manager) DeclaredCapabilities(nodeType string) ([]string, bool) {
 // kindOfNodeType looks up a manifest's declared kind for the given
 // node type. Returns "" if the type isn't in the manifest.
 func kindOfNodeType(m *Manifest, nodeType string) NodeKind {
-	for _, nt := range m.NodeTypes {
-		if nt.Type == nodeType {
-			return nt.Kind
-		}
+	if decl := m.nodeType(nodeType); decl != nil {
+		return decl.Kind
 	}
 	return ""
 }

@@ -18,6 +18,12 @@ reconstruct from git archaeology.
 - **A file on S3 or Azure can be larger than 49 GiB.** `sink_file` sends it in parts of 16 MiB, where
   it was 5 MiB for S3 and 1 MiB for Azure, which allows 156 GiB on S3 and 781 GiB on Azure.
   `part_size_mb` on the node, up to 1024, allows more. #1293. _hc12r_
+- **A plugin can do something, and not only read, write or transform.** A node type of kind
+  `action` runs with or without an input, so a pipeline can start with a plugin that starts a job
+  or waits for one. _hc12r_
+- **A plugin can use saved connections.** A node type that declares `connections` gets the ones
+  its node names in `conn_id` or `connections`, with their credentials, which stay out of the
+  log. _hc12r_
 
 ### Fixed
 
@@ -29,6 +35,8 @@ reconstruct from git archaeology.
   PostgreSQL refuses no longer leaves a goroutine behind either. _hc12r_
 - **A blob that pods share can be larger than 5 GB.** S3 does not copy a larger object in one
   request, and such a blob failed after its upload. It can have up to 156 GiB. #1293. _hc12r_
+- **A password that a connection holds without a reference is hidden from the log of a run.** Only
+  one that the run resolved from a reference was, such as an encrypted one. _hc12r_
 
 ### Changed
 

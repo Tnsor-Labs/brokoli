@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/plugins"
 )
 
 // preparedNode is a node ready to run: the ${...} references and the
@@ -48,6 +49,7 @@ func (r *Runner) prepareNode(node models.Node) (preparedNode, error) {
 				p.pools = append(p.pools, v)
 			}
 		}
+		p.pools = append(p.pools, plugins.ConnectionIDs(p.Config)...)
 		slices.Sort(p.pools)
 		p.pools = slices.Compact(p.pools)
 	}

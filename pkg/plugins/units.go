@@ -42,12 +42,8 @@ func (m *Manager) PlansUnits(nodeType string) bool {
 	if man == nil {
 		return false
 	}
-	for _, nt := range man.NodeTypes {
-		if nt.Type == nodeType {
-			return nt.Kind == KindSource && nt.SupportsPlan
-		}
-	}
-	return false
+	decl := man.nodeType(nodeType)
+	return decl != nil && decl.Kind == KindSource && decl.SupportsPlan
 }
 
 // PlanUnits asks the plugin to divide the node's stream, starting from the
@@ -55,6 +51,9 @@ func (m *Manager) PlansUnits(nodeType string) bool {
 func (m *Manager) PlanUnits(ctx extensions.ExecutionContext) (*extensions.UnitPlan, error) {
 	inv, err := m.invocation(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := inv.connect(ctx); err != nil {
 		return nil, err
 	}
 	plan := &extensions.UnitPlan{State: m.cursor(ctx, inv.stream, inv.log).load()}
@@ -92,6 +91,9 @@ func plannedUnits(planned []WorkUnit) ([]extensions.Unit, error) {
 func (m *Manager) ReadUnit(ctx extensions.ExecutionContext, plan *extensions.UnitPlan, unit extensions.Unit) (*extensions.ExecutionResult, error) {
 	inv, err := m.invocation(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := inv.connect(ctx); err != nil {
 		return nil, err
 	}
 	params := unit.Params

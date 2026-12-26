@@ -332,11 +332,12 @@ func resolveAPIConnectionFields(
 // (the startup backfill in both stores), so this path does not hide a
 // failed decryption of a stored credential.
 //
-// Each value resolved for a run (scope.RunID) joins that run's redaction
-// set (run_redaction.go): the password, and the credential-like values of
-// the extra document.
+// What a run (scope.RunID) gets joins that run's redaction set
+// (run_redaction.go), whether it was resolved here or came as it is: the
+// password, and the credential-like values of the extra document.
 func (cr *ConnectionResolver) resolveCredentials(conn *models.Connection, scope secrets.Scope) error {
 	if cr.secrets == nil {
+		hideCredentials(conn, scope.RunID)
 		return nil
 	}
 
@@ -349,11 +350,9 @@ func (cr *ConnectionResolver) resolveCredentials(conn *models.Connection, scope 
 			return credentialError(conn.ConnID, "password", conn.PasswordRef, err)
 		}
 		conn.Password = plain
-		addRunSecret(scope.RunID, plain)
 	} else if conn.Password != "" {
 		if plain, err := cr.secrets.ResolveIn(ctx, scope, conn.Password); err == nil {
 			conn.Password = plain
-			addRunSecret(scope.RunID, plain)
 		}
 	}
 
@@ -363,18 +362,22 @@ func (cr *ConnectionResolver) resolveCredentials(conn *models.Connection, scope 
 			return credentialError(conn.ConnID, "extra settings", conn.ExtraRef, err)
 		}
 		conn.Extra = plain
-		addRunExtraSecrets(scope.RunID, plain)
 	} else if conn.Extra != "" {
 		if plain, err := cr.secrets.ResolveIn(ctx, scope, conn.Extra); err == nil {
 			conn.Extra = plain
-			addRunExtraSecrets(scope.RunID, plain)
 		}
 	}
 	if err := cr.resolveExtraFieldRefs(ctx, conn, scope); err != nil {
 		return err
 	}
+	hideCredentials(conn, scope.RunID)
 	cr.auditRunResolution(conn, scope)
 	return nil
+}
+
+func hideCredentials(conn *models.Connection, runID string) {
+	addRunSecret(runID, conn.Password)
+	addRunExtraSecrets(runID, conn.Extra)
 }
 
 // auditRunResolution records that a run resolved (decrypted) a connection's

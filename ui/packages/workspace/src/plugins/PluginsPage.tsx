@@ -139,9 +139,9 @@ export function PluginsPage() {
                     <td>
                       <div className="ws-chips">
                         {(p.node_types ?? []).map((n) => (
-                          <span key={n.type} className="ws-chip" title={n.kind === 'transform' ? 'Transform node types are listed but the current engine only executes source and sink plugin nodes' : undefined}>
+                          <span key={n.type} className="ws-chip">
                             {n.display_name || n.type}
-                            <Badge tone={n.kind === 'transform' ? 'warning' : 'neutral'}>{n.kind}</Badge>
+                            <Badge>{n.kind}</Badge>
                           </span>
                         ))}
                       </div>

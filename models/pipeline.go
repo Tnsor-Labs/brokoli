@@ -457,6 +457,9 @@ const (
 	CapabilitySink          = "sink"
 	CapabilityCompute       = "compute"
 	CapabilityDatasetOutput = "dataset-output"
+	// CapabilityAction is a node that does something, with or without an
+	// input, so a pipeline may start with it.
+	CapabilityAction = "action"
 	// CapabilityDynamicExpansion and CapabilityCollectionOutput are emitted
 	// by brokoli-sdk's _TaskWrapper.expand() (Tnsor-Labs/brokoli#31) on the
 	// `code` node it builds: ["compute", "dynamic-expansion",

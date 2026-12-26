@@ -49,6 +49,9 @@ type Runner struct {
 	// every run of the suite.
 	terminationGrace time.Duration
 
+	// connections go to every call that works for a node.
+	connections Connections
+
 	// launch, when set, makes the call in place of a local process.
 	launch func(ctx context.Context, cmd Command, stdinJSON []byte, extraStdin io.Reader) (*RunResult, error)
 
@@ -459,7 +462,7 @@ func (r *Runner) Discover(ctx context.Context, cfg Config) ([]Stream, error) {
 // state is the stream's cursor, as for Read. The result holds the units and,
 // in State, the cursor to store once all of them have been read.
 func (r *Runner) Plan(ctx context.Context, cfg Config, stream string, state map[string]any) (*RunResult, error) {
-	payload, err := json.Marshal(PlanParams{Config: cfg, Stream: stream, State: state})
+	payload, err := json.Marshal(PlanParams{Config: cfg, Stream: stream, State: state, Connections: r.connections})
 	if err != nil {
 		return nil, fmt.Errorf("marshal plan params: %w", err)
 	}
@@ -471,7 +474,7 @@ func (r *Runner) Plan(ctx context.Context, cfg Config, stream string, state map[
 // for full refresh or first run). The returned RunResult's State field
 // holds the advanced cursor the caller should persist.
 func (r *Runner) Read(ctx context.Context, cfg Config, stream string, state map[string]any) (*RunResult, error) {
-	payload, err := json.Marshal(ReadParams{Config: cfg, Stream: stream, State: state})
+	payload, err := json.Marshal(ReadParams{Config: cfg, Stream: stream, State: state, Connections: r.connections})
 	if err != nil {
 		return nil, fmt.Errorf("marshal read params: %w", err)
 	}
@@ -485,7 +488,7 @@ func (r *Runner) Read(ctx context.Context, cfg Config, stream string, state map[
 // every existing caller of Read (today, every source/sink plugin
 // invocation in the codebase) is untouched by this addition.
 func (r *Runner) ReadUnit(ctx context.Context, cfg Config, stream string, state map[string]any, unit map[string]any) (*RunResult, error) {
-	payload, err := json.Marshal(ReadParams{Config: cfg, Stream: stream, State: state, Unit: unit})
+	payload, err := json.Marshal(ReadParams{Config: cfg, Stream: stream, State: state, Unit: unit, Connections: r.connections})
 	if err != nil {
 		return nil, fmt.Errorf("marshal read params: %w", err)
 	}
@@ -495,14 +498,20 @@ func (r *Runner) ReadUnit(ctx context.Context, cfg Config, stream string, state 
 // Write runs the `write` command for a stream and gives the plugin the rows
 // of input as records.
 func (r *Runner) Write(ctx context.Context, cfg Config, stream string, input *common.DataSet) error {
-	_, err := r.runWithRecords(ctx, CmdWrite, WriteParams{Config: cfg, Stream: stream}, input)
+	_, err := r.runWithRecords(ctx, CmdWrite, WriteParams{Config: cfg, Stream: stream, Connections: r.connections}, input)
 	return err
 }
 
 // Transform runs the `transform` command and returns the records the plugin
 // makes from the rows of input.
 func (r *Runner) Transform(ctx context.Context, cfg Config, input *common.DataSet) (*RunResult, error) {
-	return r.runWithRecords(ctx, CmdTransform, TransformParams{Config: cfg}, input)
+	return r.runWithRecords(ctx, CmdTransform, TransformParams{Config: cfg, Connections: r.connections}, input)
+}
+
+// Action runs the `run` command and returns the records the plugin answers
+// with. input is nil for a node without one.
+func (r *Runner) Action(ctx context.Context, cfg Config, run RunInfo, input *common.DataSet) (*RunResult, error) {
+	return r.runWithRecords(ctx, CmdRun, RunParams{Config: cfg, Connections: r.connections, Run: run}, input)
 }
 
 func (r *Runner) runWithRecords(ctx context.Context, cmd Command, params any, input *common.DataSet) (*RunResult, error) {
@@ -510,13 +519,17 @@ func (r *Runner) runWithRecords(ctx context.Context, cmd Command, params any, in
 	if err != nil {
 		return nil, fmt.Errorf("marshal %s params: %w", cmd, err)
 	}
-	// The records go through a pipe, so they are not all in memory again.
-	pr, pw := io.Pipe()
-	// A call that ends without reading every record would leave the writer
-	// waiting for a reader.
-	defer pr.Close()
-	go func() { pw.CloseWithError(writeRecords(pw, input)) }()
-	result, err := r.Run(ctx, cmd, header, pr)
+	var records io.Reader
+	if input != nil {
+		// They go through a pipe, so they are not all in memory again.
+		pr, pw := io.Pipe()
+		// A call that ends without reading every record would leave the
+		// writer waiting for a reader.
+		defer pr.Close()
+		go func() { pw.CloseWithError(writeRecords(pw, input)) }()
+		records = pr
+	}
+	result, err := r.Run(ctx, cmd, header, records)
 	if err != nil {
 		return result, err
 	}

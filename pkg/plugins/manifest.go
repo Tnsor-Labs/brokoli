@@ -188,6 +188,11 @@ type NodeTypeDecl struct {
 	// refinement step after discover"). Only meaningful for Kind ==
 	// KindSource; Validate rejects it set on a sink or transform.
 	SupportsPlan bool `json:"supports_plan,omitempty"`
+
+	// Connections asks for the saved connections that a node of this type
+	// names in its config: see ConnectionIDs. A plugin that does not ask
+	// gets none.
+	Connections bool `json:"connections,omitempty"`
 }
 
 // NodeKind categorizes what a plugin node type does at execution time.
@@ -197,7 +202,20 @@ const (
 	KindSource    NodeKind = "source"
 	KindSink      NodeKind = "sink"
 	KindTransform NodeKind = "transform"
+	// KindAction does something, such as starting a job elsewhere, with or
+	// without an input, and may return records.
+	KindAction NodeKind = "action"
 )
+
+// nodeType is what m declares of a node type, nil if nothing.
+func (m *Manifest) nodeType(name string) *NodeTypeDecl {
+	for i := range m.NodeTypes {
+		if m.NodeTypes[i].Type == name {
+			return &m.NodeTypes[i]
+		}
+	}
+	return nil
+}
 
 // Dir returns the absolute directory containing this manifest on disk.
 func (m *Manifest) Dir() string { return m.dir }
@@ -267,9 +285,9 @@ func (m *Manifest) Validate() error {
 		}
 		seen[nt.Type] = true
 		switch nt.Kind {
-		case KindSource, KindSink, KindTransform:
+		case KindSource, KindSink, KindTransform, KindAction:
 		default:
-			return fmt.Errorf("node_types[%d].kind must be source/sink/transform, got %q",
+			return fmt.Errorf("node_types[%d].kind must be source/sink/transform/action, got %q",
 				i, nt.Kind)
 		}
 		if nt.SupportsPlan && nt.Kind != KindSource {

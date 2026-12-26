@@ -4,7 +4,7 @@
 //
 // The protocol is deliberately tiny, modeled on Airbyte's connector
 // protocol: a plugin is an executable that supports a handful of
-// subcommands (`spec`, `check`, `discover`, `read`, `write`, `transform`) and
+// subcommands (`spec`, `check`, `discover`, `read`, `write`, `transform`, `run`) and
 // communicates with the host over stdin/stdout as newline-delimited
 // JSON ("JSONL"). Plugins can be written in any language; a shell
 // script is enough to satisfy the protocol, which is how the
@@ -92,6 +92,10 @@ const (
 	// host writes and reads at the same time, so a plugin may answer each
 	// record or wait for the last one.
 	CmdTransform Command = "transform"
+
+	// CmdRun does what an action is for. Its input is that of CmdTransform,
+	// with no records for a node that has no input, and so is its output.
+	CmdRun Command = "run"
 )
 
 // MessageType identifies a JSONL line emitted by a plugin.
@@ -309,19 +313,42 @@ type ReadParams struct {
 	// implement `plan` — reading a stream without planning it first
 	// behaves exactly as it always has.
 	Unit map[string]any `json:"unit,omitempty"`
+
+	Connections Connections `json:"connections,omitempty"`
 }
 
 // WriteParams is the stdin header for a `write` invocation. The host
 // writes this line first, then streams RecordMessages.
 type WriteParams struct {
-	Config Config `json:"config"`
-	Stream string `json:"stream"`
+	Config      Config      `json:"config"`
+	Stream      string      `json:"stream"`
+	Connections Connections `json:"connections,omitempty"`
 }
 
 // TransformParams is the stdin header for a `transform` invocation. The
 // records follow it, as for `write`.
 type TransformParams struct {
-	Config Config `json:"config"`
+	Config      Config      `json:"config"`
+	Connections Connections `json:"connections,omitempty"`
+}
+
+// RunParams is the stdin header for a `run` invocation. The records of the
+// node's input follow it, if it has one.
+type RunParams struct {
+	Config      Config      `json:"config"`
+	Connections Connections `json:"connections,omitempty"`
+	Run         RunInfo     `json:"run"`
+}
+
+// RunInfo says for which attempt of which node a `run` is.
+type RunInfo struct {
+	ID         string `json:"id"`
+	PipelineID string `json:"pipeline_id"`
+	NodeID     string `json:"node_id"`
+	Attempt    int    `json:"attempt"`
+	// IdempotencyKey is the same when the same attempt is made again, for a
+	// system that takes one with a request.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
 // CheckParams is the stdin payload for `check`. Just the config; the
@@ -347,6 +374,8 @@ type PlanParams struct {
 	// run has succeeded. State from a unit's own `read` covers that unit
 	// alone and is not stored.
 	State map[string]any `json:"state,omitempty"`
+
+	Connections Connections `json:"connections,omitempty"`
 }
 
 // EncodeLine writes a Message as a single JSON line with a trailing

@@ -253,6 +253,67 @@ config={"countries": ["mz", "za"]})` in Python and `pipeline.plugin("Clean", "ac
 For code that belongs to one pipeline, a `code` node or a task is simpler. A transform is
 for code that many pipelines share and that somebody installs once.
 
+#### Doing something
+
+A node type of kind `action` does something, such as starting a job in another system,
+sending a message or waiting for a file. A pipeline may start with it, and it may also have
+an input. Its plugin is called with `run`. The first line on stdin says what to do, and for
+which attempt of which node:
+
+```json
+{"config": {"job": "load"}, "run": {"id": "01a2...", "pipeline_id": "orders", "node_id": "start_job", "attempt": 0, "idempotency_key": "01a2...:start_job:0"}}
+```
+
+The records of the input follow it, one per line, when the node has one. What the plugin
+writes as `record` lines is the node's output, and an action with nothing to say writes none:
+
+```python
+    elif cmd == "run":
+        params = json.loads(sys.stdin.readline())
+        rows = [json.loads(line)["data"] for line in sys.stdin]
+        job = start_job(params["config"]["job"], rows, request_id=params["run"]["idempotency_key"])
+        print(json.dumps({"type": "record", "data": {"job_id": job.id, "state": job.state}}))
+```
+
+- When the run is cancelled or the node takes longer than its `timeout`, the plugin gets a
+  `SIGTERM` and has five seconds to stop what it started elsewhere.
+- Read the input to its end, as in a transform.
+- A failed node is made again when it has `max_retries`. Each attempt has another
+  `idempotency_key`. The key is the same only when the same attempt is made again, for
+  example after the machine that ran it was lost.
+
+#### Using saved connections
+
+A plugin that needs a host and a password does not have to ask for them in the config. With
+`connections` in its node type, it gets the saved connections that the node names:
+
+```json
+{"type": "acme_job", "kind": "action", "connections": true}
+```
+
+A node names one in `conn_id`, or several in the list `connections`. They are in the first
+line on stdin, next to `config`, for `read`, `write`, `transform`, `plan` and `run`:
+
+```json
+{"config": {"conn_id": "jobs"}, "connections": {"jobs": {"type": "http", "host": "jobs.example.com", "port": 443, "login": "loader", "password": "...", "extra": {"region": "eu"}}}}
+```
+
+- The fields are `type`, `host`, `port`, `schema`, `login`, `password`, `extra` and
+  `host_key`. The ones that a connection does not have are left out.
+- A node can name the connections of its own workspace only. A name that is not one of them
+  fails the node before the plugin starts.
+- The password and the secret values in `extra` are hidden from the run's log, also when the
+  plugin prints them. Do not write them to a file or put them in a record.
+- The `max_concurrent` of a connection counts a node that names it, and the connection's page
+  lists the node.
+- A plugin that does not declare `connections` gets none, whatever the node names.
+
+In a pipeline:
+
+```python
+plugin("Start the job", "acme_job", kind="action", config={"conn_id": "jobs", "job": "load"})
+```
+
 ### Reading a source in units
 
 A source that reads a large stream in one `read` starts over when it fails near
