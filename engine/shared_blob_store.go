@@ -31,6 +31,7 @@ func sharedBlobStoreFromEnv() artifact.Store {
 
 	cfg := artifact.S3StoreConfig{
 		Bucket:          bucket,
+		Prefix:          os.Getenv("BROKOLI_BLOB_S3_PREFIX"),
 		Region:          os.Getenv("BROKOLI_BLOB_S3_REGION"),
 		Endpoint:        os.Getenv("BROKOLI_BLOB_S3_ENDPOINT"),
 		AccessKeyID:     os.Getenv("BROKOLI_BLOB_S3_ACCESS_KEY_ID"),

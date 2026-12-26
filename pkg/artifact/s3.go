@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"net/url"
 	"strings"
 	"time"
 
@@ -33,6 +34,12 @@ const S3Scheme = "s3"
 type S3StoreConfig struct {
 	// Bucket is the bucket every blob is written to and read from. Required.
 	Bucket string
+
+	// Prefix, when set, comes before the key of every blob, as in
+	// "<prefix>/<key>", for a bucket that holds other things too or
+	// credentials that reach only a part of it. References do not contain
+	// it: a store with another prefix does not find the blobs of this one.
+	Prefix string
 
 	// Region is the AWS region, or the region value an S3-compatible
 	// provider expects (some accept any non-empty string). Falls back to
@@ -94,6 +101,7 @@ type S3StoreConfig struct {
 type S3Store struct {
 	client *s3.Client
 	bucket string
+	prefix string // empty, or ends in a slash
 }
 
 // NewS3Store constructs an S3Store from cfg, resolving AWS credentials and
@@ -132,7 +140,11 @@ func NewS3Store(ctx context.Context, cfg S3StoreConfig) (*S3Store, error) {
 		o.UsePathStyle = cfg.UsePathStyle
 	})
 
-	return &S3Store{client: client, bucket: cfg.Bucket}, nil
+	prefix := strings.Trim(cfg.Prefix, "/")
+	if prefix != "" {
+		prefix += "/"
+	}
+	return &S3Store{client: client, bucket: cfg.Bucket, prefix: prefix}, nil
 }
 
 // namespacePrefix maps a namespace to a key prefix without letting the
@@ -147,12 +159,20 @@ func (s *S3Store) namespacePrefix(namespace string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *S3Store) blobKey(namespace, digest string) string {
-	return s.namespacePrefix(namespace) + "/" + digest + ".blob"
+// copySource is a key the way CopyObject takes it: escaped, and with "+"
+// escaped too, which a URL path need not do and S3 reads as a space.
+func copySource(bucket, key string) string {
+	return strings.ReplaceAll((&url.URL{Path: bucket + "/" + key}).EscapedPath(), "+", "%2B")
 }
 
-func (s *S3Store) stagingKey(namespace string) string {
-	return s.namespacePrefix(namespace) + "/.incoming/" + uuid.NewString()
+// blobKey takes a namespace the way a reference holds it, which is as
+// namespacePrefix returns it.
+func (s *S3Store) blobKey(nsPrefix, digest string) string {
+	return s.prefix + nsPrefix + "/" + digest + ".blob"
+}
+
+func (s *S3Store) stagingKey(nsPrefix string) string {
+	return s.prefix + nsPrefix + "/.incoming/" + uuid.NewString()
 }
 
 // Put implements Store.
@@ -167,7 +187,8 @@ func (s *S3Store) Put(ctx context.Context, namespace string, r io.Reader, opts P
 		return nil, err
 	}
 
-	staging := s.stagingKey(namespace)
+	nsPrefix := s.namespacePrefix(namespace)
+	staging := s.stagingKey(nsPrefix)
 	hasher := sha256.New()
 	size, err := s.uploadCounting(ctx, staging, io.TeeReader(r, hasher))
 	if err != nil {
@@ -175,7 +196,7 @@ func (s *S3Store) Put(ctx context.Context, namespace string, r io.Reader, opts P
 	}
 
 	digest := hex.EncodeToString(hasher.Sum(nil))
-	final := s.blobKey(namespace, digest)
+	final := s.blobKey(nsPrefix, digest)
 
 	// Publish: server-side copy to the content-addressed key, then remove
 	// the staging object. No data re-transfers through this process for
@@ -186,7 +207,7 @@ func (s *S3Store) Put(ctx context.Context, namespace string, r io.Reader, opts P
 	// exists.
 	_, err = s.client.CopyObject(ctx, &s3.CopyObjectInput{
 		Bucket:     aws.String(s.bucket),
-		CopySource: aws.String(s.bucket + "/" + staging),
+		CopySource: aws.String(copySource(s.bucket, staging)),
 		Key:        aws.String(final),
 	})
 	if err != nil {
@@ -206,7 +227,7 @@ func (s *S3Store) Put(ctx context.Context, namespace string, r io.Reader, opts P
 		mediaType = MediaTypeOctetStream
 	}
 	return &ArtifactRef{
-		URI:       fmt.Sprintf("%s://%s/%s", S3Scheme, s.namespacePrefix(namespace), digest),
+		URI:       fmt.Sprintf("%s://%s/%s", S3Scheme, nsPrefix, digest),
 		MediaType: mediaType,
 		SizeBytes: size,
 		Checksum:  "sha256:" + digest,
@@ -304,11 +325,9 @@ func (s *S3Store) Open(ctx context.Context, ref *ArtifactRef) (io.ReadCloser, er
 	if err != nil {
 		return nil, err
 	}
-	key := nsPrefix + "/" + digest + ".blob"
-
 	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
+		Key:    aws.String(s.blobKey(nsPrefix, digest)),
 	})
 	if err != nil {
 		var nsk *s3types.NoSuchKey
@@ -366,7 +385,7 @@ func (s *S3Store) DeleteNamespace(ctx context.Context, namespace string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	prefix := s.namespacePrefix(namespace) + "/"
+	prefix := s.prefix + s.namespacePrefix(namespace) + "/"
 
 	var continuation *string
 	for {
@@ -390,11 +409,18 @@ func (s *S3Store) DeleteNamespace(ctx context.Context, namespace string) error {
 		for _, obj := range listOut.Contents {
 			objs = append(objs, s3types.ObjectIdentifier{Key: obj.Key})
 		}
-		if _, err := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+		deleted, err := s.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
 			Bucket: aws.String(s.bucket),
-			Delete: &s3types.Delete{Objects: objs},
-		}); err != nil {
+			Delete: &s3types.Delete{Objects: objs, Quiet: aws.Bool(true)},
+		})
+		if err != nil {
 			return fmt.Errorf("artifact: delete namespace objects: %w", err)
+		}
+		// The request succeeds even when S3 refuses some of the objects.
+		if len(deleted.Errors) > 0 {
+			first := deleted.Errors[0]
+			return fmt.Errorf("artifact: delete namespace objects: %d of %d remain, the first with %s: %s",
+				len(deleted.Errors), len(objs), aws.ToString(first.Code), aws.ToString(first.Message))
 		}
 
 		if listOut.IsTruncated == nil || !*listOut.IsTruncated {
