@@ -1353,6 +1353,9 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 	// produced ready-to-run SQL in a single sql_output row.
 	if len(input.Rows) == 1 {
 		if s, ok := input.Rows[0]["sql_output"].(string); ok && s != "" {
+			if bulkOnly(dialectForURI(uri)) {
+				return nil, errors.New("sink_db: Oracle does not run the SQL of a sql_generate node; give the sink the rows and a table instead")
+			}
 			// Author-written (#667): a person wrote this SQL in a
 			// sql_generate node and that node forwarded it here.
 			r.recordExecutedSQL(node.ID, attempt, s)

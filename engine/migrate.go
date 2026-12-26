@@ -66,6 +66,12 @@ func (r *Runner) newMigration(node models.Node) (*migration, error) {
 			m.write.Dialect = dialectForURI(m.destURI)
 		}
 	}
+	if of := dialectForURI(m.destURI); bulkOnly(of) {
+		m.write.Dialect = of // another one would write in statements
+		if m.softDelete || boolConfig(node.Config["cdc"]) {
+			return nil, errors.New("migrate: cdc and delete_policy soft_delete are not supported into Oracle")
+		}
+	}
 
 	if m.softDelete {
 		// It needs a key to tell rows apart, and the whole source each run to
@@ -148,7 +154,7 @@ func (m *migration) run(ctx context.Context, attempt int) (*common.DataSet, erro
 		if err == nil && summary != nil {
 			return summary, nil
 		}
-		if replay = m.r.replaysRows(m.node, m.write.Table, err); err != nil && !replay {
+		if replay = m.replaysRows(err); err != nil && !replay {
 			return nil, bulkMigrateError(err, m.write.Table, m.write.KeyColumns)
 		}
 	}
@@ -246,7 +252,7 @@ func (m *migration) load(ctx context.Context, rows *common.DataSet, replay bool)
 		if err == nil {
 			return summary, nil
 		}
-		if !m.r.replaysRows(m.node, m.write.Table, err) {
+		if !m.replaysRows(err) {
 			return nil, bulkMigrateError(err, m.write.Table, m.write.KeyColumns)
 		}
 	}
@@ -441,12 +447,16 @@ func bulkMigrateError(err error, table string, keyColumns []string) error {
 // write was one transaction, so the replay cannot write a row twice. A dropped
 // connection or a missing column is not one row's fault, and a dedup policy
 // of "fail" is a deliberate stop.
-func (r *Runner) replaysRows(node models.Node, table string, err error) bool {
-	if !rejectRoutingEnabled(node) || errors.Is(err, errDedupPolicyFail) || !isRowDataError(err) {
+func (m *migration) replaysRows(err error) bool {
+	if !rejectRoutingEnabled(m.node) || errors.Is(err, errDedupPolicyFail) || !isRowDataError(err) {
 		return false
 	}
-	r.log(node.ID, models.LogLevelWarning,
-		"the bulk write to %s was rejected by a row; re-running it row by row to keep the good rows and quarantine the bad ones", table)
+	if bulkOnly(m.write.Dialect) {
+		m.log(models.LogLevelWarning, "a row stopped the write to %s, and Oracle has no way to set it aside: nothing was written", m.write.Table)
+		return false
+	}
+	m.log(models.LogLevelWarning,
+		"the bulk write to %s was rejected by a row; re-running it row by row to keep the good rows and quarantine the bad ones", m.write.Table)
 	return true
 }
 

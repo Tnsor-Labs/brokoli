@@ -13,7 +13,6 @@ func TestRefuseUnearnedWriteNamesTheDatabase(t *testing.T) {
 		uri, mode, database string
 	}{
 		{"snowflake://account/shop", ModeAppend, "snowflake"},
-		{"oracle://db/shop", ModeAppend, "oracle"},
 		{"databricks://host/shop", ModeAppend, "databricks"},
 		{"redshift://db/shop", ModeAppend, "redshift"},
 		{"clickhouse://db/shop", " Upsert ", "clickhouse"},
@@ -23,6 +22,9 @@ func TestRefuseUnearnedWriteNamesTheDatabase(t *testing.T) {
 		{"bigquery://project/shop", "", ""},
 		{"bigquery://project/shop", "Replace", ""},
 		{"postgres://db/shop", ModeUpsert, ""},
+		{"oracle://db/shop", " Upsert ", ""},
+		{"oracle://db/shop", "", ""},
+		{"oracle://db/shop", "replace", ""},
 	}
 	for _, c := range cases {
 		err := RefuseUnearnedWrite(c.uri, c.mode)
@@ -40,7 +42,7 @@ func TestRefuseUnearnedWriteNamesTheDatabase(t *testing.T) {
 }
 
 func TestAnUnknownModeIsNotAWriteRefusal(t *testing.T) {
-	for _, uri := range []string{"clickhouse://db/shop", "bigquery://project/shop"} {
+	for _, uri := range []string{"clickhouse://db/shop", "bigquery://project/shop", "oracle://db/shop"} {
 		err := RefuseUnearnedWrite(uri, "merge")
 		var refusal *WriteRefusal
 		if err == nil || errors.As(err, &refusal) {
@@ -58,7 +60,7 @@ func TestValidationSurfacesTheRunsOwnRefusal(t *testing.T) {
 	}{
 		{"snowflake://account/shop", ModeAppend, true, true},
 		{"redshift://db/shop", ModeAppend, true, true},
-		{"oracle://db/shop", ModeAppend, true, false},
+		{"oracle://db/shop", ModeUpsert, false, false},
 		{"databricks://host/shop", ModeAppend, true, false},
 		{"clickhouse://db/shop", ModeUpsert, true, false},
 		{"clickhouse://db/shop", ModeAppend, false, false},

@@ -57,7 +57,7 @@ func addDeletedAtColumn(ds *common.DataSet) {
 // before the load. It is a no-op when the destination does not exist yet (the
 // first run) or does not carry the tombstone column.
 func (r *Runner) markSoftDeletePending(ctx context.Context, destURI string, d dialect, table string) error {
-	cols, ok := destTableColumns(ctx, destURI, d, table)
+	_, cols, ok := destTableColumns(ctx, destURI, d, table)
 	if !ok || !containsFold(cols, deletedAtColumn) {
 		return nil
 	}
@@ -73,7 +73,7 @@ func (r *Runner) markSoftDeletePending(ctx context.Context, destURI string, d di
 // carry the sentinel after the load: the rows that were live before and are no
 // longer in the source.
 func (r *Runner) finalizeSoftDeletes(ctx context.Context, destURI string, d dialect, table string, node models.Node) error {
-	cols, ok := destTableColumns(ctx, destURI, d, table)
+	_, cols, ok := destTableColumns(ctx, destURI, d, table)
 	if !ok || !containsFold(cols, deletedAtColumn) {
 		return nil
 	}

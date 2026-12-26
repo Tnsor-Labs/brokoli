@@ -494,9 +494,9 @@ func TestGetDialectMatchesLegacyTable(t *testing.T) {
 		"sqlserver":  {"sqlserver", "[", "1", "2006-01-02 15:04:05.9999999", true, false, "INT", "DATETIME2", ""},
 		"mssql":      {"sqlserver", "[", "1", "2006-01-02 15:04:05.9999999", true, false, "INT", "DATETIME2", ""},
 		"generic":    {"generic", `"`, "TRUE", "2006-01-02 15:04:05.999999", true, false, "INTEGER", "TIMESTAMP", ""},
+		"oracle":     {"oracle", `"`, "1", "2006-01-02 15:04:05.999999", true, false, "NUMBER(19)", "TIMESTAMP(6)", ""},
 		// Unknown names fall to generic, as the old default: arm did.
-		"oracle": {"oracle", `"`, "TRUE", "2006-01-02 15:04:05.999999", true, false, "INTEGER", "TIMESTAMP", ""},
-		"":       {"generic", `"`, "TRUE", "2006-01-02 15:04:05.999999", true, false, "INTEGER", "TIMESTAMP", ""},
+		"": {"generic", `"`, "TRUE", "2006-01-02 15:04:05.999999", true, false, "INTEGER", "TIMESTAMP", ""},
 	}
 	for in, want := range cases {
 		d := getDialect(in)

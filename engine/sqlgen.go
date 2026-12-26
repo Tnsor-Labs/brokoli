@@ -43,7 +43,7 @@ type SQLGenConfig struct {
 	// DedupPolicy decides which staged row wins when several share a key in
 	// one upsert batch: "" or "latest" keeps the last (last-write-wins, the
 	// default), "first" keeps the earliest, "fail" stops the run instead of
-	// collapsing them. Only the upsert (postgres) path reads it.
+	// collapsing them. Only the upserts into PostgreSQL and Oracle read it.
 	DedupPolicy string `json:"dedup_policy,omitempty"`
 	// Partitioned marks an upsert whose ranges are proven disjoint by the
 	// migration planner. Postgres can then avoid serializing writers with a
@@ -486,6 +486,8 @@ type dialect struct {
 	createIfNotExists bool
 	// keyTextType and keyBinaryType: see dbdialect.WriteSyntax.
 	keyTextType, keyBinaryType string
+	// upperCaseNames and emptyIsNull: see dbdialect.WriteSyntax.
+	upperCaseNames, emptyIsNull bool
 }
 
 func getDialect(name string) dialect {
@@ -522,6 +524,7 @@ func getDialect(name string) dialect {
 		typeMap: ws.TypeMap, tsLayout: ws.TSLayout, tsUTC: ws.TSUTC,
 		backslashEscapes: ws.BackslashEscapes, createTableSuffix: ws.CreateTableSuffix,
 		createIfNotExists: ws.CreateIfNotExists, keyTextType: ws.KeyTextType, keyBinaryType: ws.KeyBinaryType,
+		upperCaseNames: ws.UpperCaseNames, emptyIsNull: ws.EmptyIsNull,
 	}
 }
 
@@ -540,13 +543,38 @@ func (d dialect) quoteIdent(s string) string {
 	// names read from the source query's result, which nothing validates.
 	parts := strings.Split(s, ".")
 	for i, part := range parts {
-		if d.quoteChar == "[" {
-			parts[i] = "[" + strings.ReplaceAll(part, "]", "]]") + "]"
-		} else {
-			parts[i] = d.quoteChar + strings.ReplaceAll(part, d.quoteChar, d.quoteChar+d.quoteChar) + d.quoteChar
-		}
+		parts[i] = d.quotePart(part)
 	}
 	return strings.Join(parts, ".")
+}
+
+// quotePart quotes one name, whatever is in it.
+func (d dialect) quotePart(name string) string {
+	if d.quoteChar == "[" {
+		return "[" + strings.ReplaceAll(name, "]", "]]") + "]"
+	}
+	return d.quoteChar + strings.ReplaceAll(name, d.quoteChar, d.quoteChar+d.quoteChar) + d.quoteChar
+}
+
+// namesOf are the names that something called name in a node can have in the
+// database, the likeliest first. Where a name without quotes is upper case,
+// "orders" is ORDERS, unless someone did quote it.
+func (d dialect) namesOf(name string) []string {
+	if upper := strings.ToUpper(name); d.upperCaseNames && upper != name {
+		return []string{name, upper}
+	}
+	return []string{name}
+}
+
+// createdName is the name that something new gets for a name in a node: the
+// one that a person finds without writing quotes.
+func (d dialect) createdName(name string) string {
+	if d.upperCaseNames && !strings.ContainsFunc(name, func(r rune) bool {
+		return r != '.' && r != '_' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+	}) {
+		return strings.ToUpper(name)
+	}
+	return name
 }
 
 // identifierBreakoutChars are the characters that let an identifier break
@@ -712,7 +740,7 @@ func (d dialect) timeText(t time.Time) string {
 // statement is guarded with OBJECT_ID instead; a backend the generator
 // knows nothing about gets the plain form.
 func (d dialect) createTableHead(table string) string {
-	q := d.quoteIdent(table)
+	q := d.quoteIdent(d.createdName(table))
 	switch {
 	case d.createIfNotExists:
 		return "CREATE TABLE IF NOT EXISTS " + q
@@ -745,14 +773,14 @@ func (d dialect) createTableFrom(head string, columns []columnDef, keyColumns []
 	for _, c := range columns {
 		if slices.Contains(keyColumns, c.name) {
 			switch {
-			case c.sqlType == "TEXT" && d.keyTextType != "":
+			case d.keyTextType != "" && c.sqlType == d.typeMap["TEXT"]:
 				c.sqlType = d.keyTextType
 			case d.keyBinaryType != "" && isBinaryType(c.sqlType):
 				c.sqlType = d.keyBinaryType
 			}
 		}
-		line := "  " + d.quoteIdent(c.name) + " " + c.sqlType
-		if c.notNull {
+		line := "  " + d.quoteIdent(d.createdName(c.name)) + " " + c.sqlType
+		if c.notNull && !(d.emptyIsNull && holdsEmpty(c.sqlType)) {
 			line += " NOT NULL"
 		}
 		lines = append(lines, line)
@@ -760,11 +788,18 @@ func (d dialect) createTableFrom(head string, columns []columnDef, keyColumns []
 	if len(keyColumns) > 0 {
 		quoted := make([]string, len(keyColumns))
 		for i, k := range keyColumns {
-			quoted[i] = d.quoteIdent(k)
+			quoted[i] = d.quoteIdent(d.createdName(k))
 		}
 		lines = append(lines, "  PRIMARY KEY ("+strings.Join(quoted, ", ")+")")
 	}
 	return head + " (\n" + strings.Join(lines, ",\n") + "\n)" + d.createTableSuffix + d.terminator
+}
+
+// holdsEmpty reports whether a column of an Oracle type can be given an empty
+// text or no bytes. Oracle stores both as NULL, so NOT NULL would refuse a
+// value that the source has.
+func holdsEmpty(sqlType string) bool {
+	return strings.HasPrefix(sqlType, "VARCHAR2") || strings.HasPrefix(sqlType, "RAW") || strings.HasSuffix(sqlType, "LOB")
 }
 
 func (d dialect) insertBatch(table string, columns []string, rows []common.DataRow) string {

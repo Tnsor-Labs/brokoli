@@ -29,10 +29,13 @@ type bulkBatchWriter func(ctx context.Context, uri string, cfg SQLGenConfig, col
 // dialect with no writer here simply keeps today's statement path -- absence
 // degrades, it does not error.
 func bulkWriterFor(cfg SQLGenConfig) (bulkBatchWriter, bool) {
-	if copyFastPathDisabled() {
+	if cfg.CreateTable {
 		return nil, false
 	}
-	if cfg.CreateTable {
+	if bulkOnly(cfg.Dialect) {
+		return writeBatchesToOracle, true
+	}
+	if copyFastPathDisabled() {
 		return nil, false
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.Mode)) {
@@ -76,6 +79,10 @@ func bulkWriterFor(cfg SQLGenConfig) (bulkBatchWriter, bool) {
 	return nil, false
 }
 
+// bulkOnly reports whether the bulk writer is the only way to write to a
+// backend. Oracle does not run the statements that GenerateSQL renders.
+func bulkOnly(dialect string) bool { return dialect == "oracle" }
+
 // bulkCreateReady moves a pending CREATE TABLE off the statement path and
 // into the bulk writer's transaction, when a writer would otherwise take
 // this write (#376).
@@ -98,7 +105,7 @@ func bulkCreateReady(cfg SQLGenConfig, ds *common.DataSet) (SQLGenConfig, error)
 	// run creates has no unique index, so the merge has nothing to
 	// conflict on -- the combination fails today and would fail staged;
 	// moving a failure is not a speed-up.
-	if strings.EqualFold(strings.TrimSpace(cfg.Mode), ModeUpsert) {
+	if strings.EqualFold(strings.TrimSpace(cfg.Mode), ModeUpsert) && !bulkOnly(cfg.Dialect) {
 		return cfg, nil
 	}
 	moved := cfg

@@ -2,11 +2,14 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // What the bulk writers share to hand a value over in the form that their
@@ -100,4 +103,28 @@ func shortQuoted(s string) string {
 		return strconv.Quote(string(r[:limit])) + "..."
 	}
 	return strconv.Quote(s)
+}
+
+// columnText is a value as the text of a character column. Bytes that are not
+// text are refused, since they would be stored as other characters.
+func columnText(dialect string, v any) (string, error) {
+	switch t := v.(type) {
+	case common.Binary:
+		return columnText(dialect, string(t))
+	case string:
+		if !utf8.ValidString(t) {
+			return "", errors.New("the value has bytes that are not text; use a column of bytes")
+		}
+		return t, nil
+	case bool:
+		if t {
+			return "1", nil
+		}
+		return "0", nil
+	case float64:
+		return string(appendFloatText(nil, t)), nil
+	case time.Time:
+		return getDialect(dialect).timeText(t), nil
+	}
+	return valueText(v), nil
 }
