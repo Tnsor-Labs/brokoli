@@ -40,6 +40,11 @@ reconstruct from git archaeology.
 - **`migrate` creates its table for all the rows.** Where it writes with statements, as for an
   upsert, it took the types from the first chunk, so a later value that did not fit them failed the
   run. _hc12r_
+- **`dedup_policy` counts for every upsert.** Only a load into PostgreSQL from elsewhere read it. A
+  `migrate` within one PostgreSQL server and any upsert into MySQL kept the last row of a key even
+  for `first`, and for `fail`, which should stop the run. An upsert into SQLite, which cannot apply
+  `first` or `fail`, now refuses them, and an unknown policy fails. #1307. _hc12r_
+- **An upsert that creates its table loads in bulk**, as it does into a table that is there. _hc12r_
 - **`migrate` honours `table_engine` when it infers the types.** A table that it created in
   ClickHouse from the types of the values, as for a source in SQLite or SQL Server, had the default
   engine. _hc12r_

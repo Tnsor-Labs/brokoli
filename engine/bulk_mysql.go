@@ -101,6 +101,10 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 	d := getDialect("mysql")
 	mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
 	upsert := mode == ModeUpsert
+	policy, err := cfg.dedup()
+	if err != nil && upsert {
+		return 0, err
+	}
 
 	// #376: create the table here rather than in a separate statement
 	// before the load, so a create-and-load can use LOAD DATA. Unlike
@@ -196,12 +200,21 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 	}
 
 	if upsert {
+		if policy == dedupFail {
+			var rows int64
+			if err := tx.QueryRowContext(ctx, upsertDuplicateCountSQL(d.quoteIdent(upsertStageName), d.quoteIdents(cfg.KeyColumns))).Scan(&rows); err != nil {
+				return 0, fmt.Errorf("check for duplicate keys in %s: %w", cfg.Table, err)
+			}
+			if rows > 0 {
+				return 0, duplicateKeysError(rows, cfg.Table)
+			}
+		}
 		// One ordered merge moves the staged rows on. ORDER BY the
 		// staging sequence is what carries last-write-wins: rows merge
 		// in dataset order, so a later duplicate updates the earlier
 		// row -- the same behaviour the statement path's VALUES form
 		// always had, now guaranteed rather than left to select order.
-		merge, err := d.upsertMergeSQL(cfg.Table, columns, cfg.KeyColumns)
+		merge, err := d.upsertMergeSQL(cfg.Table, columns, cfg.KeyColumns, policy)
 		if err != nil {
 			return 0, err
 		}

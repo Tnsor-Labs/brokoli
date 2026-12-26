@@ -248,38 +248,11 @@ func copyBatchesToPostgres(ctx context.Context, uri string, cfg SQLGenConfig, co
 		affected = tag.RowsAffected()
 
 		if upsert {
-			// "fail" dedup policy: stop the run if the batch holds more than
-			// one row per key, instead of collapsing them, so a person decides.
-			if strings.EqualFold(strings.TrimSpace(cfg.DedupPolicy), "fail") {
-				var dups int64
-				if err := tx.QueryRow(ctx, d.upsertDuplicateCountSQL(cfg.KeyColumns)).Scan(&dups); err != nil {
-					return fmt.Errorf("check for duplicate keys in %s: %w", cfg.Table, err)
-				}
-				if dups > 0 {
-					return duplicateKeysError(dups, cfg.Table)
-				}
-			}
-			// Drop every staged row that shares its key with another, keeping
-			// the latest (default) or first per the dedup policy, then merge
-			// what is left -- one UPDATE for the rows that exist, one anti-join
-			// INSERT for the rest.
-			if _, err := tx.Exec(ctx, d.upsertDedupSQLPolicy(cfg.KeyColumns, cfg.DedupPolicy)); err != nil {
-				return fmt.Errorf("dedup upsert stage for %s: %w", cfg.Table, err)
-			}
-			merge, err := d.upsertMergeSQL(cfg.Table, columns, cfg.KeyColumns)
-			if err != nil {
-				return err
-			}
 			// The merge's count is the honest one: distinct rows written
 			// to the target. The COPY count above includes staged rows a
 			// later duplicate superseded.
-			affected = 0
-			for _, stmt := range merge {
-				tag, err := tx.Exec(ctx, stmt)
-				if err != nil {
-					return fmt.Errorf("merge upsert stage into %s: %w", cfg.Table, err)
-				}
-				affected += tag.RowsAffected()
+			if affected, err = mergePostgresStage(ctx, tx, cfg, columns); err != nil {
+				return err
 			}
 		}
 
@@ -287,6 +260,41 @@ func copyBatchesToPostgres(ctx context.Context, uri string, cfg SQLGenConfig, co
 	})
 	if rawErr != nil {
 		return 0, rawErr
+	}
+	return affected, nil
+}
+
+// mergePostgresStage moves the staged rows into the table: one row for each
+// key, as the dedup policy says, then one UPDATE for the rows that exist and
+// one anti-join INSERT for the rest. It returns how many rows it wrote.
+func mergePostgresStage(ctx context.Context, tx pgx.Tx, cfg SQLGenConfig, columns []string) (int64, error) {
+	d := getDialect("postgres")
+	policy, err := cfg.dedup()
+	if err != nil {
+		return 0, err
+	}
+	if policy == dedupFail {
+		var rows int64
+		if err := tx.QueryRow(ctx, upsertDuplicateCountSQL(d.quoteIdent(upsertStageName), d.quoteIdents(cfg.KeyColumns))).Scan(&rows); err != nil {
+			return 0, fmt.Errorf("check for duplicate keys in %s: %w", cfg.Table, err)
+		}
+		if rows > 0 {
+			return 0, duplicateKeysError(rows, cfg.Table)
+		}
+	} else if _, err := tx.Exec(ctx, d.upsertDedupSQL(cfg.KeyColumns, policy)); err != nil {
+		return 0, fmt.Errorf("dedup upsert stage for %s: %w", cfg.Table, err)
+	}
+	merge, err := d.upsertMergeSQL(cfg.Table, columns, cfg.KeyColumns, policy)
+	if err != nil {
+		return 0, err
+	}
+	var affected int64
+	for _, statement := range merge {
+		tag, err := tx.Exec(ctx, statement)
+		if err != nil {
+			return 0, fmt.Errorf("merge upsert stage into %s: %w", cfg.Table, err)
+		}
+		affected += tag.RowsAffected()
 	}
 	return affected, nil
 }

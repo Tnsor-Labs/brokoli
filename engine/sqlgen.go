@@ -40,10 +40,10 @@ type SQLGenConfig struct {
 	CreateTable bool     `json:"create_table"`
 	Mode        string   `json:"mode"`        // append (default), overwrite, upsert
 	KeyColumns  []string `json:"key_columns"` // conflict target for upsert
-	// DedupPolicy decides which staged row wins when several share a key in
-	// one upsert batch: "" or "latest" keeps the last (last-write-wins, the
-	// default), "first" keeps the earliest, "fail" stops the run instead of
-	// collapsing them. Only the upserts into PostgreSQL and Oracle read it.
+	// DedupPolicy decides which row wins when several rows of an upsert share
+	// a key: "" or "latest" keeps the last (last-write-wins, the default),
+	// "first" keeps the earliest, "fail" stops the run instead of collapsing
+	// them. An upsert that cannot apply it fails (see dedup).
 	DedupPolicy string `json:"dedup_policy,omitempty"`
 	// Partitioned marks an upsert whose ranges are proven disjoint by the
 	// migration planner. Postgres can then avoid serializing writers with a
@@ -177,6 +177,15 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 		return "", fmt.Errorf("unsupported write mode %q: expected append, overwrite, or upsert", cfg.Mode)
 	}
 
+	if mode == ModeUpsert {
+		// Each statement sees only its own rows, and the last one wins.
+		if policy, err := cfg.dedup(); err != nil {
+			return "", err
+		} else if policy != dedupLatest {
+			return "", fmt.Errorf("an upsert into %s that runs as statements keeps the last row of a key, and cannot apply dedup_policy %q", cfg.Dialect, policy)
+		}
+	}
+
 	d := getDialect(cfg.Dialect)
 	d.emptyStringAsNull = cfg.EmptyStringAsNull
 	d.binaryColumns = cfg.BinaryColumns
@@ -222,6 +231,23 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 	}
 
 	return sb.String(), nil
+}
+
+const (
+	dedupLatest = "latest"
+	dedupFirst  = "first"
+	dedupFail   = "fail"
+)
+
+// dedup is the DedupPolicy of an upsert, spelled as one of the constants.
+func (cfg SQLGenConfig) dedup() (string, error) {
+	switch policy := strings.ToLower(strings.TrimSpace(cfg.DedupPolicy)); policy {
+	case "":
+		return dedupLatest, nil
+	case dedupLatest, dedupFirst, dedupFail:
+		return policy, nil
+	}
+	return "", fmt.Errorf("unsupported dedup_policy %q: expected latest, first or fail", cfg.DedupPolicy)
 }
 
 // validateIdentifiers checks the names that statements for columns contain.
@@ -546,6 +572,14 @@ func (d dialect) quoteIdent(s string) string {
 		parts[i] = d.quotePart(part)
 	}
 	return strings.Join(parts, ".")
+}
+
+func (d dialect) quoteIdents(names []string) []string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = d.quoteIdent(name)
+	}
+	return quoted
 }
 
 // quotePart quotes one name, whatever is in it.
@@ -989,30 +1023,21 @@ func (d dialect) upsertStageDDL(table string) []string {
 	return nil
 }
 
-// upsertDedupSQL renders the last-write-wins delete: every staged row that
-// shares its key with a later one goes. Postgres only -- MySQL's merge
-// applies the rule by processing order instead, because MySQL cannot
-// reference a temp table twice in one statement (ERROR 1137).
+// upsertDedupSQL deletes the staged rows that the policy does not keep: those
+// with a later row of the same key, or with an earlier one for "first".
+// Postgres only -- MySQL's merge applies the rule by processing order instead,
+// because MySQL cannot reference a temp table twice in one statement (ERROR
+// 1137).
 //
 // NULL keys are deliberately not deduplicated: NULL never equals NULL, so
 // the target's unique index does not collide such rows either, and they
 // all insert -- the same outcome the statement path had.
-func (d dialect) upsertDedupSQL(keyCols []string) string {
-	return d.upsertDedupSQLPolicy(keyCols, "")
-}
-
-// upsertDedupSQLPolicy renders the dedup delete for a dedup policy. "latest"
-// (default, empty) keeps the last-written row of a key; "first" keeps the
-// earliest. The comparison direction is the only difference: keep-latest
-// deletes any row with a smaller seq than another of its key, keep-first
-// deletes any row with a larger seq. "fail" is handled before dedup (the
-// caller counts duplicates and stops), so it renders the keep-latest form.
-func (d dialect) upsertDedupSQLPolicy(keyCols []string, policy string) string {
+func (d dialect) upsertDedupSQL(keyCols []string, policy string) string {
 	conds := make([]string, 0, len(keyCols)+1)
 	for _, k := range keyCols {
 		conds = append(conds, "a."+d.quoteIdent(k)+" = b."+d.quoteIdent(k))
 	}
-	if strings.EqualFold(strings.TrimSpace(policy), "first") {
+	if policy == dedupFirst {
 		conds = append(conds, "a.__brokoli_seq > b.__brokoli_seq")
 	} else {
 		conds = append(conds, "a.__brokoli_seq < b.__brokoli_seq")
@@ -1021,17 +1046,12 @@ func (d dialect) upsertDedupSQLPolicy(keyCols []string, policy string) string {
 	return "DELETE FROM " + stage + " a USING " + stage + " b WHERE " + strings.Join(conds, " AND ")
 }
 
-// upsertDuplicateCountSQL counts how many staged rows share a key with another
-// (the rows a dedup would drop), for the "fail" policy: a non-zero count means
-// the batch holds duplicate keys the sync was told to reject rather than merge.
-func (d dialect) upsertDuplicateCountSQL(keyCols []string) string {
-	conds := make([]string, 0, len(keyCols)+1)
-	for _, k := range keyCols {
-		conds = append(conds, "a."+d.quoteIdent(k)+" = b."+d.quoteIdent(k))
-	}
-	conds = append(conds, "a.__brokoli_seq <> b.__brokoli_seq")
-	stage := d.quoteIdent(upsertStageName)
-	return "SELECT COUNT(*) FROM " + stage + " a WHERE EXISTS (SELECT 1 FROM " + stage + " b WHERE " + strings.Join(conds, " AND ") + ")"
+// upsertDuplicateCountSQL counts the staged rows that share a key with
+// another, for the "fail" policy. The stage and the keys are quoted.
+func upsertDuplicateCountSQL(stage string, keys []string) string {
+	list := strings.Join(keys, ", ")
+	return "SELECT COALESCE(SUM(n), 0) FROM (SELECT COUNT(*) AS n FROM " + stage +
+		" WHERE " + strings.Join(keys, " IS NOT NULL AND ") + " IS NOT NULL GROUP BY " + list + " HAVING COUNT(*) > 1) d"
 }
 
 // upsertMergeSQL renders the statements that move the staged rows into the
@@ -1061,8 +1081,9 @@ func (d dialect) upsertDuplicateCountSQL(keyCols []string) string {
 // MySQL is one statement: INSERT ... SELECT ... ORDER BY seq with ON
 // DUPLICATE KEY UPDATE. The ORDER BY is what carries last-write-wins --
 // rows merge in staging order, so a later duplicate updates the earlier
-// row, the same behaviour its VALUES form always had.
-func (d dialect) upsertMergeSQL(table string, columns, keyCols []string) ([]string, error) {
+// row, the same behaviour its VALUES form always had. For the "first" policy
+// they merge in the opposite order.
+func (d dialect) upsertMergeSQL(table string, columns, keyCols []string, policy string) ([]string, error) {
 	if len(keyCols) == 0 {
 		return nil, fmt.Errorf("upsert requires key_columns for %s", d.name)
 	}
@@ -1118,8 +1139,12 @@ func (d dialect) upsertMergeSQL(table string, columns, keyCols []string) ([]stri
 				sets = append(sets, d.quoteIdent(col)+" = "+stage+"."+d.quoteIdent(col))
 			}
 		}
+		order := ""
+		if policy == dedupFirst {
+			order = " DESC"
+		}
 		return []string{"INSERT INTO " + target + " (" + colList + ") SELECT " + colList +
-			" FROM " + stage + " ORDER BY __brokoli_seq ON DUPLICATE KEY UPDATE " +
+			" FROM " + stage + " ORDER BY __brokoli_seq" + order + " ON DUPLICATE KEY UPDATE " +
 			strings.Join(sets, ", ")}, nil
 	}
 	return nil, fmt.Errorf("staged upsert is not supported for dialect %q", d.name)

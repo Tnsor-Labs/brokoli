@@ -101,13 +101,6 @@ func bulkCreateReady(cfg SQLGenConfig, ds *common.DataSet) (SQLGenConfig, error)
 	if !cfg.CreateTable {
 		return cfg, nil
 	}
-	// create_table plus upsert stays on the statement path. A table this
-	// run creates has no unique index, so the merge has nothing to
-	// conflict on -- the combination fails today and would fail staged;
-	// moving a failure is not a speed-up.
-	if strings.EqualFold(strings.TrimSpace(cfg.Mode), ModeUpsert) && !bulkOnly(cfg.Dialect) {
-		return cfg, nil
-	}
 	moved := cfg
 	moved.CreateTable = false
 	if _, ok := bulkWriterFor(moved); !ok {

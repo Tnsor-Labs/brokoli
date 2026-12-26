@@ -198,7 +198,7 @@ func TestBulkCreateReadyLeavesTheStatementPathAlone(t *testing.T) {
 		cfg  SQLGenConfig
 	}{
 		{"no writer for this dialect", SQLGenConfig{Dialect: "sqlite", Table: "t", Mode: "append", CreateTable: true}},
-		{"upsert has no bulk protocol", SQLGenConfig{Dialect: "postgres", Table: "t", Mode: ModeUpsert, CreateTable: true}},
+		{"upsert without a key", SQLGenConfig{Dialect: "postgres", Table: "t", Mode: ModeUpsert, CreateTable: true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
