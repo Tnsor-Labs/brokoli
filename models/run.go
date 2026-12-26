@@ -104,6 +104,10 @@ type Run struct {
 	TraceID    string         `json:"trace_id,omitempty"` // unique correlation ID for distributed tracing
 	NodeRuns   []NodeRun      `json:"node_runs"`
 
+	// Waits says what a waiting run waits for. It is filled in for a reader
+	// of one run, and not stored with it.
+	Waits []RunWait `json:"waits,omitempty"`
+
 	// PipelineVersion pins this run to the exact store.PipelineVersion
 	// snapshot (store.Store.GetPipelineVersion) of the pipeline definition
 	// it executes against, resolved once at run-creation time from the
@@ -246,6 +250,21 @@ type LogEntry struct {
 	SpanID    string            `json:"span_id,omitempty"`  // unique per node attempt
 	Attempt   int               `json:"attempt,omitempty"`  // retry attempt number
 	Metadata  map[string]string `json:"metadata,omitempty"` // structured key-value pairs
+}
+
+// RunWait is a node that a parked run waits at.
+type RunWait struct {
+	NodeID string `json:"node_id"`
+	// Condition is a wait node's condition, "child_run" for a call, "time"
+	// for a step that asked to be called again, or "any" for a group with
+	// items that wait for different things.
+	Condition string `json:"condition"`
+	Message   string `json:"message,omitempty"` // the step's own words
+	Items     int    `json:"items,omitempty"`   // of a group
+	// NextLookAt is when a step is called again, and GivesUpAt when the first
+	// wait that is not over fails.
+	NextLookAt *time.Time `json:"next_look_at,omitempty"`
+	GivesUpAt  time.Time  `json:"gives_up_at"`
 }
 
 // ParkedWait is one deferred wait (#399): a run parked at a wait node,

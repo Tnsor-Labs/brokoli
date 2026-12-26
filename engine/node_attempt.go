@@ -149,12 +149,14 @@ func (r *Runner) beginAttempt(node preparedNode, number int, readyAt time.Time) 
 		}
 	}
 
-	if woken {
+	switch {
+	case woken && r.quietly():
+	case woken:
 		a.log(models.LogLevelInfo, nil, "Going on with node: %s (%s)", node.Name, node.Type)
-	} else if number == 0 {
+	case number == 0:
 		a.log(models.LogLevelInfo, map[string]string{"queue_ms": fmt.Sprint(a.record.QueueMs)},
 			"Starting node: %s (%s)", node.Name, node.Type)
-	} else {
+	default:
 		a.log(models.LogLevelInfo, nil, "Retry attempt %d for node: %s", number, node.Name)
 	}
 
@@ -506,8 +508,10 @@ func (a *nodeAttempt) park(signal *WaitParkError) error {
 			r.log(a.node.ID, models.LogLevelWarning, "Failed to drop parked attempt lease (wake may wait out the expiry): %v", err)
 		}
 	}
-	a.log(models.LogLevelInfo, nil, "Waiting: condition %q not met; run parks (poll %s, deadline %s)",
-		signal.Condition.Type, signal.Poll, signal.Deadline.Format(time.RFC3339))
+	if !signal.Condition.forStep() && !r.quietly() {
+		a.log(models.LogLevelInfo, nil, "Waiting: condition %q not met; run parks (poll %s, deadline %s)",
+			signal.Condition.Type, signal.Poll, signal.Deadline.Format(time.RFC3339))
+	}
 	a.span.End()
 	return nil
 }

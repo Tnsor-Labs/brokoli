@@ -608,6 +608,9 @@ func (e *Engine) CancelRun(runID string) error {
 	// a compare-and-swap against waiting, as the watcher's wake claims it;
 	// losing means it woke in between and is now running.
 	if run.Status == models.RunStatusWaiting {
+		if intentPersisted && e.wakeToStop(runID) {
+			return nil
+		}
 		if canceller, ok := e.store.(store.WaitingRunCanceller); ok {
 			now := time.Now().UTC()
 			cancelled, cErr := canceller.CancelWaitingRun(runID, now)

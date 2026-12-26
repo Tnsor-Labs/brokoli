@@ -205,6 +205,8 @@ func (r *Runner) stillWaits(ctx context.Context, prepare map[string]func() (prep
 		}
 	case models.NodeTypeWait:
 		_, err = r.runWait(ctx, node.Node, nil)
+	default:
+		err = r.restingStep(ctx, node.Node)
 	}
 	parked, _ := errors.AsType[*WaitParkError](err)
 	return parked

@@ -71,6 +71,12 @@ type PendingRunCanceller interface {
 	CancelPendingRun(runID string, finishedAt time.Time) (cancelled bool, err error)
 }
 
+// ParkedWaitReader is an optional store capability (type-assert): what a
+// parked run waits for, or nil if it does not wait.
+type ParkedWaitReader interface {
+	GetParkedWait(runID string) (*models.ParkedWait, error)
+}
+
 // WaitingRunCanceller is an optional store capability (type-assert): cancel
 // a run parked at a wait node. A parked run has no Runner to deliver a
 // cancel to, and the cancel-intent flag is only honoured by a Runner, so

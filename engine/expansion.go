@@ -970,7 +970,9 @@ func (r *Runner) fanOut(ctx context.Context, node models.Node, cfg *expansionCon
 				return nil, fmt.Errorf("node %s (%s): keep the output of item %s while others wait: %w", node.Name, node.ID, keys[i], err)
 			}
 		}
-		r.log(node.ID, models.LogLevelInfo, "expansion: %d instance(s) wait, and the run goes on when one of them can", len(parked))
+		if !r.quietly() {
+			r.log(node.ID, models.LogLevelInfo, "expansion: %d instance(s) wait, and the run goes on when one of them can", len(parked))
+		}
 		return nil, parkOnAny(node.ID, parked)
 	}
 	if len(failed) > 0 {
@@ -1095,7 +1097,8 @@ func (r *Runner) executeMappedInstance(ctx context.Context, node models.Node, no
 	if err != nil {
 		return nil, err
 	}
-	if waited != nil && waited.Status == models.RunStatusWaiting {
+	goesOn := waited != nil && waited.Status == models.RunStatusWaiting
+	if goesOn {
 		ei.ID, ei.StartedAt = waited.ID, waited.StartedAt
 		waited.Status = models.RunStatusRunning
 	}
@@ -1188,10 +1191,13 @@ func (r *Runner) executeMappedInstance(ctx context.Context, node models.Node, no
 			))
 	}
 
-	r.logWithTrace(node.ID, models.LogLevelInfo, "", nodeAttempt, map[string]string{
-		"instance_index": fmt.Sprintf("%d", index),
-		"instance_key":   instanceKey,
-	}, "expansion instance %d/%d (key=%s): starting", index+1, total, instanceKey)
+	looksAgain := goesOn && r.quietly()
+	if !looksAgain {
+		r.logWithTrace(node.ID, models.LogLevelInfo, "", nodeAttempt, map[string]string{
+			"instance_index": fmt.Sprintf("%d", index),
+			"instance_key":   instanceKey,
+		}, "expansion instance %d/%d (key=%s): starting", index+1, total, instanceKey)
+	}
 
 	var result *common.DataSet
 	var stderr string
@@ -1212,8 +1218,10 @@ func (r *Runner) executeMappedInstance(ctx context.Context, node models.Node, no
 			err = fmt.Errorf("park expansion instance %d: %w", index, parkErr)
 		} else {
 			span.End()
-			r.logWithTrace(node.ID, models.LogLevelInfo, "", nodeAttempt, nil,
-				"expansion instance %d/%d (key=%s): waiting", index+1, total, instanceKey)
+			if !looksAgain {
+				r.logWithTrace(node.ID, models.LogLevelInfo, "", nodeAttempt, nil,
+					"expansion instance %d/%d (key=%s): waiting", index+1, total, instanceKey)
+			}
 			return nil, err
 		}
 	}

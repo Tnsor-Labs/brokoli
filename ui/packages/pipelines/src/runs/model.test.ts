@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { PipelineEdge } from '@brokoli/api'
-import { canRerunStatus, descendantClosure, noticeLabel, triggeredByLabel } from './model'
+import { formatDateTime } from '@brokoli/ui'
+import {
+  canRerunStatus,
+  descendantClosure,
+  noticeLabel,
+  triggeredByLabel,
+  waitLabel,
+} from './model'
 
 const edges = (...pairs: [string, string][]): PipelineEdge[] =>
   pairs.map(([from, to]) => ({ from, to }))
@@ -42,6 +49,27 @@ describe('canRerunStatus', () => {
   it('refuses in-flight or never-executed runs', () => {
     for (const s of ['running', 'pending', 'waiting', 'blocked', 'skipped', '', null, undefined])
       expect(canRerunStatus(s)).toBe(false)
+  })
+})
+
+describe('waitLabel', () => {
+  const at = '2026-12-27T10:00:00Z'
+  it('says what a step waits for, when it looks again and when it gives up', () => {
+    const label = waitLabel({
+      node_id: 'job',
+      condition: 'time',
+      message: 'job 7 is queued',
+      next_look_at: at,
+      gives_up_at: at,
+    })
+    expect(label).toBe(
+      `waits: job 7 is queued. Looks again at ${formatDateTime(at)}, gives up at ${formatDateTime(at)}.`,
+    )
+  })
+  it('counts the items of a group and names a known condition', () => {
+    expect(waitLabel({ node_id: 'each', condition: 'child_run', items: 2, gives_up_at: at })).toBe(
+      `waits for the pipeline it called (2 items). Gives up at ${formatDateTime(at)}.`,
+    )
   })
 })
 

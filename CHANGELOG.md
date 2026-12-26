@@ -17,6 +17,13 @@ reconstruct from git archaeology.
   and `create_table` makes the table with the types that the source declares. A name without quotes
   means its upper case, as in a query. See [docs/oracle.md](docs/oracle.md) for how values are
   stored and what is refused. #683. _hc12r_
+- **A plugin's action can wait without a process.** It ends, says when to call it again and leaves a
+  small state for that. The run holds no place meanwhile and goes on after a restart of the server.
+  A step that is cancelled or takes too long is called with `stop`, to stop what it started
+  elsewhere. See
+  [docs/community-plugins.md](docs/community-plugins.md#waiting-without-a-process). #1302. _hc12r_
+- **A waiting run says what it waits for**, at which node and until when, on its page and as
+  `waits` in `GET /api/runs/{id}`. _hc12r_
 - **`BROKOLI_BLOB_S3_PREFIX`** keeps the blobs that pods share under a key prefix of their bucket,
   for a bucket with other things in it or credentials that reach only a part of it. _hc12r_
 - **A file on S3 or Azure can be larger than 49 GiB.** `sink_file` sends it in parts of 16 MiB, where
@@ -45,6 +52,12 @@ reconstruct from git archaeology.
   for `first`, and for `fail`, which should stop the run. An upsert into SQLite, which cannot apply
   `first` or `fail`, now refuses them, and an unknown policy fails. #1307. _hc12r_
 - **An upsert that creates its table loads in bulk**, as it does into a table that is there. _hc12r_
+- **A run that goes on after a wait reads only what it needs.** It read the stored output of every
+  node before the wait again, also of those whose rows nothing used any more. _hc12r_
+- **`on_start` is called once per run.** A run that waited called the hook again each time it went
+  on. _hc12r_
+- **A cancel is not lost when the run stops waiting at that moment.** The request was not stored for
+  a run that waits, only for one that runs or is in the queue. _hc12r_
 - **`migrate` honours `table_engine` when it infers the types.** A table that it created in
   ClickHouse from the types of the values, as for a source in SQLite or SQL Server, had the default
   engine. _hc12r_

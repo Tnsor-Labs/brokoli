@@ -26,7 +26,7 @@ export function Timeline({
   const span = (nr: NodeRun) => {
     const start = toDate(nr.started_at)?.getTime()
     if (start === undefined) return null
-    const duration = nr.duration_ms > 0 ? nr.duration_ms : isActive(nr.status) ? Math.max(0, now - start) : 0
+    const duration = isActive(nr.status) ? Math.max(0, now - start) : nr.duration_ms
     return { start, end: start + duration, duration }
   }
   const spans = (run.node_runs ?? []).map(span).filter((s): s is NonNullable<typeof s> => Boolean(s))

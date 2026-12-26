@@ -215,6 +215,12 @@ type ExecutionContext struct {
 	// new one. See engine/runner.go's nodeAttemptIdempotencyKey.
 	IdempotencyKey string
 
+	// CanWait says that the node may ask to be called again later, with
+	// ExecutionResult.Wait. Waited is what it left when it did, for the call
+	// that goes on; such a call has no InputData.
+	CanWait bool
+	Waited  *Waited
+
 	// FencingGeneration is the generation this attempt's claim was issued
 	// under (models.ExecutionAttempt.FencingGeneration), used to detect a
 	// stale dispatch after a lease was reassigned to another worker. It is
@@ -240,6 +246,44 @@ type ExecutionResult struct {
 	RowCount   int
 	DurationMs int64
 	Logs       []string
+
+	// Wait is set by a node that is not done and wants to be called again
+	// (ExecutionContext.CanWait). It has no output then.
+	Wait *Wait
+}
+
+// Wait is a node's request to be called again, so that it holds neither a
+// process nor a place while something outside is not ready.
+type Wait struct {
+	For time.Duration
+	// State is what the next call needs to go on, as JSON. It is kept as it
+	// is, outside the run's log, and is not hidden like a credential.
+	State json.RawMessage
+	// Message says what the node waits for.
+	Message string
+}
+
+// Waited is what a node left when it asked to wait.
+type Waited struct {
+	State json.RawMessage
+	Since time.Time // when the attempt began
+}
+
+// StopReason is why a node that waits is not called again.
+type StopReason string
+
+const (
+	StopCancelled StopReason = "cancelled" // the run was cancelled
+	StopTimeout   StopReason = "timeout"   // the node took longer than it may
+	StopFailed    StopReason = "failed"    // the run failed elsewhere
+)
+
+// WaitStopper is a NodeExecutor whose nodes can wait. Only one that also can
+// be told to stop what a waiting node started may have such nodes.
+type WaitStopper interface {
+	// StopWaiting ends the wait of the node of ctx, which has what it left
+	// in Waited.
+	StopWaiting(ctx ExecutionContext, reason StopReason) error
 }
 
 // GitSyncProvider manages pipeline-as-code with git.
