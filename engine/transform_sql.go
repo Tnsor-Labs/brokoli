@@ -34,8 +34,7 @@ import (
 // Compiled: drop_columns and rename_columns, which move and remove columns
 // without inspecting a value; filters, where the column types allow it;
 // apply_function's trim and replace_values on a text column; and add_column
-// with +, -, *, /, abs, ceil, floor, round, coalesce and if on numbers (see
-// text_expression_sql.go). upper, lower and title change letters by rules of
+// with arithmetic, conditions and joined text (see text_expression_sql.go). upper, lower and title change letters by rules of
 // their own on each side (#326).
 type prefixSQL struct {
 	// Query is a SELECT wrapping the source query.
@@ -250,32 +249,34 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 	}, true
 }
 
+// textLiteralSQL is a literal that the database reads as exactly this text.
+func textLiteralSQL(text string, d dbdialect.Dialect, require func(query string)) (string, bool) {
+	if strings.ContainsFunc(text, func(r rune) bool { return r < ' ' || r == '\\' || r == unicode.ReplacementChar }) {
+		return "", false // a server's settings decide on how it reads some of these
+	}
+	if strings.ContainsFunc(text, func(r rune) bool { return r > unicode.MaxASCII }) {
+		reader, ok := d.(dbdialect.TextTrimmer)
+		if !ok {
+			return "", false
+		}
+		require(reader.ReadsCharsSQL(text))
+	}
+	return d.QuoteLiteral(text), true
+}
+
 // replaceTextSQL is a text column with the values of a mapping replaced. The
 // column is made text first: PostgreSQL would cut a replacement to what a name
 // holds, or to one letter for a "char".
 func replaceTextSQL(ident string, mapping map[string]string, d dbdialect.Dialect, require func(query string)) (string, bool) {
-	literal := func(s string) (string, bool) {
-		if strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == '\\' || r == unicode.ReplacementChar }) {
-			return "", false // a server's settings decide on how it reads some of these
-		}
-		if strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) {
-			reader, ok := d.(dbdialect.TextTrimmer)
-			if !ok {
-				return "", false
-			}
-			require(reader.ReadsCharsSQL(s))
-		}
-		return d.QuoteLiteral(s), true
-	}
 	text := d.CastToText(ident)
 	var whens strings.Builder
 	null := ""
 	for _, from := range slices.Sorted(maps.Keys(mapping)) {
-		key, ok := literal(from)
+		key, ok := textLiteralSQL(from, d, require)
 		if !ok {
 			return "", false
 		}
-		to, ok := literal(mapping[from])
+		to, ok := textLiteralSQL(mapping[from], d, require)
 		if !ok {
 			return "", false
 		}

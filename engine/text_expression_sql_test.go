@@ -123,6 +123,9 @@ func runAddColumnDifferential(t *testing.T, db *sql.DB, uri, dialect, decimal, e
 			t.Fatalf("only %d of %d expressions compiled", len(rules), tried)
 		}
 		rule := TransformRule{Type: "add_column", Name: fmt.Sprintf("r%d", len(rules)), Expression: "(" + expression(random.IntN(5)) + ")"}
+		if _, err := parseTextExpression(rule.Expression, columns); err != nil {
+			continue // without a column it is a text: "(1)"
+		}
 		if _, ok := compilePrefixToSQLTyped([]TransformRule{rule}, query, columns, dialect, kinds); ok {
 			rules = append(rules, rule)
 		}
@@ -193,7 +196,7 @@ func TestCompileTextExpressionRefuses(t *testing.T) {
 		"b * 2":                              false,
 		"i % 2":                              false,
 		"i * null":                           false,
-		"i":                                  false, // a word, not the column
+		"i":                                  true, // a word, not the column
 		"(i + 1)":                            true,
 		"abs(i)":                             true,
 		"ceil(d) / 3":                        true,
@@ -229,25 +232,77 @@ func TestCompileTextExpressionRefuses(t *testing.T) {
 		"if(d = null or true, 1)":                                              true,
 		"coalesce(d, 0) * i":                                                   true,
 		"if(i > 2, null)":                                                      false, // null has no type
-		"coalesce(null, null)":                                                 false,
+		"coalesce(null, null)":                                                 true,  // and so is this
 		"i > 2":                                                                false, // a boolean
 		"(i > 2) + 1":                                                          false,
 		"if(i, 1)":                                                             false,
 		"if(b, 1)":                                                             false,
 		"if(i > f, 1)":                                                         false,
 		"if(f = null, 1)":                                                      false,
-		"if(t = 'a', 1)":                                                       false,
-		"if(not t, 1)":                                                         false,
-		"if(i > 2 or t, 1)":                                                    false,
-		"if(i > 2, 'a', 'b')":                                                  false,
-		"if(i > 2, 1, t)":                                                      false,
-		"coalesce(t, 1)":                                                       false,
-		"if(i > 2, i, 1e290) * 1e20":                                           false, // past the largest double
-		"1 / if(i > 2, i, 1e-280) * 1e20":                                      false,
-		"if(null = i, 1)":                                                      true,
+		"if(t = 'a', 1)":                                                       true,
+		"if('a' != t, 1)":                                                      true,
+		"if(i = 'a', 1)":                                                       true,
+		"if(t = '10', 1)":                                                      false, // '10.0' equals it in the engine
+		"if(t = '1e999', 1)":                                                   false,
+		"if(t = 'NaN', 1)":                                                     false,
+		"if(t = 10, 1)":                                                        false,
+		"if(t = i, 1)":                                                         false,
+		"if(t = t, 1)":                                                         false,
+		"if(t < 'a', 1)":                                                       false, // the engine has 10 before '!'
+		"if(b = 'a', 1)":                                                       false,
+		"if(t != null, 1)":                                                     true,
+		"if(b != null, 1)":                                                     false,
+		"if(if(i > 2, 'a', 'b') = t, 1)":                                       true,
+		"if(if(i > 2, 'a', '1') = t, 1)":                                       false,
+		"coalesce(t, 'none')":                                                  true,
+		"coalesce(i, 'none')":                                                  false, // numbers and text in one column
+		"concat(t, '-', i, d, 5)":                                              true,
+		"concat(t, f)":                                                         false,
+		"concat(t, n)":                                                         false,
+		"concat(t, i * 2)":                                                     false,
+		"concat(t, null)":                                                      false,
+		"concat(t, b)":                                                         false,
+		"t + '-' + i":                                                          true,
+		"t + ' ' + i":                                                          true,
+		"t + d + 5":                                                            true,
+		"t + f":                                                                false,
+		"t + b":                                                                false,
+		"t" + strings.Repeat(" + t", 600):                                      false, // too long
+		"if(i * 2 = null, 1)":                                                  true,
+		"shop-a":                                                               true,
+		"C:\\\\temp":                                                           false,
+		"trim(t) + 'x'":                                                        true,
+		"trim(i)":                                                              true,
+		"upper(t)":                                                             false,
+		"length(t)":                                                            false,
+		"concat(t, 'a\\b')":                                                    false,
+		"concat(t" + strings.Repeat(", t", 600) + ")": false, // too long
+		"if(not t, 1)":                    false,
+		"if(i > 2 or t, 1)":               false,
+		"if(i > 2, 'a', 'b')":             true,
+		"if(i > 2, 1, t)":                 false,
+		"coalesce(t, 1)":                  false,
+		"if(i > 2, i, 1e290) * 1e20":      false, // past the largest double
+		"1 / if(i > 2, i, 1e-280) * 1e20": false,
+		"if(null = i, 1)":                 true,
 	} {
 		if _, got := compileTextExpression(expr, names, scope); got != want {
 			t.Errorf("%.40s: compiled is %v, want %v", expr, got, want)
+		}
+	}
+}
+
+// A database that is not UTF-8 can read these characters as others.
+func TestTextWithOtherLettersAsksTheConnection(t *testing.T) {
+	d, _ := dbdialect.For("postgres")
+	cols := map[string]sqlColumnRef{"t": {Ident: `"t"`, Kind: kindText}}
+	for expr, want := range map[string]string{
+		"trim(t)": trimmedSpace(), "concat(t, 'é')": "é", "if(t = 'é', 1)": "é", "t + é": "é", "concat(t, 'e')": "",
+	} {
+		var asked []string
+		_, ok := compileTextExpression(expr, []string{"t"}, sqlScope{Dialect: d, cols: cols, require: func(q string) { asked = append(asked, q) }})
+		if !ok || (len(asked) > 0) != (want != "") || want != "" && !strings.Contains(asked[0], want) {
+			t.Errorf("%s: compiled is %v, and asks %q", expr, ok, asked)
 		}
 	}
 }

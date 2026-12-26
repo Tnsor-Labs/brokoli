@@ -10,7 +10,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
 
-// The SQL form of an add_column expression, for a transform that runs in the
+// The SQL of an add_column expression, for a transform that runs in the
 // database. It has to give what the engine gives, for every row.
 //
 // Both sides compute with the same double precision numbers, and one
@@ -81,11 +81,16 @@ func spanOf(kind sqlColumnKind) (numberSpan, bool) {
 // query exposes. ok is false when the engine has to evaluate it.
 func compileTextExpression(expr string, names []string, s sqlScope) (sqlColumnRef, bool) {
 	parsed, err := parseTextExpression(expr, names)
-	if err != nil || parsed.sql == nil {
-		return sqlColumnRef{}, false
+	if err != nil {
+		t, ok := chainSQL(expr, names, s)
+		return sqlColumnRef{Ident: t, Kind: kindText}, ok && len(t) <= maxCompiledExpression
 	}
-	n, ok := parsed.sql(s)
-	if !ok || len(n.expr) > maxCompiledExpression {
+	n, ok := parsed.sql.render(s)
+	if !ok {
+		t, ok := parsed.str.render(s)
+		return sqlColumnRef{Ident: t.expr, Kind: kindText}, ok && len(t.expr) <= maxCompiledExpression
+	}
+	if len(n.expr) > maxCompiledExpression {
 		return sqlColumnRef{}, false
 	}
 	ref := sqlColumnRef{Ident: n.expr, Kind: kindDouble, Computed: &n}
@@ -106,6 +111,13 @@ type sqlScope struct {
 }
 
 type sqlForm func(s sqlScope) (sqlNumber, bool)
+
+func (f sqlForm) render(s sqlScope) (sqlNumber, bool) {
+	if f == nil {
+		return sqlNumber{}, false
+	}
+	return f(s)
+}
 
 func columnSQL(name string) sqlForm {
 	return func(s sqlScope) (sqlNumber, bool) {
@@ -235,57 +247,77 @@ func roundSQL(args []expressionNode) sqlForm {
 	}
 }
 
-// ifSQL and coalesceSQL give one of several numbers, each as it is.
-func ifSQL(args []expressionNode) sqlForm {
+// sqlChoice gives one of several values, as it is.
+type sqlChoice struct {
+	of     []expressionNode
+	choose func(s sqlScope, results []string) (string, bool)
+}
+
+func ifSQL(args []expressionNode) sqlChoice {
 	if len(args) < 2 || args[0].cond == nil {
-		return nil
+		return sqlChoice{}
 	}
-	return oneOfSQL(args[1:], func(s sqlScope, results []string) (string, bool) {
+	return sqlChoice{args[1:], func(s sqlScope, results []string) (string, bool) {
 		cond, ok := args[0].cond(s)
 		if len(results) == 1 {
 			results = append(results, "NULL")
 		}
 		return "CASE WHEN " + cond + " THEN " + results[0] + " ELSE " + results[1] + " END", ok
-	})
+	}}
 }
 
-func coalesceSQL(args []expressionNode) sqlForm {
-	return oneOfSQL(args, func(_ sqlScope, results []string) (string, bool) {
+func coalesceSQL(args []expressionNode) sqlChoice {
+	return sqlChoice{args, func(_ sqlScope, results []string) (string, bool) {
 		return "COALESCE(" + strings.Join(results, ", ") + ")", true
-	})
+	}}
 }
 
-func oneOfSQL(nodes []expressionNode, choose func(s sqlScope, results []string) (string, bool)) sqlForm {
-	if !slices.ContainsFunc(nodes, func(n expressionNode) bool { return !n.null }) {
-		return nil // null has no type of its own
+// render makes the SQL out of that of each value. It is for values of one type
+// only: null has none of its own.
+func (c sqlChoice) render(s sqlScope, value func(expressionNode) (string, bool)) (string, bool) {
+	if !slices.ContainsFunc(c.of, func(n expressionNode) bool { return !n.null }) {
+		return "", false
 	}
+	var results []string
+	size := 0
+	for _, node := range c.of {
+		if node.null {
+			results = append(results, "NULL")
+			continue
+		}
+		expr, ok := value(node)
+		if size += len(expr); !ok || size > maxCompiledExpression {
+			return "", false
+		}
+		results = append(results, expr)
+	}
+	return c.choose(s, results)
+}
+
+func (c sqlChoice) number() sqlForm {
 	return func(s sqlScope) (sqlNumber, bool) {
-		var chosen sqlNumber
-		var results []string
-		size, first := 0, true
-		for _, node := range nodes {
-			if node.null {
-				results = append(results, "NULL")
-				continue
-			}
-			if node.sql == nil {
-				return chosen, false
-			}
-			n, ok := node.sql(s)
-			if !ok {
-				return n, false
-			}
-			if first {
-				chosen.span, first = n.span, false
-			}
+		chosen := sqlNumber{span: numberSpan{high: math.MinInt, low: math.MaxInt}}
+		var ok bool
+		chosen.expr, ok = c.render(s, func(node expressionNode) (string, bool) {
+			n, ok := node.sql.render(s)
 			chosen.span = numberSpan{high: max(chosen.span.high, n.span.high), low: min(chosen.span.low, n.span.low)}
 			chosen.own, chosen.nan = chosen.own || n.own, chosen.nan || n.nan
-			results = append(results, n.expr)
-			size += len(n.expr)
-		}
+			return n.expr, ok
+		})
+		return chosen, ok
+	}
+}
+
+func (c sqlChoice) text() sqlTextForm {
+	return func(s sqlScope) (sqlText, bool) {
+		chosen := sqlText{word: true}
 		var ok bool
-		chosen.expr, ok = choose(s, results)
-		return chosen, ok && size <= maxCompiledExpression
+		chosen.expr, ok = c.render(s, func(node expressionNode) (string, bool) {
+			t, ok := node.str.render(s)
+			chosen.word = chosen.word && t.word
+			return t.expr, ok && !t.number
+		})
+		return chosen, ok
 	}
 }
 
@@ -326,11 +358,9 @@ func logicSQL(word string, left, right sqlCondition) sqlCondition {
 	}
 }
 
-// compareSQL compares two numbers, which has a null result for a null.
-func compareSQL(op string, left, right sqlForm) sqlCondition {
-	if left == nil || right == nil {
-		return nil
-	}
+// compareSQL compares two numbers, or two texts of which one is a word. Its
+// result for a null is null.
+func compareSQL(op string, left, right expressionNode) sqlCondition {
 	switch op {
 	case "==":
 		op = "="
@@ -338,29 +368,144 @@ func compareSQL(op string, left, right sqlForm) sqlCondition {
 		op = "<>"
 	}
 	return func(s sqlScope) (string, bool) {
-		l, ok := left(s)
-		if !ok {
-			return "", false
+		l, lok := left.sql.render(s)
+		r, rok := right.sql.render(s)
+		if lok && rok {
+			return "(" + l.ordered() + " " + op + " " + r.ordered() + ")", len(l.expr)+len(r.expr) <= maxCompiledExpression
 		}
-		r, ok := right(s)
-		return "(" + l.ordered() + " " + op + " " + r.ordered() + ")", ok && len(l.expr)+len(r.expr) <= maxCompiledExpression
+		return equalTextSQL(s, op, left, right)
 	}
 }
 
-// isNullSQL is a number compared with the literal null.
-func isNullSQL(op string, left, right expressionNode) sqlCondition {
-	number, test := left.sql, " IS NULL)"
-	if left.null {
-		number = right.sql
+// equalTextSQL compares the bytes of two texts. The engine does so only when
+// one of them cannot be read as a number: '1.0' equals '1' there. It also puts
+// all numbers before all other text, so no order is compiled.
+func equalTextSQL(s sqlScope, op string, left, right expressionNode) (string, bool) {
+	l, lok := left.str.render(s)
+	r, rok := right.str.render(s)
+	if !lok || !rok || !l.word && !r.word || op != "=" && op != "<>" {
+		return "", false
 	}
-	if number == nil {
-		return nil
+	return "(" + s.ByteOrderedText(l.expr) + " " + op + " " + s.ByteOrderedText(r.expr) + ")", len(l.expr)+len(r.expr) <= maxCompiledExpression
+}
+
+// isNullSQL is a value compared with the literal null.
+func isNullSQL(op string, left, right expressionNode) sqlCondition {
+	value, test := left, " IS NULL)"
+	if left.null {
+		value = right
 	}
 	if op == "!=" || op == "<>" {
 		test = " IS NOT NULL)"
 	}
 	return func(s sqlScope) (string, bool) {
-		n, ok := number(s)
-		return "(" + n.expr + test, ok
+		if n, ok := value.sql.render(s); ok {
+			return "(" + n.expr + test, true
+		}
+		t, ok := value.str.render(s)
+		return "(" + t.expr + test, ok
+	}
+}
+
+// sqlText is a part of an expression that is text, or that a join makes text.
+type sqlText struct {
+	expr   string
+	word   bool // it cannot be read as a number
+	number bool // the engine has a number here
+}
+
+type sqlTextForm func(s sqlScope) (sqlText, bool)
+
+func (f sqlTextForm) render(s sqlScope) (sqlText, bool) {
+	if f == nil {
+		return sqlText{}, false
+	}
+	return f(s)
+}
+
+func columnTextSQL(name string) sqlTextForm {
+	return func(s sqlScope) (sqlText, bool) {
+		ref := s.cols[name]
+		switch ref.Kind {
+		case kindText, kindInteger, kindDecimal:
+			return sqlText{expr: s.CastToText(ref.Ident), number: ref.Kind != kindText}, true
+		}
+		return sqlText{}, false // a double is written in another way by each side
+	}
+}
+
+func literalTextSQL(v any) sqlTextForm {
+	_, number := v.(float64)
+	if _, text := v.(string); !text && !number {
+		return nil
+	}
+	text := fmt.Sprint(v)
+	_, numeric := toFloat(text)
+	word := !numeric && textSortKey(text).class == sortClassText
+	return func(s sqlScope) (sqlText, bool) {
+		literal, ok := textLiteralSQL(text, s.Dialect, s.require)
+		return sqlText{expr: s.CastToText(literal), word: word, number: number}, ok
+	}
+}
+
+// chainSQL is the SQL of addColumnText, which has a null as "<nil>".
+func chainSQL(expr string, names []string, s sqlScope) (string, bool) {
+	constant := true
+	var parts []string
+	if strings.Contains(expr, "+") {
+		for part := range strings.SplitSeq(expr, "+") {
+			part = strings.TrimSpace(part)
+			form := literalTextSQL(chainedText(part))
+			if slices.Contains(names, part) {
+				constant, form = false, columnTextSQL(part)
+			}
+			t, ok := form.render(s)
+			if !ok {
+				return "", false
+			}
+			if slices.Contains(names, part) {
+				t.expr = "COALESCE(" + t.expr + ", " + s.QuoteLiteral(nilRendering) + ")"
+			}
+			parts = append(parts, t.expr)
+		}
+	}
+	if constant {
+		t, ok := literalTextSQL(addColumnText(expr, nil)).render(s)
+		return t.expr, ok
+	}
+	joiner, ok := s.Dialect.(dbdialect.TextJoiner)
+	if !ok {
+		return "", false
+	}
+	return joiner.JoinTextSQL(parts), true
+}
+
+func joinTextSQL(parts []expressionNode) sqlTextForm {
+	return func(s sqlScope) (sqlText, bool) {
+		joiner, ok := s.Dialect.(dbdialect.TextJoiner)
+		if !ok {
+			return sqlText{}, false
+		}
+		exprs := make([]string, len(parts))
+		for i, part := range parts {
+			t, ok := part.str.render(s)
+			if !ok {
+				return sqlText{}, false
+			}
+			exprs[i] = t.expr
+		}
+		return sqlText{expr: joiner.JoinTextSQL(exprs)}, true
+	}
+}
+
+func trimTextSQL(args []expressionNode) sqlTextForm {
+	return func(s sqlScope) (sqlText, bool) {
+		trimmer, ok := s.Dialect.(dbdialect.TextTrimmer)
+		if !ok || len(args) != 1 {
+			return sqlText{}, false
+		}
+		t, ok := args[0].str.render(s)
+		s.require(trimmer.ReadsCharsSQL(trimmedSpace()))
+		return sqlText{expr: trimmer.TrimText(t.expr, trimmedSpace())}, ok
 	}
 }

@@ -184,13 +184,19 @@ func addColumnText(expr string, row common.DataRow) string {
 		part = strings.TrimSpace(part)
 		if val, ok := row[part]; ok {
 			fmt.Fprint(&result, val)
-		} else if len(part) >= 2 && (part[0] == '\'' || part[0] == '"') {
-			result.WriteString(part[1 : len(part)-1])
 		} else {
-			result.WriteString(part)
+			result.WriteString(chainedText(part))
 		}
 	}
 	return result.String()
+}
+
+// chainedText is a part of a "+" chain that is no column.
+func chainedText(part string) string {
+	if len(part) >= 2 && (part[0] == '\'' || part[0] == '"') {
+		return part[1 : len(part)-1]
+	}
+	return part
 }
 
 func filterRows(r TransformRule, ds *common.DataSet) error {

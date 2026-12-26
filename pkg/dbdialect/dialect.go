@@ -152,6 +152,13 @@ type TextTrimmer interface {
 	ReadsCharsSQL(chars string) string
 }
 
+// TextJoiner is an optional capability: joining texts, with null when one is
+// null. A backend without it joins in the engine. MySQL is one: a result above
+// max_allowed_packet is null there, without an error.
+type TextJoiner interface {
+	JoinTextSQL(parts []string) string
+}
+
 // DoubleDecimals is an optional capability: the shortest decimal that reads
 // back as a double, which is how Go writes one. A backend without it rounds in
 // the engine. MySQL is one: it writes 4503599627370497.5 as ...498.
