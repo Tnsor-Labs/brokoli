@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -78,12 +79,12 @@ func spanOf(kind sqlColumnKind) (numberSpan, bool) {
 
 // compileTextExpression renders an add_column expression over the columns a
 // query exposes. ok is false when the engine has to evaluate it.
-func compileTextExpression(expr string, names []string, cols map[string]sqlColumnRef, d dbdialect.Dialect) (sqlColumnRef, bool) {
+func compileTextExpression(expr string, names []string, s sqlScope) (sqlColumnRef, bool) {
 	parsed, err := parseTextExpression(expr, names)
 	if err != nil || parsed.sql == nil {
 		return sqlColumnRef{}, false
 	}
-	n, ok := parsed.sql(cols, d)
+	n, ok := parsed.sql(s)
 	if !ok || len(n.expr) > maxCompiledExpression {
 		return sqlColumnRef{}, false
 	}
@@ -96,11 +97,19 @@ func compileTextExpression(expr string, names []string, cols map[string]sqlColum
 	return ref, true
 }
 
-type sqlForm func(cols map[string]sqlColumnRef, d dbdialect.Dialect) (sqlNumber, bool)
+// sqlScope is what an expression is rendered against.
+type sqlScope struct {
+	dbdialect.Dialect
+	cols map[string]sqlColumnRef
+	// require takes a query that must answer true on the connection.
+	require func(query string)
+}
+
+type sqlForm func(s sqlScope) (sqlNumber, bool)
 
 func columnSQL(name string) sqlForm {
-	return func(cols map[string]sqlColumnRef, d dbdialect.Dialect) (sqlNumber, bool) {
-		ref := cols[name]
+	return func(s sqlScope) (sqlNumber, bool) {
+		ref := s.cols[name]
 		if ref.Computed != nil {
 			n := *ref.Computed
 			n.expr = ref.Ident
@@ -110,7 +119,7 @@ func columnSQL(name string) sqlForm {
 		if !ok {
 			return sqlNumber{}, false
 		}
-		return sqlNumber{expr: d.CastToFloat(ref.Ident), span: span, own: true, nan: ref.Kind == kindDecimal}, true
+		return sqlNumber{expr: s.CastToFloat(ref.Ident), span: span, own: true, nan: ref.Kind == kindDecimal}, true
 	}
 }
 
@@ -119,10 +128,10 @@ func literalSQL(v any) sqlForm {
 	if !ok {
 		return nil
 	}
-	return func(_ map[string]sqlColumnRef, d dbdialect.Dialect) (sqlNumber, bool) {
+	return func(s sqlScope) (sqlNumber, bool) {
 		_, exponent := math.Frexp(f)
 		span := numberSpan{high: exponent, low: exponent - doubleDigits}
-		return sqlNumber{expr: d.CastToFloat(strconv.FormatFloat(f, 'g', -1, 64)), span: span}, span.fits()
+		return sqlNumber{expr: s.CastToFloat(strconv.FormatFloat(f, 'g', -1, 64)), span: span}, span.fits()
 	}
 }
 
@@ -131,12 +140,12 @@ func arithmeticSQL(op string, left, right sqlForm) sqlForm {
 	if left == nil || right == nil || op == "%" {
 		return nil
 	}
-	return func(cols map[string]sqlColumnRef, d dbdialect.Dialect) (sqlNumber, bool) {
-		l, ok := left(cols, d)
+	return func(s sqlScope) (sqlNumber, bool) {
+		l, ok := left(s)
 		if !ok {
 			return l, false
 		}
-		r, ok := right(cols, d)
+		r, ok := right(s)
 		if !ok {
 			return r, false
 		}
@@ -164,8 +173,8 @@ func numberFunctionSQL(name string) func(args []expressionNode) sqlForm {
 		if len(args) != 1 || args[0].sql == nil {
 			return nil
 		}
-		return func(cols map[string]sqlColumnRef, d dbdialect.Dialect) (sqlNumber, bool) {
-			n, ok := args[0].sql(cols, d)
+		return func(s sqlScope) (sqlNumber, bool) {
+			n, ok := args[0].sql(s)
 			if !ok {
 				return n, false
 			}
@@ -179,13 +188,60 @@ func numberFunctionSQL(name string) func(args []expressionNode) sqlForm {
 	}
 }
 
+// roundSQL does what roundTo does: it moves the point of the number's decimal
+// form, rounds the double that this is, and moves the point back. ROUND of a
+// double will not do, since PostgreSQL makes 2 of 2.5.
+//
+// Negative places are left to the engine. They would need the decimal form of
+// a number beyond 2^53, and there PostgreSQL and Go can write another one.
+func roundSQL(args []expressionNode) sqlForm {
+	places := 0
+	if len(args) == 2 {
+		if !args[1].constant {
+			return nil
+		}
+		n, ok := roundingPlaces(args[1].eval(nil))
+		if !ok || n < 0 {
+			return nil
+		}
+		places = n
+	}
+	number := args[0].sql
+	if number == nil {
+		return nil
+	}
+	shift := int(math.Ceil(float64(places) * math.Log2(10))) // 10^places is at most 2^shift
+	return func(s sqlScope) (sqlNumber, bool) {
+		decimals, ok := s.Dialect.(dbdialect.DoubleDecimals)
+		if !ok {
+			return sqlNumber{}, false
+		}
+		n, ok := number(s)
+		if !ok || n.span.high+shift > maxSpan || len(n.expr) > maxCompiledExpression {
+			return n, false
+		}
+		s.require(decimals.KeepsDoublesSQL())
+		x := n.value()
+		moved := x
+		if places > 0 {
+			moved = s.CastToFloat(fmt.Sprintf("%s * 1e%d", decimals.DoubleToDecimal(x), places))
+		}
+		rounded := s.CastToFloat(fmt.Sprintf("ROUND(%s) * 1e-%d", decimals.DoubleToDecimal(moved), places))
+		whole := strconv.FormatFloat(wholeFrom(places), 'g', -1, 64)
+		return sqlNumber{
+			expr: "CASE WHEN ABS(" + x + ") >= " + whole + " THEN " + x + " ELSE " + rounded + " END",
+			span: numberSpan{high: max(n.span.high, 0) + 1, low: -shift - doubleDigits},
+		}, true
+	}
+}
+
 // ifSQL and coalesceSQL give one of several numbers, each as it is.
 func ifSQL(args []expressionNode) sqlForm {
 	if len(args) < 2 || args[0].cond == nil {
 		return nil
 	}
-	return oneOfSQL(args[1:], func(cols map[string]sqlColumnRef, d dbdialect.Dialect, results []string) (string, bool) {
-		cond, ok := args[0].cond(cols, d)
+	return oneOfSQL(args[1:], func(s sqlScope, results []string) (string, bool) {
+		cond, ok := args[0].cond(s)
 		if len(results) == 1 {
 			results = append(results, "NULL")
 		}
@@ -194,16 +250,16 @@ func ifSQL(args []expressionNode) sqlForm {
 }
 
 func coalesceSQL(args []expressionNode) sqlForm {
-	return oneOfSQL(args, func(_ map[string]sqlColumnRef, _ dbdialect.Dialect, results []string) (string, bool) {
+	return oneOfSQL(args, func(_ sqlScope, results []string) (string, bool) {
 		return "COALESCE(" + strings.Join(results, ", ") + ")", true
 	})
 }
 
-func oneOfSQL(nodes []expressionNode, choose func(cols map[string]sqlColumnRef, d dbdialect.Dialect, results []string) (string, bool)) sqlForm {
+func oneOfSQL(nodes []expressionNode, choose func(s sqlScope, results []string) (string, bool)) sqlForm {
 	if !slices.ContainsFunc(nodes, func(n expressionNode) bool { return !n.null }) {
 		return nil // null has no type of its own
 	}
-	return func(cols map[string]sqlColumnRef, d dbdialect.Dialect) (sqlNumber, bool) {
+	return func(s sqlScope) (sqlNumber, bool) {
 		var chosen sqlNumber
 		var results []string
 		size, first := 0, true
@@ -215,7 +271,7 @@ func oneOfSQL(nodes []expressionNode, choose func(cols map[string]sqlColumnRef, 
 			if node.sql == nil {
 				return chosen, false
 			}
-			n, ok := node.sql(cols, d)
+			n, ok := node.sql(s)
 			if !ok {
 				return n, false
 			}
@@ -228,20 +284,20 @@ func oneOfSQL(nodes []expressionNode, choose func(cols map[string]sqlColumnRef, 
 			size += len(n.expr)
 		}
 		var ok bool
-		chosen.expr, ok = choose(cols, d, results)
+		chosen.expr, ok = choose(s, results)
 		return chosen, ok && size <= maxCompiledExpression
 	}
 }
 
 // sqlCondition renders a part that is true, false or null, as SQL's own.
-type sqlCondition func(cols map[string]sqlColumnRef, d dbdialect.Dialect) (string, bool)
+type sqlCondition func(s sqlScope) (string, bool)
 
 func truthSQL(v any) sqlCondition {
 	b, ok := v.(bool)
 	if !ok {
 		return nil
 	}
-	return func(map[string]sqlColumnRef, dbdialect.Dialect) (string, bool) {
+	return func(sqlScope) (string, bool) {
 		return strings.ToUpper(strconv.FormatBool(b)), true
 	}
 }
@@ -250,8 +306,8 @@ func notSQL(c sqlCondition) sqlCondition {
 	if c == nil {
 		return nil
 	}
-	return func(cols map[string]sqlColumnRef, d dbdialect.Dialect) (string, bool) {
-		cond, ok := c(cols, d)
+	return func(s sqlScope) (string, bool) {
+		cond, ok := c(s)
 		return "(NOT " + cond + ")", ok
 	}
 }
@@ -260,12 +316,12 @@ func logicSQL(word string, left, right sqlCondition) sqlCondition {
 	if left == nil || right == nil {
 		return nil
 	}
-	return func(cols map[string]sqlColumnRef, d dbdialect.Dialect) (string, bool) {
-		l, ok := left(cols, d)
+	return func(s sqlScope) (string, bool) {
+		l, ok := left(s)
 		if !ok {
 			return "", false
 		}
-		r, ok := right(cols, d)
+		r, ok := right(s)
 		return "(" + l + " " + strings.ToUpper(word) + " " + r + ")", ok && len(l)+len(r) <= maxCompiledExpression
 	}
 }
@@ -281,12 +337,12 @@ func compareSQL(op string, left, right sqlForm) sqlCondition {
 	case "!=":
 		op = "<>"
 	}
-	return func(cols map[string]sqlColumnRef, d dbdialect.Dialect) (string, bool) {
-		l, ok := left(cols, d)
+	return func(s sqlScope) (string, bool) {
+		l, ok := left(s)
 		if !ok {
 			return "", false
 		}
-		r, ok := right(cols, d)
+		r, ok := right(s)
 		return "(" + l.ordered() + " " + op + " " + r.ordered() + ")", ok && len(l.expr)+len(r.expr) <= maxCompiledExpression
 	}
 }
@@ -303,8 +359,8 @@ func isNullSQL(op string, left, right expressionNode) sqlCondition {
 	if op == "!=" || op == "<>" {
 		test = " IS NOT NULL)"
 	}
-	return func(cols map[string]sqlColumnRef, d dbdialect.Dialect) (string, bool) {
-		n, ok := number(cols, d)
+	return func(s sqlScope) (string, bool) {
+		n, ok := number(s)
 		return "(" + n.expr + test, ok
 	}
 }

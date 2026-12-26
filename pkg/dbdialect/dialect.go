@@ -152,6 +152,17 @@ type TextTrimmer interface {
 	ReadsCharsSQL(chars string) string
 }
 
+// DoubleDecimals is an optional capability: the shortest decimal that reads
+// back as a double, which is how Go writes one. A backend without it rounds in
+// the engine. MySQL is one: it writes 4503599627370497.5 as ...498.
+type DoubleDecimals interface {
+	DoubleToDecimal(expr string) string
+
+	// KeepsDoublesSQL is a query for one boolean: whether the connection writes
+	// a double that way, which a setting and an old server can change.
+	KeepsDoublesSQL() string
+}
+
 // For returns the dialect of that name, and whether one is known.
 //
 // It answers (nil, false) rather than an error for an unknown name, matching
