@@ -21,7 +21,7 @@ import (
 
 // TestNDJSONBatchReader_EquivalentToDecodeNDJSON is the foundational
 // equivalence property of ADR-019 Milestone 1: reading a stream in
-// batches must reconstruct exactly what DecodeNDJSON reads at once —
+// batches must reconstruct exactly what one read of everything does —
 // same rows, same order, same column handling — across batch-boundary
 // row counts, including the "[]" empty sentinel.
 func TestNDJSONBatchReader_EquivalentToDecodeNDJSON(t *testing.T) {
@@ -32,14 +32,14 @@ func TestNDJSONBatchReader_EquivalentToDecodeNDJSON(t *testing.T) {
 				ds.Rows = append(ds.Rows, common.DataRow{"id": float64(i), "name": fmt.Sprintf("row-%d", i)})
 			}
 			var buf bytes.Buffer
-			if err := EncodeNDJSON(&buf, ds); err != nil {
+			if _, err := encodeNDJSON(&buf, ds); err != nil {
 				t.Fatalf("encode: %v", err)
 			}
 			encoded := buf.Bytes()
 
-			whole, err := DecodeNDJSON(bytes.NewReader(encoded), ds.Columns)
+			whole, err := NewNDJSONBatchReader(bytes.NewReader(encoded), ds.Columns, 0).all()
 			if err != nil {
-				t.Fatalf("DecodeNDJSON: %v", err)
+				t.Fatalf("read at once: %v", err)
 			}
 
 			batches := NewNDJSONBatchReader(bytes.NewReader(encoded), ds.Columns, 3)
@@ -62,7 +62,7 @@ func TestNDJSONBatchReader_EquivalentToDecodeNDJSON(t *testing.T) {
 			}
 
 			if len(streamed) != len(whole.Rows) {
-				t.Fatalf("streamed %d rows, DecodeNDJSON read %d", len(streamed), len(whole.Rows))
+				t.Fatalf("streamed %d rows, read %d at once", len(streamed), len(whole.Rows))
 			}
 			for i := range streamed {
 				if !reflect.DeepEqual(streamed[i], whole.Rows[i]) {
@@ -74,7 +74,7 @@ func TestNDJSONBatchReader_EquivalentToDecodeNDJSON(t *testing.T) {
 }
 
 func TestNDJSONBatchReader_MalformedInputErrsLoudly(t *testing.T) {
-	// DecodeNDJSON silently truncates at a bad line; the batch reader
+	// A decoder that stops at a bad line loses rows; the batch reader
 	// must not — earlier batches have already been consumed downstream by
 	// the time corruption appears.
 	input := "{\"a\":1}\n{\"a\":2}\nnot json at all\n"

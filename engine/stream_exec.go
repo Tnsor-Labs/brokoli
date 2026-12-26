@@ -463,7 +463,7 @@ func storeNDJSONFileAsRef(outputs *nodeOutputs, path string, columns []string) (
 }
 
 // ndjsonRowCounter counts newline-terminated rows flowing through a
-// TeeReader — one line per row is EncodeNDJSON's (and the Python
+// TeeReader — one line per row is encodeNDJSON's (and the Python
 // wrapper's) invariant. A final line without a trailing newline is still
 // a row. It also sees whether any cell is marked as bytes; a cell of text
 // that holds the mark counts as well, which costs the reader a little time.

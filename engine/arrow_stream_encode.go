@@ -365,7 +365,6 @@ func (d *datasetStreamWriter) Decide(first *common.DataSet) (mediaType string, e
 
 func (d *datasetStreamWriter) decideNDJSON() (mediaType string, err error) {
 	d.ndjson = newNDJSONStreamEncoder(d.w)
-	d.ndjson.keepBytes = true
 	return artifact.MediaTypeNDJSON, nil
 }
 

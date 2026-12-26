@@ -21,7 +21,7 @@ func TestDecodeNDJSONFailsOnATruncatedBlob(t *testing.T) {
 	// killed writer or a partial upload actually leaves behind.
 	input := "{\"a\":1}\n{\"a\":2}\n{\"a\":"
 
-	ds, err := DecodeNDJSON(strings.NewReader(input), []string{"a"})
+	ds, err := NewNDJSONBatchReader(strings.NewReader(input), []string{"a"}, 0).all()
 	if err == nil {
 		t.Fatalf("a truncated blob decoded as %d rows and reported success", len(ds.Rows))
 	}
@@ -39,7 +39,7 @@ func TestDecodeNDJSONFailsOnBinaryMasqueradingAsNDJSON(t *testing.T) {
 	if err := EncodeArrowIPC(&buf, smallTypedDataset()); err != nil {
 		t.Fatalf("encode arrow: %v", err)
 	}
-	if _, err := DecodeNDJSON(bytes.NewReader(buf.Bytes()), nil); err == nil {
+	if _, err := NewNDJSONBatchReader(bytes.NewReader(buf.Bytes()), nil, 0).all(); err == nil {
 		t.Fatal("arrow bytes decoded as ndjson and reported success")
 	}
 }
@@ -58,7 +58,7 @@ func TestDecodeNDJSONStillAcceptsWhatItShould(t *testing.T) {
 		{"blank lines between rows", "{\"a\":1}\n\n\n{\"a\":2}\n", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ds, err := DecodeNDJSON(strings.NewReader(tc.input), []string{"a"})
+			ds, err := NewNDJSONBatchReader(strings.NewReader(tc.input), []string{"a"}, 0).all()
 			if err != nil {
 				t.Fatalf("valid input rejected: %v", err)
 			}

@@ -360,7 +360,7 @@ func TestArrowAndNDJSONAgreeOnAMixedNumericColumn(t *testing.T) {
 	if err := EncodeArrowIPC(&arrowBuf, ds); err != nil {
 		t.Fatalf("encode arrow: %v", err)
 	}
-	if err := EncodeNDJSON(&ndjsonBuf, ds); err != nil {
+	if _, err := encodeNDJSON(&ndjsonBuf, ds); err != nil {
 		t.Fatalf("encode ndjson: %v", err)
 	}
 	viaArrow, err := decodeDatasetRef(bytes.NewReader(arrowBuf.Bytes()),
@@ -368,7 +368,7 @@ func TestArrowAndNDJSONAgreeOnAMixedNumericColumn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode arrow: %v", err)
 	}
-	viaNDJSON, err := DecodeNDJSON(bytes.NewReader(ndjsonBuf.Bytes()), ds.Columns)
+	viaNDJSON, err := NewNDJSONBatchReader(bytes.NewReader(ndjsonBuf.Bytes()), ds.Columns, 0).all()
 	if err != nil {
 		t.Fatalf("decode ndjson: %v", err)
 	}

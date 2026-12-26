@@ -103,8 +103,7 @@ var nonResumableNodeTypes = map[models.NodeType]bool{
 // DeleteRunArtifacts stays a single removal that reclaims manifests and
 // blobs together.
 //
-// The dataset encoding is still the newline-delimited JSON of
-// ndjson_transfer.go's EncodeNDJSON/DecodeNDJSON, unchanged.
+// PutDataset picks the encoding of a dataset, and its reference names it.
 type LocalDiskArtifactStore struct {
 	baseDir string
 	blobs   artifact.Store
@@ -243,7 +242,7 @@ func (l *LocalDiskArtifactStore) WriteArtifact(runID, nodeID, instanceKey string
 	if runID == "" || nodeID == "" {
 		return fmt.Errorf("write artifact: runID and nodeID are required")
 	}
-	ref, err := putDataset(l.blobs, runID, ds, "")
+	ref, err := PutDataset(context.Background(), l.blobs, runID, ds)
 	if err != nil {
 		return fmt.Errorf("write artifact: %w", err)
 	}
@@ -383,30 +382,15 @@ func (l *LocalDiskArtifactStore) ReadArtifact(runID, nodeID, instanceKey string)
 	if manifest.Kind != artifact.KindDataset {
 		return nil, fmt.Errorf("read artifact: run=%s node=%s holds a %s, not a dataset", runID, nodeID, manifest.Kind)
 	}
-	// Whatever format the manifest names. This refused anything but
-	// NDJSON, which was true when only NDJSON could be written and became
-	// a bug the moment spill() started choosing Arrow (#521): a run whose
-	// output happened to be uniformly typed could not be replayed from
-	// its own artifact. decodeDatasetRef is the one place that knows the
-	// formats and OpenBatches is its streaming counterpart; a second
-	// opinion here is how the two would come to disagree.
-	ref := manifest.Dataset
-
-	rc, err := l.blobs.Open(context.Background(), &ref.ArtifactRef)
+	ds, err := ReadDataset(context.Background(), l.blobs, manifest.Dataset)
+	if errors.Is(err, artifact.ErrNotFound) {
+		return nil, fmt.Errorf("%w: run=%s node=%s", ErrArtifactNotFound, runID, nodeID)
+	}
 	if err != nil {
-		if errors.Is(err, artifact.ErrNotFound) {
-			return nil, fmt.Errorf("%w: run=%s node=%s", ErrArtifactNotFound, runID, nodeID)
-		}
 		// A checksum mismatch is deliberately not folded into
 		// ErrArtifactNotFound: restoreSkippedNodeOutput treats "not found"
 		// as a recoverable miss, and corrupted output must not take that
 		// path — it has to fail loudly rather than be re-derived as absent.
-		return nil, fmt.Errorf("read artifact: %w", err)
-	}
-	defer rc.Close()
-
-	ds, err := decodeDatasetRef(rc, ref)
-	if err != nil {
 		return nil, fmt.Errorf("read artifact: %w", err)
 	}
 	return ds, nil

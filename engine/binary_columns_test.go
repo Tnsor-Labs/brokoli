@@ -208,7 +208,7 @@ func TestBinaryKeepsItsTypeInJSON(t *testing.T) {
 	}
 	disk := NewLocalDiskArtifactStore(t.TempDir())
 	t.Run("a stored dataset", func(t *testing.T) {
-		ref, err := putDataset(disk.Blobs(), "run", want, "")
+		ref, err := PutDataset(t.Context(), disk.Blobs(), "run", want)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,7 +248,7 @@ func TestBinaryKeepsItsTypeInJSON(t *testing.T) {
 		}
 	})
 	t.Run("without bytes it is plain JSON", func(t *testing.T) {
-		ref, err := putDataset(disk.Blobs(), "run", &common.DataSet{Columns: []string{"v"}, Rows: []common.DataRow{{"v": nil}}}, "")
+		ref, err := PutDataset(t.Context(), disk.Blobs(), "run", &common.DataSet{Columns: []string{"v"}, Rows: []common.DataRow{{"v": nil}}})
 		if err != nil || ref.Format != artifact.FormatNDJSON {
 			t.Errorf("format %q, %v", ref.Format, err)
 		}

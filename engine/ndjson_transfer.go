@@ -33,73 +33,23 @@ func WriteNDJSON(path string, ds *common.DataSet) error {
 	if err != nil {
 		return err
 	}
-	_, err = encodeNDJSONKeepingBytes(f, ds)
+	_, err = encodeNDJSON(f, ds)
 	return errors.Join(err, f.Close())
 }
 
-// EncodeNDJSON writes ds to w in the same NDJSON encoding WriteNDJSON
-// produces on disk, so that a stream and a file of rows without bytes are
-// identical.
-//
-// Split out so the artifact store can hand rows straight to a store without
-// staging them in a second file first — and so there is one definition of
-// this format rather than two that can drift. The empty-dataset encoding is
-// "[]" rather than zero bytes, which ReadNDJSON/DecodeNDJSON both
-// recognize; that distinguishes "this node produced no rows" from "nothing
-// was ever written here", a difference resume depends on.
-//
-// A cell of bytes is written as text, for whatever reads the file as plain
-// JSON. encodeNDJSONKeepingBytes is for a reader that knows the mark.
-func EncodeNDJSON(w io.Writer, ds *common.DataSet) error {
-	return encodeNDJSON(w, ds, func(row common.DataRow) common.DataRow { return row })
-}
-
-// encodeNDJSONKeepingBytes is EncodeNDJSON with each cell of bytes marked as
-// one (see common.MarkBytes). It reports whether there was any.
-func encodeNDJSONKeepingBytes(w io.Writer, ds *common.DataSet) (marked bool, err error) {
-	err = encodeNDJSON(w, ds, func(row common.DataRow) common.DataRow {
-		row, any := common.MarkBytes(row)
-		marked = marked || any
-		return row
-	})
-	return marked, err
-}
-
-func encodeNDJSON(w io.Writer, ds *common.DataSet, spell func(common.DataRow) common.DataRow) error {
-	if ds == nil || len(ds.Rows) == 0 {
-		_, err := w.Write([]byte("[]"))
-		return err
+// encodeNDJSON writes ds to w, one row per line, with each cell of bytes
+// marked as one (see common.MarkBytes). It reports whether there was any.
+func encodeNDJSON(w io.Writer, ds *common.DataSet) (marked bool, err error) {
+	enc := newNDJSONStreamEncoder(w)
+	rows, err := enc.WriteBatch(ds)
+	if err != nil {
+		return enc.marked, err
 	}
-	// Buffered because two of the three callers hand this an io.Pipe, and
-	// a pipe write blocks until the reader consumes it — so encoding
-	// row-by-row costs one scheduler round-trip per row. For a 25k-row
-	// dataset that was 160ms of handoffs against 70ms buffered. The
-	// remaining callers write to a file or a bytes.Buffer, where the
-	// buffer is at worst free.
-	buf := bufio.NewWriterSize(w, encodeBufferSize)
-	enc := json.NewEncoder(buf)
-	enc.SetEscapeHTML(false) // Faster serialization
-	encode := enc.Encode     // once, since each use of a method as a value allocates
-	for _, row := range ds.Rows {
-		if err := common.WriteJSON(spell(row), encode); err != nil {
-			return err
-		}
-	}
-	return buf.Flush()
+	return enc.marked, enc.Close(rows == 0)
 }
 
 // encodeBufferSize is the chunk size handed to the underlying writer.
 const encodeBufferSize = 256 << 10
-
-// DecodeNDJSON reads the NDJSON encoding EncodeNDJSON produces.
-//
-// columns, when non-empty, is used verbatim as the dataset's column order.
-// ReadNDJSON has to recover columns by iterating the first row's map,
-// which loses the original ordering; a caller that recorded the order when
-// writing can pass it here and get the dataset back as it was.
-func DecodeNDJSON(r io.Reader, columns []string) (*common.DataSet, error) {
-	return NewNDJSONBatchReader(r, columns, 0).all()
-}
 
 // all returns the rows that are left as one dataset.
 func (b *NDJSONBatchReader) all() (*common.DataSet, error) {
@@ -156,15 +106,14 @@ func ReadNDJSON(path string) (*common.DataSet, error) {
 // single-digit MiB.
 const streamBatchRows = 1000
 
-// NDJSONBatchReader is the incremental counterpart of DecodeNDJSON: it
-// yields the same rows the same way, batchSize rows at a time, without
+// NDJSONBatchReader yields the rows of NDJSON batchSize at a time, without
 // ever holding the whole dataset. This is the primitive ADR-019's
 // reference-passing dataflow is built on — a spilled/artifact blob can
 // flow through a streamable operator in bounded memory.
 //
-// An error ends the stream, and every later call returns it again. That includes an error from the reader underneath: a
-// store reports a lost connection, or content that does not match its
-// checksum, there.
+// An error ends the stream, and every later call returns it again. That
+// includes an error from the reader underneath: a store reports a lost
+// connection, or content that does not match its checksum, there.
 type NDJSONBatchReader struct {
 	br        *bufio.Reader
 	parser    rowParser
@@ -175,22 +124,20 @@ type NDJSONBatchReader struct {
 	rows      int
 	err       error
 
-	keptBytes bool // written by encodeNDJSONKeepingBytes
+	keptBytes bool // written by encodeNDJSON, which marks bytes
 }
 
-// newKeptBytesReader is NewNDJSONBatchReader for what
-// encodeNDJSONKeepingBytes wrote.
+// newKeptBytesReader is NewNDJSONBatchReader for what encodeNDJSON wrote.
 func newKeptBytesReader(r io.Reader, columns []string) *NDJSONBatchReader {
 	b := NewNDJSONBatchReader(r, columns, 0)
 	b.keptBytes = true
 	return b
 }
 
-// NewNDJSONBatchReader wraps r, which must contain EncodeNDJSON
-// output. columns is used verbatim as every batch's column order when
-// non-empty (same contract as DecodeNDJSON); otherwise it is recovered
-// from the first row's map, losing the original order. batchSize <= 0
-// uses streamBatchRows.
+// NewNDJSONBatchReader wraps r. columns is used verbatim as every batch's
+// column order when non-empty; otherwise it is recovered from the first row's
+// map, losing the original order. batchSize <= 0 uses streamBatchRows. A cell
+// that encodeNDJSON marked as bytes stays marked: see newKeptBytesReader.
 func NewNDJSONBatchReader(r io.Reader, columns []string, batchSize int) *NDJSONBatchReader {
 	if batchSize <= 0 {
 		batchSize = streamBatchRows
@@ -276,7 +223,7 @@ func (r failingReader) Read([]byte) (int, error) {
 	return 0, r.err
 }
 
-// skipEmptyMark reads past "[]", which EncodeNDJSON writes for a dataset
+// skipEmptyMark reads past "[]", which encodeNDJSON writes for a dataset
 // without rows. Whatever follows is still read, so that a read error after
 // it is seen.
 func (b *NDJSONBatchReader) skipEmptyMark() error {
@@ -346,29 +293,22 @@ func decodeRow(dec *json.Decoder, row *common.DataRow) error {
 	return nil
 }
 
-// ndjsonStreamEncoder is EncodeNDJSON for a dataset that arrives batch at
-// a time, producing bytes identical to what EncodeNDJSON would have
-// written for the concatenation of those batches.
-//
-// Identical matters: a blob written by a streaming producer and one
-// written by a batch producer are read back by the same decoder, and the
-// empty-dataset sentinel below is part of that contract. Both streaming
-// producers had their own copy of this loop; this is that copy, once.
+// ndjsonStreamEncoder is encodeNDJSON for a dataset that arrives batch at a
+// time. The bytes are the same as for the batches in one dataset.
 type ndjsonStreamEncoder struct {
 	buf    *bufio.Writer
 	encode func(any) error // of a JSON encoder over buf
-
-	keepBytes bool // write as encodeNDJSONKeepingBytes does
-	marked    bool // and there were bytes to keep
+	marked bool            // there was a cell of bytes
 }
 
 func newNDJSONStreamEncoder(w io.Writer) *ndjsonStreamEncoder {
-	// Buffered for the reason given on EncodeNDJSON: this writes into a
-	// pipe, and an unbuffered write per row costs a scheduler round-trip
-	// per row.
+	// Buffered because w is often an io.Pipe, and a pipe write blocks until
+	// the reader consumes it — so encoding row-by-row costs one scheduler
+	// round-trip per row. For a 25k-row dataset that was 160ms of handoffs
+	// against 70ms buffered.
 	buf := bufio.NewWriterSize(w, encodeBufferSize)
 	enc := json.NewEncoder(buf)
-	enc.SetEscapeHTML(false) // match EncodeNDJSON byte-for-byte
+	enc.SetEscapeHTML(false) // Faster serialization
 	return &ndjsonStreamEncoder{buf: buf, encode: enc.Encode}
 }
 
@@ -380,11 +320,8 @@ func (n *ndjsonStreamEncoder) WriteBatch(ds *common.DataSet) (int64, error) {
 	}
 	written := int64(0)
 	for _, row := range ds.Rows {
-		if n.keepBytes {
-			var marked bool
-			row, marked = common.MarkBytes(row)
-			n.marked = n.marked || marked
-		}
+		row, hasBytes := common.MarkBytes(row)
+		n.marked = n.marked || hasBytes
 		if err := common.WriteJSON(row, n.encode); err != nil {
 			return written, err
 		}
@@ -393,14 +330,12 @@ func (n *ndjsonStreamEncoder) WriteBatch(ds *common.DataSet) (int64, error) {
 	return written, nil
 }
 
-// Close flushes, writing EncodeNDJSON's empty-dataset sentinel first when
-// nothing was produced, so an empty streamed output decodes identically
-// to an empty batch-written one.
+// Close flushes. A dataset without rows is "[]" and not zero bytes, which the
+// readers know: "this node produced no rows" differs from "nothing was ever
+// written here", and resume depends on it.
 func (n *ndjsonStreamEncoder) Close(empty bool) error {
 	if empty {
-		if _, err := n.buf.Write([]byte("[]")); err != nil {
-			return err
-		}
+		_, _ = n.buf.WriteString("[]") // Flush reports the error
 	}
 	return n.buf.Flush()
 }

@@ -169,75 +169,7 @@ func (o *nodeOutputs) putInline(nodeID string, ds *common.DataSet) {
 
 // spill writes the dataset to the artifact store and returns a reference.
 func (o *nodeOutputs) spill(ds *common.DataSet, preferred string) (*artifact.DatasetRef, error) {
-	return putDataset(o.blobs, o.namespace, ds, preferred)
-}
-
-// putDataset streams ds into a blob and returns the reference to it.
-//
-// Arrow when the dataset is exactly representable as typed columns,
-// NDJSON otherwise. The choice is per dataset and recorded on the ref,
-// so a reader never has to guess, and a dataset that cannot round-trip
-// through Arrow keeps the encoding that can, and the log says why once
-// per cause (see arrowSchemaFor for what disqualifies one).
-//
-// Worth the branch because the read side is where datasets are paid
-// for: a spilled dataset is written once and may be read many times,
-// and Arrow decodes 6-8x faster with a quarter of the allocations.
-func putDataset(blobs artifact.Store, namespace string, ds *common.DataSet, preferred string) (*artifact.DatasetRef, error) {
-	format := artifact.FormatNDJSON
-	mediaType := artifact.MediaTypeNDJSON
-	encode := func(w io.Writer) error {
-		marked, err := encodeNDJSONKeepingBytes(w, ds)
-		if marked {
-			format = artifact.FormatNDJSONBytes
-		}
-		return err
-	}
-	if preferred != artifact.FormatNDJSON {
-		if schema, reason := arrowSchemaFor(ds); schema != nil {
-			format = artifact.FormatArrowIPC
-			mediaType = artifact.MediaTypeArrowIPC
-			encode = func(w io.Writer) error { return EncodeArrowIPC(w, ds) }
-		} else {
-			announceArrowFallback(reason)
-		}
-	}
-
-	// io.Pipe so the encoder and the store run concurrently and neither
-	// holds the encoded form. CloseWithError(nil) behaves as Close, and a
-	// failed encode surfaces as a failed Put and not as a truncated blob.
-	pr, pw := io.Pipe()
-	encoded := make(chan struct{})
-	go func() {
-		defer close(encoded)
-		pw.CloseWithError(encode(pw))
-	}()
-
-	ref, err := blobs.Put(context.Background(), namespace, pr, artifact.PutOptions{
-		MediaType: mediaType,
-	})
-	if err != nil {
-		_ = pr.CloseWithError(err)
-		return nil, err
-	}
-
-	_ = pr.Close() // ends the encoder, had the store stopped early
-	<-encoded      // and now the format is known
-
-	// Recorded because NDJSON rows do not preserve the order of columns.
-	cols, rowCount := []string{}, 0
-	if ds != nil {
-		if ds.Columns != nil {
-			cols = ds.Columns
-		}
-		rowCount = len(ds.Rows)
-	}
-	return &artifact.DatasetRef{
-		ArtifactRef: *ref,
-		Format:      format,
-		Columns:     cols,
-		RowCount:    int64(rowCount),
-	}, nil
+	return putDataset(context.Background(), o.blobs, o.namespace, ds, preferred)
 }
 
 // PutStream writes a node's output to the blob store as it is produced,
@@ -398,7 +330,7 @@ func (o *nodeOutputs) Get(nodeID string) (*common.DataSet, bool, error) {
 			nodeID, humanBytes(ref.SizeBytes), humanBytes(budget), ref.RowCount)
 	}
 
-	rc, err := o.blobs.Open(context.Background(), &ref.ArtifactRef)
+	ds, err := ReadDataset(context.Background(), o.blobs, ref)
 	if err != nil {
 		// A spilled output that cannot be read back is a hard failure. The
 		// data is not somewhere else — this was the only copy, and handing
@@ -406,49 +338,7 @@ func (o *nodeOutputs) Get(nodeID string) (*common.DataSet, bool, error) {
 		// shape Tnsor-Labs/brokoli#8 exists to prevent.
 		return nil, true, fmt.Errorf("read spilled output for node %s: %w", nodeID, err)
 	}
-	defer rc.Close()
-
-	// Dispatch on the ref's own format, exactly as OpenBatches does.
-	// Feeding an Arrow blob to the NDJSON decoder does not error -- it
-	// returns ZERO ROWS, which is the silent data loss the comment above
-	// exists to prevent, so this must never be assumed rather than read.
-	ds, err := decodeDatasetRef(rc, ref)
-	if err != nil {
-		return nil, true, fmt.Errorf("decode spilled output for node %s: %w", nodeID, err)
-	}
 	return ds, true, nil
-}
-
-// decodeDatasetRef materializes a whole dataset ref in whichever
-// encoding it names. The streaming counterpart is OpenBatches; both
-// must agree about formats, so both read ref.Format rather than
-// assuming one.
-func decodeDatasetRef(r io.Reader, ref *artifact.DatasetRef) (*common.DataSet, error) {
-	switch ref.Format {
-	case artifact.FormatArrowIPC:
-		br, err := NewArrowBatchReader(r, ref.Columns)
-		if err != nil {
-			return nil, err
-		}
-		defer br.Release()
-		out := &common.DataSet{Columns: br.Columns()}
-		for {
-			batch, err := br.Next()
-			if err == io.EOF {
-				return out, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			out.Rows = append(out.Rows, batch.Rows...)
-		}
-	case artifact.FormatNDJSON, "":
-		return DecodeNDJSON(r, ref.Columns)
-	case artifact.FormatNDJSONBytes:
-		return newKeptBytesReader(r, ref.Columns).all()
-	default:
-		return nil, errUnknownFormat(ref)
-	}
 }
 
 // estimateEncodedSize approximates how many bytes ds would occupy in the
@@ -466,7 +356,7 @@ func estimateEncodedSize(ds *common.DataSet) int64 {
 
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false) // match EncodeNDJSON, so the estimate tracks the real encoding
+	enc.SetEscapeHTML(false) // match encodeNDJSON, so the estimate tracks the real encoding
 	for i := range sample {
 		if err := common.WriteJSON(ds.Rows[i], enc.Encode); err != nil {
 			// A row that will not encode here will not encode when spilled
@@ -522,12 +412,6 @@ func (r *Runner) newOutputs() *nodeOutputs {
 	return out
 }
 
-// PutRef records a node's output that already lives in the blob store as a
-// reference, without any in-memory dataset ever having existed
-// (docs/adr/019-execution-segments-and-streaming.md, Milestone 1:
-// ref-producing handlers hand their output straight here). The consumer
-// side is unchanged — Get materializes it exactly like any spilled
-// output, and GetRef serves stream-capable consumers.
 // PutTable records a node's output as still being in its database.
 func (o *nodeOutputs) PutTable(nodeID string, ref *TableRef) {
 	o.mu.Lock()
@@ -569,6 +453,12 @@ func (o *nodeOutputs) GetTable(nodeID string) (*TableRef, bool) {
 	return ref, ok
 }
 
+// PutRef records a node's output that already lives in the blob store as a
+// reference, without any in-memory dataset ever having existed
+// (docs/adr/019-execution-segments-and-streaming.md, Milestone 1:
+// ref-producing handlers hand their output straight here). The consumer
+// side is unchanged — Get materializes it exactly like any spilled
+// output, and GetRef serves stream-capable consumers.
 func (o *nodeOutputs) PutRef(nodeID string, ref *artifact.DatasetRef) {
 	o.mu.Lock()
 	delete(o.inline, nodeID)
@@ -594,40 +484,4 @@ func (o *nodeOutputs) inlineOutput(nodeID string) (*common.DataSet, bool) {
 	defer o.mu.Unlock()
 	ds, ok := o.inline[nodeID]
 	return ds, ok
-}
-
-// OpenBatches opens a batch reader over a reference previously returned by
-// GetRef, using the ref's own recorded column order. Caller closes the
-// returned closer when done (also on error paths — the reader holds an
-// open blob).
-func (o *nodeOutputs) OpenBatches(ref *artifact.DatasetRef) (DatasetBatchReader, io.Closer, error) {
-	rc, err := o.blobs.Open(context.Background(), &ref.ArtifactRef)
-	if err != nil {
-		return nil, nil, err
-	}
-	// The ref names its own format, so a dataset written before Arrow
-	// existed keeps saying "ndjson" and keeps being read as NDJSON. An
-	// empty format means the same thing, since that is what every ref
-	// predating the field's second value carries.
-	switch ref.Format {
-	case artifact.FormatArrowIPC:
-		br, err := NewArrowBatchReader(rc, ref.Columns)
-		if err != nil {
-			_ = rc.Close()
-			return nil, nil, err
-		}
-		return br, rc, nil
-	case artifact.FormatNDJSON, "":
-		return NewNDJSONBatchReader(rc, ref.Columns, 0), rc, nil
-	case artifact.FormatNDJSONBytes:
-		return newKeptBytesReader(rc, ref.Columns), rc, nil
-	default:
-		_ = rc.Close()
-		return nil, nil, errUnknownFormat(ref)
-	}
-}
-
-func errUnknownFormat(ref *artifact.DatasetRef) error {
-	return fmt.Errorf("dataset ref declares format %q, which this server cannot read (supported: %s, %s, %s)",
-		ref.Format, artifact.FormatNDJSON, artifact.FormatNDJSONBytes, artifact.FormatArrowIPC)
 }

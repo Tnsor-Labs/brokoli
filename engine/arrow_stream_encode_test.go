@@ -195,7 +195,7 @@ func TestPutStreamEmptyStaysNDJSON(t *testing.T) {
 	defer raw.Close()
 	b, _ := io.ReadAll(raw)
 	if !bytes.Equal(b, []byte("[]")) {
-		t.Errorf("empty blob = %q, want the [] sentinel EncodeNDJSON writes", b)
+		t.Errorf("empty blob = %q, want the [] sentinel encodeNDJSON writes", b)
 	}
 }
 

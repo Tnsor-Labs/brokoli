@@ -20,6 +20,12 @@ reconstruct from git archaeology.
   takes half as long. On a million rows of six columns, the whole task takes 30% less time.
   #330. _hc12r_
 
+### Removed
+
+- **`engine.EncodeNDJSON` and `engine.DecodeNDJSON`**, for code that embeds the engine. The first
+  wrote a binary cell as text and lost bytes. `engine.PutDataset` and `engine.ReadDataset` store and
+  read a dataset in the format that keeps its values. _hc12r_
+
 ## [0.34.1] - 2026-12-26
 
 ### Added
