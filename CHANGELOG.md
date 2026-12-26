@@ -23,6 +23,10 @@ reconstruct from git archaeology.
 
 - **Deleting the blobs of a run from S3 says when some remain.** S3 answers such a request with
   success and names the objects it refused to delete in the reply, which was not read. _hc12r_
+- **Bytes stay bytes in a `BLOB` column of SQLite.** `sink_db` and `migrate` wrote a value that is
+  also valid text, an empty one included, as text, and a task that declares the column as bytes
+  then refused it. The type of the column now decides. Rows written before keep what they have:
+  `UPDATE t SET c = CAST(c AS BLOB)` turns them into bytes. _hc12r_
 - **A run no longer hangs when what it writes is refused.** A file larger than a few MiB to an S3
   bucket that refuses it, for a missing permission for example, and the streamed output of a node on
   a disk that is full, both waited forever. The run now fails with the reason. A bulk load that

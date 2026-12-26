@@ -429,11 +429,11 @@ func copyFields(ctx context.Context, conn *pgx.Conn, table string, quotedColumns
 	return fields, nil
 }
 
-// byteaColumnsOf returns which columns of cfg's table are a bytea, for a write
+// binaryColumnsOf returns which columns of cfg's table hold bytes, for a write
 // of ds that is made of statements. Without an answer, as for a table that
 // does not exist yet, bytes are written as text.
-func byteaColumnsOf(ctx context.Context, uri string, cfg SQLGenConfig, ds *common.DataSet) map[string]bool {
-	if cfg.Dialect != "postgres" || !holdsBytes(ds) {
+func binaryColumnsOf(ctx context.Context, uri string, cfg SQLGenConfig, ds *common.DataSet) map[string]bool {
+	if (cfg.Dialect != "postgres" && cfg.Dialect != "sqlite") || !holdsBytes(ds) {
 		return nil
 	}
 	driver, dsn, err := DetectDriver(uri)
@@ -460,11 +460,11 @@ func byteaColumnsOf(ctx context.Context, uri string, cfg SQLGenConfig, ds *commo
 	if err != nil {
 		return nil
 	}
-	bytea := make(map[string]bool, len(types))
+	binary := make(map[string]bool, len(types))
 	for i, t := range types {
-		bytea[ds.Columns[i]] = isBinaryType(t.DatabaseTypeName())
+		binary[ds.Columns[i]] = isBinaryType(t.DatabaseTypeName())
 	}
-	return bytea
+	return binary
 }
 
 func holdsBytes(ds *common.DataSet) bool {
