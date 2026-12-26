@@ -264,7 +264,7 @@ func TestValidateValue_Int64_PlainFloatOnlyWithinTheSafeIntegerRange(t *testing.
 // apply to it as to the equal float64 (#983).
 func TestValidateValue_Float64_AcceptsAWholeNumberAFloat64HoldsExactly(t *testing.T) {
 	ty := mustType(t, `{"kind": "float64"}`)
-	for _, ok := range []any{int64(5), int64(0), int64(-9007199254740992), int64(9007199254740992), 5, json.Number("5"), json.Number("0.25")} {
+	for _, ok := range []any{int64(5), int64(0), int64(-9007199254740992), int64(9007199254740992), 5, uint64(1e19), json.Number("5"), json.Number("0.25")} {
 		if err := ValidateValue(ok, ty, "$"); err != nil {
 			t.Errorf("%#v refused: %v", ok, err)
 		}

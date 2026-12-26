@@ -394,8 +394,8 @@ func arithmetic(op string, left, right expressionNode) (expressionNode, error) {
 	}
 	l, r := left.eval, right.eval
 	return expressionNode{sql: arithmeticSQL(op, left.sql, right.sql), eval: func(row common.DataRow) any {
-		a, aok := toAggFloat(l(row))
-		b, bok := toAggFloat(r(row))
+		a, aok := toFloat(l(row))
+		b, bok := toFloat(r(row))
 		if !aok || !bok {
 			return nil
 		}
@@ -446,8 +446,8 @@ func truth(v any) (value, ok bool) {
 // compareExpressionValues orders two values: as numbers when both are, as
 // filter_rows does, and otherwise as the sort transform does.
 func compareExpressionValues(a, b any) int {
-	af, aok := toAggFloat(a)
-	bf, bok := toAggFloat(b)
+	af, aok := toFloat(a)
+	bf, bok := toFloat(b)
 	if aok && bok {
 		return cmp.Compare(af, bf)
 	}
@@ -468,7 +468,7 @@ type expressionFunction struct {
 func ofNumber(f func(float64) float64, sqlName string) expressionFunction {
 	return expressionFunction{least: 1, most: 1, sql: numberFunctionSQL(sqlName), build: func(args []func(common.DataRow) any) func(common.DataRow) any {
 		return func(row common.DataRow) any {
-			if x, ok := toAggFloat(args[0](row)); ok {
+			if x, ok := toFloat(args[0](row)); ok {
 				return finite(f(x))
 			}
 			return nil
@@ -498,13 +498,13 @@ var expressionFunctions = map[string]expressionFunction{
 	"length": ofText(false, func(s string) any { return utf8.RuneCountInString(s) }),
 	"round": {least: 1, most: 2, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
 		return func(row common.DataRow) any {
-			x, ok := toAggFloat(args[0](row))
+			x, ok := toFloat(args[0](row))
 			if !ok {
 				return nil
 			}
 			places := 0.0
 			if len(args) == 2 {
-				if places, ok = toAggFloat(args[1](row)); !ok || places != math.Trunc(places) || math.Abs(places) > 15 {
+				if places, ok = toFloat(args[1](row)); !ok || places != math.Trunc(places) || math.Abs(places) > 15 {
 					return nil
 				}
 			}

@@ -220,21 +220,11 @@ func binaryOperands(expr map[string]any, row common.DataRow) (any, any, error) {
 }
 
 func expressionFloat(value any) (float64, bool) {
-	switch value := value.(type) {
-	case float64:
-		return value, true
-	case float32:
-		return float64(value), true
-	case int:
-		return float64(value), true
-	case int64:
-		return float64(value), true
-	case jsonNumber:
-		f, err := strconv.ParseFloat(string(value), 64)
+	if number, ok := value.(jsonNumber); ok {
+		f, err := strconv.ParseFloat(string(number), 64)
 		return f, err == nil
-	default:
-		return 0, false
 	}
+	return common.Float64(value)
 }
 
 // jsonNumber avoids importing encoding/json solely for decoder-specific input;

@@ -251,21 +251,11 @@ func getParamFloat(params map[string]any, key string, defaultVal float64) float6
 }
 
 func toFloat(v any) (float64, bool) {
-	switch val := v.(type) {
-	case float64:
-		return val, true
-	case float32:
-		return float64(val), true
-	case int:
-		return float64(val), true
-	case int64:
-		return float64(val), true
-	case string:
-		f, err := strconv.ParseFloat(val, 64)
+	if text, ok := v.(string); ok {
+		f, err := strconv.ParseFloat(text, 64)
 		return f, err == nil
-	default:
-		return 0, false
 	}
+	return common.Float64(v)
 }
 
 // ── New quality rules ────────────────────────────────────────

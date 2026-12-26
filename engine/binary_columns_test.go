@@ -272,8 +272,8 @@ func TestBinaryIsReadAsItsText(t *testing.T) {
 		if !reflect.DeepEqual(sortKeyOf(b), sortKeyOf(s)) {
 			t.Errorf("%q does not sort as its text", s)
 		}
-		bf, bok := toAggFloat(b)
-		if sf, sok := toAggFloat(s); bf != sf || bok != sok {
+		bf, bok := toFloat(b)
+		if sf, sok := toFloat(s); bf != sf || bok != sok {
 			t.Errorf("%q is not the number its text is", s)
 		}
 		bk, _ := inferKind(b)

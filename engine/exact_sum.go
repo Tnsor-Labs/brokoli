@@ -26,10 +26,10 @@ type exactSum struct {
 // wideSumBits holds any total of 2^64 float64 values exactly.
 const wideSumBits = 2200
 
-// add adds an aggregated value if it is a number, as toAggFloat reads it,
+// add adds an aggregated value if it is a number, as toFloat reads it,
 // except that an integer too large for a float64 is added exactly.
 func (s *exactSum) add(v any) bool {
-	f, ok := toAggFloat(v)
+	f, ok := toFloat(v)
 	if !ok {
 		return false
 	}
@@ -41,9 +41,16 @@ func (s *exactSum) add(v any) bool {
 		case int64:
 			s.addInt(v)
 			return true
+		case uint64:
+			s.addUint(v)
+			return true
 		case string:
 			if i, err := strconv.ParseInt(v, 10, 64); err == nil {
 				s.addInt(i)
+				return true
+			}
+			if u, err := strconv.ParseUint(v, 10, 64); err == nil {
+				s.addUint(u)
 				return true
 			}
 		}
@@ -54,6 +61,12 @@ func (s *exactSum) add(v any) bool {
 
 // addInt adds the two halves of v, which a float64 holds exactly.
 func (s *exactSum) addInt(v int64) {
+	low := v & math.MaxUint32
+	s.addFloat(float64(v - low))
+	s.addFloat(float64(low))
+}
+
+func (s *exactSum) addUint(v uint64) {
 	low := v & math.MaxUint32
 	s.addFloat(float64(v - low))
 	s.addFloat(float64(low))

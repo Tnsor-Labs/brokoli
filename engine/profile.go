@@ -176,23 +176,16 @@ func profileColumn(name string, rows []common.DataRow) ColumnProfile {
 
 func toFloat64(v any) (float64, error) {
 	switch n := v.(type) {
-	case float64:
-		return n, nil
-	case float32:
-		return float64(n), nil
-	case int:
-		return float64(n), nil
-	case int64:
-		return float64(n), nil
-	case int32:
-		return float64(n), nil
 	case string:
 		return strconv.ParseFloat(n, 64)
 	case common.Binary:
 		return strconv.ParseFloat(string(n), 64)
-	default:
+	}
+	f, ok := common.Float64(v)
+	if !ok {
 		return 0, fmt.Errorf("not numeric")
 	}
+	return f, nil
 }
 
 func isBooleanColumn(rows []common.DataRow, col string) bool {

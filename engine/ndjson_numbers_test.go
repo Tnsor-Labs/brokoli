@@ -114,7 +114,7 @@ func TestNDJSONRoundTripIsIdentity(t *testing.T) {
 // which is the cost.
 //
 // The cost is affordable because nothing downstream can tell them apart: both
-// render identically through the CSV and COPY writers, toAggFloat accepts
+// render identically through the CSV and COPY writers, toFloat accepts
 // both, and a "number" type assertion matches both. If any of that stops being
 // true, this test is where to come back to.
 func TestNDJSONRoundTripResolvesIntegralFloatsToIntegers(t *testing.T) {

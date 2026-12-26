@@ -86,7 +86,7 @@ func aggExprSQL(af AggField, cols map[string]sqlColumnRef, d dbdialect.Dialect) 
 	case "min", "max":
 		ref, known := cols[af.Column]
 		if !known || !ref.Kind.numeric() {
-			// A text column would have to reproduce toAggFloat, which skips
+			// A text column would have to reproduce toFloat, which skips
 			// values that do not parse rather than failing, where a SQL cast
 			// would error on the first one.
 			return "", false

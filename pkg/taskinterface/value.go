@@ -245,6 +245,9 @@ func float64Of(raw any, path string) (float64, error) {
 		return float64(v), nil
 	case int:
 		return float64Of(int64(v), path)
+	case uint64:
+		// JavaScript writes 1e19 as a whole number, and it is one float64.
+		return float64(v), nil
 	case json.Number:
 		if i, err := v.Int64(); err == nil {
 			return float64Of(i, path)

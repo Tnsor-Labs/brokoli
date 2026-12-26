@@ -146,7 +146,7 @@ func (a *extremeAggregator) add(v any) {
 	if v == nil {
 		return
 	}
-	if f, ok := toAggFloat(v); ok {
+	if f, ok := toFloat(v); ok {
 		if !a.hasNumber || (a.sign < 0 && f < a.number) || (a.sign > 0 && f > a.number) {
 			a.number = f
 		}
