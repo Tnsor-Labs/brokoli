@@ -308,6 +308,10 @@ migration 2 rewrote its timestamps and has no Postgres counterpart.
   `time.Time` to the driver, which stores `time.Time.String()`. Values of
   different widths compare wrongly.
 
+## Security
+
+Please do not report security vulnerabilities through public GitHub issues. See [SECURITY.md](./SECURITY.md) for how to report one privately.
+
 ## Code of conduct and licence
 
 Be straightforward and civil; argue about the work, not the person. The
