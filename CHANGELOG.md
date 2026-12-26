@@ -11,6 +11,12 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Changed
+
+- **The server reads the rows of a script or a task two to four times faster.** It has its own
+  parser for a row on a line, and leaves to `encoding/json` only what is not one. A streamed
+  node after a `code` node, such as a file sink, gains the most. #330. _hc12r_
+
 ## [0.34.1] - 2026-12-26
 
 ### Added

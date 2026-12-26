@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -166,7 +167,9 @@ const streamBatchRows = 1000
 // checksum, there.
 type NDJSONBatchReader struct {
 	br        *bufio.Reader
-	dec       *json.Decoder // nil until the first row is asked for
+	parser    rowParser
+	dec       *json.Decoder // of what is left, once that is not one row per line
+	started   bool
 	columns   []string
 	batchSize int
 	rows      int
@@ -192,7 +195,7 @@ func NewNDJSONBatchReader(r io.Reader, columns []string, batchSize int) *NDJSONB
 	if batchSize <= 0 {
 		batchSize = streamBatchRows
 	}
-	return &NDJSONBatchReader{br: bufio.NewReader(r), columns: columns, batchSize: batchSize}
+	return &NDJSONBatchReader{br: bufio.NewReaderSize(r, encodeBufferSize), columns: columns, batchSize: batchSize}
 }
 
 // row returns the next row, or io.EOF only if the input ended after a whole
@@ -201,14 +204,14 @@ func (b *NDJSONBatchReader) row() (common.DataRow, error) {
 	if b.err != nil {
 		return nil, b.err
 	}
-	if b.dec == nil {
+	if !b.started {
 		if b.err = b.skipEmptyMark(); b.err != nil {
 			return nil, b.err
 		}
-		b.dec = json.NewDecoder(b.br)
+		b.started = true
 	}
-	var row common.DataRow
-	if err := decodeRow(b.dec, &row); err != nil {
+	row, err := b.decode()
+	if err != nil {
 		if err != io.EOF {
 			err = fmt.Errorf("row %d: %w", b.rows+1, err)
 		}
@@ -223,6 +226,54 @@ func (b *NDJSONBatchReader) row() (common.DataRow, error) {
 		}
 	}
 	return row, nil
+}
+
+// decode reads the next row. The input is one row per line in practice. For
+// what is not, the rest of it goes to a json.Decoder, which also has the say
+// on every error.
+func (b *NDJSONBatchReader) decode() (row common.DataRow, err error) {
+	if b.dec == nil {
+		line, readErr := b.line()
+		if readErr == nil || readErr == io.EOF {
+			if isBlankJSON(line) {
+				return nil, io.EOF
+			}
+			if row, ok := b.parser.parse(line); ok {
+				return row, nil
+			}
+		}
+		// The line is in the buffer of b.br, which is read only after it.
+		b.dec = json.NewDecoder(io.MultiReader(bytes.NewReader(line), failingReader{readErr}, b.br))
+	}
+	err = decodeRow(b.dec, &row)
+	return row, err
+}
+
+// line returns the next line that is not blank, until the next call, or
+// what is left at the end. It gives up on one that is longer than the buffer:
+// the error is bufio.ErrBufferFull.
+func (b *NDJSONBatchReader) line() ([]byte, error) {
+	for {
+		line, err := b.br.ReadSlice('\n')
+		if err != nil || !isBlankJSON(line) {
+			return line, err
+		}
+	}
+}
+
+// isBlankJSON says that line holds only what JSON calls space, which is less
+// than bytes.TrimSpace does.
+func isBlankJSON(line []byte) bool { return len(bytes.Trim(line, " \t\r\n")) == 0 }
+
+// failingReader is an empty reader that ends with the error that ReadSlice
+// gave, which bufio.Reader does not report again.
+type failingReader struct{ err error }
+
+func (r failingReader) Read([]byte) (int, error) {
+	if r.err == nil || r.err == bufio.ErrBufferFull {
+		return 0, io.EOF
+	}
+	return 0, r.err
 }
 
 // skipEmptyMark reads past "[]", which EncodeNDJSON writes for a dataset
