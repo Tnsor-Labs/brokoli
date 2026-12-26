@@ -569,7 +569,7 @@ func TestTrimAgreesOnEverySpace(t *testing.T) {
 		}
 	}
 	exec(`DROP TABLE IF EXISTS ` + table)
-	exec(`CREATE TABLE ` + table + ` (id int, v text, fixed char(6))`)
+	exec(`CREATE TABLE ` + table + ` (id int, v text, fixed varchar(6))`)
 	t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE IF EXISTS ` + table) })
 
 	// Not spaces to Go: zero width space, word joiner, byte order mark, a

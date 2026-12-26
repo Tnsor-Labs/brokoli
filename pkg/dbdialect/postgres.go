@@ -52,11 +52,13 @@ func (postgres) QuoteLiteral(s string) string {
 // unclassified rather than guessed.
 func (postgres) ClassifyType(name string) ColumnKind {
 	switch strings.ToUpper(strings.TrimSpace(name)) {
-	case "TEXT", "VARCHAR", "CHAR", "BPCHAR", "NAME":
+	case "TEXT", "VARCHAR", "CHAR", "NAME":
 		return KindText
 	// CITEXT is deliberately absent. It compares case-insensitively under a
 	// non-deterministic collation, so SQL would match 'ALICE' against 'alice'
-	// where the Go matcher, comparing bytes, would not.
+	// where the Go matcher, comparing bytes, would not. So is BPCHAR, a
+	// char(n): the server leaves out the spaces at its end when it compares it
+	// or makes text of it, and the driver hands them to Go.
 	case "INT2", "INT4", "INT8", "SMALLINT", "INTEGER", "BIGINT":
 		return KindInteger
 	case "FLOAT8", "DOUBLE PRECISION":

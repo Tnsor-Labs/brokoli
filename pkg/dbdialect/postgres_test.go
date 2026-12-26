@@ -16,7 +16,7 @@ func pg(t *testing.T) Dialect {
 // guess produces rows that differ depending on which backend ran.
 func TestPostgresClassifyType(t *testing.T) {
 	for name, want := range map[string]ColumnKind{
-		"TEXT": KindText, "varchar": KindText, "BPCHAR": KindText,
+		"TEXT": KindText, "varchar": KindText, "BPCHAR": KindUnclassified,
 		"INT8": KindInteger, "numeric": KindNumeric, "FLOAT8": KindDouble,
 		"BOOL": KindUnclassified, "DATE": KindUnclassified, "JSONB": KindUnclassified,
 		"": KindUnclassified, "SOMETHING_NEW": KindUnclassified,
