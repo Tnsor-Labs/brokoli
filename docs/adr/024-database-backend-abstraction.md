@@ -528,9 +528,11 @@ its own way, and rounds what does not fit.
 
 So a segment is pushed down only when each column goes into one of the same
 type, or the pair is one of a few that agree: text into text, a whole number
-into any number or text, a decimal into a decimal, a double or text. The same
-type is always left to the database, also where the engine would lose something:
-MySQL shows six digits of a `FLOAT`.
+into any number or text, a decimal into a decimal, a double or text. On
+PostgreSQL a double also goes into a decimal, by way of its text: the cast
+alone keeps 15 digits, and the engine writes all of them. The same type is
+always left to the database, also where the engine would lose something: MySQL
+shows six digits of a `FLOAT`.
 
 `char(n)` of PostgreSQL is unclassified for the same reason as `CITEXT`. It
 compares without the spaces at its end, and the engine compares with them.

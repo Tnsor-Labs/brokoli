@@ -119,11 +119,11 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 			destColumns: "city text, mean double precision",
 		},
 		{
-			// The database would keep 15 digits of it.
+			// The database's own conversion would keep 15 digits of it.
 			name:        "an average into a numeric column",
 			query:       "SELECT id, city FROM brokoli_pd_src WHERE id < 3000",
 			rules:       []TransformRule{{Type: "aggregate", GroupBy: []string{"city"}, AggFields: []AggField{{Function: "avg", Column: "id", Alias: "mean"}}}},
-			wantPushed:  false,
+			wantPushed:  true,
 			destColumns: "city text, mean numeric",
 		},
 		{
@@ -155,7 +155,7 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 				{Type: "add_column", Name: "total", Expression: "amount * 1.17 / (id - 7)"},
 				{Type: "filter_rows", Condition: "total > 0.001"},
 			},
-			wantPushed:  false,
+			wantPushed:  true,
 			destColumns: "id bigint, amount numeric, total numeric",
 		},
 		{

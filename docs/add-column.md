@@ -151,13 +151,15 @@ not have to leave it: the whole transform becomes part of one
 An expression can be part of that when it uses only `+`, `-`, `*`, `/`, `abs`,
 `ceil`, `floor`, `coalesce`, `if` and parentheses, on numbers, on whole number
 columns, and on decimal columns declared with at most 38 digits, such as
-`numeric(12, 2)`. The condition of an `if` can compare such numbers, ask whether
-one is null, and use `and`, `or` and `not`. On PostgreSQL 12 or newer, `round`
-can be part of it too, with a fixed number of places from 0 to 15. A result that is true or false, or
-text, is not part of it, and neither is a filter on a column that `coalesce` or
-`if` took from another one as it is. The column it is written to has to be a `double precision` (`DOUBLE` on MySQL): a database
-rounds a double that goes into any other type. A transform with anything else
-in it runs in the engine, and gives the same values.
+`numeric(12, 2)`. The condition of an `if` can compare such numbers, ask
+whether one is null, and use `and`, `or` and `not`. On PostgreSQL 12 or newer,
+`round` can be part of it too, with a fixed number of places from 0 to 15. A
+result that is true or false, or text, is not part of it, and neither is a
+filter on a column that `coalesce` or `if` took from another one as it is. The
+result has to go into a `double precision` column (`DOUBLE` on MySQL) or, on
+PostgreSQL 12 or newer, into a `numeric` one: a database rounds a double that
+goes into any other type. A transform with anything else in it runs in the
+engine, and gives the same values.
 
 ## Limits
 

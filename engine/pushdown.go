@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -100,7 +101,8 @@ func (r *Runner) segmentPushesDown(fromNodeID string, ref *TableRef) bool {
 			}
 			current, nodeID = composed, next.ID
 		case models.NodeTypeSinkDB:
-			return r.sinkAcceptsTableRef(next, current)
+			_, ok := r.sinkStatement(next, current)
+			return ok
 		default:
 			return false
 		}
@@ -169,56 +171,74 @@ func (r *Runner) singleConsumer(nodeID string) (models.Node, bool) {
 	return models.Node{}, false
 }
 
-// sinkAcceptsTableRef reports whether a sink can write this reference with
-// one statement in the database, and store what the engine would have.
-func (r *Runner) sinkAcceptsTableRef(node models.Node, in *TableRef) bool {
+// sinkStatement is the one statement with which a sink writes this reference in
+// the database. ok is false when that would not store what the engine does.
+func (r *Runner) sinkStatement(node models.Node, in *TableRef) (insert string, ok bool) {
 	uri, _ := node.Config["uri"].(string)
 	table, _ := node.Config["table"].(string)
 	if uri == "" || table == "" || in == nil || len(in.Columns) == 0 || dataPlaneInterpreted() {
-		return false
+		return "", false
 	}
 	if configBool(node.Config["create_table"]) {
 		// The statement writes to a table that exists. The engine's path
 		// creates it, and knows the types of its columns.
-		return false
+		return "", false
 	}
 	if !sameServer(in.Dialect, uri, in.ConnURI) {
-		return false
+		return "", false
 	}
 	mode, _ := node.Config["mode"].(string)
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "", "append", "overwrite":
 	default:
 		// upsert needs a conflict target and its own equivalence argument.
-		return false
+		return "", false
 	}
 	d, ok := dbdialect.For(in.Dialect)
-	return ok && r.columnsFit(d, uri, table, in)
+	if !ok {
+		return "", false
+	}
+	return r.insertThatFits(d, uri, table, in)
 }
 
-// columnsFit reports whether the database stores in the table's columns what
-// the engine would have. PostgreSQL does not assign text to a number at all,
-// where the engine's rows go through the column's own reader.
-func (r *Runner) columnsFit(d dbdialect.Dialect, uri, table string, in *TableRef) bool {
+// insertThatFits is the statement that writes a reference to a table, when the
+// database stores in each column what the engine would have. PostgreSQL does
+// not assign text to a number at all, where the engine's rows go through the
+// column's own reader.
+func (r *Runner) insertThatFits(d dbdialect.Dialect, uri, table string, in *TableRef) (insert string, ok bool) {
+	columns := quoteIdents(d, in.Columns)
+	target := d.QuoteQualifiedIdent(table)
 	from, err := queryColumnTypes(r.ctx, uri, in.Query, d)
 	if err != nil {
-		return false
+		return "", false
 	}
-	to, err := queryColumnTypes(r.ctx, uri,
-		"SELECT "+quoteIdents(d, in.Columns)+" FROM "+d.QuoteQualifiedIdent(table), d)
+	to, err := queryColumnTypes(r.ctx, uri, "SELECT "+strings.Join(columns, ", ")+" FROM "+target, d)
 	if err != nil || len(from) != len(to) {
-		return false
+		return "", false
 	}
 	byName := make(map[string]string, len(from))
 	for _, c := range from {
 		byName[c.Name()] = c.DatabaseTypeName()
 	}
+	decimals, hasDecimals := d.(dbdialect.DoubleDecimals)
+	values := slices.Clone(columns)
+	var requires []string
 	for i, c := range in.Columns {
-		if !keepsValue(d, byName[c], to[i].DatabaseTypeName()) {
-			return false
+		stored := to[i].DatabaseTypeName()
+		switch {
+		case keepsValue(d, byName[c], stored):
+		case hasDecimals && d.ClassifyType(byName[c]) == dbdialect.KindDouble && isExactNumeric(stored):
+			// The server's own conversion keeps 15 digits. The engine writes
+			// all that the double has.
+			values[i] = decimals.DoubleToDecimal(columns[i])
+			requires = []string{decimals.KeepsDoublesSQL()}
+		default:
+			return "", false
 		}
 	}
-	return prepares(r.ctx, uri, insertFromTableRef(d, table, in))
+	insert = fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM (%s) AS brokoli_pushdown",
+		target, strings.Join(columns, ", "), strings.Join(values, ", "), in.Query)
+	return insert, allTrue(r.ctx, uri, requires) && prepares(r.ctx, uri, insert)
 }
 
 // keepsValue reports whether a value of one column type is stored in another
@@ -241,26 +261,20 @@ func keepsValue(d dbdialect.Dialect, from, to string) bool {
 		return target != dbdialect.KindUnclassified
 	case dbdialect.KindNumeric:
 		// Not a REAL, which the server and the engine spell differently.
-		exact := from == "NUMERIC" || from == "DECIMAL"
-		return exact && (target == dbdialect.KindNumeric || target == dbdialect.KindDouble || target == dbdialect.KindText)
+		return isExactNumeric(from) && (target == dbdialect.KindNumeric || target == dbdialect.KindDouble || target == dbdialect.KindText)
 	default:
 		return false
 	}
 }
 
-func quoteIdents(d dbdialect.Dialect, names []string) string {
+func isExactNumeric(typ string) bool { return typ == "NUMERIC" || typ == "DECIMAL" }
+
+func quoteIdents(d dbdialect.Dialect, names []string) []string {
 	quoted := make([]string, len(names))
 	for i, name := range names {
 		quoted[i] = d.QuoteIdent(name)
 	}
-	return strings.Join(quoted, ", ")
-}
-
-// insertFromTableRef is the statement that writes a reference to a table.
-func insertFromTableRef(d dbdialect.Dialect, table string, in *TableRef) string {
-	columns := quoteIdents(d, in.Columns)
-	return fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM (%s) AS brokoli_pushdown",
-		d.QuoteQualifiedIdent(table), columns, columns, in.Query)
+	return quoted
 }
 
 // prepares reports whether the server accepts a statement, without running it.
@@ -366,7 +380,8 @@ func allTrue(ctx context.Context, uri string, queries []string) bool {
 // runSinkDBFromTableRef writes a reference's rows straight into the sink's
 // table with one statement, and returns how many rows the server reported.
 func (r *Runner) runSinkDBFromTableRef(node models.Node, in *TableRef, attempt int) (int64, bool, error) {
-	if !r.sinkAcceptsTableRef(node, in) {
+	insert, ok := r.sinkStatement(node, in)
+	if !ok {
 		return 0, false, nil
 	}
 	uri, _ := node.Config["uri"].(string)
@@ -377,7 +392,6 @@ func (r *Runner) runSinkDBFromTableRef(node models.Node, in *TableRef, attempt i
 		return 0, false, nil
 	}
 	target := d.QuoteQualifiedIdent(table)
-	insert := insertFromTableRef(d, table, in)
 
 	driver, dsn, err := DetectDriver(uri)
 	if err != nil {
