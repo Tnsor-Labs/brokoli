@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
@@ -105,7 +106,7 @@ type NodeExecutor interface {
 // types without requiring the pipeline author to hand-set Capabilities.
 //
 // Only pkg/plugins.Manager implements this today, mapping a plugin
-// manifest's declared Kind ("source"/"sink"/"transform") to capability
+// manifest's declared Kind ("source"/"sink"/"transform"/"action") to capability
 // tags. A NodeExecutor that doesn't implement this interface is simply
 // skipped by callers that consult it — e.g. the enterprise Kubernetes
 // executor, which dispatches existing built-in node types rather than
@@ -197,6 +198,11 @@ type ExecutionContext struct {
 	// given to it must not be in ExecutionResult.Logs too. Nil: there is only
 	// ExecutionResult.Logs.
 	Log func(line string)
+
+	// Connection returns a saved connection of the pipeline's workspace with
+	// its credentials, which are hidden from what the run records. Nil: this
+	// host has no saved connections.
+	Connection func(connID string) (*models.Connection, error)
 
 	// Attempt mirrors models.NodeRun.Attempt / models.ExecutionAttempt.Attempt:
 	// 0 for the first try, 1+ for retries of this node within the run.

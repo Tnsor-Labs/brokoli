@@ -37,7 +37,7 @@ func (r *Runner) executorFor(t models.NodeType) extensions.NodeExecutor {
 }
 
 func (r *Runner) executorCall(ctx context.Context, node models.Node, exec extensions.NodeExecutor, input *common.DataSet, attempt int, idempotencyKey string) extensions.ExecutionContext {
-	return extensions.ExecutionContext{
+	call := extensions.ExecutionContext{
 		RunID:      r.run.ID,
 		NodeID:     node.ID,
 		NodeType:   string(node.Type),
@@ -59,6 +59,12 @@ func (r *Runner) executorCall(ctx context.Context, node models.Node, exec extens
 		// extensions.ExecutionContext's doc comment.
 		Context: ctx,
 	}
+	if r.connResolver != nil {
+		call.Connection = func(connID string) (*models.Connection, error) {
+			return r.connResolver.ResolveConnectionScoped(connID, r.credScope(node.ID))
+		}
+	}
+	return call
 }
 
 // howRead are the settings of a node that say how the engine runs it.

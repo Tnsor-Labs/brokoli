@@ -138,7 +138,7 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 		hasInput[e.To] = true
 	}
 	if !slices.ContainsFunc(p.Nodes, func(n models.Node) bool {
-		return nodeIsSourceCapable(n, executors) || runsWithoutInput(n) && !hasInput[n.ID]
+		return nodeIsSourceCapable(n, executors) || runsWithoutInput(n, executors) && !hasInput[n.ID]
 	}) {
 		ve.Add("Pipeline must start with a node that needs no input (source_file, source_api, source_db, dbt, migrate, call, task, code, bash or wait)")
 	}
@@ -440,14 +440,28 @@ func functionRefConfigError(cfg map[string]any, kind string) string {
 
 // runsWithoutInput reports whether the node can run although no edge leads to
 // it. It is not a source, which refuses such an edge.
-func runsWithoutInput(n models.Node) bool {
+func runsWithoutInput(n models.Node, executors []extensions.NodeExecutor) bool {
 	switch n.Type {
 	case models.NodeTypeCode, models.NodeTypeBash, models.NodeTypeWait, models.NodeTypeCall:
 		return true
 	case models.NodeTypeTask:
 		return !taskDeclaresInput(n)
 	}
-	return false
+	caps, _ := declaredCapabilities(n.Type, executors)
+	return slices.Contains(caps, models.CapabilityAction)
+}
+
+// declaredCapabilities are what the executor of a node type says it is. It
+// reports whether one knows the type.
+func declaredCapabilities(nodeType models.NodeType, executors []extensions.NodeExecutor) ([]string, bool) {
+	for _, exec := range executors {
+		if declarer, ok := exec.(extensions.NodeKindDeclarer); ok {
+			if caps, found := declarer.DeclaredCapabilities(string(nodeType)); found {
+				return caps, true
+			}
+		}
+	}
+	return nil, false
 }
 
 // taskDeclaresInput reports whether the task's interface has the input port
@@ -490,15 +504,7 @@ func nodeIsSourceCapable(n models.Node, executors []extensions.NodeExecutor) boo
 	if len(n.Capabilities) > 0 {
 		return slices.Contains(n.Capabilities, models.CapabilitySource)
 	}
-	for _, exec := range executors {
-		declarer, ok := exec.(extensions.NodeKindDeclarer)
-		if !ok {
-			continue
-		}
-		caps, found := declarer.DeclaredCapabilities(string(n.Type))
-		if !found {
-			continue
-		}
+	if caps, found := declaredCapabilities(n.Type, executors); found {
 		return slices.Contains(caps, models.CapabilitySource)
 	}
 	switch n.Type {
