@@ -138,8 +138,8 @@ func runAddColumnDifferential(t *testing.T, db *sql.DB, uri, dialect, decimal, e
 				nulls++
 				continue
 			}
-			x, isNumber := toAggFloat(a)
-			y, alsoNumber := toAggFloat(b)
+			x, isNumber := toFloat(a)
+			y, alsoNumber := toFloat(b)
 			same := math.Float64bits(x) == math.Float64bits(y) || math.IsNaN(x) && math.IsNaN(y)
 			if !isNumber || !alsoNumber || !same {
 				t.Errorf("%s\n  on %v %v %v %v: engine %v, database %v", rule.Expression,

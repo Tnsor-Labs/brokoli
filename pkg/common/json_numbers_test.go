@@ -10,7 +10,7 @@ const bigID = int64(9007199254740993)
 // turns every number into a float64: an id above 2^53 changed value, and
 // the row carried a float for what the document wrote as an integer. An
 // integer now decodes to an exact int64, and only a number with a fraction
-// or exponent, or one too large for int64, becomes a float64.
+// or exponent, or one too large for a uint64, becomes a float64.
 func TestParseJSONDataKeepsIntegersExact(t *testing.T) {
 	cases := map[string]string{
 		"array of objects": `[{"id": 9007199254740993, "price": 1.5, "tags": {"n": 9007199254740993}}]`,
@@ -72,6 +72,10 @@ func TestDecodeJSONValueNumbers(t *testing.T) {
 		{`1.5`, 1.5},
 		{`1e3`, 1000.0},
 		{`99999999999999999999`, 1e20},
+		{`9223372036854775808`, uint64(1 << 63)},
+		{`18446744073709551615`, uint64(1<<64 - 1)},
+		{`18446744073709551616`, 0x1p64},
+		{`-9223372036854775809`, -0x1p63},
 	}
 	for _, c := range cases {
 		got, err := DecodeJSONValue([]byte(c.in))

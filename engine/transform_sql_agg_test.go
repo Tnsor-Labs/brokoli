@@ -125,7 +125,7 @@ func runAggregateDifferentialCorpus(t *testing.T, uri, dialectName string) {
 			rules: []TransformRule{{Type: "aggregate", GroupBy: []string{"city"},
 				AggFields: []AggField{{Function: "min", Column: "name"}}}},
 			wantCompiled: false,
-			why:          "toAggFloat skips values that do not parse; a SQL cast would error on the first one",
+			why:          "toFloat skips values that do not parse; a SQL cast would error on the first one",
 		},
 		{
 			name: "a rule after the aggregate is refused",
@@ -297,8 +297,8 @@ func TestSumOfLargeIntegersMatchesTheDatabase(t *testing.T) {
 			numbers := func(rows []common.DataRow) map[any][2]float64 {
 				out := map[any][2]float64{}
 				for _, r := range rows {
-					sum, _ := toAggFloat(r["sum_v"])
-					avg, _ := toAggFloat(r["avg_v"])
+					sum, _ := toFloat(r["sum_v"])
+					avg, _ := toFloat(r["avg_v"])
 					out[r["grp"]] = [2]float64{sum, avg}
 				}
 				return out

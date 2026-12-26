@@ -57,6 +57,14 @@ reconstruct from git archaeology.
 - **A decimal goes into an integer column of PostgreSQL when it is a whole number.** `3.00`
   was refused. `2.55` still is, and the database no longer rounds it when it makes the copy.
   #1271. _hc12r_
+- **A `BIGINT UNSIGNED` of MySQL and every integer of ClickHouse count as numbers.** In rows
+  that came straight from such a source, `sum` and `avg` were 0, a calculation in an
+  `add_column` gave null, and a `min`, `max` or `range` quality check passed whatever the
+  values were, all without an error. In ClickHouse only `Int64` was right. **If you have one
+  of these rules on such a column, check its earlier results.** #1272. _hc12r_
+- **A `BIGINT UNSIGNED` above 2^63 keeps its digits.** The engine rounded it, or failed to
+  write it, once the rows had been stored between two nodes or passed through a `code` node.
+  #1272. _hc12r_
 - **Whole numbers past 2^53 and bytes reach another worker unchanged.** With
   `BROKOLI_INSTANCE_DISPATCH=1`, the items of a mapped `code` node, and the input of a task
   of up to 10,000 rows, are sent inside the job. There an id such as `9007199254740993`

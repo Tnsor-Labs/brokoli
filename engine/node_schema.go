@@ -358,7 +358,7 @@ func expressionChild(expr map[string]any, key string) map[string]any {
 // depends on what the engine's own aggregation actually returns.
 //
 // Group keys are copied from a representative row, so they keep their type.
-// sum and avg push every value through toAggFloat and return a float64.
+// sum and avg push every value through toFloat and return a float64.
 // min and max do too while every value is a number -- even over an integer
 // or an exact decimal column, so declaring that they "keep the column's
 // type" would produce DDL the values no longer fit. Over a date, a time, a

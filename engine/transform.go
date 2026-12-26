@@ -710,26 +710,3 @@ func aggregate(r TransformRule, ds *common.DataSet) error {
 	*ds = *state.finalize()
 	return nil
 }
-
-func toAggFloat(v any) (float64, bool) {
-	if v == nil {
-		return 0, false
-	}
-	switch val := v.(type) {
-	case float64:
-		return val, true
-	case float32:
-		return float64(val), true
-	case int:
-		return float64(val), true
-	case int64:
-		return float64(val), true
-	case string:
-		f, err := strconv.ParseFloat(val, 64)
-		return f, err == nil
-	case common.Binary:
-		return toAggFloat(string(val))
-	default:
-		return 0, false
-	}
-}

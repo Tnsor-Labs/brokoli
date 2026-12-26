@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -87,8 +88,9 @@ func MergeKeyOrder(order map[string]int, raw []byte) {
 // integers exact. json.Unmarshal into any makes every number a
 // float64, which changes any integer above 2^53 (an id, a cursor) and
 // gives a row a float for what the document wrote as an integer. Here an
-// integer that fits becomes an int64; any other number becomes a float64,
-// as before. Like json.Unmarshal, it refuses anything after the value.
+// integer that fits becomes an int64, or a uint64 when only that holds it;
+// any other number becomes a float64, as before. Like json.Unmarshal, it
+// refuses anything after the value.
 func DecodeJSONValue(data []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -102,7 +104,8 @@ func DecodeJSONValue(data []byte) (any, error) {
 	return NormalizeJSONNumbers(v), nil
 }
 
-// NormalizeJSONNumbers replaces json.Number values with int64 or float64,
+// NormalizeJSONNumbers replaces json.Number values with int64, uint64 for a
+// whole number that only fits there (a BIGINT UNSIGNED of MySQL), or float64,
 // recursing into the maps and slices a JSON or array column decodes into so a
 // nested number is not left as a json.Number for a type switch to miss.
 func NormalizeJSONNumbers(v any) any {
@@ -113,6 +116,9 @@ func NormalizeJSONNumbers(v any) any {
 		// allowed to become a float.
 		if i, err := val.Int64(); err == nil {
 			return i
+		}
+		if u, err := strconv.ParseUint(val.String(), 10, 64); err == nil {
+			return u
 		}
 		if f, err := val.Float64(); err == nil {
 			return f

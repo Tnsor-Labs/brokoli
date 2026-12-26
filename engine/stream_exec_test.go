@@ -173,7 +173,7 @@ func TestStreamTransformToRef_EquivalentToBatchTransform(t *testing.T) {
 // float64 that is integral comes back as an int64.
 //
 // That distinction is invisible to everything downstream — the CSV and COPY
-// renderers produce identical text for both, toAggFloat accepts both, and a
+// renderers produce identical text for both, toFloat accepts both, and a
 // "number" type assertion matches both — so comparing Go types here would
 // assert something no pipeline can observe, and would have to be weakened the
 // first time a real fixture contained a round number.
@@ -631,7 +631,7 @@ func TestStreamAggregation_EquivalentToBatch(t *testing.T) {
 			for i := range 3200 {
 				var mixed any = float64(i)
 				if i%3 == 0 {
-					mixed = "not-a-number" // exercised the toAggFloat-rejected path
+					mixed = "not-a-number" // exercised the toFloat-rejected path
 				}
 				in.Rows = append(in.Rows, common.DataRow{
 					"id": float64(i), "region": fmt.Sprintf("r%d", i%5),
@@ -684,8 +684,8 @@ func TestStreamAggregation_EquivalentToBatch(t *testing.T) {
 					sv, bv := streamedDS.Rows[i][col], batchDS.Rows[i][col]
 					// count is int in batch; the NDJSON round-trip makes it
 					// float64 — compare numerically.
-					sf, sok := toAggFloat(sv)
-					bf, bok := toAggFloat(bv)
+					sf, sok := toFloat(sv)
+					bf, bok := toFloat(bv)
 					if sok && bok {
 						if sf != bf {
 							t.Fatalf("row %d col %s: streamed=%v batch=%v", i, col, sv, bv)
