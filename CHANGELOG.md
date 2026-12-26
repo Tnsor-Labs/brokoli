@@ -18,6 +18,9 @@ reconstruct from git archaeology.
   declared with at most 38 digits. The condition of an `if` can compare numbers, ask whether
   one is null, and use `and`, `or` and `not`. Until now one of these moved the whole transform
   to the engine. #331. _hc12r_
+- **A calculated number or an average that goes into a `numeric` column can stay in the
+  database** on PostgreSQL 12 or newer, as can a copy of a `double precision` column into one.
+  Until now only a `double precision` column could take them there. #331. _hc12r_
 - **`round` of an `add_column` runs in the database** on PostgreSQL 12 or newer, with a fixed
   number of places from 0 to 15. MySQL drops digits when it makes a decimal of a double, so
   there it stays in the engine. #331. _hc12r_
