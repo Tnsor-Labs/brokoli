@@ -130,21 +130,6 @@ func TestDecodeOracleNumber(t *testing.T) {
 	}
 }
 
-// Oracle has earned reads only: every write mode is refused by name, before
-// any statement is generated.
-func TestOracleWritesAreRefused(t *testing.T) {
-	for _, mode := range []string{"", ModeAppend, ModeOverwrite, "replace", ModeUpsert, "create_table"} {
-		err := RefuseUnearnedWrite("oracle://u:p@h:1521/svc", mode)
-		if err == nil || !strings.Contains(err.Error(), "Oracle connections are read-only") {
-			t.Errorf("mode %q: err = %v, want the read-only refusal", mode, err)
-		}
-	}
-	// The control: the refusal is Oracle's, not every backend's.
-	if err := RefuseUnearnedWrite("postgres://u:p@h/db", ModeAppend); err != nil {
-		t.Errorf("postgres append refused: %v", err)
-	}
-}
-
 func TestDatabricksDSNIsAcceptedByDriver(t *testing.T) {
 	driver, dsn, err := DetectDriver("databricks://token:p%40ss@workspace.cloud.databricks.com:443/sql/1.0/warehouses/wh")
 	if err != nil {

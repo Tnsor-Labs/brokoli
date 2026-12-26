@@ -60,6 +60,11 @@ type WriteSyntax struct {
 	KeyTextType string
 	// KeyBinaryType is the same for a column of bytes.
 	KeyBinaryType string
+	// UpperCaseNames says that a name without quotes is upper case, so the
+	// table that a person calls orders is ORDERS.
+	UpperCaseNames bool
+	// EmptyIsNull says that an empty text, or no bytes, is stored as NULL.
+	EmptyIsNull bool
 }
 
 // StatementWriter is the write-vocabulary capability. Every registered
@@ -127,6 +132,21 @@ func (sqlserver) WriteSyntax() WriteSyntax {
 			"INTEGER": "INT", "BIGINT": "BIGINT", "FLOAT": "FLOAT", "BOOLEAN": "BIT",
 			"TEXT": "NVARCHAR(MAX)", "TIMESTAMP": "DATETIME2", "BINARY": "VARBINARY(MAX)"},
 		TSLayout: "2006-01-02 15:04:05.9999999", TSUTC: true,
+	}
+}
+
+// Oracle. A TEXT is a VARCHAR2 rather than a CLOB, which cannot be compared,
+// sorted or grouped by. A longer value fails the write, and is not cut.
+func (oracle) WriteSyntax() WriteSyntax {
+	return WriteSyntax{
+		QuoteChar: `"`, StrQuote: "'", Terminator: ";",
+		BoolTrue: "1", BoolFalse: "0",
+		TypeMap: map[string]string{
+			"INTEGER": "NUMBER(19)", "BIGINT": "NUMBER(19)", "FLOAT": "BINARY_DOUBLE", "BOOLEAN": "NUMBER(1)",
+			"TEXT": "VARCHAR2(4000)", "TIMESTAMP": "TIMESTAMP(6)", "BINARY": "BLOB"},
+		TSLayout: "2006-01-02 15:04:05.999999", TSUTC: true,
+		KeyTextType: "VARCHAR2(255 CHAR)", KeyBinaryType: "RAW(255)",
+		UpperCaseNames: true, EmptyIsNull: true,
 	}
 }
 

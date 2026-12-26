@@ -1,15 +1,14 @@
-# Reading from Oracle
+# Oracle
 
-Database nodes can read from Oracle through an `oracle` connection. The
-driver is [go-ora](https://github.com/sijms/go-ora), a pure-Go
+Database nodes read from Oracle and write to it through an `oracle`
+connection. The driver is [go-ora](https://github.com/sijms/go-ora), a pure-Go
 implementation of Oracle's network protocol. It needs no Oracle Instant
 Client and no CGO, so the single static binary keeps working on every
 release target.
 
-**Oracle is read-only in this build.** `source_db`, `migrate` sources and
-**Test connection** work against it. Writes (`sink_db`, or an Oracle
-`migrate` destination) are refused by name, in every mode. See
-[Why writes are refused](#why-writes-are-refused).
+`source_db`, `sink_db`, `migrate` in both directions and **Test connection**
+work against it. Writes append, overwrite or upsert, and can create the table:
+see [Writing to Oracle](#writing-to-oracle).
 
 - [Connection configuration](#connection-configuration)
 - [Reading through the native driver (experimental)](#reading-through-the-native-driver-experimental)
@@ -19,7 +18,7 @@ release target.
 - [How values come back](#how-values-come-back)
 - [Column names](#column-names)
 - [Large results](#large-results)
-- [Why writes are refused](#why-writes-are-refused)
+- [Writing to Oracle](#writing-to-oracle)
 - [Testing the connection](#testing-the-connection)
 - [Security](#security)
 - [Testing against Oracle Database Free](#testing-against-oracle-database-free)
@@ -166,40 +165,127 @@ Oracle in batches and holds one batch at a time, with the same value
 decoding. The integration tests read a 2,500-row result in 1,000-row batches
 and check every value.
 
-A `migrate` node can read from Oracle and write to a backend that accepts
-writes, for example Oracle into PostgreSQL. Destination columns are matched
+A `migrate` node can read from Oracle and write to another database, for
+example Oracle into PostgreSQL. Destination columns are matched
 by name, so alias the source columns to the destination's names. For a
 lower-case PostgreSQL table, quote them, as in
 `SELECT order_id AS "order_id" FROM sales.orders`. Otherwise the load
 fails with `column "ORDER_ID" ... does not exist`.
 
-## Why writes are refused
+## Writing to Oracle
 
-Brokoli's shared statement writer generates SQL that Oracle rejects or
-misreads:
+```python
+from brokoli import Pipeline, sink_db, source_db
 
-- **Multi-row inserts.** `INSERT ... VALUES (...), (...)` only exists from
-  Oracle 23ai. Earlier versions reject every batch.
-- **Types.** `CREATE TABLE` would use `TEXT` and `BOOLEAN`. Oracle has no
-  `TEXT`, and no `BOOLEAN` column type before 23ai.
-- **Overwrite.** `TRUNCATE` is DDL in Oracle and commits immediately. A load
-  that failed after it would leave the table empty, with nothing to roll
-  back.
-- **Names.** The writer quotes identifiers. A quoted lower-case name in
-  Oracle is a different table from the upper-case one an Oracle user created
-  without quotes.
+with Pipeline("Orders to the ERP") as pipeline:
+    orders = source_db(
+        "Read orders",
+        query="SELECT order_id, amount, created_at FROM orders",
+        conn_id="shop-postgres",
+    )
+    sink_db(
+        "Write orders",
+        input=orders,
+        table="sales.orders",
+        mode="upsert",
+        key_columns=["order_id"],
+        create_table=True,
+        conn_id="erp-oracle",
+    )
+```
 
-Rather than write something wrong, every write is refused by name, whatever
-the mode (`append`, `overwrite`, `upsert`, or `create_table`):
+```typescript
+import { Pipeline } from "@tnsor-labs/brokoli";
 
-- a `sink_db` with an explicit `oracle://` URI fails pipeline validation, so
-  the editor shows it;
-- a `sink_db` or `migrate` destination that reaches Oracle through a
-  `conn_id` fails when the node runs, before anything connects.
+const pipeline = new Pipeline("Orders to the ERP");
+const orders = pipeline.sourceDb("Read orders", {
+  query: "SELECT order_id, amount, created_at FROM orders",
+  connId: "shop-postgres",
+});
+pipeline.sinkDb("Write orders", orders, {
+  table: "sales.orders",
+  mode: "upsert",
+  keyColumns: ["order_id"],
+  createTable: true,
+  connId: "erp-oracle",
+});
+```
 
-The message is `Oracle connections are read-only in this build`. Writing
-to Oracle needs its own statement vocabulary, tested against a server, the
-way the SQL Server and ClickHouse writers were.
+Rows are sent with array binding: one `INSERT` carries the values of 2,000
+rows. Everything a node writes is one transaction.
+
+| Mode | What it does |
+| --- | --- |
+| `append` | Adds the rows. |
+| `overwrite` | Runs `DELETE FROM`, then adds the rows, in one transaction. A load that fails leaves the old rows. `truncate` is ignored, because `TRUNCATE` commits at once in Oracle. |
+| `upsert` | Loads the rows into a private temporary table, then runs one `MERGE` on `key_columns`: a row with the key is updated in the columns that the rows have, and others are inserted. Of the rows with one key the last one wins, or what `dedup_policy` says: `latest`, `first` or `fail`. The table needs no unique key for this. |
+
+An upsert needs Oracle 18c or later, for the private temporary table, and a user
+with the `CREATE TABLE` privilege. The table is visible to that session alone
+and is gone with the transaction.
+
+### Names
+
+`orders` means `ORDERS`, as it does in a query. If the table has a name or a
+column spelled exactly as you write it, that one is taken first, so a table
+created as `"orders"` with quotes can be written to as well. The same goes for
+column names: rows from PostgreSQL with a column `order_id` fill `ORDER_ID`.
+Put the owner before a dot: `sales.orders`.
+
+A column that the table does not have fails the run before anything is written.
+
+### Creating the table
+
+`create_table` makes the table when it is not there, with names in upper case,
+so `SELECT * FROM orders` finds it. A name with a space or another character
+that needs quotes keeps its spelling. The columns get the types that the source
+declares where it can tell, and types that fit the values otherwise:
+
+| Value | Column |
+| --- | --- |
+| Whole number | `NUMBER(5)`, `NUMBER(10)` or `NUMBER(19)` |
+| Decimal | `NUMBER(p,s)`, or `NUMBER` without a declared precision |
+| Double, float | `BINARY_DOUBLE`, `BINARY_FLOAT` |
+| Boolean | `NUMBER(1)`: 1 or 0 |
+| Text | `VARCHAR2(n CHAR)` for a declared length up to 4,000, `VARCHAR2(4000)` without one, `CLOB` for a longer one |
+| Date, timestamp, timestamp with a zone | `DATE`, `TIMESTAMP(6)`, `TIMESTAMP(6) WITH TIME ZONE` |
+| Bytes | `RAW(n)` up to 2,000, else `BLOB` |
+| JSON | `CLOB` |
+
+A time of day and a decimal with more than 38 digits have no such column.
+Create the table yourself and choose how to store them. Do the same for text
+without a declared length that is longer than 4,000 bytes: `VARCHAR2(4000)`
+refuses it, and a `CLOB` column takes it.
+
+With `upsert`, the key columns become the primary key. Creating a table commits
+in Oracle, so a load that then fails leaves the new, empty table behind.
+
+A `migrate` node with `create_table` also adds the columns that the source has
+gained, unless its `drift_policy` says otherwise.
+
+### Values
+
+- Numbers arrive exactly, doubles included. A `NUMBER(p,s)` rounds to its scale,
+  as it does for any statement. A plain `NUMBER` keeps 38 digits, and a value
+  with more of them is refused rather than cut.
+- **An empty text is stored as `NULL`**, and so are zero bytes. Oracle does not
+  tell them apart. An empty key never matches, so an upsert inserts that row each
+  time, or fails on the primary key.
+- A `DATE` or `TIMESTAMP` column gets the time in UTC. A column with a time zone
+  keeps the zone of the value. A text in one of the usual forms, such as
+  `2024-01-02 03:04:05`, is read as a date.
+- A value that the column cannot hold fails the run. Nothing is written then.
+
+### What is refused
+
+| What | Instead |
+| --- | --- |
+| A value over 4,000 bytes for a `CLOB` column, or 2,000 for a `BLOB`, in an `upsert` | A private temporary table has no such columns. Append, or overwrite the table |
+| `migrate` with `cdc`, or `delete_policy` `soft_delete` | Overwrite the table to drop the rows that the source no longer has |
+| `sink_db` after a `sql_generate` node | Give the sink the rows and a table |
+
+A managed sync that sets bad rows aside cannot do that in Oracle: a bad row
+fails the run, and nothing is written.
 
 ## Reading through the native driver (experimental)
 
@@ -230,8 +316,11 @@ reason goes to the server log, with the password removed.
   and ping error before it reaches a run log or the server log.
 - **Driver options** are an allowlist. Wallets are excluded, because they
   would let a connection name a directory on the worker.
-- **Least privilege.** A read-only pipeline needs `CREATE SESSION` and
-  `SELECT` on what it reads, and nothing more.
+- **Least privilege.** A pipeline that reads needs `CREATE SESSION` and
+  `SELECT` on what it reads. One that writes needs `SELECT` and `INSERT` on the
+  table, `UPDATE` for an upsert, `DELETE` for an overwrite, and `CREATE TABLE`
+  for an upsert and for `create_table`, which also needs a quota on the
+  tablespace.
 
 ## Testing against Oracle Database Free
 
@@ -257,11 +346,16 @@ Against the server, the tests cover:
   streaming path, including a multi-batch stream;
 - the column probe;
 - a saved connection read through a real run, keeping a 64-bit value exact;
-- **Test connection** with the right and a wrong password.
+- **Test connection** with the right and a wrong password;
+- writes: difficult values for every column type, 5,000 random doubles, a failed
+  overwrite, upserts with each `dedup_policy`, names with and without quotes,
+  and created tables. The one from PostgreSQL types also needs
+  `BROKOLI_TEST_POSTGRES_URL`.
 
 Without a server, they cover:
 
 - that the driver is compiled in;
 - that connection errors carry no password;
 - the decoding rules;
-- that every write mode is refused, at validation and in a run.
+- that a write mode that does not exist is refused, and that no write goes
+  around the array writer.

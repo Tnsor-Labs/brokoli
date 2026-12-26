@@ -192,7 +192,7 @@ func TestReconcileFailPolicyStopsOnNewColumn(t *testing.T) {
 		t.Errorf("error = %q, want it to name the policy and the new column", r.Error)
 	}
 	// The destination was left untouched: no "city" column added.
-	cols, _ := destTableColumns(context.Background(), dstPath, getDialect("sqlite"), "dst")
+	_, cols, _ := destTableColumns(context.Background(), dstPath, getDialect("sqlite"), "dst")
 	for _, c := range cols {
 		if strings.EqualFold(c, "city") {
 			t.Errorf("city column was added despite the fail policy")
@@ -226,7 +226,7 @@ func TestReconcileIgnorePolicyDropsNewColumn(t *testing.T) {
 		t.Fatalf("run = %+v err=%v, want success under the ignore policy", r, err)
 	}
 	// The destination did NOT gain "city".
-	cols, _ := destTableColumns(context.Background(), dstPath, getDialect("sqlite"), "dst")
+	_, cols, _ := destTableColumns(context.Background(), dstPath, getDialect("sqlite"), "dst")
 	for _, c := range cols {
 		if strings.EqualFold(c, "city") {
 			t.Errorf("city column was added despite the ignore policy")

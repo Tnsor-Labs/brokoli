@@ -413,20 +413,14 @@ func BenchmarkSchemaDiscovery(b *testing.B) {
 // (The bug this guards: createTableFromSourceTypes emitted a plain CREATE
 // for every dialect, so a typed-source upsert sync failed on re-run with
 // "relation already exists".)
-func TestCreateTableHeadForIsIdempotent(t *testing.T) {
+func TestCreateTableHeadIsIdempotent(t *testing.T) {
 	for _, name := range []string{"postgres", "mysql", "sqlite", "clickhouse", "snowflake"} {
-		d, ok := dbdialect.For(name)
-		if !ok {
-			t.Fatalf("no dialect %q", name)
-		}
-		head := createTableHeadFor(d, "t")
+		head := getDialect(name).createTableHead("t")
 		if !strings.Contains(head, "IF NOT EXISTS") {
 			t.Errorf("%s head = %q, want IF NOT EXISTS", name, head)
 		}
 	}
-	if d, ok := dbdialect.For("sqlserver"); ok {
-		if head := createTableHeadFor(d, "t"); !strings.HasPrefix(head, "IF OBJECT_ID(") {
-			t.Errorf("sqlserver head = %q, want OBJECT_ID guard", head)
-		}
+	if head := getDialect("sqlserver").createTableHead("t"); !strings.HasPrefix(head, "IF OBJECT_ID(") {
+		t.Errorf("sqlserver head = %q, want OBJECT_ID guard", head)
 	}
 }

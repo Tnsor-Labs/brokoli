@@ -28,6 +28,11 @@ import (
 // row-data error). node_handlers checks errors.Is for it before that fall-through.
 var errDedupPolicyFail = errors.New("the sync's duplicate-key policy is \"fail\"")
 
+func duplicateKeysError(rows int64, table string) error {
+	return fmt.Errorf("the source has %d row(s) sharing a key with another in this batch for %q, and %w, so the run stopped. "+
+		"De-duplicate the source, or set the policy to keep the first or latest row per key", rows, table, errDedupPolicyFail)
+}
+
 // Writing rows to Postgres with COPY instead of INSERT statements.
 //
 // The statement path renders every value into SQL text: 25,000 rows of
@@ -251,7 +256,7 @@ func copyBatchesToPostgres(ctx context.Context, uri string, cfg SQLGenConfig, co
 					return fmt.Errorf("check for duplicate keys in %s: %w", cfg.Table, err)
 				}
 				if dups > 0 {
-					return fmt.Errorf("the source has %d row(s) sharing a key with another in this batch for %q, and %w, so the run stopped. De-duplicate the source, or set the policy to keep the first or latest row per key", dups, cfg.Table, errDedupPolicyFail)
+					return duplicateKeysError(dups, cfg.Table)
 				}
 			}
 			// Drop every staged row that shares its key with another, keeping

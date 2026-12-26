@@ -13,6 +13,10 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **`sink_db` and `migrate` write to Oracle.** They append, overwrite or upsert, in one transaction,
+  and `create_table` makes the table with the types that the source declares. A name without quotes
+  means its upper case, as in a query. See [docs/oracle.md](docs/oracle.md) for how values are
+  stored and what is refused. #683. _hc12r_
 - **`BROKOLI_BLOB_S3_PREFIX`** keeps the blobs that pods share under a key prefix of their bucket,
   for a bucket with other things in it or credentials that reach only a part of it. _hc12r_
 - **A file on S3 or Azure can be larger than 49 GiB.** `sink_file` sends it in parts of 16 MiB, where

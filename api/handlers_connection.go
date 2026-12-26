@@ -877,7 +877,7 @@ func ConnectionTypes(w http.ResponseWriter, r *http.Request) {
 			"fields":      []string{"host", "port", "schema", "password", "extra"},
 			"hints":       map[string]string{"host": "workspace.cloud.databricks.com (hostname only)", "password": "Personal access token (dapi...)", "schema": "Warehouse HTTP path: /sql/1.0/warehouses/<id>"}},
 		{"type": "oracle", "label": "Oracle", "category": "database", "icon": "connOracle",
-			"description": "Enterprise relational database for mission-critical workloads. Read-only in this build: database nodes can query Oracle, but not write to it",
+			"description": "Enterprise relational database for mission-critical workloads. Reads, and writes in every mode: append, overwrite, upsert",
 			"fields":      []string{"host", "port", "schema", "login", "password", "extra"},
 			"hints":       map[string]string{"port": "1521", "schema": "service name", "extra": `{"ssl": true, "ssl verify": true}`}},
 		{"type": "mssql", "label": "SQL Server", "category": "database", "icon": "connMssql",
