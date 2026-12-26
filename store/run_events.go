@@ -65,7 +65,7 @@ func (s sqlStore) appendEvent(db execQuerier, e *models.RunEvent) error {
 	e.CreatedAt = time.Now().UTC()
 	err = db.QueryRow(rewritePlaceholders(s.dialect, `INSERT INTO run_events (run_id, node_id, attempt, event_type, payload, created_at, schema_version)
 		VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`),
-		e.RunID, sql.NullString{String: e.NodeID, Valid: e.NodeID != ""}, e.Attempt, string(e.EventType), string(payload), s.at(e.CreatedAt), version).
+		e.RunID, sql.NullString{String: e.NodeID, Valid: e.NodeID != ""}, e.Attempt, string(e.EventType), jsonText(payload), s.at(e.CreatedAt), version).
 		Scan(&e.ID)
 	if err != nil {
 		return wrapStoreErr("AppendEvent", e.RunID, err)

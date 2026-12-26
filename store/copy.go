@@ -414,10 +414,7 @@ func (s *copySide) convert(c copyColumn, v any) (any, error) {
 		}
 		return parseTime(text)
 	case c.kind == jsonColumn && isText:
-		return cmp.Or(text, c.fallback), nil
-	case isText:
-		// Postgres text cannot hold a NUL.
-		return strings.ReplaceAll(text, "\x00", ""), nil
+		return jsonText(cmp.Or(text, c.fallback)), nil
 	}
 	return v, nil
 }

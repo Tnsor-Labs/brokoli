@@ -158,8 +158,10 @@ func TestMigrateCopiesEveryColumn(t *testing.T) {
 		t.Errorf("SQLite has the time as %q, %v, which does not sort with the others", created, err)
 	}
 	// What older versions left in SQLite, and what it means in Postgres.
-	execAll(t, fileDB, `UPDATE node_runs SET started_at = ''`, `UPDATE run_events SET payload = ''`, `UPDATE logs SET message = 'x' || char(0)`)
-	execAll(t, fromDB, `UPDATE node_runs SET started_at = NULL`, `UPDATE run_events SET payload = DEFAULT`)
+	execAll(t, fileDB, `UPDATE node_runs SET started_at = ''`, `UPDATE run_events SET payload = ''`, `UPDATE logs SET message = 'x' || char(0)`,
+		`UPDATE node_previews SET rows = '[{"a": "x\u0000", "b": "\\u0000"}]'`)
+	execAll(t, fromDB, `UPDATE node_runs SET started_at = NULL`, `UPDATE run_events SET payload = DEFAULT`,
+		`UPDATE logs SET message = 'x' || chr(65533)`, `UPDATE node_previews SET rows = '[{"a": "x\ufffd", "b": "\\u0000"}]'`)
 	if _, err := store.CopyAll(ctx, file, back, store.CopyOptions{}); err != nil {
 		t.Fatal(err)
 	}
