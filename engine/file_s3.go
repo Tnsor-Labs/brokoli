@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -87,21 +86,11 @@ func S3FileConfigFromExtra(extra string) (S3FileConfig, error) {
 		}
 	}
 	if value, ok := raw["max_download_bytes"]; ok {
-		switch v := value.(type) {
-		case float64:
-			if v < 1 || v != float64(int64(v)) {
-				return S3FileConfig{}, fmt.Errorf("S3 max_download_bytes must be a positive whole number")
-			}
-			cfg.MaxDownloadBytes = int64(v)
-		case string:
-			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-			if err != nil || n < 1 {
-				return S3FileConfig{}, fmt.Errorf("S3 max_download_bytes must be a positive whole number")
-			}
-			cfg.MaxDownloadBytes = n
-		default:
+		n, err := positiveWholeNumber(value)
+		if err != nil {
 			return S3FileConfig{}, fmt.Errorf("S3 max_download_bytes must be a positive whole number")
 		}
+		cfg.MaxDownloadBytes = n
 	}
 	return cfg, nil
 }
@@ -139,6 +128,8 @@ type s3FileClient struct {
 	client *s3.Client
 	bucket string
 	limit  int64
+	// partSize is that of an upload.
+	partSize int64
 }
 
 func newS3FileClient(ctx context.Context, conn *models.Connection) (*s3FileClient, error) {
@@ -165,7 +156,7 @@ func newS3FileClient(ctx context.Context, conn *models.Connection) (*s3FileClien
 		}
 		options.UsePathStyle = cfg.UsePathStyle
 	})
-	return &s3FileClient{client: client, bucket: cfg.Bucket, limit: cfg.MaxDownloadBytes}, nil
+	return &s3FileClient{client: client, bucket: cfg.Bucket, limit: cfg.MaxDownloadBytes, partSize: defaultPartSize}, nil
 }
 
 func (c *s3FileClient) checkBucket(ctx context.Context) error {
@@ -243,10 +234,12 @@ func (c *s3FileClient) upload(ctx context.Context, key string, write func(io.Wri
 	}
 	return uploadWritten(write, func(body io.Reader) error {
 		//lint:ignore SA1019 moving to feature/s3/transfermanager is a change of its own
-		uploader := manager.NewUploader(c.client)
+		uploader := manager.NewUploader(c.client, func(u *manager.Uploader) {
+			u.PartSize, u.Concurrency = c.partSize, partsInFlight
+		})
 		//lint:ignore SA1019 moving to feature/s3/transfermanager is a change of its own
 		_, err := uploader.Upload(ctx, &s3.PutObjectInput{
-			Bucket: aws.String(c.bucket), Key: aws.String(key), Body: body,
+			Bucket: aws.String(c.bucket), Key: aws.String(key), Body: inParts(body, c.partSize, maxS3Parts),
 		})
 		if err != nil {
 			return fmt.Errorf("upload S3 object %q: %w", key, err)

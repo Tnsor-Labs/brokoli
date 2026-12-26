@@ -10,7 +10,7 @@ import (
 
 var errNoAzureBlob = errDriverOmitted("azure_blob")
 
-func newAzureBlobTransport(*models.Connection, string) (fileTransport, error) {
+func newAzureBlobTransport(*models.Connection, string, int64) (fileTransport, error) {
 	return nil, errNoAzureBlob
 }
 

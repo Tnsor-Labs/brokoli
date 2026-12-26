@@ -74,6 +74,10 @@ func (r *Runner) openFileTransport(ctx context.Context, node models.Node) (fileT
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	partSize, err := uploadPartSize(node)
+	if err != nil {
+		return nil, err
+	}
 	switch conn.Type {
 	case models.ConnTypeSFTP:
 		client, err := r.openFileConnection(ctx, node)
@@ -86,9 +90,10 @@ func (r *Runner) openFileTransport(ctx context.Context, node models.Node) (fileT
 		if err != nil {
 			return nil, fmt.Errorf("conn_id %q: %w", connID, err)
 		}
+		client.partSize = partSize
 		return &s3Transport{client: client, connID: connID}, nil
 	case models.ConnTypeAzureBlob:
-		return newAzureBlobTransport(conn, connID)
+		return newAzureBlobTransport(conn, connID, partSize)
 	case models.ConnTypeGCS:
 		return newGCSTransport(ctx, conn, r.googleAuthFor(conn, node), connID)
 	default:

@@ -15,6 +15,9 @@ reconstruct from git archaeology.
 
 - **`BROKOLI_BLOB_S3_PREFIX`** keeps the blobs that pods share under a key prefix of their bucket,
   for a bucket with other things in it or credentials that reach only a part of it. _hc12r_
+- **A file on S3 or Azure can be larger than 49 GiB.** `sink_file` sends it in parts of 16 MiB, where
+  it was 5 MiB for S3 and 1 MiB for Azure, which allows 156 GiB on S3 and 781 GiB on Azure.
+  `part_size_mb` on the node, up to 1024, allows more. #1293. _hc12r_
 
 ### Fixed
 

@@ -1,5 +1,3 @@
-//go:build !no_drivers && (!no_azblob || !no_gcs)
-
 package engine
 
 import (
@@ -8,21 +6,24 @@ import (
 	"strings"
 )
 
-// positiveWholeNumber reads a setting that JSON may carry as a number or as
-// text.
+// positiveWholeNumber reads a setting that may be a number, of JSON or YAML,
+// or text.
 func positiveWholeNumber(value any) (int64, error) {
+	var n int64
 	switch v := value.(type) {
+	case int:
+		n = int64(v)
 	case float64:
-		if v < 1 || v != float64(int64(v)) {
-			return 0, errors.New("not a positive whole number")
+		if v == float64(int64(v)) {
+			n = int64(v)
 		}
-		return int64(v), nil
 	case string:
-		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-		if err != nil || n < 1 {
-			return 0, errors.New("not a positive whole number")
+		if parsed, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+			n = parsed
 		}
-		return n, nil
 	}
-	return 0, errors.New("not a positive whole number")
+	if n < 1 {
+		return 0, errors.New("not a positive whole number")
+	}
+	return n, nil
 }

@@ -151,6 +151,11 @@ interpolation supported by the file-node IR still applies before execution.
   removed when the node finishes. A source never changes or deletes a blob.
 - **`sink_file`** streams its output as a block blob. It never holds the
   whole output in memory, on the batch path or the streaming one.
+- **The size of a file.** It goes up in blocks of 16 MiB, up to three at once,
+  so an upload takes up to 48 MiB of memory. Azure accepts 50,000 blocks,
+  which is a file of 781 GiB. For a larger one, set `part_size_mb` on the
+  node, from 5 to 1024. The run fails with a message that names the setting
+  when a file does not fit.
 - **A failed write leaves nothing behind.** Blocks are staged and committed
   only after the node's output has been written to the end. If the write
   fails part way, nothing is committed: no new blob appears, and an existing
