@@ -25,6 +25,9 @@ reconstruct from git archaeology.
   million rows of six columns, the part that runs in Python takes 23 to 36% less time: a loop
   over the rows spends less on each row that is not edited, and the rows of a list are written
   in groups. What a script sees and returns is the same. #330. _hc12r_
+- **A `code` node gets a large input from the server faster.** When the rows are kept in the
+  Arrow format, the server writes the file that the script reads straight from their columns,
+  in about a sixth of the time. It used to build a map for every row first. #330. _hc12r_
 
 ### Fixed
 
