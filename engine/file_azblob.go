@@ -5,7 +5,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -292,35 +291,13 @@ func (c *azureBlobFileClient) upload(ctx context.Context, blobName string, write
 	if blobName == "" {
 		return 0, fmt.Errorf("Azure Blob name is required")
 	}
-	reader, writer := io.Pipe()
-	result := make(chan error, 1)
-	go func() {
-		_, err := c.container.NewBlockBlobClient(blobName).UploadStream(ctx, reader, nil)
-		// Unblock the writer if the upload stopped reading early.
-		_ = reader.CloseWithError(err)
-		result <- err
-	}()
-
-	counted := &countingWriter{w: writer}
-	writeErr := write(counted)
-	if writeErr != nil {
-		_ = writer.CloseWithError(writeErr)
-	} else {
-		_ = writer.Close()
-	}
-	uploadErr := <-result
-	// Which failure is the cause decides the message. When the node's own
-	// write failed, UploadStream stops on that same error from the pipe,
-	// so it is reported as the node's. When the service failed first, the
-	// write then fails on the closed pipe, and reporting that would bury
-	// the service's reason -- a refused key, a missing container.
-	if writeErr != nil && (uploadErr == nil || errors.Is(uploadErr, writeErr)) {
-		return 0, writeErr
-	}
-	if uploadErr != nil {
-		return 0, fmt.Errorf("upload Azure blob %q: %w", blobName, explainAzureError(uploadErr))
-	}
-	return counted.n, nil
+	return uploadWritten(write, func(body io.Reader) error {
+		_, err := c.container.NewBlockBlobClient(blobName).UploadStream(ctx, body, nil)
+		if err != nil {
+			return fmt.Errorf("upload Azure blob %q: %w", blobName, explainAzureError(err))
+		}
+		return nil
+	})
 }
 
 // version is the blob's ETag, or "" when there is no blob.
