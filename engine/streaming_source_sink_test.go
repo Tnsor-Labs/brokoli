@@ -147,7 +147,7 @@ func TestSinkStreamConfigMatchesRunSinkDB(t *testing.T) {
 		Table:       "staging.t",
 		Mode:        "overwrite",
 		KeyColumns:  configStringSlice(node.Config["key_columns"]),
-		CreateTable: configBool(node.Config["create_table"]),
+		CreateTable: boolConfig(node.Config["create_table"]),
 	}
 	if fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {
 		t.Fatalf("config drift between the streamed and batch paths:\n got %+v\nwant %+v", got, want)

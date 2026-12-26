@@ -439,7 +439,7 @@ func (r *Runner) schemaCarryWanted() bool {
 		return false
 	}
 	for _, n := range r.pipe.Nodes {
-		if n.Type == models.NodeTypeSinkDB && configBool(n.Config["create_table"]) {
+		if n.Type == models.NodeTypeSinkDB && boolConfig(n.Config["create_table"]) {
 			return true
 		}
 	}

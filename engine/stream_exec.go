@@ -795,8 +795,8 @@ func sinkStreamConfig(node models.Node) (string, SQLGenConfig, bool) {
 		Mode:        mode,
 		KeyColumns:  configStringSlice(node.Config["key_columns"]),
 		DedupPolicy: getStr(node.Config, "dedup_policy"),
-		CreateTable: configBool(node.Config["create_table"]),
-		Truncate:    configBool(node.Config["truncate"]),
+		CreateTable: boolConfig(node.Config["create_table"]),
+		Truncate:    boolConfig(node.Config["truncate"]),
 		TableEngine: tableEngine,
 	}
 	_, ok := bulkWriterFor(cfg)
