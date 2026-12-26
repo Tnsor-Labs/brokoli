@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2/lib/column"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
@@ -178,7 +177,7 @@ func (c clickhouseColumn) nested(v any) (any, error) {
 		}
 		return out, nil
 	case c.key != nil && value.Kind() == reflect.Map:
-		out := make(clickhouseMap, 0, value.Len())
+		out := make(clickhouseMap, value.Len())
 		for entries := value.MapRange(); entries.Next(); {
 			key, err := c.key(entries.Key().Interface())
 			if err != nil {
@@ -190,29 +189,27 @@ func (c clickhouseColumn) nested(v any) (any, error) {
 			}
 			out.Put(key, item)
 		}
-		return &out, nil
+		return out, nil
 	}
 	return nil, c.refuse(v, "it is of another kind")
 }
 
-// clickhouseMap has the keys and values of a map. The driver takes a Go map
-// only when its type is exactly the column's, which no map from JSON has.
-type clickhouseMap [][2]any
+// clickhouseMap is a map as the driver's OrderedMap, which it writes entry by
+// entry. It takes a Go map only when its type is exactly the column's, which no
+// map from JSON has.
+type clickhouseMap map[any]any
 
-var _ column.IterableOrderedMap = (*clickhouseMap)(nil)
+func (m clickhouseMap) Get(key any) (any, bool) { v, ok := m[key]; return v, ok }
+func (m clickhouseMap) Put(key, value any)      { m[key] = value }
 
-func (m *clickhouseMap) Put(key, value any) { *m = append(*m, [2]any{key, value}) }
-
-func (m *clickhouseMap) Iterator() column.MapIterator { return &clickhouseMapIterator{entries: *m} }
-
-type clickhouseMapIterator struct {
-	entries clickhouseMap
-	next    int
+func (m clickhouseMap) Keys() <-chan any {
+	keys := make(chan any, len(m))
+	for key := range m {
+		keys <- key
+	}
+	close(keys)
+	return keys
 }
-
-func (i *clickhouseMapIterator) Next() bool { i.next++; return i.next <= len(i.entries) }
-func (i *clickhouseMapIterator) Key() any   { return i.entries[i.next-1][0] }
-func (i *clickhouseMapIterator) Value() any { return i.entries[i.next-1][1] }
 
 // refuse says that a value cannot be converted for the column.
 func (c clickhouseColumn) refuse(v any, why string) error {

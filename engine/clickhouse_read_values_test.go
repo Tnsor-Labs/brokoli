@@ -3,6 +3,7 @@ package engine
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -128,8 +129,8 @@ func TestClickHouseConvertsEachOfAList(t *testing.T) {
 		{"Array(UInt8)", map[string]any{"a": int64(1)}, "it is of another kind"},
 		{"Map(String, UInt8)", []any{int64(1)}, "it is of another kind"},
 		{"Map(String, UInt8)", map[string]any{"a": int64(300)}, "it is out of range"},
+		{"Map(UInt8, UInt8)", `{"7": 8, "9": null}`, `"map[7:8 9:\u003cnil\u003e]"`},
 		{"Map(UInt8, String)", map[string]any{"300": "a"}, "it is out of range"},
-		{"Map(UInt8, UInt8)", `{"7": 8}`, `[[7,8]]`},
 	} {
 		got, err := newClickHouseColumn(c.typ, nil).converter()(c.value)
 		if err != nil {
@@ -137,6 +138,9 @@ func TestClickHouseConvertsEachOfAList(t *testing.T) {
 				t.Errorf("%v for a %s: %v, want %s", c.value, c.typ, err, c.want)
 			}
 			continue
+		}
+		if m, ok := got.(clickhouseMap); ok {
+			got = fmt.Sprint(m)
 		}
 		if raw, err := json.Marshal(got); err != nil || string(raw) != c.want {
 			t.Errorf("%v for a %s is %s, want %s (%v)", c.value, c.typ, raw, c.want, err)
