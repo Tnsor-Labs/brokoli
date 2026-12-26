@@ -24,6 +24,8 @@ reconstruct from git archaeology.
   bucket that refuses it, for a missing permission for example, and the streamed output of a node on
   a disk that is full, both waited forever. The run now fails with the reason. A bulk load that
   PostgreSQL refuses no longer leaves a goroutine behind either. _hc12r_
+- **A blob that pods share can be larger than 5 GB.** S3 does not copy a larger object in one
+  request, and such a blob failed after its upload. It can have up to 156 GiB. #1293. _hc12r_
 
 ### Changed
 
