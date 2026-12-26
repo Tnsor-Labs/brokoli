@@ -65,7 +65,7 @@ func (s sqlStore) SaveNodePreview(runID, nodeID string, preview NodePreview) err
 		ON CONFLICT (run_id, node_id) DO UPDATE SET
 			columns = excluded.columns, rows = excluded.rows, truncated = excluded.truncated,
 			total_rows = excluded.total_rows, total_rows_64 = excluded.total_rows_64`,
-		runID, nodeID, string(columnsJSON), string(rowsJSON), truncated, total32, total64)
+		runID, nodeID, jsonText(columnsJSON), jsonText(rowsJSON), truncated, total32, total64)
 	return wrapStoreErr("SaveNodePreview", nodeID, err)
 }
 

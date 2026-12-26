@@ -91,6 +91,12 @@ reconstruct from git archaeology.
   a CSV file, and PostgreSQL and ClickHouse still store the number. A script gets the text
   too, and a Python script can return a `float("nan")`. The profile of a node leaves such
   values out of the mean, the smallest and the largest. #1279. _hc12r_
+- **A zero byte no longer fails a run on a server that keeps its data in PostgreSQL.** Nearly
+  every image has one, so a run that read a binary column failed when its preview was saved.
+  With one in the message of an error, a run stayed `running` until the server was restarted,
+  and a line that a script printed was missing from the log. The replacement character takes
+  its place there. The rows themselves keep the byte. `brokoli migrate` also copies such data
+  from SQLite now. _hc12r_
 - **A `BIGINT UNSIGNED` above 2^63 keeps its digits.** The engine rounded it, or failed to
   write it, once the rows had been stored between two nodes or passed through a `code` node.
   #1272. _hc12r_

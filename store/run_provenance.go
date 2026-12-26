@@ -65,7 +65,7 @@ func (s sqlStore) SaveNodeProvenance(p *models.NodeProvenance) error {
 
 	if _, err := s.exec(`INSERT INTO run_provenance (run_id, node_id, facts, recorded_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT (run_id, node_id) DO UPDATE SET facts = excluded.facts, recorded_at = excluded.recorded_at`,
-		p.RunID, p.NodeID, string(facts), s.at(p.RecordedAt)); err != nil {
+		p.RunID, p.NodeID, jsonText(facts), s.at(p.RecordedAt)); err != nil {
 		return fmt.Errorf("save provenance %s/%s: %w", p.RunID, p.NodeID, err)
 	}
 	return nil

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 //go:embed migrations/001_initial_pg.sql
@@ -57,7 +56,7 @@ type PostgresStore struct {
 
 // NewPostgresStore connects to Postgres and runs migrations.
 func NewPostgresStore(uri string) (*PostgresStore, error) {
-	db, err := sql.Open("pgx", ensureMetadataSSLMode(uri))
+	db, err := openPostgres(ensureMetadataSSLMode(uri))
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}

@@ -7,7 +7,7 @@ func (s sqlStore) SaveNodeProfile(runID, nodeID, profileJSON, schemaJSON, driftJ
 		ON CONFLICT (run_id, node_id) DO UPDATE SET
 			profile = excluded.profile, schema_snapshot = excluded.schema_snapshot,
 			drift_alerts = excluded.drift_alerts, created_at = excluded.created_at`,
-		runID, nodeID, profileJSON, schemaJSON, driftJSON, s.at(time.Now()))
+		runID, nodeID, jsonText(profileJSON), jsonText(schemaJSON), jsonText(driftJSON), s.at(time.Now()))
 	return err
 }
 
