@@ -19,6 +19,13 @@ reconstruct from git archaeology.
   Until now one of these moved every row to the engine and back. `docs/add-column.md` lists
   what stays there. #331. _hc12r_
 
+### Changed
+
+- **A Python `code` node reads and writes a large input faster.** On a
+  million rows of six columns, the part that runs in Python takes 23 to 36% less time: a loop
+  over the rows spends less on each row that is not edited, and the rows of a list are written
+  in groups. What a script sees and returns is the same. #330. _hc12r_
+
 ### Fixed
 
 - **A task can read rows that hold a NaN or an infinity.** 0.34.0 fixed this for every node

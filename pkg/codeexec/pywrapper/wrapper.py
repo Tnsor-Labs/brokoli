@@ -53,6 +53,10 @@ _input_columns_env = os.environ.get("BROKED_INPUT_COLUMNS", "")
 _BYTES_MARK = "$brokoli:bytes"
 _QUOTED_MARK = b'"$brokoli:bytes"'
 
+# How much is parsed at once, and how many rows of a list are encoded at once.
+_READ_BYTES = 1 << 20
+_WRITE_ROWS = 100
+
 def _with_bytes(row):
     """Put the bytes in place of their marks, in row itself."""
     if isinstance(row, dict):
@@ -69,7 +73,36 @@ def _marked(row):
              if isinstance(v, (bytes, bytearray, memoryview))}
     return {**row, **cells} if cells else row
 
-_strict_dumps = json.JSONEncoder(allow_nan=False).encode
+_encoder = json.JSONEncoder(allow_nan=False)
+
+def _reusable_encoder():
+    """encode, without the C encoder that JSONEncoder makes for every call.
+
+    That is half of the time it takes to write a small row. The class behind it
+    is not in Python's documentation, so encode itself is used if it is not
+    there or does not write what encode does.
+    """
+    try:
+        open_values = {}        # finds an object that contains itself
+        chunks = json.encoder.c_make_encoder(
+            open_values, _encoder.default, json.encoder.encode_basestring_ascii,
+            None, ": ", ", ", False, False, False)
+        def encode(value):
+            if not isinstance(value, dict):
+                return _encoder.encode(value)
+            try:
+                return "".join(chunks(value, 0))
+            except BaseException:
+                open_values.clear()
+                raise
+        sample = {"a": [1, 1.5, None, True, "\u00e9\n"], "b": {"c": {}}, 1: []}
+        if encode(sample) == _encoder.encode(sample):
+            return encode
+    except Exception:
+        pass
+    return _encoder.encode
+
+_strict_dumps = _reusable_encoder()
 
 def _dumps(value):
     """json.dumps, with a NaN or an infinity as the text that the engine gives
@@ -111,6 +144,33 @@ class _RowEncoder:
             return _dumps(marked)
 
 _encode_row = _RowEncoder()
+
+def _encoded(rows):
+    """Yield the text of the rows, a line each, and how many it has.
+
+    The rows of a list are encoded in groups, which is faster than one by one.
+    Those of a generator are not: the next one may be the same object, changed.
+    """
+    if type(rows) is not list:
+        for row in rows:
+            yield _encode_row(row) + "\n", 1
+        return
+    for at in range(0, len(rows), _WRITE_ROWS):
+        group = rows[at:at + _WRITE_ROWS]
+        yield _encoded_group(group), len(group)
+
+def _encoded_group(group):
+    if not _encode_row.expect_bytes and all(isinstance(row, dict) for row in group):
+        try:
+            text = _encoder.encode(group)
+        except (TypeError, ValueError):
+            pass    # bytes, a NaN, or what has no JSON: row by row says which
+        else:
+            # There is one of these between each two rows. If there are no
+            # more, none is inside a row, and all of them can become a line end.
+            if text.count("}, {") == len(group) - 1:
+                return text[1:-1].replace("}, {", "}\n{") + "\n"
+    return "".join([_encode_row(row) + "\n" for row in group])
 
 # Journals outlive the passes that wrote them (they become the file later
 # passes read), so the last one is still needed when the script ends. Removing
@@ -177,9 +237,23 @@ class _Pass:
         self.jpath = None
         self.live = None        # row currently yielded
         self.nested = None      # that row's line, if it has a list or an object
-        self.index = -1         # that row's place among the rows
-        self.live_at = None     # byte offset of that row's line
-        self.resume_at = 0      # byte offset just past that row's line
+        self.group = None       # the _Group that row is in
+        self.at = -1            # that row's place in the group
+
+    @property
+    def index(self):
+        """The live row's place among all the rows."""
+        return self.group.before + self.at if self.group else -1
+
+    @property
+    def live_at(self):
+        """The byte offset of the live row's line."""
+        return self.group.start + sum(map(len, self.group.lines[:self.at]))
+
+    @property
+    def resume_at(self):
+        """The byte offset just past the live row's line."""
+        return self.live_at + len(self.group.lines[self.at]) if self.group else 0
 
     def _touched(self, row):
         if row is not self.live:
@@ -255,30 +329,58 @@ class _Pass:
             _drop_journal(self.jpath)   # the list has the edits
         self.jpath = None
 
-def _parsed(path, end=0):
-    """Yield where each row of the file starts, its line, and the row.
+class _Group:
+    """Some consecutive rows of the input file."""
+    __slots__ = ("before", "start", "lines", "rows", "flat")
+    def __init__(self, before, start, lines):
+        self.before = before    # how many rows come before it
+        self.start = start      # the byte offset of its first line
+        self.lines = lines
+        text = b"[" + b",".join(lines) + b"]"
+        self.rows = json.loads(text)
+        if len(self.rows) != len(lines):
+            raise ValueError("a line of the input is not one JSON value")
+        if _QUOTED_MARK in text:
+            for row in self.rows:
+                _with_bytes(row)
+        # Whether no row has a list or an object in it.
+        self.flat = text.count(b"[") == 1 and text.count(b"{") == len(lines)
 
-    Lines are parsed in groups of about a megabyte. That is twice as fast as
-    a call per line, and the rows share one copy of each column's name.
+def _groups(path, start=0):
+    """Yield the rows of the file from the byte offset start, in groups.
+
+    Lines are parsed about a megabyte at a time. That is twice as fast as a
+    call per line, and the rows share one copy of each column's name.
     """
+    before = 0
     with open(path, "rb") as f:
-        f.seek(end)
+        f.seek(start)
         while True:
-            lines = f.readlines(1 << 20)
-            if not lines:
+            read = f.readlines(_READ_BYTES)
+            if not read:
                 return
-            full = [line for line in lines if not line.isspace()]
-            text = b"[" + b",".join(full) + b"]"
-            data = json.loads(text)
-            if len(data) != len(full):
-                raise ValueError("a line of the input is not one JSON value")
-            if _QUOTED_MARK in text:
-                data = map(_with_bytes, data)
-            data = iter(data)
-            for line in lines:
-                if not line.isspace():
-                    yield end, line, next(data)
-                end += len(line)
+            size = sum(map(len, read))
+            lines = [line for line in read if not line.isspace()]
+            if len(lines) != len(read):
+                # A blank line counts as the end of the one before it, so that
+                # the lines still add up to what was read.
+                lines, first = [], start
+                for line in read:
+                    if not line.isspace():
+                        lines.append(line)
+                    elif lines:
+                        lines[-1] += line
+                    else:
+                        first += len(line)
+                if lines:
+                    yield _Group(before, first, lines)
+            else:
+                yield _Group(before, start, lines)
+            before += len(lines)
+            start += size
+
+def _rows_from(path, start=0):
+    return [row for group in _groups(path, start) for row in group.rows]
 
 class _InList:
     """The _pass of a row that is in the list _LazyRows loaded: an edit of
@@ -338,24 +440,32 @@ class _LazyRows:
         p = _Pass(self, self._path)
         self._open.append(p)
         try:
-            for at, line, data in _parsed(p.src):
-                p.settle()
-                if self._m is not None:
-                    break
-                p.index += 1
-                # Another loop that is at this row has it already, and an edit
-                # in one is seen in the other.
-                row = next((q.live for q in self._open if q is not p and q.index == p.index), None)
-                if row is None:
-                    row = _Row(data)
-                    row._pass = p
-                p.live, p.live_at, p.resume_at = row, at, at + len(line)
-                p.nested = line if b"[" in line or line.find(b"{", 1) > 0 else None
-                yield row
-            if self._m is not None:
-                yield from itertools.islice(self._m, p.index + 1, None)
+            for p.group in _groups(p.src):
+                p.at = -1
+                flat = p.group.flat
+                for data in p.group.rows:
+                    p.at += 1
+                    row = self._shared(p) if len(self._open) > 1 else None
+                    if row is None:
+                        row = _Row(data)
+                        row._pass = p
+                    p.live = row
+                    if not flat:
+                        line = p.group.lines[p.at]
+                        p.nested = line if b"[" in line or line.find(b"{", 1) > 0 else None
+                    yield row
+                    p.settle()
+                    if self._m is not None:
+                        yield from itertools.islice(self._m, p.index + 1, None)
+                        return
         finally:
             p.finish()
+
+    def _shared(self, p):
+        """The row that p is at, if another loop is at it too: an edit in one
+        is seen in the other."""
+        at = p.index
+        return next((q.live for q in self._open if q is not p and q.live is not None and q.index == at), None)
 
     def _copy_to(self, path):
         """Write the rows to path as they are in the file, and count them."""
@@ -374,12 +484,12 @@ class _LazyRows:
         if self._m is None:
             journaled = next((p for p in self._open if p.jf is not None), None)
             if journaled is None:
-                m = [row for _, _, row in _parsed(self._path)]
+                m = _rows_from(self._path)
             else:
                 journaled.jf.flush()
-                m = [row for _, _, row in _parsed(journaled.jpath)]
+                m = _rows_from(journaled.jpath)
                 m.append(journaled.live)
-                m.extend(row for _, _, row in _parsed(journaled.src, journaled.resume_at))
+                m += _rows_from(journaled.src, journaled.resume_at)
             # The row a loop is at goes into the list itself, so that what the
             # loop does to it next is not lost.
             for p in self._open:
@@ -599,10 +709,12 @@ elif _output_ndjson and _out_rows is not None:
     if isinstance(_out_rows, _LazyRows) and _out_rows._m is None:
         _written = _out_rows._copy_to(_output_ndjson)
     else:
+        if isinstance(_out_rows, _LazyRows):
+            _out_rows = _out_rows._m
         with open(_output_ndjson, 'w') as _f:
-            for row in _out_rows:
-                _f.write(_encode_row(row) + '\n')
-                _written += 1
+            for _text, _n in _encoded(_out_rows):
+                _f.write(_text)
+                _written += _n
     if _written == 0:
         # Preserve the original contract exactly: no rows means no NDJSON
         # file, and the result travels as stdout JSON instead.
