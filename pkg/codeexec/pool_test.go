@@ -71,20 +71,20 @@ func TestPoolRunsAndReusesTypeScriptWorkers(t *testing.T) {
 }
 
 func TestPoolSeparatesLanguagesAndMakesCPULimitsOneShot(t *testing.T) {
-	a := subKey("", "python", "/runtime", Limits{}, "")
-	b := subKey("", "typescript", "/runtime", Limits{}, "")
+	a := (workerKind{language: "python", interpreter: "/runtime", bundle: ""}).key()
+	b := (workerKind{language: "typescript", interpreter: "/runtime", bundle: ""}).key()
 	if a == b {
 		t.Fatal("language missing from sub-pool identity")
 	}
 	// ADR-031: a different bundle digest must never share a sub-pool.
-	c := subKey("", "python", "/runtime", Limits{}, "sha256:aaa")
+	c := (workerKind{language: "python", interpreter: "/runtime", bundle: "sha256:aaa"}).key()
 	if c == a || c == b {
 		t.Fatal("bundle digest missing from sub-pool identity")
 	}
-	if d := subKey("", "python", "/runtime", Limits{}, "sha256:bbb"); d == c {
+	if d := (workerKind{language: "python", interpreter: "/runtime", bundle: "sha256:bbb"}).key(); d == c {
 		t.Fatal("two different bundle digests collapse to one sub-pool")
 	}
-	if e := subKey("", "python", "/runtime", Limits{}, ""); e != a {
+	if e := (workerKind{language: "python", interpreter: "/runtime", bundle: ""}).key(); e != a {
 		t.Fatal("empty bundle digest must join the ordinary sub-pool")
 	}
 	p := testPool(t)

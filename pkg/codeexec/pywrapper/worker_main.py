@@ -362,7 +362,9 @@ def main():
     })
 
     import tempfile
-    tmpdir = tempfile.mkdtemp(prefix="brokoli-worker-")
+    # In the folder of the socket, which the server removes when this process
+    # has ended. The removal below does not run when it is killed.
+    tmpdir = tempfile.mkdtemp(prefix="scripts-", dir=os.path.dirname(os.path.abspath(args.socket)))
 
     served = 0
     try:

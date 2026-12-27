@@ -23,6 +23,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/drivers"
 	"github.com/Tnsor-Labs/brokoli/pkg/identity"
@@ -158,6 +159,11 @@ var serveCmd = &cobra.Command{
 		if license.Company != "" {
 			log.Printf("Licensed to: %s", license.Company)
 		}
+
+		// After the store has closed (defers are LIFO), and so without a word
+		// about the runs that the engine could not wait for: they are
+		// interrupted, as recovery will find, and their scripts have not failed.
+		defer codeexec.CloseGlobalPool()
 
 		s, err := store.NewStore(dbPath)
 		if err != nil {

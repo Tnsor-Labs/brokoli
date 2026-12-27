@@ -48,6 +48,15 @@ reconstruct from git archaeology.
   cancel or a timeout, when a task closed its output and went on, sent a line that is no frame and
   ignored SIGTERM, or left a process behind that held its stderr. Now it ends after the grace period of
   five seconds. A task that Brokoli had to kill no longer says it reached its CPU limit. _hc12r_
+- **A script gets a warm worker also when another workspace had them all.** Workers that nobody used kept
+  their places for five minutes. Each script of another workspace, or with other limits, waited 0.1
+  seconds and then started an interpreter of its own. Now a worker that was not used for a second gives
+  way. With `BROKOLI_CODE_POOL_QUEUE=1` such a script could wait for good, also behind one that was
+  cancelled. _hc12r_
+- **Script workers leave nothing in the temporary folder.** Each one that was killed, which includes every
+  one that was started because all the others were busy, left a folder with a copy of its script, and
+  each start of the server left another. A server that stops now also ends the scripts that still run,
+  where before they went on without it. _hc12r_
 - **A run whose worker died runs again.** It was put back on the queue if it had written nothing, and then
   failed with "claim execution attempt: already claimed or terminal", because the attempts of its steps
   had ended with the worker. The step that was interrupted also said "running" for good. _hc12r_
