@@ -600,6 +600,13 @@ var serveCmd = &cobra.Command{
 			_, workerCount := eng.GetQueueInfo()
 			workerSlots := make(chan struct{}, workerCount)
 
+			// Last, after the jobs in flight have settled.
+			defer func() {
+				if err := Extensions.JobQueue.Close(); err != nil {
+					log.Printf("Worker: close the job queue: %v", err)
+				}
+			}()
+
 			// Graceful shutdown: on SIGINT/SIGTERM,
 			// stop claiming new jobs and give in-flight jobs a bounded window
 			// to finish via drainWorkerSlots before returning, so
