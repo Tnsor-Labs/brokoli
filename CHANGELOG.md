@@ -41,6 +41,9 @@ reconstruct from git archaeology.
 - **No step keeps running in a run that has ended.** When a server stopped while several steps of a run
   were in progress, the run was closed as failed with only one of them. The others said "running" for
   good. _hc12r_
+- **A run whose worker died runs again.** It was put back on the queue if it had written nothing, and then
+  failed with "claim execution attempt: already claimed or terminal", because the attempts of its steps
+  had ended with the worker. The step that was interrupted also said "running" for good. _hc12r_
 
 ### Changed
 

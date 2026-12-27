@@ -243,6 +243,12 @@ type ExecutionAttemptStore interface {
 	// CompleteAttempt.
 	FailAttempt(runID, nodeID, instanceKey string, attempt int, fencingGeneration int64, errMsg string) error
 
+	// ReopenAttempts makes the attempts of a run's nodes and items claimable
+	// again, for a run that begins again from the start. Whoever held one
+	// before cannot change it any more. An attempt that is held now stays as
+	// it is.
+	ReopenAttempts(runID string) error
+
 	// GetExecutionAttempt returns the current durable state of one attempt.
 	GetExecutionAttempt(runID, nodeID, instanceKey string, attempt int) (*models.ExecutionAttempt, error)
 

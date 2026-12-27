@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -353,5 +355,63 @@ func TestRequeueIgnoresSkippedNodes(t *testing.T) {
 	}
 	if safe, why := interruptedRunIsSafeToRequeue(pipe, latest); !safe {
 		t.Fatalf("a skipped sink did not run and must not block re-queueing: %s", why)
+	}
+}
+
+// The whole way of #289: a worker dies while a step runs, and the run begins
+// again and succeeds. One step was done and one in progress, each with its
+// attempt claimed, as a worker leaves them.
+func TestARunWhoseWorkerDiedSucceedsTheSecondTime(t *testing.T) {
+	eng, s, _ := newRequeueTestEngine(t)
+	dir := t.TempDir()
+	in, out := filepath.Join(dir, "in.csv"), filepath.Join(dir, "out.csv")
+	if err := os.WriteFile(in, []byte("n\n1\n2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pipe := seedRequeuePipeline(t, s, "p-again", models.NodeTypeTransform)
+	pipe.Nodes[1].Config = map[string]any{"rules": []any{map[string]any{"type": "filter_rows", "condition": "n > 0"}}}
+	pipe.Nodes[0].Config["path"], pipe.Nodes[2].Config["path"] = in, out
+	if err := s.UpdatePipeline(pipe); err != nil {
+		t.Fatal(err)
+	}
+	run := seedInterruptedRun(t, s, pipe.ID, "run-again", "mid", "source")
+	for node, status := range map[string]models.RunStatus{"source": models.RunStatusSuccess, "mid": models.RunStatusRunning} {
+		if err := s.CreateNodeRun(&models.NodeRun{ID: node + "-nr", RunID: run.ID, NodeID: node, Status: status, StartedAt: run.StartedAt}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WithTx(func(tx *sql.Tx) error {
+			return s.CreateExecutionAttemptTx(tx, &models.ExecutionAttempt{RunID: run.ID, NodeID: node, IdempotencyKey: node})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		fence, ok, err := s.ClaimAttempt(run.ID, node, "", 0, "dead worker", -time.Second)
+		if err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		if node == "source" {
+			if err := s.CompleteAttempt(run.ID, node, "", 0, fence); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	if summary, err := eng.RecoverNonTerminalRuns(); err != nil || summary.RunsRequeued != 1 {
+		t.Fatalf("recovered %+v, %v, want one put back", summary, err)
+	}
+	got, err := eng.ExecuteQueuedRun(run.ID, pipe.ID, nil)
+	if err != nil || got.Status != models.RunStatusSuccess {
+		t.Fatalf("the second time it is %+v, %v", got, err)
+	}
+	if rows, err := os.ReadFile(out); err != nil || string(rows) != "n\n1\n2\n" {
+		t.Errorf("wrote %q, %v", rows, err)
+	}
+	nodeRuns, err := s.ListNodeRunsByRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, nr := range nodeRuns {
+		if want := map[bool]models.RunStatus{true: models.RunStatusFailed, false: models.RunStatusSuccess}[nr.ID == "mid-nr"]; nr.Status != want {
+			t.Errorf("step %s (%s) is %s, want %s", nr.NodeID, nr.ID, nr.Status, want)
+		}
 	}
 }
