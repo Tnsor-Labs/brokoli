@@ -3,9 +3,12 @@ package codeexec
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,8 +18,8 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/runas"
 )
 
-// Pool keeps warm code-node workers, one sub-pool per
-// (language, interpreter, limits, bundle-digest) tuple so a node's
+// Pool keeps warm code-node workers of several kinds (workerKind), and
+// an execution only gets one of its own, so a node's
 // runtime override or custom ceiling never shares a process with
 // differently-configured nodes — and a task-bundle execution never
 // shares a process with a different bundle (a warm python worker's
@@ -29,9 +32,6 @@ import (
 // cannot deadlock anything (queue-at-cap is opt-in for
 // memory-constrained hosts via BROKOLI_CODE_POOL_QUEUE=1).
 type Pool struct {
-	mu         sync.Mutex
-	subs       map[string]*subPool
-	total      int // pooled workers alive (busy + idle), excludes one-shots
 	maxWorkers int
 	maxExecs   int
 	idleAfter  time.Duration
@@ -40,20 +40,30 @@ type Pool struct {
 	// worker busy waits for one to come free before spawning a one-shot
 	// worker; see acquire.
 	overflowWait time.Duration
-	sockDir      string
-	boots        atomic.Int64
-	janitor      sync.Once
-	closed       bool
-	waiters      []chan struct{}
+	// takeOverAfter is how long a worker has to be unused before an
+	// execution of another kind may have its place.
+	takeOverAfter time.Duration
+	boots         atomic.Int64
+	janitor       sync.Once
+
+	mu      sync.Mutex
+	idle    map[string][]*Worker // by kind, the one used last at the end
+	live    map[*Worker]struct{} // every worker, one-shots as well
+	total   int                  // pooled workers alive or starting (busy + idle), excludes one-shots
+	waiters []chan struct{}
+	sockDir string // made with the first worker
+	closed  bool
 }
 
-type subPool struct {
-	language    string
-	interpreter string
-	limits      Limits
-	bundle      string // ADR-031 bundle digest, "" for bare-script executions
-	idle        []*Worker
+// workerKind is what a worker is started with. An execution only gets one of
+// its own kind.
+type workerKind struct {
+	tenant, language, interpreter string
+	limits                        Limits
+	bundle                        string // ADR-031 bundle digest, "" for bare-script executions
 }
+
+var errPoolClosed = errors.New("code worker pool is shut down")
 
 // PoolEnabled reports whether the warm pool runs code nodes. Default ON
 // for unix (ADR-029, benchmarked in the wiring PR); BROKOLI_CODE_POOL=0
@@ -79,6 +89,13 @@ func GlobalPool() *Pool {
 	return globalPool
 }
 
+// CloseGlobalPool ends the workers of GlobalPool and removes what this
+// process wrote for them. For the end of the process: nothing runs after it.
+func CloseGlobalPool() {
+	GlobalPool().Close()
+	removeJSWrapper()
+}
+
 // NewPool builds a pool from the environment knobs.
 func NewPool() *Pool {
 	maxWorkers := envInt("BROKOLI_CODE_POOL_MAX_WORKERS")
@@ -101,174 +118,236 @@ func NewPool() *Pool {
 			overflowWait = time.Duration(ms) * time.Millisecond
 		}
 	}
-	dir, err := os.MkdirTemp(os.TempDir(), "brokoli-codeexec-")
-	if err != nil {
-		dir = os.TempDir()
+	p := &Pool{
+		idle:          map[string][]*Worker{},
+		live:          map[*Worker]struct{}{},
+		maxWorkers:    maxWorkers,
+		maxExecs:      maxExecs,
+		idleAfter:     idle,
+		queueAtCap:    os.Getenv("BROKOLI_CODE_POOL_QUEUE") == "1",
+		overflowWait:  overflowWait,
+		takeOverAfter: time.Second,
 	}
-	_ = os.Chmod(dir, 0o700) // #nosec G302 -- a directory (Unix sockets live here): the execute bit is required to enter it, and 0700 is the minimal mode that works.
-	return &Pool{
-		subs:         map[string]*subPool{},
-		maxWorkers:   maxWorkers,
-		maxExecs:     maxExecs,
-		idleAfter:    idle,
-		queueAtCap:   os.Getenv("BROKOLI_CODE_POOL_QUEUE") == "1",
-		overflowWait: overflowWait,
-		sockDir:      dir,
+	if p.queueAtCap {
+		// Nothing else ends the wait of an execution whose kind has no worker.
+		p.takeOverAfter = 0
 	}
+	return p
 }
 
 // WorkerBoots is the pool-lifetime count of processes spawned —
 // pooled and one-shot — for tests and the audit trail.
 func (p *Pool) WorkerBoots() int64 { return p.boots.Load() }
 
-func subKey(tenant, language, interpreter string, limits Limits, bundleDigest string) string {
-	raw, _ := json.Marshal(limits)
-	key := language + "|" + interpreter + "|" + string(raw)
-	if tenant != "" {
-		key += "|tenant:" + tenant
+func (k workerKind) key() string {
+	raw, _ := json.Marshal(k.limits)
+	key := k.language + "|" + k.interpreter + "|" + string(raw)
+	if k.tenant != "" {
+		key += "|tenant:" + k.tenant
 	}
-	if bundleDigest != "" {
-		key += "|bundle:" + bundleDigest
+	if k.bundle != "" {
+		key += "|bundle:" + k.bundle
 	}
 	// Who the worker runs as: a worker started as one user must not serve
 	// a request meant to run as another (pkg/runas).
-	if id, err := runas.For(tenant); err == nil && id.Enabled() {
+	if id, err := runas.For(k.tenant); err == nil && id.Enabled() {
 		key += "|" + id.String()
 	}
 	return key
 }
 
-// acquire returns a warm worker for the key, or spawns one. The bool
-// reports warmth (true = reused). At the cap it either spawns a
-// one-shot (default) or blocks until a slot frees (opt-in queue).
-func (p *Pool) acquire(ctx context.Context, tenant, language, interpreter string, limits Limits, bundleDigest string) (*Worker, bool, error) {
+// acquire returns a warm worker of the kind, or spawns one. The bool
+// reports warmth (true = reused). At the cap it takes the place of a worker
+// that nobody uses. If there is none it waits for one: in the opt-in queue
+// until there is, and otherwise for overflowWait, after which it spawns a
+// one-shot worker.
+//
+// Spawning costs an interpreter start, about 100ms, while a short execution
+// frees a pooled worker in a few: a node mapped over many items spent most of
+// its waiting starting interpreters (#967 benchmark). The wait is bounded, so
+// a long-running execution holding every worker still delays another by at
+// most overflowWait, and N concurrent executions still get N interpreters.
+func (p *Pool) acquire(ctx context.Context, kind workerKind) (*Worker, bool, error) {
 	p.janitor.Do(func() { go p.reapLoop() })
-	p.mu.Lock()
-	closed := p.closed
-	p.mu.Unlock()
-	if closed {
-		return nil, false, fmt.Errorf("code worker pool is shut down")
-	}
 	// RLIMIT_CPU is cumulative for a process, not resettable per frame.
 	// A CPU-limited request therefore gets a one-shot worker so every
 	// node receives its full declared per-execution budget.
-	if limits.CPUSeconds > 0 {
-		w, err := spawnWorker(ctx, language, interpreter, limits, p.sockDir, true)
-		if err != nil {
-			return nil, false, err
-		}
-		p.boots.Add(1)
-		return w, false, nil
+	if kind.limits.CPUSeconds > 0 {
+		w, err := p.spawn(ctx, kind, true)
+		return w, false, err
 	}
-	key := subKey(tenant, language, interpreter, limits, bundleDigest)
-	var overflowDeadline time.Time
+	key := kind.key()
+	var overflow <-chan time.Time // never, in the queue
+	if !p.queueAtCap {
+		timer := time.NewTimer(p.overflowWait)
+		defer timer.Stop()
+		overflow = timer.C
+	}
 	for {
-		p.mu.Lock()
-		if p.closed {
-			p.mu.Unlock()
-			return nil, false, fmt.Errorf("code worker pool is shut down")
+		warm, unused, waiter, err := p.take(key)
+		if err != nil || warm != nil {
+			return warm, warm != nil, err
 		}
-		sub := p.subs[key]
-		if sub == nil {
-			sub = &subPool{language: language, interpreter: interpreter, limits: limits, bundle: bundleDigest}
-			p.subs[key] = sub
-		}
-		if n := len(sub.idle); n > 0 {
-			w := sub.idle[n-1]
-			sub.idle = sub.idle[:n-1]
-			p.mu.Unlock()
-			return w, true, nil
-		}
-		if p.total < p.maxWorkers {
-			p.total++
-			p.mu.Unlock()
-			w, err := spawnWorker(ctx, language, interpreter, limits, p.sockDir, false)
+		if waiter == nil {
+			if unused != nil {
+				p.retire(unused)
+			}
+			w, err := p.spawn(ctx, kind, false)
 			if err != nil {
-				p.mu.Lock()
-				p.total--
-				p.notifyWaiterLocked()
-				p.mu.Unlock()
-				return nil, false, err
+				p.freeSlot()
 			}
-			p.boots.Add(1)
-			return w, false, nil
+			return w, false, err
 		}
-		if !p.queueAtCap {
-			// Every pooled worker is busy. Spawning a one-shot worker costs
-			// an interpreter start, about 100ms, while a short execution
-			// frees a pooled worker in a few: a node mapped over many items
-			// spent most of its waiting starting interpreters (#967
-			// benchmark). So wait up to overflowWait for one, then spawn.
-			// The wait is bounded, so a long-running execution holding
-			// every worker still delays another by at most overflowWait,
-			// and N concurrent executions still get N interpreters.
-			if overflowDeadline.IsZero() {
-				overflowDeadline = time.Now().Add(p.overflowWait)
-			}
-			if left := time.Until(overflowDeadline); left > 0 {
-				waiter := make(chan struct{}, 1)
-				p.waiters = append(p.waiters, waiter)
-				p.mu.Unlock()
-				timer := time.NewTimer(left)
-				select {
-				case <-waiter:
-					timer.Stop()
-					continue
-				case <-timer.C:
-				case <-ctx.Done():
-					timer.Stop()
-					p.dropWaiter(waiter)
-					return nil, false, ctx.Err()
-				}
-				p.dropWaiter(waiter)
-				continue
-			}
-			p.mu.Unlock()
-			// Overflow: same protocol, one execution, exits by itself.
-			w, err := spawnWorker(ctx, language, interpreter, limits, p.sockDir, true)
-			if err != nil {
-				return nil, false, err
-			}
-			p.boots.Add(1)
-			return w, false, nil
-		}
-		waiter := make(chan struct{}, 1)
-		p.waiters = append(p.waiters, waiter)
-		p.mu.Unlock()
 		select {
 		case <-waiter:
+		case <-overflow:
+			p.dropWaiter(waiter)
+			w, err := p.spawn(ctx, kind, true)
+			return w, false, err
 		case <-ctx.Done():
+			p.dropWaiter(waiter)
 			return nil, false, ctx.Err()
 		}
 	}
 }
 
-// release returns a healthy worker to its sub-pool, or retires it.
-func (p *Pool) release(w *Worker, tenant, language, interpreter string, limits Limits, bundleDigest string, healthy bool) {
+// take gives an execution one of three things: a warm worker of its kind; a
+// slot to start one in, with the unused worker that has to end for it, if any;
+// or, when every worker is busy, a channel that is closed when it is worth
+// trying again.
+func (p *Pool) take(key string) (warm, unused *Worker, waiter chan struct{}, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, nil, nil, errPoolClosed
+	}
+	if n := len(p.idle[key]); n > 0 {
+		warm = p.idle[key][n-1]
+		p.setIdleLocked(key, p.idle[key][:n-1])
+		return warm, nil, nil, nil
+	}
+	if p.total < p.maxWorkers {
+		p.total++
+		return nil, nil, nil, nil
+	}
+	if unused = p.takeUnusedLocked(); unused != nil {
+		return nil, unused, nil, nil
+	}
+	waiter = make(chan struct{})
+	p.waiters = append(p.waiters, waiter)
+	return nil, nil, waiter, nil
+}
+
+// spawn starts a worker and keeps it in p.live until it is retired.
+func (p *Pool) spawn(ctx context.Context, kind workerKind, oneShot bool) (*Worker, error) {
+	dir, err := p.folder()
+	if err != nil {
+		return nil, err
+	}
+	w, err := spawnWorker(ctx, kind.language, kind.interpreter, kind.limits, dir, oneShot)
+	if err != nil {
+		return nil, err
+	}
+	w.key = kind.key()
+	p.boots.Add(1)
+	p.mu.Lock()
+	closed := p.closed
+	p.live[w] = struct{}{}
+	p.mu.Unlock()
+	if closed {
+		p.retire(w)
+		return nil, errPoolClosed
+	}
+	return w, nil
+}
+
+// folder returns the folder of the pool's sockets. It has to be the pool's
+// own, because Close removes it.
+func (p *Pool) folder() (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return "", errPoolClosed
+	}
+	if p.sockDir == "" {
+		dir, err := os.MkdirTemp("", "brokoli-codeexec-")
+		if err != nil {
+			return "", fmt.Errorf("code worker pool: %w", err)
+		}
+		p.sockDir = dir
+	}
+	return p.sockDir, nil
+}
+
+// retire ends a worker.
+func (p *Pool) retire(w *Worker) {
+	w.kill()
+	p.mu.Lock()
+	delete(p.live, w)
+	p.mu.Unlock()
+}
+
+// freeSlot lets another pooled worker start.
+func (p *Pool) freeSlot() {
+	p.mu.Lock()
+	p.total--
+	p.notifyWaiterLocked()
+	p.mu.Unlock()
+}
+
+// takeUnusedLocked takes the worker that has been idle the longest out of the
+// pool, if that is long enough, and leaves its slot to the caller. Without it
+// a tenant that has stopped running scripts keeps its workers for idleAfter,
+// and each script of the others pays for an interpreter of its own. A worker
+// that is only between two scripts stays, or two busy tenants would take the
+// workers from each other.
+func (p *Pool) takeUnusedLocked() *Worker {
+	var oldest *Worker
+	for _, workers := range p.idle { // the first of each is the one idle the longest
+		if w := workers[0]; oldest == nil || w.idleAt.Before(oldest.idleAt) {
+			oldest = w
+		}
+	}
+	if oldest == nil || time.Since(oldest.idleAt) < p.takeOverAfter {
+		return nil
+	}
+	p.setIdleLocked(oldest.key, p.idle[oldest.key][1:])
+	return oldest
+}
+
+// setIdleLocked sets the idle workers of a kind. One without any is not kept:
+// every version of a bundle is a kind.
+func (p *Pool) setIdleLocked(key string, workers []*Worker) {
+	if len(workers) == 0 {
+		delete(p.idle, key)
+		return
+	}
+	p.idle[key] = workers
+}
+
+// release returns a healthy worker to the pool, or retires it.
+func (p *Pool) release(w *Worker, healthy bool) {
 	if w.oneShot {
-		w.kill()
+		p.retire(w)
 		return
 	}
 	w.execs++
 	if !healthy || w.execs >= p.maxExecs {
-		w.kill()
-		p.mu.Lock()
-		p.total--
-		p.notifyWaiterLocked()
-		p.mu.Unlock()
+		p.retire(w)
+		p.freeSlot()
 		return
 	}
 	w.idleAt = time.Now()
-	key := subKey(tenant, language, interpreter, limits, bundleDigest)
 	p.mu.Lock()
-	if p.closed || p.subs[key] == nil {
-		p.mu.Unlock()
-		w.kill()
-		return
+	closed := p.closed
+	if !closed {
+		p.idle[w.key] = append(p.idle[w.key], w)
+		p.notifyWaiterLocked()
 	}
-	p.subs[key].idle = append(p.subs[key].idle, w)
-	p.notifyWaiterLocked()
 	p.mu.Unlock()
+	if closed {
+		p.retire(w)
+	}
 }
 
 // dropWaiter removes a waiter that stopped waiting (timed out or
@@ -300,46 +379,52 @@ func (p *Pool) reapLoop() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for range ticker.C {
-		p.mu.Lock()
-		if p.closed {
-			p.mu.Unlock()
+		if !p.reap(time.Now().Add(-p.idleAfter)) {
 			return
 		}
-		cutoff := time.Now().Add(-p.idleAfter)
-		for _, sub := range p.subs {
-			kept := sub.idle[:0]
-			for _, w := range sub.idle {
-				if w.idleAt.Before(cutoff) {
-					go w.shutdown()
-					p.total--
-				} else {
-					kept = append(kept, w)
-				}
-			}
-			sub.idle = kept
-		}
-		p.mu.Unlock()
 	}
 }
 
-// Close shuts every worker down. For tests and engine shutdown.
+// reap retires the workers that were last used before the cutoff, and
+// reports whether the pool is still open.
+func (p *Pool) reap(cutoff time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key, workers := range p.idle {
+		n := 0
+		for ; n < len(workers) && workers[n].idleAt.Before(cutoff); n++ {
+			w := workers[n]
+			go func() {
+				w.shutdown()
+				p.retire(w)
+			}()
+			p.total--
+			p.notifyWaiterLocked()
+		}
+		p.setIdleLocked(key, workers[n:])
+	}
+	return !p.closed
+}
+
+// Close ends every worker, also one that is running a script, and removes the
+// folder of the pool. For tests and the end of the process.
 func (p *Pool) Close() {
 	p.mu.Lock()
 	p.closed = true
-	var all []*Worker
-	for _, sub := range p.subs {
-		all = append(all, sub.idle...)
-		sub.idle = nil
-	}
+	all := slices.Collect(maps.Keys(p.live))
+	clear(p.idle)
 	for _, waiter := range p.waiters {
 		close(waiter)
 	}
 	p.waiters = nil
+	dir := p.sockDir
 	p.mu.Unlock()
 	for _, w := range all {
-		w.shutdown()
+		p.retire(w)
 	}
-	_ = os.RemoveAll(p.sockDir)
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
 }
 
 func unmarshalStrictEnough(payload []byte, v any) error {

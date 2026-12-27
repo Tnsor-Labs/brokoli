@@ -49,6 +49,15 @@ func JSWrapperPath() (string, error) {
 	return filepath.Join(jsMaterializedDir, "worker_main.mjs"), nil
 }
 
+// removeJSWrapper removes the files of JSWrapperPath, which are this process's
+// own. Those of WrapperPath are shared by all, and stay.
+func removeJSWrapper() {
+	jsMaterializeOnce.Do(func() { jsMaterializeErr = errPoolClosed })
+	if jsMaterializedDir != "" {
+		_ = os.RemoveAll(jsMaterializedDir)
+	}
+}
+
 func materialize() (string, error) {
 	files := []string{"wrapper.py", "version.py", "protocol.py", "worker_main.py"}
 	sum := sha256.New()
