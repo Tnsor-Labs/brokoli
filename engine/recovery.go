@@ -257,7 +257,7 @@ func (e *Engine) RecoverNonTerminalRuns() (summary *RecoverySummary, err error) 
 // decision — even a deferred run may have had other, already-expired
 // attempts settled).
 func (e *Engine) recoverRun(run *models.Run, attemptStore store.ExecutionAttemptStore) (outcome recoveryOutcome, reclaimed int, err error) {
-	runCtx, span := tracing.Tracer().Start(context.Background(), "brokoli.recovery.run",
+	_, span := tracing.Tracer().Start(context.Background(), "brokoli.recovery.run",
 		trace.WithAttributes(attribute.String("run_id", run.ID)))
 	defer func() {
 		span.SetAttributes(attribute.Int("outcome", int(outcome)))
@@ -269,8 +269,38 @@ func (e *Engine) recoverRun(run *models.Run, attemptStore store.ExecutionAttempt
 		}
 		span.End()
 	}()
-	_ = runCtx // no further nested spans in this pass; kept for future propagation
 
+	// Before the recovery_started event on purpose. A run that is simply
+	// young, or owned elsewhere, is not being recovered; appending
+	// bookkeeping for it every sweep would write a steady drip of recovery
+	// events onto perfectly healthy runs.
+	if reason := e.mayStillRun(run); reason != "" {
+		return deferRecovery(run, reason), 0, nil
+	}
+	e.appendEvent(&models.RunEvent{RunID: run.ID, EventType: models.RunEventRecoveryStarted})
+
+	if attemptStore != nil {
+		var liveLease bool
+		liveLease, reclaimed, err = reconcileExecutionAttempts(attemptStore, run.ID)
+		if err != nil {
+			return recoveryOutcomeDeferred, reclaimed, fmt.Errorf("reconcile execution attempts: %w", err)
+		}
+		if liveLease {
+			return deferRecovery(run, "live lease held, may still be owned by another process"), reclaimed, nil
+		}
+	}
+	outcome, err = e.recoverFromEvents(run)
+	return outcome, reclaimed, err
+}
+
+func deferRecovery(run *models.Run, reason string, args ...any) recoveryOutcome {
+	common.SLog().Info("recovery: deferring run: "+reason, append([]any{common.RunAttr(run.ID)}, args...)...)
+	return recoveryOutcomeDeferred
+}
+
+// mayStillRun returns why a run may have a live owner, or nothing if no sign of
+// one is known without looking at its attempts.
+func (e *Engine) mayStillRun(run *models.Run) string {
 	// A live Runner can have no node-level lease during the transition from
 	// one completed node to the next queued node. The Engine.active registry
 	// is authoritative for runners owned by this process, so never let the
@@ -279,15 +309,8 @@ func (e *Engine) recoverRun(run *models.Run, attemptStore store.ExecutionAttempt
 	_, locallyActive := e.active[run.ID]
 	e.mu.RUnlock()
 	if locallyActive {
-		common.SLog().Info("recovery: deferring run — active runner owns it locally",
-			common.RunAttr(run.ID))
-		return recoveryOutcomeDeferred, reclaimed, nil
+		return "active runner owns it locally"
 	}
-
-	// Both guards below sit BEFORE the recovery_started event on purpose.
-	// A run that is simply young, or owned elsewhere, is not being
-	// recovered; appending bookkeeping for it every sweep would write a
-	// steady drip of recovery events onto perfectly healthy runs.
 
 	// Too young to judge. run.StartedAt is the only timestamp core records
 	// for the run itself, and it is set by whoever claimed the run --
@@ -299,64 +322,29 @@ func (e *Engine) recoverRun(run *models.Run, attemptStore store.ExecutionAttempt
 	// below still do.
 	if run.StartedAt != nil && e.RecoveryMinRunAge > 0 {
 		if age := time.Since(*run.StartedAt); age < e.RecoveryMinRunAge {
-			common.SLog().Info("recovery: deferring run: started too recently to tell a live execution from an orphan",
-				common.RunAttr(run.ID), "age", age, "min_age", e.RecoveryMinRunAge)
-			return recoveryOutcomeDeferred, reclaimed, nil
+			return fmt.Sprintf("started %s ago, too recently to tell a live execution from an orphan (min %s)",
+				age.Round(time.Millisecond), e.RecoveryMinRunAge)
 		}
 	}
-
-	// Owned by an executor this process cannot see.
 	if e.externalClaimHeld(run.ID) {
-		common.SLog().Info("recovery: deferring run: an external owner holds a live claim",
-			common.RunAttr(run.ID))
-		return recoveryOutcomeDeferred, reclaimed, nil
+		return "an external owner holds a live claim"
 	}
+	return ""
+}
 
-	e.appendEvent(&models.RunEvent{RunID: run.ID, EventType: models.RunEventRecoveryStarted})
-
-	if attemptStore != nil {
-		liveLease, n, aErr := reconcileExecutionAttempts(attemptStore, run.ID)
-		reclaimed = n
-		if aErr != nil {
-			err = fmt.Errorf("reconcile execution attempts: %w", aErr)
-			return recoveryOutcomeDeferred, reclaimed, err
-		}
-		if liveLease {
-			common.SLog().Info("recovery: deferring run — live lease held, may still be owned by another process",
-				common.RunAttr(run.ID))
-			return recoveryOutcomeDeferred, reclaimed, nil
-		}
-	}
-
-	events, eErr := e.store.ListEventsByRun(run.ID)
-	if eErr != nil {
-		err = fmt.Errorf("list events: %w", eErr)
-		return recoveryOutcomeDeferred, reclaimed, err
+// recoverFromEvents decides the fate of a run that nobody runs any more, by
+// what its event log says was done.
+func (e *Engine) recoverFromEvents(run *models.Run) (recoveryOutcome, error) {
+	events, err := e.store.ListEventsByRun(run.ID)
+	if err != nil {
+		return recoveryOutcomeDeferred, fmt.Errorf("list events: %w", err)
 	}
 	projected := ProjectRun(run.ID, events)
 	atomic.AddInt64(&e.EventsReplayed, int64(len(events)))
 
 	if isTerminalRunStatus(projected.Status) {
-		// Defensive: current write paths always persist the runs/node_runs
-		// snapshot before appending the corresponding terminal event, so
-		// this should not be reachable today — but issue #9 is explicit
-		// that recovery must rebuild from the event log rather than trust
-		// that invariant blindly, since it's exactly what can go stale in
-		// the crash case this whole feature targets. If it ever does
-		// happen, just sync the stale snapshot to the already-terminal
-		// projection; don't re-append a RunEventTerminal that logically
-		// already exists.
-		if uErr := e.store.UpdateRun(projected); uErr != nil {
-			err = fmt.Errorf("sync stale snapshot to already-terminal projection: %w", uErr)
-			return recoveryOutcomeDeferred, reclaimed, err
-		}
-		e.appendEvent(&models.RunEvent{RunID: run.ID, EventType: models.RunEventRecoveryCompleted})
-		atomic.AddInt64(&e.RunsRecovered, 1)
-		common.SLog().Info("recovery: run snapshot was stale — resynced from event log",
-			common.RunAttr(run.ID), "status", projected.Status)
-		return recoveryOutcomeReconciled, reclaimed, nil
+		return e.resyncEndedRun(projected)
 	}
-
 	if projected.Status == models.RunStatusPending {
 		// A pending run was never claimed — no Runner ever started it, so
 		// there is no process-local execution state to have lost, and no
@@ -367,104 +355,116 @@ func (e *Engine) recoverRun(run *models.Run, attemptStore store.ExecutionAttempt
 		// — treating "no node has started yet" as "no recoverable path"
 		// would wrongly fail every queued-but-not-yet-claimed run on every
 		// restart. Leave it exactly as found.
-		common.SLog().Info("recovery: leaving run pending — never claimed, awaiting job-queue redelivery",
-			common.RunAttr(run.ID))
-		return recoveryOutcomeDeferred, reclaimed, nil
+		return deferRecovery(run, "never claimed, awaiting job-queue redelivery"), nil
 	}
 
 	pipe, err := e.resolvePipelineForRun(run.PipelineID, run.PipelineVersion)
 	if err != nil {
-		outcome, ferr := e.markRecoveryFailed(run, fmt.Sprintf("cannot resolve pipeline definition (version %d): %v", run.PipelineVersion, err))
-		return outcome, reclaimed, ferr
+		return e.markRecoveryFailed(run, fmt.Sprintf("cannot resolve pipeline definition (version %d): %v", run.PipelineVersion, err))
 	}
 
 	latest := latestNodeOutcome(projected.NodeRuns)
-	var failedNode *models.NodeRun
-	var ambiguousNode string             // stuck mid-attempt: genuinely unknown whether its side effect completed
-	var ambiguousNodeRun *models.NodeRun // the dangling NodeRun row behind ambiguousNode, so it can be closed out below
-	var neverStartedNode string          // no record at all: consistent with a normal fail-fast abort, or a run that never got anywhere
-	allSuccess := true
-	for _, n := range pipe.Nodes {
-		nr, ok := latest[n.ID]
-		if !ok {
-			allSuccess = false
-			if neverStartedNode == "" {
-				neverStartedNode = n.ID
-			}
-			continue
-		}
-		switch nr.Status {
-		case models.RunStatusSuccess, models.RunStatusSkipped:
-			// fine
-		case models.RunStatusFailed:
-			allSuccess = false
-			if failedNode == nil {
-				fn := nr
-				failedNode = &fn
-			}
-		default:
-			// Still "running" (or any other non-terminal node status) in
-			// the projection: the process died while this node's attempt
-			// was in flight. Its side effect may or may not have completed
-			// — there is no way to tell from the durable record alone, so
-			// this can never be folded into "success" or "failed", only
-			// "no recoverable path". Unlike a node that simply never
-			// started, this ALWAYS blocks a definite determination, even if
-			// another node also failed outright.
-			allSuccess = false
-			if ambiguousNode == "" {
-				ambiguousNode = n.ID + " (attempt in progress when the process died)"
-				anr := nr
-				ambiguousNodeRun = &anr
-			}
-		}
-	}
-
+	at := whereRunStopped(pipe, latest)
 	switch {
-	case allSuccess:
+	case at.done():
 		e.warnFilesNotMoved(run, pipe)
-		outcome, ferr := e.finalizeRecoveredRun(run, models.RunStatusSuccess, "")
-		return outcome, reclaimed, ferr
-	case ambiguousNode == "" && failedNode != nil:
+		return e.finalizeRecoveredRun(run, models.RunStatusSuccess, "")
+	case len(at.inProgress) == 0 && at.failed != nil:
 		// A definite node failure explains why other nodes never started
 		// (Runner.runNodes starts none after the first error) — that's the normal, expected shape of a
 		// fail-fast abort, not ambiguity, so a never-started downstream
 		// node does not block resolving this as the same failed outcome
 		// Runner.failRun would have persisted.
-		outcome, ferr := e.finalizeRecoveredRun(run, models.RunStatusFailed, failedNode.Error)
-		return outcome, reclaimed, ferr
-	default:
-		if lastActivity, ok := lastGenuineActivity(events); ok {
-			if time.Since(lastActivity) < e.RecoveryTransitionGracePeriod {
-				common.SLog().Info("recovery: deferring run — last activity too recent to rule out a live in-process node transition",
-					common.RunAttr(run.ID), "since_last_event", time.Since(lastActivity))
-				return recoveryOutcomeDeferred, reclaimed, nil
-			}
-		}
-		var reason string
-		if ambiguousNode != "" {
-			reason = fmt.Sprintf("run was interrupted mid-execution and cannot be safely resumed from process-local state (%s)", ambiguousNode)
-		} else {
-			reason = fmt.Sprintf("run was interrupted mid-execution and cannot be safely resumed from process-local state (%s never started)", neverStartedNode)
-		}
-
-		// #289: an interrupted run that provably wrote nothing goes back on
-		// the queue instead of being failed. Checked before the dangling
-		// node run is closed out, because a re-queued run's history should
-		// not carry a node closed as failed on a run that is about to
-		// execute again.
-		if requeued, rErr := e.tryRequeueInterruptedRun(run, pipe, latest, events, reason); rErr != nil {
-			return recoveryOutcomeDeferred, reclaimed, rErr
-		} else if requeued {
-			return recoveryOutcomeRequeued, reclaimed, nil
-		}
-
-		if ambiguousNodeRun != nil {
-			e.closeDanglingNodeRun(ambiguousNodeRun, reason)
-		}
-		outcome, ferr := e.markRecoveryFailed(run, reason)
-		return outcome, reclaimed, ferr
+		return e.finalizeRecoveredRun(run, models.RunStatusFailed, at.failed.Error)
 	}
+
+	if lastActivity, ok := lastGenuineActivity(events); ok {
+		if since := time.Since(lastActivity); since < e.RecoveryTransitionGracePeriod {
+			return deferRecovery(run, "last activity too recent to rule out a live in-process node transition",
+				"since_last_event", since), nil
+		}
+	}
+	reason := at.interruption()
+
+	// #289: an interrupted run that provably wrote nothing goes back on
+	// the queue instead of being failed. Checked before the interrupted
+	// node runs are closed, because a re-queued run's history should
+	// not carry a node closed as failed on a run that is about to
+	// execute again.
+	if requeued, err := e.tryRequeueInterruptedRun(run, pipe, latest, events, reason); err != nil {
+		return recoveryOutcomeDeferred, err
+	} else if requeued {
+		return recoveryOutcomeRequeued, nil
+	}
+	for i := range at.inProgress {
+		e.closeDanglingNodeRun(&at.inProgress[i], reason)
+	}
+	return e.markRecoveryFailed(run, reason)
+}
+
+// resyncEndedRun writes the end the event log has of a run to its row.
+//
+// Defensive: current write paths always persist the runs/node_runs
+// snapshot before appending the corresponding terminal event, so
+// this should not be reachable today — but issue #9 is explicit
+// that recovery must rebuild from the event log rather than trust
+// that invariant blindly, since it's exactly what can go stale in
+// the crash case this whole feature targets. It does not append another
+// RunEventTerminal, since that logically already exists.
+func (e *Engine) resyncEndedRun(projected *models.Run) (recoveryOutcome, error) {
+	if err := e.store.UpdateRun(projected); err != nil {
+		return recoveryOutcomeDeferred, fmt.Errorf("sync stale snapshot to already-terminal projection: %w", err)
+	}
+	e.appendEvent(&models.RunEvent{RunID: projected.ID, EventType: models.RunEventRecoveryCompleted})
+	atomic.AddInt64(&e.RunsRecovered, 1)
+	common.SLog().Info("recovery: run snapshot was stale — resynced from event log",
+		common.RunAttr(projected.ID), "status", projected.Status)
+	return recoveryOutcomeReconciled, nil
+}
+
+// runStop is how far the nodes of a run came, each in the order of the pipeline.
+type runStop struct {
+	failed *models.NodeRun // the first that failed
+	// inProgress is every node whose attempt had begun and not ended. Its side
+	// effect may or may not have completed — there is no way to tell from the
+	// durable record alone, so this can never be folded into "success" or
+	// "failed", also not if another node failed outright.
+	inProgress   []models.NodeRun
+	neverStarted []string // without any record
+}
+
+func whereRunStopped(pipe *models.Pipeline, latest map[string]models.NodeRun) runStop {
+	var at runStop
+	for _, n := range pipe.Nodes {
+		nr, ok := latest[n.ID]
+		switch {
+		case !ok:
+			at.neverStarted = append(at.neverStarted, n.ID)
+		case nr.Status == models.RunStatusSuccess || nr.Status == models.RunStatusSkipped:
+		case nr.Status == models.RunStatusFailed:
+			if at.failed == nil {
+				at.failed = &nr
+			}
+		default:
+			at.inProgress = append(at.inProgress, nr)
+		}
+	}
+	return at
+}
+
+func (at runStop) done() bool {
+	return at.failed == nil && len(at.inProgress) == 0 && len(at.neverStarted) == 0
+}
+
+// interruption says why a run that is neither done nor failed cannot go on.
+func (at runStop) interruption() string {
+	var where string
+	if len(at.inProgress) > 0 {
+		where = at.inProgress[0].NodeID + " (attempt in progress when the process died)"
+	} else {
+		where = at.neverStarted[0] + " never started"
+	}
+	return fmt.Sprintf("run was interrupted mid-execution and cannot be safely resumed from process-local state (%s)", where)
 }
 
 // externalClaimHeld asks Engine.ExternalRunClaim whether somebody else is
@@ -718,8 +718,8 @@ func (e *Engine) reportRecoveryFailure(run *models.Run, errMsg string) {
 	NotifyPipelineEvent(pipe, run, "run.failed", errMsg)
 }
 
-// closeDanglingNodeRun settles the specific NodeRun a run-level recovery
-// failure was blamed on, so it does not sit at status "running" forever on
+// closeDanglingNodeRun settles a NodeRun that was in progress when its run was
+// interrupted, so it does not sit at status "running" forever on
 // a run whose own top-level status is now terminal. markRecoveryFailed only
 // ever touched the run row and appended a run-level event — the node's own
 // snapshot row (and its event history, which ProjectRun rebuilds state

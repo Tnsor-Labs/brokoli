@@ -38,6 +38,9 @@ reconstruct from git archaeology.
 - **Without the warm pool, a script gives the same result as with it.** With `BROKOLI_CODE_POOL=0` a
   `print` in a script broke a result of few rows, and one of 10,000 rows or more lost the order of its
   columns. _hc12r_
+- **No step keeps running in a run that has ended.** When a server stopped while several steps of a run
+  were in progress, the run was closed as failed with only one of them. The others said "running" for
+  good. _hc12r_
 
 ### Changed
 
