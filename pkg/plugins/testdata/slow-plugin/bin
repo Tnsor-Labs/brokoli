@@ -9,10 +9,13 @@
 #
 #   blocking  → emits a record, then blocks as a single process
 #   stubborn  → ignores SIGTERM and keeps holding stdout open
+#   tidy      → on SIGTERM, takes a moment and emits its state
 #   orphan    → leaves a background child holding stdout, then waits
+#   deaf      → the same, but the child ignores SIGTERM
+#   escaped   → the same, but the child has left the process group
 #   detach    → leaves a background child holding stdout, then exits
 #
-# `orphan` writes its child's PID to the path in config.pidfile so the
+# `orphan`, `deaf`, `escaped` and `detach` write their child's PID to the path in config.pidfile so the
 # test can assert the child was cleaned up and not merely abandoned.
 
 set -eu
@@ -58,11 +61,19 @@ EOF
                 trap '' TERM
                 while :; do sleep 1; done
                 ;;
-            *'"stream":"orphan"'*)
+            *'"stream":"tidy"'*)
+                trap 'sleep 0.2; printf "{\"type\":\"state\",\"value\":{\"at\":1}}\n"; exit 0' TERM
+                while :; do sleep 0.1; done
+                ;;
+            *'"stream":"orphan"'* | *'"stream":"deaf"'* | *'"stream":"escaped"'*)
                 # The background child inherits stdout. If the host
                 # signals only the direct child, this outlives it and
                 # stdout never reaches EOF.
-                sleep 60 &
+                case "$params" in
+                    *'"stream":"deaf"'*) (trap '' TERM; exec sleep 60) & ;;
+                    *'"stream":"escaped"'*) setsid sleep 60 & ;;
+                    *) sleep 60 & ;;
+                esac
                 child=$!
                 pidfile=$(printf '%s' "$params" | sed -n 's/.*"pidfile":"\([^"]*\)".*/\1/p')
                 if [ -n "$pidfile" ]; then

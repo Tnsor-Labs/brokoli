@@ -5,7 +5,9 @@ package plugins
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,7 +21,7 @@ import (
 // The whole file is Unix-only: the fixture is a POSIX shell script and
 // the orphan test probes a PID with a signal, neither of which has a
 // Windows equivalent. Windows cancellation is deliberately reduced
-// (process_other.go) and is not covered here.
+// and is not covered here.
 
 // slowPlugin loads the blocking fixture directly from testdata. Unlike
 // setupTestPluginDir in manager_test.go there is no copy into a temp
@@ -46,6 +48,28 @@ func readPIDFile(t *testing.T, path string) int {
 		t.Fatalf("parse pid %q: %v", raw, err)
 	}
 	return pid
+}
+
+// requireChildGone waits for the process in pidfile to end.
+func requireChildGone(t *testing.T, pidfile string) {
+	t.Helper()
+	pid := readPIDFile(t, pidfile)
+	// It was never our direct child, so we do not reap it: signal 0 asks
+	// whether it lives. Ask more than once, because the kill and the reaping
+	// by the system are not one step.
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		err := syscall.Kill(pid, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		if err != nil {
+			t.Fatalf("probing child %d: %v", pid, err)
+		}
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL) // not into the rest of the suite
+			t.Fatalf("child %d survived: the process group was not signalled", pid)
+		}
+	}
 }
 
 // TestRunner_Cancel_StopsBlockingPlugin is the baseline: a well-behaved
@@ -172,26 +196,56 @@ func TestRunner_Cancel_KillsOrphanedChild(t *testing.T) {
 		t.Fatalf("Run took %s to return after cancel — the orphan was still holding stdout", elapsed)
 	}
 
-	pid := readPIDFile(t, pidfile)
+	requireChildGone(t, pidfile)
+}
 
-	// The child was never our direct child, so we never reap it: signal
-	// 0 checks liveness without sending anything. Poll rather than
-	// asserting once — the kill and the OS reaping it are not atomic.
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		err := syscall.Kill(pid, 0)
-		if errors.Is(err, syscall.ESRCH) {
-			return // gone
-		}
-		if err != nil {
-			t.Fatalf("probing child %d: %v", pid, err)
-		}
-		if time.Now().After(deadline) {
-			// Don't leak it into the rest of the suite.
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatalf("child %d survived cancellation — the process group was not signalled", pid)
-		}
-		time.Sleep(20 * time.Millisecond)
+// A plugin may use the time after SIGTERM to say how far it has come.
+func TestRunner_Cancel_KeepsWhatThePluginSaysLast(t *testing.T) {
+	runner := NewRunner(slowPlugin(t), 30*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	time.AfterFunc(300*time.Millisecond, cancel)
+
+	result, err := runner.Read(ctx, Config{}, "tidy", nil)
+	if err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Errorf("error: %v, want one that says cancelled", err)
+	}
+	if result == nil || fmt.Sprint(result.State) != "map[at:1]" {
+		t.Errorf("result: %+v, want the state from after SIGTERM", result)
+	}
+}
+
+// SIGTERM does not end every child of a plugin, and one that is left holds the
+// output open. The call has to return all the same.
+func TestRunner_Cancel_ReturnsDespiteAnOrphanThatStays(t *testing.T) {
+	for _, stream := range []string{"deaf", "escaped"} {
+		t.Run(stream, func(t *testing.T) {
+			if _, err := exec.LookPath("setsid"); err != nil && stream == "escaped" {
+				t.Skip("no setsid on this machine")
+			}
+			runner := NewRunner(slowPlugin(t), 30*time.Second)
+			runner.terminationGrace = 300 * time.Millisecond
+			pidfile := filepath.Join(t.TempDir(), "child.pid")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			time.AfterFunc(500*time.Millisecond, cancel)
+
+			start := time.Now()
+			result, err := runner.Read(ctx, Config{"pidfile": pidfile}, stream, nil)
+			if err == nil || !strings.Contains(err.Error(), "cancelled") {
+				t.Errorf("error: %v, want one that says cancelled", err)
+			}
+			if took := time.Since(start); took > 5*time.Second {
+				t.Errorf("the call took %s", took)
+			}
+			if result == nil || len(result.Records) != 1 {
+				t.Errorf("result: %+v, want the record from before the cancel", result)
+			}
+			if stream == "escaped" { // out of the host's reach
+				_ = syscall.Kill(readPIDFile(t, pidfile), syscall.SIGKILL)
+			}
+			requireChildGone(t, pidfile)
+		})
 	}
 }
 
@@ -320,16 +374,5 @@ func TestRunner_SweepsOrphanWhenPluginExitsFirst(t *testing.T) {
 		t.Errorf("Run took %s, want roughly the 1s timeout", elapsed)
 	}
 
-	pid := readPIDFile(t, pidfile)
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
-			return
-		}
-		if time.Now().After(deadline) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatalf("child %d survived — the group was not signalled on timeout", pid)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	requireChildGone(t, pidfile)
 }
