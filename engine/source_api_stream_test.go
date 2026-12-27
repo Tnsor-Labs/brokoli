@@ -9,7 +9,7 @@ import (
 // source_api does not stream, and the reason is structural rather than
 // unfinished work — the same reason a JSON source_file does not.
 //
-// A REST source builds its result with common.ConvertToDataSet over every
+// A REST source builds its result with common.ConvertToDataSetOrdered over every
 // record from every page, and that derives the column set from the union of
 // keys across all of them. The columns are therefore not known until the last
 // page has been fetched. A streaming version would have to either take the
@@ -25,8 +25,8 @@ func TestSourceAPIColumnsAreNotKnownUntilTheLastRecord(t *testing.T) {
 	page1 := []map[string]any{{"id": 1, "name": "a"}}
 	page2 := []map[string]any{{"id": 2, "name": "b", "nickname": "bee"}}
 
-	firstPageOnly := common.ConvertToDataSet(page1)
-	both := common.ConvertToDataSet(append(append([]map[string]any{}, page1...), page2...))
+	firstPageOnly := common.ConvertToDataSetOrdered(page1, nil)
+	both := common.ConvertToDataSetOrdered(append(append([]map[string]any{}, page1...), page2...), nil)
 
 	if len(firstPageOnly.Columns) == len(both.Columns) {
 		t.Fatalf("this fixture no longer demonstrates the problem: first page gave %v, both gave %v",

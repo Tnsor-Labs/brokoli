@@ -30,7 +30,7 @@ func TestWithoutAnOrderColumnsAreAlphabeticalAndStable(t *testing.T) {
 	data, _ := ParseJSONData([]byte(ordered))
 	want := []string{"alpha", "beta", "late", "mid", "zeta"}
 	for i := range 50 {
-		if got := ConvertToDataSet(data).Columns; !reflect.DeepEqual(got, want) {
+		if got := ConvertToDataSetOrdered(data, nil).Columns; !reflect.DeepEqual(got, want) {
 			t.Fatalf("run %d: %v, want %v", i, got, want)
 		}
 	}

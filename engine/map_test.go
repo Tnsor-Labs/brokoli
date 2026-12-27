@@ -7,6 +7,7 @@ package engine
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -377,5 +378,21 @@ func TestRunNodeLogicRefusesMapOnTypesThatCannotFanOut(t *testing.T) {
 	_, err := r.runNodeLogic(node, nil, nil, nil, nil, nil, 0, "", context.Background(), 0)
 	if err == nil || !strings.Contains(err.Error(), "'map' is not supported on source_file nodes") {
 		t.Fatalf("runNodeLogic error = %v, want the map refused", err)
+	}
+}
+
+// What /api/capabilities says can map is what the engine lets map, and a group,
+// which has a feature of its own.
+func TestMappableNodeTypesAreTheOnesThatMap(t *testing.T) {
+	mappable := MappableNodeTypes()
+	if len(mappable) == 0 {
+		t.Fatal("no node type can map")
+	}
+	for _, typ := range models.AllNodeTypes {
+		n := models.Node{ID: "n", Name: "N", Type: typ, Config: map[string]any{"map": map[string]any{"over": "up"}}}
+		want := slices.Contains(mappable, string(typ)) || typ == models.NodeTypeGroup
+		if err := mapUnsupportedError(n); (err == nil) != want {
+			t.Errorf("%s should map: %v, and the engine says: %v", typ, want, err)
+		}
 	}
 }
