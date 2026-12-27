@@ -301,39 +301,16 @@ func executeCodeNodeStreamed(parent context.Context, script string, bundle *code
 	}
 	cmd.Stdin = bytes.NewReader([]byte(""))
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
 	if err := dir.handOver(); err != nil {
 		return nil, err
 	}
 	dir.prepare(cmd)
-	err = cmd.Run()
-
-	stderrStr := stderr.String()
-	var cleanStderr []string
-	for line := range strings.SplitSeq(stderrStr, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#PROGRESS:") {
-			continue
-		}
-		cleanStderr = append(cleanStderr, line)
-	}
-	stderrStr = strings.Join(cleanStderr, "\n")
-
-	if ctx.Err() == context.DeadlineExceeded {
-		return nil, fmt.Errorf("script timed out after %ds", timeoutSec)
-	}
+	stdout, stderrStr, err := runScript(ctx, cmd, limits, timeoutSec)
 	if err != nil {
-		if ctx.Err() == nil {
-			if lerr := limitBreachError(err, stderrStr, limits); lerr != nil {
-				return nil, lerr
-			}
-		}
-		return nil, fmt.Errorf("script failed: %w\nstderr: %s", err, stderrStr)
+		return nil, err
 	}
 
-	res := &codeStreamResult{stderr: stderrStr, stdout: stdout.Bytes()}
+	res := &codeStreamResult{stderr: stderrStr, stdout: stdout}
 	// Through claim: the folder is the script's by now (see userCodeDir).
 	if _, statErr := os.Lstat(outputNDJSON); statErr == nil {
 		path, claimErr := dir.claim(filepath.Base(outputNDJSON))

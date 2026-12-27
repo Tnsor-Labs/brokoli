@@ -172,9 +172,7 @@ func workerCommand(ctx context.Context, language, interpreter, workerMain, sockP
 	// exists to run pipeline-author code) and the script is our own
 	// materialized worker_main.py.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), interpreter, args...)
-	proctree.ConfigureProcessGroup(cmd)
-	cmd.Cancel = func() error { return proctree.TerminateProcessTree(cmd.Process) }
-	cmd.WaitDelay = terminationGrace
+	proctree.StopGently(cmd, terminationGrace)
 	tail := &stderrTail{}
 	cmd.Stdout = nil
 	cmd.Stderr = tail

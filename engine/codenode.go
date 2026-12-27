@@ -15,6 +15,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/proctree"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundle"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
@@ -220,38 +221,13 @@ func ExecuteCodeNodeProgress(parent context.Context, script string, input *commo
 		cmd.Stdin = bytes.NewReader(inputJSON)
 	}
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
 	if err := dir.handOver(); err != nil {
 		return nil, "", err
 	}
 	dir.prepare(cmd)
-
-	err = cmd.Run()
-	stderrStr := stderr.String()
-
-	// Parse progress messages from stderr
-	var cleanStderr []string
-	for line := range strings.SplitSeq(stderrStr, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#PROGRESS:") {
-			continue
-		}
-		cleanStderr = append(cleanStderr, line)
-	}
-	stderrStr = strings.Join(cleanStderr, "\n")
-
-	if ctx.Err() == context.DeadlineExceeded {
-		return nil, stderrStr, fmt.Errorf("script timed out after %ds", timeoutSec)
-	}
+	stdout, stderrStr, err := runScript(ctx, cmd, limits, timeoutSec)
 	if err != nil {
-		if ctx.Err() == nil {
-			if lerr := limitBreachError(err, stderrStr, limits); lerr != nil {
-				return nil, stderrStr, lerr
-			}
-		}
-		return nil, stderrStr, fmt.Errorf("script failed: %w\nstderr: %s", err, stderrStr)
+		return nil, stderrStr, err
 	}
 
 	// Read output: try NDJSON first (fastest), then CSV, then JSON stdout
@@ -285,11 +261,40 @@ func ExecuteCodeNodeProgress(parent context.Context, script string, input *commo
 		}
 	}
 
-	ds, err := parseCodeOutput(stdout.Bytes())
+	ds, err := parseCodeOutput(stdout)
 	if err != nil {
-		return nil, stderrStr, fmt.Errorf("%w\nstdout: %s", err, stdout.String())
+		return nil, stderrStr, fmt.Errorf("%w\nstdout: %s", err, stdout)
 	}
 	return ds, stderrStr, nil
+}
+
+// runScript runs the interpreter of a script that has a process of its own, and
+// returns what it printed. ctx carries the script's timeout.
+func runScript(ctx context.Context, cmd *exec.Cmd, limits codeexec.Limits, timeoutSec int) (stdout []byte, stderr string, err error) {
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	proctree.StopGently(cmd, childGrace)
+	err = proctree.Run(cmd)
+
+	var lines []string
+	for line := range strings.Lines(errOut.String()) {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#PROGRESS:") {
+			lines = append(lines, line)
+		}
+	}
+	stderr = strings.Join(lines, "\n")
+	if err == nil {
+		return out.Bytes(), stderr, nil
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, stderr, fmt.Errorf("script timed out after %ds", timeoutSec)
+	}
+	if ctx.Err() == nil {
+		if breach := limitBreachError(err, stderr, limits); breach != nil {
+			return nil, stderr, breach
+		}
+	}
+	return nil, stderr, fmt.Errorf("script failed: %w\nstderr: %s", err, stderr)
 }
 
 // ExecuteTaskBundleNodeProgress executes a materialized task bundle

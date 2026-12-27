@@ -16,6 +16,9 @@ reconstruct from git archaeology.
 - **A waiting run is always woken.** A run that waited could stay `waiting` for ever: when the leader
   looked at it in the moment it was parked, when a server stopped while it woke the run, or after an
   error of the database. A run that is stuck from before can be cancelled. #1315. _hc12r_
+- **What a step starts ends with it.** A script (with `BROKOLI_CODE_POOL=0`) or a `dbt` step that was
+  cancelled or timed out waited for as long as a process that it had started lived. A script or a
+  `bash` step that ended well and left such a process behind failed. #1314. _hc12r_
 
 ## [0.34.2] - 2026-12-27
 

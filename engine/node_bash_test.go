@@ -93,7 +93,7 @@ func TestRunBashCancelStopsTheWholeProcessTree(t *testing.T) {
 	if err == nil {
 		t.Fatal("runBash succeeded after its context was cancelled")
 	}
-	if elapsed := time.Since(start); elapsed > bashTermGrace {
+	if elapsed := time.Since(start); elapsed > childGrace {
 		t.Fatalf("cancellation took %v", elapsed)
 	}
 	time.Sleep(1500 * time.Millisecond)
