@@ -299,6 +299,7 @@ of accepting everything and letting the kernel decide who dies.
 - A prioritized/fair queue (so one org's burst doesn't starve another's
   pending runs) isn't addressed — today's `pending` queue is FIFO by
   creation order with no notion of priority or tenancy fairness.
+  [ADR-052](./052-fair-run-queue.md) decides the fair order.
 
 ## Alternatives considered
 
