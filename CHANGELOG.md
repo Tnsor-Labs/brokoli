@@ -18,6 +18,9 @@ reconstruct from git archaeology.
   all of them. Now the next free slot goes to the workspaces that wait in turn, or to the
   organizations on a server that has them. `BROKOLI_MAX_SLOTS_PER_TENANT` limits how many one can have
   at a time, which is for long runs. ADR-052, #224. _hc12r_
+- **Metrics for runs that wait.** `brokoli_runs_waiting_tenants`, `brokoli_runs_waiting_max_per_tenant`
+  and `brokoli_runs_waiting_oldest_seconds` tell a server with too few slots, where many tenants wait,
+  from one busy tenant. They name no tenant, because `/metrics` answers without a login. _hc12r_
 
 ### Fixed
 

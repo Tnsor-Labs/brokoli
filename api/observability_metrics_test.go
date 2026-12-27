@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/engine"
+	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
@@ -48,6 +49,16 @@ func TestPrometheusHandlerReportsEventAndAttemptMetrics(t *testing.T) {
 	eng.RunsQueueWaiting = 5
 	eng.RunsCancelled = 4
 
+	now := time.Now()
+	if err := s.CreatePipeline(&models.Pipeline{ID: "p", Name: "p", WorkspaceID: "w", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateRun(&models.Run{ID: "r", PipelineID: "p", Status: models.RunStatusPending}); err != nil {
+		t.Fatal(err)
+	}
+	resetFiguresCache()
+	t.Cleanup(resetFiguresCache)
+
 	metrics := NewMetrics()
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()
@@ -68,6 +79,8 @@ func TestPrometheusHandlerReportsEventAndAttemptMetrics(t *testing.T) {
 		"brokoli_node_attempts_retried_total 1\n",
 		"brokoli_runs_queue_waiting 5\n",
 		"brokoli_pipeline_runs_cancelled 4\n",
+		"brokoli_runs_by_status{status=\"pending\"} 1\n",
+		"brokoli_runs_waiting_tenants 1\n",
 	}
 	for _, want := range wantLines {
 		if !strings.Contains(body, want) {

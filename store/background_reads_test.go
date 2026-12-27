@@ -13,7 +13,16 @@ import (
 // The recovery sweep runs every 20 seconds, so its cost must follow what is
 // unfinished and not the length of the run history.
 func TestTheRecoverySweepReadsOnlyUnfinishedRuns(t *testing.T) {
-	query := `SELECT ` + runColumns + ` FROM runs WHERE ` + nonTerminalRunStatusFilter + ` AND id > '' ORDER BY id ASC LIMIT 101`
+	readsOnlyUnfinishedRuns(t, `SELECT `+runColumns+` FROM runs WHERE `+nonTerminalRunStatusFilter+` AND id > '' ORDER BY id ASC LIMIT 101`)
+}
+
+// The metrics are read every few seconds.
+func TestTheWaitingRunsAreCountedFromUnfinishedRuns(t *testing.T) {
+	readsOnlyUnfinishedRuns(t, strings.Replace(waitingRunsByTenant, "?", "'pending'", 1))
+}
+
+func readsOnlyUnfinishedRuns(t *testing.T, query string) {
+	t.Helper()
 
 	t.Run("sqlite", func(t *testing.T) {
 		rows, err := aggregateTestStore(t).db.Query("EXPLAIN QUERY PLAN " + query)
@@ -34,7 +43,7 @@ func TestTheRecoverySweepReadsOnlyUnfinishedRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !strings.Contains(plan, "idx_runs_unfinished") {
-			t.Errorf("the sweep does not use idx_runs_unfinished:\n%s", plan)
+			t.Errorf("the query does not use idx_runs_unfinished:\n%s", plan)
 		}
 	})
 	t.Run("postgres", func(t *testing.T) {
@@ -54,7 +63,7 @@ func TestTheRecoverySweepReadsOnlyUnfinishedRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		if plan := readPlan(t, rows); !strings.Contains(plan, "idx_runs_unfinished") {
-			t.Errorf("the sweep does not use idx_runs_unfinished:\n%s", plan)
+			t.Errorf("the query does not use idx_runs_unfinished:\n%s", plan)
 		}
 	})
 }

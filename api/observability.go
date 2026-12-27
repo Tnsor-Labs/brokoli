@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"sync"
@@ -123,9 +124,11 @@ func PrometheusHandler(m *Metrics, s store.Store, e *engine.Engine, sched *engin
 		// it away. These are derived from the runs table instead, so
 		// they describe the deployment rather than whichever process
 		// answered the scrape.
-		for status, count := range cachedRunCounts(s) {
+		figures := cachedFigures(s)
+		for status, count := range figures.runs {
 			fmt.Fprint(w, sprintfRunStatus(status, count))
 		}
+		writeWaitingRuns(w, figures.waiting, time.Now())
 
 		em := e.Metrics()
 		fmt.Fprintf(w, "# HELP brokoli_pipeline_runs_total Total pipeline runs triggered.\n")
@@ -224,42 +227,65 @@ func PrometheusHandler(m *Metrics, s store.Store, e *engine.Engine, sched *engin
 	}
 }
 
-// runCountCache holds the last store-derived run totals so a scrape does
-// not become a database query every time. Prometheus scrapes on a fixed
-// interval, often from several replicas at once, and this is a GROUP BY
-// over the runs table.
-var runCountCache struct {
-	sync.Mutex
-	at     time.Time
-	counts map[string]int
+// storeFigures are the numbers of the whole deployment, which only the store
+// has.
+type storeFigures struct {
+	runs    map[string]int // by status
+	waiting store.WaitingRuns
 }
 
-// runCountCacheTTL is short enough that the numbers track reality
+// figuresCache holds the last ones, so that a scrape is not a database query
+// every time. Prometheus scrapes on a fixed interval, often from several
+// replicas at once, and one of the queries reads the whole runs table.
+var figuresCache struct {
+	sync.Mutex
+	at time.Time
+	storeFigures
+}
+
+// figuresCacheTTL is short enough that the numbers track reality
 // between scrapes and long enough that a burst of scrapes costs one
 // query. A package variable so tests do not have to wait it out.
-var runCountCacheTTL = 10 * time.Second
+var figuresCacheTTL = 10 * time.Second
 
-// cachedRunCounts returns run totals per status, refreshing at most once
-// per TTL. On a query error it serves whatever it has rather than
-// dropping the series: a blip in the database should not look like the
-// fleet going idle.
-func cachedRunCounts(s store.Store) map[string]int {
-	runCountCache.Lock()
-	defer runCountCache.Unlock()
+// cachedFigures returns the store's numbers, at most figuresCacheTTL old. If
+// the store fails it returns the last ones: a blip in the database should not
+// look like the fleet going idle.
+func cachedFigures(s store.Store) storeFigures {
+	figuresCache.Lock()
+	defer figuresCache.Unlock()
 
-	if time.Since(runCountCache.at) < runCountCacheTTL && runCountCache.counts != nil {
-		return runCountCache.counts
+	if figuresCache.runs != nil && time.Since(figuresCache.at) < figuresCacheTTL {
+		return figuresCache.storeFigures
 	}
-	counts, err := s.CountRunsByStatus()
+	runs, err := s.CountRunsByStatus()
 	if err != nil {
-		if runCountCache.counts != nil {
-			return runCountCache.counts
-		}
-		return map[string]int{}
+		return figuresCache.storeFigures
 	}
-	runCountCache.at = time.Now()
-	runCountCache.counts = counts
-	return counts
+	waiting, err := s.CountWaitingRuns()
+	if err != nil {
+		return figuresCache.storeFigures
+	}
+	figuresCache.at, figuresCache.storeFigures = time.Now(), storeFigures{runs, waiting}
+	return figuresCache.storeFigures
+}
+
+// writeWaitingRuns tells whether runs wait because of one busy tenant or
+// because the server has too few slots for all.
+func writeWaitingRuns(w io.Writer, waiting store.WaitingRuns, now time.Time) {
+	age := 0.0
+	if !waiting.Oldest.IsZero() {
+		age = max(0, now.Sub(waiting.Oldest).Seconds())
+	}
+	fmt.Fprintf(w, "# HELP brokoli_runs_waiting_tenants Workspaces, or organizations on a server that has them, with a run that has not begun.\n")
+	fmt.Fprintf(w, "# TYPE brokoli_runs_waiting_tenants gauge\n")
+	fmt.Fprintf(w, "brokoli_runs_waiting_tenants %d\n", waiting.Tenants)
+	fmt.Fprintf(w, "# HELP brokoli_runs_waiting_max_per_tenant The most runs that have not begun of one of them.\n")
+	fmt.Fprintf(w, "# TYPE brokoli_runs_waiting_max_per_tenant gauge\n")
+	fmt.Fprintf(w, "brokoli_runs_waiting_max_per_tenant %d\n", waiting.Most)
+	fmt.Fprintf(w, "# HELP brokoli_runs_waiting_oldest_seconds How long ago the oldest run that has not begun was accepted.\n")
+	fmt.Fprintf(w, "# TYPE brokoli_runs_waiting_oldest_seconds gauge\n")
+	fmt.Fprintf(w, "brokoli_runs_waiting_oldest_seconds %.0f\n", age)
 }
 
 // sprintfRunStatus renders one run-status series line. Extracted so the
