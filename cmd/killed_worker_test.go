@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -152,6 +153,29 @@ func TestServeWorkerProcess(t *testing.T) {
 	rootCmd.SetArgs([]string{"serve", "--mode", "worker", "--db", filepath.Join(dir, "brokoli.db"), "--port", os.Getenv(killedWorkerPort)})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatal(err)
+	}
+	if queue.db.Ping() == nil {
+		t.Error("the worker did not close its queue")
+	}
+}
+
+// A queue may have something to put in order for the workers that go on.
+func TestAStoppedWorkerClosesItsQueue(t *testing.T) {
+	port := freePort(t)
+	worker := startWorker(t, t.TempDir(), port)
+	waitFor(t, "the worker to start", func() bool {
+		conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err == nil
+	})
+	time.Sleep(200 * time.Millisecond) // its loop starts just after that
+	if err := worker.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.cmd.Wait(); err != nil {
+		t.Errorf("the worker ended with %v", err)
 	}
 }
 
