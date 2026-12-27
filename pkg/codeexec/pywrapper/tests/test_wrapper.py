@@ -833,3 +833,25 @@ def _scope_with_worker_main(wrapper_dir, bundle_dir):
         return worker_main._bundle_import_paths(bundle_dir)
     finally:
         _sys.path[:] = saved
+
+
+@pytest.mark.parametrize("script, env, loaded", [
+    ("for r in rows: r.update(b=1)", {}, []),
+    ("x = pd.NAME", {}, ["pandas"]),
+    ("x = pyarrow.NAME", {}, ["pyarrow"]),
+    ("x = csv.reader", {}, []),
+    ("try:\n    pd\nexcept NameError:\n    pass", {"BROKED_LIMIT_MEMORY_MB": "4096"}, []),
+])
+def test_only_a_script_that_names_a_library_loads_it(script, env, loaded):
+    tmp = tempfile.mkdtemp(prefix="brk-wrap-test-")
+    for name in ("pandas", "pyarrow"):
+        with open(os.path.join(tmp, name + ".py"), "w") as f:
+            f.write(f'import sys\nNAME = "{name}"\nprint("loaded", NAME, file=sys.stderr)\n')
+    out = run_wrapper(script, tmp=tmp, env={
+        "PYTHONPATH": tmp,
+        "BROKED_INPUT_NDJSON": write_ndjson(tmp, [{"a": 1}]),
+        "BROKED_OUTPUT_NDJSON": os.path.join(tmp, "out.ndjson"),
+        **env,
+    })
+    assert out.returncode == 0, out.stderr
+    assert [line.split()[1] for line in out.stderr.splitlines() if line.startswith("loaded")] == loaded

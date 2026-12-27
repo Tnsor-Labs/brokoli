@@ -654,8 +654,8 @@ func (r *Runner) runUnion(node models.Node, inputs []*common.DataSet) (*common.D
 // (engine/partition_transform.go) for the exact config shape, the current
 // brokoli-sdk gap it works around, and why this is whole-dataset (not
 // per-partition) execution.
-func (r *Runner) runDatasetMap(node models.Node, input *common.DataSet) (*common.DataSet, error) {
-	return r.runPartitionTransform(node, input, "dataset_map")
+func (r *Runner) runDatasetMap(ctx context.Context, node models.Node, input *common.DataSet) (*common.DataSet, error) {
+	return r.runPartitionTransform(ctx, node, input, "dataset_map")
 }
 
 // runDatasetFilter applies a dataset_filter node's referenced predicate to
@@ -663,17 +663,17 @@ func (r *Runner) runDatasetMap(node models.Node, input *common.DataSet) (*common
 // (engine/partition_transform.go) for the exact config shape, the current
 // brokoli-sdk gap it works around, and why this is whole-dataset (not
 // per-partition) execution.
-func (r *Runner) runDatasetFilter(node models.Node, input *common.DataSet) (*common.DataSet, error) {
-	return r.runPartitionTransform(node, input, "dataset_filter")
+func (r *Runner) runDatasetFilter(ctx context.Context, node models.Node, input *common.DataSet) (*common.DataSet, error) {
+	return r.runPartitionTransform(ctx, node, input, "dataset_filter")
 }
 
-func (r *Runner) runPartitionTransform(node models.Node, input *common.DataSet, kind string) (*common.DataSet, error) {
+func (r *Runner) runPartitionTransform(ctx context.Context, node models.Node, input *common.DataSet, kind string) (*common.DataSet, error) {
 	var runParams map[string]string
 	if r.varCtx != nil {
 		runParams = r.varCtx.Params
 	}
 
-	result, fnName, stderr, err := ExecutePartitionTransform(node.Config, input, runParams, r.parameters, kind)
+	result, fnName, stderr, err := ExecutePartitionTransform(ctx, node.Config, input, runParams, r.parameters, kind)
 	r.logStderr(node.ID, "python", stderr)
 	if err != nil {
 		return nil, err

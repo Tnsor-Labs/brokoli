@@ -3,12 +3,10 @@ package engine
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -207,16 +205,8 @@ type codeStreamResult struct {
 	stderr     string
 }
 
-// executeCodeNodeStreamed runs a code node's script with file-based
-// NDJSON I/O on both sides, without ever holding the dataset in Go:
-// the input, when present, is an existing NDJSON file (stream-copied from
-// a blob by the caller); the output is left as the temp file this returns.
-//
-// Deliberately a separate, narrower function from ExecuteCodeNode rather
-// than a refactor of it: that function's CSV and stdin/stdout fallback
-// lattice is battle-tested and this path never needs it — a streamed
-// invocation is by definition the large-NDJSON case. The subprocess
-// mechanics (env, timeout, progress-line filtering) mirror it exactly.
+// executeCodeNodeStreamed runs a script from a file of NDJSON to another, so the
+// engine holds neither dataset. The input, if there is one, is the caller's file.
 func executeCodeNodeStreamed(parent context.Context, script string, bundle *codeBundleSpec, inputNDJSONPath string, inputColumns []string, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int, progress func(int, string)) (*codeStreamResult, error) {
 	if _, err := validateCodeRuntimeConstraint(nodeConfig); err != nil {
 		return nil, err
@@ -231,107 +221,14 @@ func executeCodeNodeStreamed(parent context.Context, script string, bundle *code
 		timeoutSec = 30
 	}
 
-	dir, err := newUserCodeDir(parent, "brokoli-code-")
+	call := oneShotScript{source: script, config: nodeConfig, params: runParams, taskParams: taskParams, timeoutSec: timeoutSec, columns: inputColumns}
+	if inputNDJSONPath != "" {
+		call.stage = func(dir *userCodeDir) (string, error) { return dir.moveIn(inputNDJSONPath, "in.ndjson") }
+	}
+	res, err := call.run(parent)
 	if err != nil {
 		return nil, err
 	}
-	// The output is claimed out of the folder before this returns; the
-	// caller consumes and removes it.
-	defer dir.remove()
-	wrapperFile, werr := dir.wrapper()
-	if werr != nil {
-		return nil, fmt.Errorf("materialize code wrapper: %w", werr)
-	}
-	scriptFile := dir.join("script.py")
-	if err := os.WriteFile(scriptFile, []byte(script), 0o600); err != nil {
-		return nil, fmt.Errorf("write script file: %w", err)
-	}
-	if inputNDJSONPath != "" {
-		if inputNDJSONPath, err = dir.moveIn(inputNDJSONPath, "in.ndjson"); err != nil {
-			return nil, fmt.Errorf("stage code input: %w", err)
-		}
-	}
-
-	outputNDJSON := dir.join("out.ndjson")
-	outputCols := dir.join("cols.json")
-
-	configJSON, _ := json.Marshal(nodeConfig)
-	paramsJSON, _ := json.Marshal(runParams)
-	taskParamsJSON := marshalTaskParams(taskParams)
-	pythonPath := "python3"
-	if pp, ok := nodeConfig["python_path"].(string); ok && pp != "" {
-		pythonPath = pp
-	}
-
-	ctx, cancel := context.WithTimeout(parent, time.Duration(timeoutSec)*time.Second)
-	defer cancel()
-
-	limits := codeexec.Resolve(nodeConfig)
-
-	cmd := exec.CommandContext(ctx, pythonPath, wrapperFile) // #nosec G204 -- identical to ExecuteCodeNode's baseline-accepted launch: a code node exists to run pipeline-author code, and an author-set python_path grants nothing the script itself doesn't already have.
-	// codeexec.WorkerEnv(), not os.Environ(): a code node runs
-	// pipeline-author code, and the server's own environment holds its
-	// database URL, signing secret and encryption key. The pooled
-	// executor (pkg/codeexec/worker.go) has always filtered; this path
-	// and the streamed one did not, so which of two interchangeable
-	// executors happened to run a script decided whether that script
-	// could read the deployment's secrets.
-	//
-	// BROKOLI_CODE_PASS_ENV opts names back in, the same knob the
-	// pooled path already documents.
-	cmd.Env = append(codeexec.WorkerEnv(),
-		"BROKED_SCRIPT="+scriptFile,
-		"BROKED_CONFIG="+string(configJSON),
-		"BROKED_PARAMS="+string(paramsJSON),
-		"BROKED_TASK_PARAMS="+string(taskParamsJSON),
-		"BROKED_OUTPUT_NDJSON="+outputNDJSON,
-		"BROKED_OUTPUT_COLUMNS="+outputCols,
-	)
-	cmd.Env = append(cmd.Env, limits.Env()...)
-	if inputNDJSONPath != "" {
-		cmd.Env = append(cmd.Env, "BROKED_INPUT_NDJSON="+inputNDJSONPath)
-		if len(inputColumns) > 0 {
-			// Milestone 1.5: hand the wrapper the column order from the
-			// input ref so its lazy rows never need a first-row peek —
-			// and column ORDER survives, which map keys never preserved.
-			if colsJSON, err := json.Marshal(inputColumns); err == nil {
-				cmd.Env = append(cmd.Env, "BROKED_INPUT_COLUMNS="+string(colsJSON))
-			}
-		}
-	}
-	cmd.Stdin = bytes.NewReader([]byte(""))
-
-	if err := dir.handOver(); err != nil {
-		return nil, err
-	}
-	dir.prepare(cmd)
-	stdout, stderrStr, err := runScript(ctx, cmd, limits, timeoutSec)
-	if err != nil {
-		return nil, err
-	}
-
-	res := &codeStreamResult{stderr: stderrStr, stdout: stdout}
-	// Through claim: the folder is the script's by now (see userCodeDir).
-	if _, statErr := os.Lstat(outputNDJSON); statErr == nil {
-		path, claimErr := dir.claim(filepath.Base(outputNDJSON))
-		if claimErr != nil {
-			return nil, fmt.Errorf("read code output: %w", claimErr)
-		}
-		res.outputPath = path
-		if _, colsErr := os.Lstat(outputCols); colsErr == nil {
-			if colsPath, claimErr := dir.claim(filepath.Base(outputCols)); claimErr == nil {
-				colsData, readErr := os.ReadFile(colsPath) // #nosec G304 -- claimed into the server's own folder and checked to be a regular file
-				_ = os.Remove(colsPath)
-				var cols []string
-				if readErr == nil && json.Unmarshal(colsData, &cols) == nil {
-					res.columns = cols
-				}
-			}
-		}
-	}
-	// No output file: the wrapper's empty-rows (or non-NDJSON) case fell
-	// through to printing JSON on stdout — the caller parses that exactly
-	// like ExecuteCodeNode's own JSON fallback.
 	return res, nil
 }
 
@@ -713,31 +610,14 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 			}
 			return nodeExecutionResult{outputRef: ref, outputSchema: schema}, nil
 		}
-		// Small output: materialize, exactly as the batch path would have.
-		ds, err := ReadNDJSON(res.outputPath)
-		if err != nil {
-			return nodeExecutionResult{}, fmt.Errorf("read script output: %w", err)
-		}
-		if len(res.columns) > 0 {
-			ds.Columns = res.columns
-		}
-		schema, schemaErr := declaredOutputSchema(node.Config)
-		if schemaErr != nil {
-			return nodeExecutionResult{}, schemaErr
-		}
-		return nodeExecutionResult{output: ds, outputSchema: schema}, nil
 	}
-
-	// No NDJSON file: the wrapper printed JSON on stdout (empty result, or
-	// a script that bypassed output_data) — same fallback ExecuteCodeNode
-	// implements.
-	ds, err := parseCodeOutput(res.stdout)
+	ds, err := res.dataset() // small enough to hold
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}
-	schema, schemaErr := declaredOutputSchema(node.Config)
-	if schemaErr != nil {
-		return nodeExecutionResult{}, schemaErr
+	schema, err := declaredOutputSchema(node.Config)
+	if err != nil {
+		return nodeExecutionResult{}, err
 	}
 	return nodeExecutionResult{output: ds, outputSchema: schema}, nil
 }

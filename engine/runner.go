@@ -1086,9 +1086,9 @@ func (r *Runner) runNodeLogic(node models.Node, input *common.DataSet, inputSche
 	case models.NodeTypeUnion:
 		return outputExecutionResult(r.runUnion(node, allInputs))
 	case models.NodeTypeDatasetMap:
-		return outputExecutionResult(r.runDatasetMap(node, input))
+		return outputExecutionResult(r.runDatasetMap(ctx, node, input))
 	case models.NodeTypeDatasetFilter:
-		return outputExecutionResult(r.runDatasetFilter(node, input))
+		return outputExecutionResult(r.runDatasetFilter(ctx, node, input))
 	default:
 		return nodeExecutionResult{}, fmt.Errorf("built-in node type %q has no runtime handler", node.Type)
 	}

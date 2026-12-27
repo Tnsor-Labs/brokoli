@@ -6,8 +6,8 @@ spawn path runs — compiled once, executed per request in a fresh module
 namespace — so the execution contract is one implementation, tested by
 one pytest suite, regardless of lifecycle. What the pool amortizes is
 what actually costs ~100ms+: interpreter boot and library imports
-(sys.modules persists across executions; the wrapper's pyarrow/pandas
-imports hit the cache from the second execution on).
+(sys.modules persists across executions, so what a script imports is there
+for the next one).
 
 Per-request state rides os.environ (BROKED_*) exactly as the wrapper
 expects; the worker is strictly single-execution-at-a-time, so this is
@@ -71,8 +71,6 @@ _ENV_KEYS = (
     "BROKED_OUTPUT_NDJSON",
     "BROKED_INPUT_COLUMNS",
     "BROKED_OUTPUT_COLUMNS",
-    "BROKED_INPUT_CSV",
-    "BROKED_OUTPUT_CSV",
 )
 
 
