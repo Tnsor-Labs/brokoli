@@ -539,10 +539,10 @@ func (a *nodeAttempt) fail(cause error) error {
 	r.metrics.incrAttemptsFailed()
 	common.SLog().Warn("node attempt failed",
 		common.RunAttr(r.run.ID), common.NodeAttr(node.ID), common.AttemptAttr(a.number),
-		"error", cause, "duration_ms", rec.DurationMs)
+		"error", rec.Error, "duration_ms", rec.DurationMs)
 	if a.leases != nil {
 		// As in persistSuccess, the record above is what counts.
-		if err := a.leases.FailAttempt(r.run.ID, node.ID, "", a.number, a.fence, cause.Error()); err != nil {
+		if err := a.leases.FailAttempt(r.run.ID, node.ID, "", a.number, a.fence, rec.Error); err != nil {
 			r.log(node.ID, models.LogLevelWarning, "Failed to settle execution attempt %d as failed (node already marked failed; harmless — recovery reclaims it): %v", a.number, err)
 		}
 	}
@@ -576,6 +576,7 @@ func (a *nodeAttempt) log(level models.LogLevel, metadata map[string]string, for
 
 func (a *nodeAttempt) endSpan(err error) {
 	if err != nil {
+		err = a.r.masked(err)
 		a.span.RecordError(err)
 		a.span.SetStatus(codes.Error, err.Error())
 	} else {

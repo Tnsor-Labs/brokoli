@@ -245,9 +245,10 @@ func (r *Runner) runMappedItem(ctx context.Context, item mappedItem, timeoutSec 
 		err = fmt.Errorf("park expansion instance %d: %w", item.index, parkErr)
 	}
 	if err != nil {
-		rec.settle(0, err)
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		masked := r.masked(err)
+		rec.settle(0, masked)
+		span.RecordError(masked)
+		span.SetStatus(codes.Error, masked.Error())
 		r.logItem(item, models.LogLevelError, nil, " failed after %dms: %v", took, err)
 		return nil, err
 	}

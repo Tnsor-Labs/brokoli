@@ -177,7 +177,7 @@ func (r *Runner) dispatchSourceAPIPage(node models.Node, source, sourceType stri
 			return remotePageResult{data: data}
 		}
 		lastErr = dispatchErr
-		if failErr := attemptStore.FailAttempt(r.run.ID, node.ID, spec.instanceKey, attempt, fencingGeneration, dispatchErr.Error()); failErr != nil {
+		if failErr := attemptStore.FailAttempt(r.run.ID, node.ID, spec.instanceKey, attempt, fencingGeneration, r.redact(dispatchErr.Error())); failErr != nil {
 			lastErr = fmt.Errorf("%v; settle failed: %w", dispatchErr, failErr)
 		}
 		if attempt < maxRetries {

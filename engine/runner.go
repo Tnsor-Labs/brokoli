@@ -577,7 +577,7 @@ func (r *Runner) nodeFailed(node models.Node, attempts int, policy attemptPolicy
 		"Node %s failed after %d attempt(s): %v", node.Name, attempts, cause)
 	r.emit(models.Event{Type: models.EventNodeFailed, RunID: r.run.ID, NodeID: node.ID, Error: cause.Error()})
 	common.SLog().Error("node failed",
-		common.RunAttr(r.run.ID), common.NodeAttr(node.ID), "attempts", attempts, "error", cause)
+		common.RunAttr(r.run.ID), common.NodeAttr(node.ID), "attempts", attempts, "error", r.masked(cause))
 	// A node stopped by a cancel did not fail on its own, and a cancelled
 	// run calls no failure hook at all.
 	if r.ctx.Err() == nil {
@@ -1634,6 +1634,10 @@ func (r *Runner) redact(msg string) string {
 	}
 	return redactRun(r.secretsKey(), msg)
 }
+
+// masked is err without the secrets of the run in its text, for what keeps or
+// sends errors: the store, the server's own log and the traces.
+func (r *Runner) masked(err error) error { return errors.New(r.redact(err.Error())) }
 
 func (r *Runner) workspaceID() string {
 	if r.pipe == nil {
