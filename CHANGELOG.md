@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.34.2] - 2026-12-27
+
 ### Added
 
 - **`sink_db` and `migrate` write to Oracle.** They append, overwrite or upsert, in one transaction,
