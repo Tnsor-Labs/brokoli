@@ -164,14 +164,15 @@ func (r *Runner) runMigratePartition(ctx context.Context, node models.Node, atte
 		result, err = r.runMigrateSingle(ctx, partitionNode, attempt)
 	}
 	if err != nil {
+		masked := r.redact(err.Error())
 		if instStore != nil && !r.dryRun {
 			instance.Status = models.RunStatusFailed
 			instance.DurationMs = time.Since(started).Milliseconds()
-			instance.Error = err.Error()
+			instance.Error = masked
 			_ = instStore.UpdateExpansionInstance(instance)
 		}
 		if attempts != nil {
-			_ = attempts.FailAttempt(r.run.ID, node.ID, key, attempt, fencing, err.Error())
+			_ = attempts.FailAttempt(r.run.ID, node.ID, key, attempt, fencing, masked)
 		}
 		return nil, err
 	}

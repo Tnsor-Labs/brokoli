@@ -3,11 +3,18 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
@@ -42,14 +49,17 @@ func TestReferencedSecretsAreNotRecorded(t *testing.T) {
 				nodes, edges = p.Nodes, p.Edges
 				nodes[1].Nodes, nodes[1].Edges = []models.Node{tc.node}, nil
 			}
+			written := captureServerOutput(t)
 			run, st := runSQLRecordPipeline(t, nodes, edges, withVars)
 			if run.Status != tc.want {
 				t.Fatalf("run status = %s (%s), want %s", run.Status, run.Error, tc.want)
 			}
-			recorded := everythingRecorded(t, st, run)
+			recorded := everythingRecorded(t, st, run) + written()
 			for _, secret := range []string{fromEnv, fromVar} {
-				if i := strings.Index(recorded, secret); i >= 0 {
-					t.Errorf("recorded: ...%s", recorded[max(0, i-160):i+len(secret)])
+				for line := range strings.Lines(recorded) {
+					if i := strings.Index(line, secret); i >= 0 {
+						t.Errorf("recorded: %.60s ... %s", line, line[max(0, i-60):i+len(secret)])
+					}
 				}
 			}
 			if !strings.Contains(recorded, recordedSecretMask) {
@@ -62,8 +72,50 @@ func TestReferencedSecretsAreNotRecorded(t *testing.T) {
 	}
 }
 
-// everythingRecorded is every text of a run that a person who can view it
-// can read: its error, its nodes' errors, its log and its events.
+// serverLog keeps what a logger writes, also while others read it.
+type serverLog struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *serverLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *serverLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+// captureServerOutput returns what gives the lines of the server's own log and
+// the spans for the trace collector that were written since.
+func captureServerOutput(t *testing.T) func() string {
+	t.Helper()
+	lines := &serverLog{}
+	oldLogger := common.SLog()
+	common.SetStructuredLogger(slog.New(slog.NewTextHandler(lines, nil)))
+	t.Cleanup(func() { common.SetStructuredLogger(oldLogger) })
+	spans := tracetest.NewSpanRecorder()
+	oldTracer := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)))
+	t.Cleanup(func() { otel.SetTracerProvider(oldTracer) })
+	return func() string {
+		written := lines.String()
+		if len(spans.Ended()) == 0 || written == "" {
+			t.Error("the run wrote no spans or no lines, so nothing is checked")
+		}
+		for _, span := range spans.Ended() {
+			written += fmt.Sprintln(span.Status().Description, span.Attributes(), span.Events())
+		}
+		return written
+	}
+}
+
+// everythingRecorded is every text of a run in the store: its error, those of
+// its nodes, items and attempts, its log and its events.
 func everythingRecorded(t *testing.T, st store.Store, run *models.Run) string {
 	t.Helper()
 	var b strings.Builder
@@ -81,6 +133,20 @@ func everythingRecorded(t *testing.T, st store.Store, run *models.Run) string {
 	}
 	for _, l := range logs {
 		fmt.Fprintln(&b, l.Message)
+	}
+	items, err := st.(store.ExpansionInstanceStore).ListExpansionInstancesByRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		fmt.Fprintln(&b, item.Error)
+	}
+	attempts, err := st.(store.ExecutionAttemptStore).ListExecutionAttemptsByRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, attempt := range attempts {
+		fmt.Fprintln(&b, attempt.Error)
 	}
 	events, err := st.ListEventsByRun(run.ID)
 	if err != nil {
