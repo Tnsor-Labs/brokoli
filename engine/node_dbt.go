@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbtmanifest"
+	"github.com/Tnsor-Labs/brokoli/pkg/proctree"
 	"github.com/Tnsor-Labs/brokoli/pkg/runas"
 )
 
@@ -149,9 +151,12 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionRes
 	scratch.prepare(cmd)
 
 	start := time.Now()
-	output, err := cmd.CombinedOutput()
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	proctree.StopGently(cmd, childGrace)
+	err = proctree.Run(cmd)
 	duration := time.Since(start)
-	outputStr := string(output)
+	outputStr := output.String()
 
 	for line := range strings.SplitSeq(outputStr, "\n") {
 		if line = strings.TrimSpace(line); line != "" {

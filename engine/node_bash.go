@@ -27,8 +27,12 @@ import (
 const (
 	bashMaxLineBytes = 16 << 10
 	bashStderrTail   = 20
-	bashTermGrace    = 5 * time.Second
 )
+
+// childGrace is how long a script or command has to end after SIGTERM, and how
+// long a process it leaves behind may keep its output open. A variable, so that
+// tests can lower it.
+var childGrace = 5 * time.Second
 
 // bashMaxLogLines is a variable so tests can lower it.
 var bashMaxLogLines = 10000
@@ -130,11 +134,7 @@ func (r *Runner) runBash(ctx context.Context, node models.Node, input *common.Da
 		// A configured working_dir is used as it is: the command can then
 		// write there only if its user may.
 		scratch.prepare(cmd)
-		proctree.ConfigureProcessGroup(cmd)
-		cmd.Cancel = func() error { return proctree.TerminateProcessTree(cmd.Process) }
-		// Bounds Wait both after a cancel and when the command exits but
-		// something it started in the background still holds its output.
-		cmd.WaitDelay = bashTermGrace
+		proctree.StopGently(cmd, childGrace)
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
 		return cmd, nil
@@ -169,10 +169,7 @@ func (r *Runner) runBash(ctx context.Context, node models.Node, input *common.Da
 			return nil, startErr(err)
 		}
 	}
-	waitErr := cmd.Wait()
-	// Whatever the command left running in the background is part of
-	// this node and does not outlive it, on success as on failure.
-	_ = proctree.KillProcessTree(cmd.Process)
+	waitErr := proctree.Wait(cmd)
 	stdout.flush()
 	stderr.flush()
 	if logged.dropped > 0 {
