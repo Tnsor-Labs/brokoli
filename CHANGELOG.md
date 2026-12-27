@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-27
+
 ### Added
 
 - **Workspaces take turns for the slots of a server.** With `BROKOLI_MAX_CONCURRENT_RUNS` runs going,
