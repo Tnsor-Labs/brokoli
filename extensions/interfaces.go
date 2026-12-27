@@ -468,7 +468,8 @@ type EventMessage struct {
 	Data    []byte
 }
 
-// JobQueue manages pipeline execution jobs.
+// JobQueue manages pipeline execution jobs. The tenants whose jobs wait take
+// turns, and those of one tenant are claimed in their order (ADR-052).
 // Open source: in-memory (runs in goroutines in the same process).
 // Enterprise: Redis queue (distributed workers).
 type JobQueue interface {
@@ -598,11 +599,15 @@ type RunJob struct {
 	// other kind to the handler registered for it in Registry.JobHandlers;
 	// the run fields (PipelineID, RunID, WorkOrder) do not apply to it, and
 	// it carries its own input in Params.
-	Kind       string            `json:"kind,omitempty"`
-	PipelineID string            `json:"pipeline_id"`
-	RunID      string            `json:"run_id"`
-	OrgID      string            `json:"org_id"`
-	Params     map[string]string `json:"params,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	PipelineID string `json:"pipeline_id"`
+	RunID      string `json:"run_id"`
+	OrgID      string `json:"org_id"`
+	// Tenant is for whom the job takes turns with those of others (ADR-052).
+	// The engine sets it on the jobs of runs. OrgID stands for it in a job
+	// without one.
+	Tenant string            `json:"tenant,omitempty"`
+	Params map[string]string `json:"params,omitempty"`
 	// RequiredCapabilities restricts delivery to workers advertising every
 	// listed capability. Empty means any eligible worker may claim the job.
 	RequiredCapabilities []string  `json:"required_capabilities,omitempty"`

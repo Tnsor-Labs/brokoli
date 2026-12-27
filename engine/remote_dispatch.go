@@ -84,7 +84,7 @@ func (r *Runner) dispatchWorkOrder(queue extensions.JobQueue, nodeID string, nod
 
 	idempotencyKey := fmt.Sprintf("%s:%s:%s:%d", r.run.ID, nodeID, instanceKey, nodeAttempt)
 	job := extensions.RunJob{
-		ID: common.NewID(), PipelineID: r.pipe.ID, RunID: r.run.ID, OrgID: r.pipe.OrgID,
+		ID: common.NewID(), PipelineID: r.pipe.ID, RunID: r.run.ID, OrgID: r.pipe.OrgID, Tenant: tenantOf(r.pipe),
 		NodeID: nodeID, InstanceKey: instanceKey, Attempt: nodeAttempt,
 		IdempotencyKey: idempotencyKey, FencingGeneration: execFencingGen,
 		EnqueuedAt:           time.Now().UTC(),

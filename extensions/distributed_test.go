@@ -156,6 +156,51 @@ func TestInMemoryJobQueue_FIFO(t *testing.T) {
 	}
 }
 
+func TestInMemoryJobQueue_TenantsTakeTurns(t *testing.T) {
+	t.Setenv("BROKOLI_MAX_SLOTS_PER_TENANT", "2")
+	q := newInMemoryJobQueue()
+	for _, job := range []RunJob{
+		{ID: "a1", OrgID: "a", Tenant: "a"}, {ID: "a2", OrgID: "a"}, {ID: "a3", Tenant: "a"}, {ID: "a4", Tenant: "a"},
+		{ID: "b1", Tenant: "b"},
+	} {
+		if err := q.Enqueue(job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func(want string) {
+		t.Helper()
+		if job, err := q.Dequeue(); err != nil || job.ID != want {
+			t.Fatalf("got %q, %v, want %s", job.ID, err, want)
+		}
+	}
+	next("a1")
+	next("b1")
+	next("a2")
+
+	// Now a has its two, and a worker waits until one of them is settled. One
+	// that is to be retried goes to the end.
+	if err := q.Fail("a1", nil); err != nil {
+		t.Fatal(err)
+	}
+	next("a3")
+	got := make(chan string)
+	go func() { job, _ := q.Dequeue(); got <- job.ID }()
+	select {
+	case id := <-got:
+		t.Fatalf("%s went over the limit", id)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := q.Ack("a2"); err != nil {
+		t.Fatal(err)
+	}
+	if id := <-got; id != "a4" {
+		t.Errorf("got %s, want a4", id)
+	}
+	if q.Len() != 1 {
+		t.Errorf("%d wait, want a1", q.Len())
+	}
+}
+
 func TestInMemoryJobQueue_DequeueForCapabilitiesLeavesIncompatibleJobsPending(t *testing.T) {
 	q := newInMemoryJobQueue()
 	if err := q.Enqueue(RunJob{ID: "gpu", RequiredCapabilities: []string{"gpu"}}); err != nil {

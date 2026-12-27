@@ -11,6 +11,14 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **Workspaces take turns for the slots of a server.** With `BROKOLI_MAX_CONCURRENT_RUNS` runs going,
+  the others waited in the order they came, so 500 runs of one workspace made everybody else wait for
+  all of them. Now the next free slot goes to the workspaces that wait in turn, or to the
+  organizations on a server that has them. `BROKOLI_MAX_SLOTS_PER_TENANT` limits how many one can have
+  at a time, which is for long runs. ADR-052, #224. _hc12r_
+
 ### Fixed
 
 - **A secret in the error of a step is masked everywhere.** An error that had the value of a `${secret.*}`
