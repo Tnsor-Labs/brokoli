@@ -7,6 +7,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/store"
 )
 
 // Automatic re-queue of interrupted runs that provably wrote nothing
@@ -152,8 +153,9 @@ func (e *Engine) tryRequeueInterruptedRun(
 	pipe *models.Pipeline,
 	latest map[string]models.NodeRun,
 	events []models.RunEvent,
-	interruptReason string,
+	at runStop,
 ) (bool, error) {
+	interruptReason := at.interruption()
 	// A run nobody can dispatch must not be parked as pending: without a
 	// queue there is nothing to pick it up again, and "pending forever" is
 	// strictly worse than "failed, visible, and re-runnable by hand".
@@ -180,6 +182,19 @@ func (e *Engine) tryRequeueInterruptedRun(
 	}
 
 	msg := "recovery: " + interruptReason + "; nothing it reached could have written outside Brokoli, so it was put back on the queue"
+
+	// The run begins again with the first attempt of every node. First, so that
+	// a process that dies in between leaves a run that is recovered once more.
+	if attempts, ok := e.store.(store.ExecutionAttemptStore); ok {
+		if err := attempts.ReopenAttempts(run.ID); err != nil {
+			return false, fmt.Errorf("reopen the attempts of a re-queued run: %w", err)
+		}
+	}
+	// Only the records: in the event log the run is the one that begins again,
+	// and there a failed node would be how it ended.
+	for i := range at.inProgress {
+		e.closeNodeRecord(&at.inProgress[i], "interrupted: the process that ran it stopped, and the run began again")
+	}
 
 	run.Status = models.RunStatusPending
 	run.StartedAt = nil

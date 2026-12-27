@@ -384,18 +384,18 @@ func (e *Engine) recoverFromEvents(run *models.Run) (recoveryOutcome, error) {
 				"since_last_event", since), nil
 		}
 	}
-	reason := at.interruption()
 
 	// #289: an interrupted run that provably wrote nothing goes back on
 	// the queue instead of being failed. Checked before the interrupted
 	// node runs are closed, because a re-queued run's history should
 	// not carry a node closed as failed on a run that is about to
 	// execute again.
-	if requeued, err := e.tryRequeueInterruptedRun(run, pipe, latest, events, reason); err != nil {
+	if requeued, err := e.tryRequeueInterruptedRun(run, pipe, latest, events, at); err != nil {
 		return recoveryOutcomeDeferred, err
 	} else if requeued {
 		return recoveryOutcomeRequeued, nil
 	}
+	reason := at.interruption()
 	for i := range at.inProgress {
 		e.closeDanglingNodeRun(&at.inProgress[i], reason)
 	}
@@ -732,11 +732,7 @@ func (e *Engine) reportRecoveryFailure(run *models.Run, errMsg string) {
 // the run's own terminal status (set right after by markRecoveryFailed)
 // is what actually matters for "is this run done."
 func (e *Engine) closeDanglingNodeRun(nr *models.NodeRun, reason string) {
-	nr.Status = models.RunStatusFailed
-	nr.Error = reason
-	if err := e.store.UpdateNodeRun(nr); err != nil {
-		common.SLog().Warn("recovery: failed to close dangling node run", common.RunAttr(nr.RunID), common.NodeAttr(nr.NodeID), "error", err)
-	}
+	e.closeNodeRecord(nr, reason)
 	attempt := nr.Attempt
 	e.appendEvent(&models.RunEvent{
 		RunID:     nr.RunID,
@@ -750,6 +746,14 @@ func (e *Engine) closeDanglingNodeRun(nr *models.NodeRun, reason string) {
 			Error:      reason,
 		},
 	})
+}
+
+func (e *Engine) closeNodeRecord(nr *models.NodeRun, reason string) {
+	nr.Status = models.RunStatusFailed
+	nr.Error = reason
+	if err := e.store.UpdateNodeRun(nr); err != nil {
+		common.SLog().Warn("recovery: failed to close dangling node run", common.RunAttr(nr.RunID), common.NodeAttr(nr.NodeID), "error", err)
+	}
 }
 
 // latestNodeOutcome returns the record that says how each node ended: that of

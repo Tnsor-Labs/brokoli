@@ -392,6 +392,53 @@ func TestAProcessThatLostItsClaimCannotChangeTheAttempt(t *testing.T) {
 	})
 }
 
+// A run that begins again claims the attempts it had before, and nobody from
+// before can end them.
+func TestTheAttemptsOfARunThatBeginsAgain(t *testing.T) {
+	recentRunsStores(t, func(t *testing.T, st Store, prefix string) {
+		s, run, other := st.(attemptStore), prefix+"run-again", prefix+"run-other"
+		seedRunForAttempts(t, s, prefix+"pipe-again", run)
+		seedRunForAttempts(t, s, prefix+"pipe-other", other)
+		before := map[string]int64{}
+		for _, r := range []string{run, other} {
+			for node, lease := range map[string]time.Duration{"": -time.Minute, "completed": -time.Minute, "failed": -time.Minute, "expired": -time.Minute, "held": time.Hour} {
+				createAttempt(t, s, r, node, 0)
+				generation, ok, err := s.ClaimAttempt(r, node, "", 0, "one", lease)
+				if err != nil || !ok {
+					t.Fatal(node, ok, err)
+				}
+				before[r+node] = generation
+			}
+			must(t, s.CompleteAttempt(r, "", "", 0, before[r]))
+			must(t, s.CompleteAttempt(r, "completed", "", 0, before[r+"completed"]))
+			must(t, s.FailAttempt(r, "failed", "", 0, before[r+"failed"], "no"))
+		}
+
+		must(t, s.ReopenAttempts(run))
+		for _, node := range []string{"completed", "failed", "expired"} {
+			if s.CompleteAttempt(run, node, "", 0, before[run+node]) == nil {
+				t.Errorf("%s: its old holder ended it", node)
+			}
+			if a, err := s.GetExecutionAttempt(run, node, "", 0); err != nil || a.Error != "" || a.ClaimedBy != "" {
+				t.Errorf("%s: still says %+v, %v", node, a, err)
+			}
+			if _, ok, err := s.ClaimAttempt(run, node, "", 0, "two", time.Hour); !ok || err != nil {
+				t.Errorf("%s: not claimed again: %v, %v", node, ok, err)
+			}
+			if _, ok, err := s.ClaimAttempt(other, node, "", 0, "two", time.Hour); ok != (node == "expired") || err != nil {
+				t.Errorf("%s of another run: claimed %v, %v", node, ok, err)
+			}
+		}
+		if err := s.CompleteAttempt(run, "held", "", 0, before[run+"held"]); err != nil {
+			t.Errorf("the attempt that was held lost its holder: %v", err)
+		}
+		// That of the run itself is the queue's.
+		if a, err := s.GetExecutionAttempt(run, "", "", 0); err != nil || a.Status != models.AttemptStatusCompleted {
+			t.Errorf("the attempt of the run is %+v, %v", a, err)
+		}
+	})
+}
+
 func TestTheAttemptsOfARunReadBackAsTheyWereStored(t *testing.T) {
 	recentRunsStores(t, func(t *testing.T, st Store, prefix string) {
 		s, run := st.(attemptStore), prefix+"run-list"
