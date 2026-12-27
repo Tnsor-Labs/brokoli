@@ -179,7 +179,7 @@ func TestAWaitingStepSurvivesARestart(t *testing.T) {
 	run := w.start(t, p)
 
 	w.eng.bg.Wait() // the run is recorded as waiting a moment before it ends here
-	if n := len(w.eng.runSem); n != 0 {
+	if n := w.eng.slots.InUse(); n != 0 {
 		t.Errorf("%d places are taken while the step waits", n)
 	}
 	parked, err := w.st.GetParkedWait(run.ID)
@@ -209,6 +209,7 @@ func TestAWaitingStepSurvivesARestart(t *testing.T) {
 	if run = w.finish(t, second, run.ID); run.Status != models.RunStatusSuccess {
 		t.Fatalf("run %s: %s\n%s", run.Status, run.Error, w.logs(t, run.ID))
 	}
+	waitFor(t, "the woken run to give its place back", func() bool { return second.slots.InUse() == 0 })
 	if b, err := os.ReadFile(filepath.Join(w.dir, "out.csv")); err != nil || string(b) != "job\ndone\n" {
 		t.Errorf("wrote %q, %v", b, err)
 	}

@@ -501,8 +501,7 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 		e.mu.Unlock()
 	}()
 
-	e.runSem <- struct{}{}
-	defer func() { <-e.runSem }()
+	defer e.takeSlot(pipe)()
 
 	common.SLog().Info("parked run woken", common.RunAttr(runID), common.PipelineAttr(pipe.ID))
 	finished, err := runner.Execute()

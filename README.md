@@ -166,6 +166,7 @@ Brokoli Cloud builds on the open-source core with team and governance features â
 | `BROKOLI_CORS_ORIGINS` | Allowed CORS origins (comma-separated) |
 | `BROKOLI_TRUSTED_PROXIES` | Addresses and CIDR ranges of your proxies (comma-separated), so that rate limits and the audit log see the caller. See [Behind a proxy](docs/behind-a-proxy.md) |
 | `BROKOLI_MAX_CONCURRENT_RUNS` | Max parallel pipeline runs (default: 4) |
+| `BROKOLI_MAX_SLOTS_PER_TENANT` | Max parallel runs of one workspace, or of one organization on a server that has them (default: no limit) |
 
 ---
 

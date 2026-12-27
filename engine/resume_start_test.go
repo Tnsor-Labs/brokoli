@@ -49,7 +49,7 @@ func TestResumeRunDoesNotWaitAndCanBeCancelled(t *testing.T) {
 	if by, err := s.GetRunAttribution([]string{id}); err != nil || by[id].Kind != models.RunTriggerKindRetry || by[id].UserName != "Ana" {
 		t.Errorf("asked for by %+v, %v", by[id], err)
 	}
-	if n := len(eng.runSem); n != 1 {
+	if n := eng.slots.InUse(); n != 1 {
 		t.Errorf("%d runs count against the limit, want 1", n)
 	}
 	if active, _ := eng.GetQueueInfo(); active != 1 {
@@ -67,7 +67,7 @@ func TestResumeRunDoesNotWaitAndCanBeCancelled(t *testing.T) {
 	if err := eng.CancelRun(id); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(20 * time.Second); eng.isActive(id) || len(eng.runSem) > 0; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(20 * time.Second); eng.isActive(id) || eng.slots.InUse() > 0; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the cancelled run goes on, or still counts against the limit")
 		}
