@@ -176,22 +176,11 @@ func (r *Runner) runMappedGroup(ctx context.Context, node models.Node, edgeInput
 	if errs := mappedGroupErrors(node); len(errs) > 0 {
 		return nil, fmt.Errorf("%s", errs[0])
 	}
-	cfg, err := parseMapConfig(node)
+	cfg, rows, err := r.mapOver(node, edgeInputsByFrom)
 	if err != nil {
 		return nil, err
 	}
-	items, _, err := resolveExpansionItems(node, cfg, edgeInputsByFrom)
-	if err != nil {
-		return nil, err
-	}
-	if r.dryRun && len(items) > dryRunMappedItems {
-		r.log(node.ID, models.LogLevelInfo, "dry run: mapping the group over the first %d of %d item(s)", dryRunMappedItems, len(items))
-		items = items[:dryRunMappedItems]
-	}
-	timeoutSec := 0
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
+	timeoutSec := configTimeout(node, 0)
 	// Each inner node is prepared when the first item reaches it, and once: a
 	// secret is not fetched again for every item, and a branch that no item
 	// takes needs no connection.
@@ -207,19 +196,17 @@ func (r *Runner) runMappedGroup(ctx context.Context, node models.Node, edgeInput
 	// to fanOut's union depends on collect: union returns the item's output,
 	// none returns an empty, and list wraps the output as one nested row so
 	// the union of N items is an N-row collection a later group can map over.
-	return r.fanOut(ctx, node, cfg, items, nodeAttempt, false, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
-		itemCtx := withItemScope(ctx, node.ID, key)
-		progress, err := r.loadProgress(itemCtx, node, key)
+	return r.fanOut(ctx, node, cfg, rows, nodeAttempt, false, func(ctx context.Context, item mappedItem) (*common.DataSet, error) {
+		itemCtx := withItemScope(ctx, node.ID, item.key)
+		progress, err := r.loadProgress(itemCtx, node, item.key)
 		if err != nil {
 			return nil, err
 		}
 		if parked := r.stillWaits(itemCtx, prepare, progress); parked != nil {
 			return nil, parked
 		}
-		itemDS := &common.DataSet{Columns: columnsOf(items[i]), Rows: []common.DataRow{items[i]}}
-		out, err := r.executeMappedInstance(ctx, node, nodeAttempt, i, key, len(items), timeoutSec, false, func(ctx context.Context, fencingGen int64, dispatched bool) (*common.DataSet, string, error) {
-			ds, err := r.runGroupSubgraph(withItemScope(ctx, node.ID, key), node, prepare, itemDS, key, nodeAttempt, progress)
-			return ds, "", err
+		out, err := r.runMappedItem(ctx, item, timeoutSec, func(ctx context.Context, _ int64) (*common.DataSet, error) {
+			return r.runGroupSubgraph(withItemScope(ctx, node.ID, item.key), node, prepare, rowDataset(rows[item.index]), item.key, item.attempt, progress)
 		})
 		if err != nil {
 			return nil, err
@@ -228,15 +215,15 @@ func (r *Runner) runMappedGroup(ctx context.Context, node models.Node, edgeInput
 		case models.CollectNone:
 			// The subgraph ran for its side effects; the group contributes
 			// nothing. fanOut unions these empties into one empty dataset.
-			return &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}, nil
+			return emptyDataset(), nil
 		case models.CollectList:
 			// One row per item, carrying the item's whole output nested under
 			// "rows" (with its "columns"), keyed by the item key. fanOut
 			// unions these single rows into the collection.
 			if out == nil {
-				out = &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}
+				out = emptyDataset()
 			}
-			row := common.DataRow{"key": strings.TrimPrefix(key, itemScope(ctx)), "rows": out.Rows, "columns": out.Columns}
+			row := common.DataRow{"key": strings.TrimPrefix(item.key, itemScope(ctx)), "rows": out.Rows, "columns": out.Columns}
 			return &common.DataSet{Columns: []string{"key", "rows", "columns"}, Rows: []common.DataRow{row}}, nil
 		default:
 			return out, nil

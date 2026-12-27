@@ -653,10 +653,7 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 			return nodeExecutionResult{}, fmt.Errorf("code node requires 'script' in config")
 		}
 	}
-	timeoutSec := 30
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
+	timeoutSec := configTimeout(node, 30)
 	configForScript := make(map[string]any)
 	for k, v := range node.Config {
 		if k != "script" && k != "task_bundle" {
@@ -695,12 +692,8 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 		func(percent int, message string) {
 			r.log(node.ID, models.LogLevelInfo, "progress %d%%: %s", percent, message)
 		})
-	if res != nil && res.stderr != "" {
-		for _, line := range splitLines(res.stderr) {
-			if line != "" {
-				r.log(node.ID, models.LogLevelWarning, "%s: %s", language, line)
-			}
-		}
+	if res != nil {
+		r.logStderr(node.ID, language, res.stderr)
 	}
 	if err != nil {
 		return nodeExecutionResult{}, err

@@ -720,10 +720,7 @@ func (r *Runner) runTask(ctx context.Context, node models.Node, input *common.Da
 		return nil, err
 	}
 
-	timeoutSec := 30
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
+	timeoutSec := configTimeout(node, 30)
 
 	if _, ok := r.store.(store.ExecutionAttemptStore); ok && r.instanceJobQueue != nil {
 		return r.dispatchTaskInstanceRemotely(node, digest, input, timeoutSec, attempt, "", execFencingGen)

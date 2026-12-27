@@ -178,6 +178,7 @@ func TestAWaitingStepSurvivesARestart(t *testing.T) {
 	p.Hooks = hooks.hooks()
 	run := w.start(t, p)
 
+	w.eng.bg.Wait() // the run is recorded as waiting a moment before it ends here
 	if n := len(w.eng.runSem); n != 0 {
 		t.Errorf("%d places are taken while the step waits", n)
 	}
@@ -445,6 +446,13 @@ func TestAStepWaitsInTheItemsOfAGroup(t *testing.T) {
 		}
 		if b, _ := os.ReadFile(filepath.Join(w.dir, "out.csv")); string(b) != "job\ndone\ndone\n" {
 			t.Errorf("wrote %q", b)
+		}
+		// However often it looks, an item is one record and starts once.
+		if n := strings.Count(w.logs(t, run.ID), ": starting"); n != 2 {
+			t.Errorf("%d items started in the log, want 2", n)
+		}
+		if records, err := w.st.ListExpansionInstancesByRun(run.ID); err != nil || len(records) != 2 {
+			t.Errorf("%d records of 2 items, %v", len(records), err)
 		}
 	})
 	t.Run("cancelled", func(t *testing.T) {

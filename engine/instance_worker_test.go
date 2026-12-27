@@ -235,7 +235,7 @@ func runFakeInstanceWorkerLoop(t *testing.T, q *channelJobQueue, s store.Store, 
 
 // TestPipeline_ExpandRemoteDispatch_TrueEndToEnd is the acceptance test for
 // ADR-017's remote instance dispatch working end to end: a real dispatcher
-// (dispatchExpansionInstanceRemotely, via a real pipeline run) enqueues
+// (dispatchWorkOrder, via a real pipeline run) enqueues
 // onto a real JobQueue, a real worker loop dequeues and actually executes
 // the script (ExecuteInstanceWorkOrder — no canned response), settles
 // through the exact same store-level primitives the enterprise HTTP
