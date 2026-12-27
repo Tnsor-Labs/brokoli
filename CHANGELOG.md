@@ -53,6 +53,10 @@ reconstruct from git archaeology.
 - **A script with a large input starts sooner.** pandas and pyarrow were loaded for every input of
   10,000 rows or more, which took a second or more. They are loaded for a script that uses `pd`,
   `pyarrow` or `pa_csv` without an import. _hc12r_
+- **A task that does not stop is stopped.** Brokoli waited for as long as the process lived, also after a
+  cancel or a timeout, when a task closed its output and went on, sent a line that is no frame and
+  ignored SIGTERM, or left a process behind that held its stderr. Now it ends after the grace period of
+  five seconds. A task that Brokoli had to kill no longer says it reached its CPU limit. _hc12r_
 
 ## [0.34.2] - 2026-12-27
 
