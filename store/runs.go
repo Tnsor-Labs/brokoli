@@ -174,8 +174,8 @@ func (s sqlStore) ClaimWaitingRun(runID string) (bool, error) {
 }
 
 func (s sqlStore) RequestRunCancel(runID string) (bool, error) {
-	return s.won(s.db, "RequestRunCancel", runID, `UPDATE runs SET cancel_requested = ? WHERE id = ? AND status IN (?, ?)`,
-		true, runID, string(models.RunStatusPending), string(models.RunStatusRunning))
+	return s.won(s.db, "RequestRunCancel", runID, `UPDATE runs SET cancel_requested = ? WHERE id = ? AND status IN (?, ?, ?)`,
+		true, runID, string(models.RunStatusPending), string(models.RunStatusRunning), string(models.RunStatusWaiting))
 }
 
 func (s sqlStore) CancelPendingRun(runID string, finishedAt time.Time) (bool, error) {

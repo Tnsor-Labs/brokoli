@@ -229,7 +229,7 @@ func (r *Runner) runNodes(outputs *nodeOutputs) error {
 	case len(parked) == 1:
 		return parked[0]
 	case len(parked) > 1:
-		return parkOnAny(parked[0].NodeID, parked)
+		return parkOnNodes(parked)
 	case schedule.left > 0:
 		return schedule.stalled()
 	}

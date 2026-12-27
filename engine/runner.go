@@ -189,6 +189,7 @@ type Runner struct {
 	earlierItems   func() (map[instanceRef]*models.ExpansionInstance, error)
 	parkedItems    sync.Map // instanceRef -> *models.ExpansionInstance
 	itemProgress   sync.Map // item scope -> *itemProgress
+	stepWaits      stepWaits
 
 	// callStarter starts the child run a `call` node needs (ADR-050 phase 3).
 	// The Engine sets it in configureRunner; nil in a process that cannot
@@ -436,7 +437,9 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 	if r.onEnd != nil {
 		defer func() { r.onEnd(r.pipe, r.run) }()
 	}
-	r.fireHook("on_start", nil)
+	if r.parkedAttempts == nil {
+		r.fireHook("on_start", nil) // a woken run started before it parked
+	}
 
 	r.resolveVariablesWith(r.params, now)
 
@@ -506,9 +509,13 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 	}
 	node = prepared.Node
 	r.referenceConfigs.Store(node.ID, prepared.reference)
-	in, err := r.resolveInputs(node, outputs, edgeStates)
-	if err != nil {
-		return nil, err
+	// A step that waits had its input in its first call.
+	goesOn := r.stepWaits.has(node.ID)
+	in := &nodeInputs{edges: edgeStates}
+	if !goesOn {
+		if in, err = r.resolveInputs(node, outputs, edgeStates); err != nil {
+			return nil, err
+		}
 	}
 	policy := r.attemptPolicyOf(node)
 	r.emit(models.Event{Type: models.EventNodeStarted, RunID: r.run.ID, NodeID: node.ID})
@@ -520,6 +527,12 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 		}
 		result, cause := attempt.execute(in, outputs, policy.timeout)
 		if cause == nil {
+			if goesOn {
+				// For the record of what the node was made from.
+				if err := r.restoreInputs(node, outputs, edgeStates); err != nil {
+					attempt.log(models.LogLevelWarning, nil, "Could not read the input again: %v", err)
+				}
+			}
 			if err := attempt.succeed(result, in, outputs); err != nil {
 				return nil, err
 			}
@@ -546,6 +559,15 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 		if err := r.waitForRetry(node, number+1, policy, cause); err != nil {
 			return nil, err
 		}
+		if goesOn {
+			goesOn = false
+			if err := r.restoreInputs(node, outputs, edgeStates); err != nil {
+				return nil, err
+			}
+			if in, err = r.resolveInputs(node, outputs, edgeStates); err != nil {
+				return nil, err
+			}
+		}
 	}
 }
 
@@ -570,6 +592,13 @@ func (r *Runner) nodeFailed(node models.Node, attempts int, policy attemptPolicy
 // Its output is restored for the nodes after it, never left out: they would
 // run against an empty dataset (Tnsor-Labs/brokoli#8).
 func (r *Runner) reuseNode(node models.Node, outputs *nodeOutputs, readyAt time.Time) (*bool, error) {
+	var decision *bool
+	if selected, ok := r.conditionResults[node.ID]; ok {
+		decision = &selected
+	}
+	if r.recorded[node.ID] && !r.outputIsUsed(node) {
+		return decision, nil // a run may be woken often, and its outputs may be large
+	}
 	ds, restored, err := r.restoreSkippedNodeOutput(node)
 	if err != nil {
 		return nil, err
@@ -595,14 +624,40 @@ func (r *Runner) reuseNode(node models.Node, outputs *nodeOutputs, readyAt time.
 	} else {
 		r.log(node.ID, models.LogLevelInfo, "Skipping node %s (already succeeded, no downstream consumers of its output)", node.Name)
 	}
-	var decision *bool
-	if selected, ok := r.conditionResults[node.ID]; ok {
-		decision = &selected
-	}
 	if err := r.persistSkippedOutcome(node, readyAt, true, decision, artifactRunID); err != nil {
 		return nil, err
 	}
 	return decision, nil
+}
+
+// outputIsUsed reports whether a node that is still to run reads the output of
+// a node that ran before the run was woken. A step that waits had it in its
+// first call.
+func (r *Runner) outputIsUsed(node models.Node) bool {
+	return slices.ContainsFunc(r.pipe.Edges, func(e models.Edge) bool {
+		return e.From == node.ID && !r.skipNodes[e.To] && !r.stepWaits.has(e.To)
+	})
+}
+
+// restoreInputs reads back the outputs that a step's first call had, which
+// reuseNode left out.
+func (r *Runner) restoreInputs(node models.Node, outputs *nodeOutputs, edgeStates []edgeResolution) error {
+	for i, edge := range r.pipe.Edges {
+		if edge.To != node.ID || edgeStates[i] != edgeActive || !r.skipNodes[edge.From] || outputs.has(edge.From) {
+			continue
+		}
+		from := r.pipe.Nodes[slices.IndexFunc(r.pipe.Nodes, func(n models.Node) bool { return n.ID == edge.From })]
+		ds, restored, err := r.restoreSkippedNodeOutput(from)
+		if err != nil {
+			return err
+		}
+		if restored {
+			if err := outputs.Put(from.ID, ds); err != nil {
+				r.log(from.ID, models.LogLevelWarning, "Could not spill restored output, keeping it in memory: %v", err)
+			}
+		}
+	}
+	return nil
 }
 
 // saveNodeProfile makes runtime schema and profile evidence available to
@@ -1122,6 +1177,7 @@ func (r *Runner) reclaimTransientBlobs() {
 // event, hook, and log line. It returns the "pipeline cancelled" error the
 // caller should propagate as Execute's error.
 func (r *Runner) finalizeCancelled() error {
+	r.endStepWaits(extensions.StopCancelled)
 	r.flushLogs()
 	finishTime := time.Now().UTC()
 	r.run.Status = models.RunStatusCancelled
@@ -1164,6 +1220,7 @@ func (r *Runner) failRun(err error) error {
 	if r.ctx.Err() != nil {
 		return r.finalizeCancelled()
 	}
+	r.endStepWaits(extensions.StopFailed)
 	r.flushLogs()
 	finishTime := time.Now().UTC()
 	r.run.Status = models.RunStatusFailed

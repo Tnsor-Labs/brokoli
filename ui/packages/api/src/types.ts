@@ -331,6 +331,18 @@ export interface RunAttribution {
   on_behalf_of?: string
 }
 
+/** A node that a waiting run waits at. */
+export interface RunWait {
+  node_id: string
+  /** A wait node's condition, 'child_run', 'time' for a step that asked to be called again, or 'any'. */
+  condition: string
+  message?: string
+  /** How many items of a group wait. */
+  items?: number
+  next_look_at?: string
+  gives_up_at: string
+}
+
 export interface Run {
   id: string
   pipeline_id: string
@@ -352,6 +364,8 @@ export interface Run {
   resumed_from_run_id?: string
   cancel_requested?: boolean
   org_id?: string
+  /** What the run waits for, while its status is waiting; only GET /runs/{id} fills it. */
+  waits?: RunWait[]
 }
 
 export interface RunTriggerResult {

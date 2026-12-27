@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
@@ -119,6 +121,9 @@ type RunResult struct {
 	Streams []Stream
 	Status  string // "ok" | "error" | ""
 	Message string // human-readable status detail
+
+	// Wait is the action's request to be run again later.
+	Wait *extensions.Wait
 }
 
 // Run launches the plugin with the given subcommand and stdin payload,
@@ -327,6 +332,12 @@ func (r *Runner) Run(ctx context.Context, cmd Command, stdinJSON []byte, extraSt
 		case MsgStatus:
 			result.Status = m.StatusCode
 			result.Message = m.Message
+		case MsgWait:
+			if wait, err := m.wait(cmd); err != nil {
+				pluginErr = cmp.Or(pluginErr, err)
+			} else {
+				result.Wait = wait
+			}
 		case MsgError:
 			// Remember the first error the plugin reports; combined with
 			// the exit code it gives the caller a clean failure reason.
@@ -509,9 +520,25 @@ func (r *Runner) Transform(ctx context.Context, cfg Config, input *common.DataSe
 }
 
 // Action runs the `run` command and returns the records the plugin answers
-// with. input is nil for a node without one.
-func (r *Runner) Action(ctx context.Context, cfg Config, run RunInfo, input *common.DataSet) (*RunResult, error) {
-	return r.runWithRecords(ctx, CmdRun, RunParams{Config: cfg, Connections: r.connections, Run: run}, input)
+// with, or its request to wait. input is nil for a node without one.
+func (r *Runner) Action(ctx context.Context, params RunParams, input *common.DataSet) (*RunResult, error) {
+	res, err := r.runWithRecords(ctx, CmdRun, params, input)
+	if err != nil || res.Wait == nil {
+		return res, err
+	}
+	switch {
+	case !params.Run.CanWait:
+		return res, fmt.Errorf("plugin %s run: it asked to wait, which this host does not offer (run.can_wait)", r.manifest.Name)
+	case len(res.Records) > 0:
+		return res, fmt.Errorf("plugin %s run: it returned records and asked to wait: an action has its output when it is done", r.manifest.Name)
+	}
+	return res, nil
+}
+
+// Stop runs the `stop` command of an action that waits.
+func (r *Runner) Stop(ctx context.Context, params RunParams) error {
+	_, err := r.runWithRecords(ctx, CmdStop, params, nil)
+	return err
 }
 
 func (r *Runner) runWithRecords(ctx context.Context, cmd Command, params any, input *common.DataSet) (*RunResult, error) {

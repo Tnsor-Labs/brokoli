@@ -752,7 +752,7 @@ func (s *Scheduler) pollParkedWaits() {
 			s.engine.TimeoutParkedRun(w, now) // unparseable = unwakeable; fail it visibly
 			continue
 		}
-		if now.After(w.ExpiresAt) && cond.Type != waitsForAny {
+		if now.After(w.ExpiresAt) && cond.Type != waitsForAny && cond.Type != waitsForTime {
 			s.engine.TimeoutParkedRun(w, now)
 			continue
 		}
@@ -761,7 +761,8 @@ func (s *Scheduler) pollParkedWaits() {
 			common.SLog().Warn("wait watcher: condition evaluation failed; treating as not met",
 				common.RunAttr(w.RunID), "condition", cond.Type, "error", err)
 		}
-		if met {
+		// A cancelled run is woken so that its steps stop what they started.
+		if met || run.CancelRequested {
 			claimed, err := s.store.DeleteParkedWait(w.RunID)
 			if err != nil || !claimed {
 				continue

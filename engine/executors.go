@@ -16,12 +16,14 @@ import (
 // runOnExecutor runs a node the engine does not run itself: a plugin's, or
 // one an extension places on Kubernetes or Docker.
 func (r *Runner) runOnExecutor(ctx context.Context, node models.Node, input *common.DataSet, exec extensions.NodeExecutor, attempt int, idempotencyKey string) (*common.DataSet, error) {
-	r.log(node.ID, models.LogLevelInfo, "Dispatching to %s executor", exec.Name())
+	if !r.stepWaits.has(itemScope(ctx) + node.ID) {
+		r.log(node.ID, models.LogLevelInfo, "Dispatching to %s executor", exec.Name())
+	}
 	call := r.executorCall(ctx, node, exec, input, attempt, idempotencyKey)
 	if reader, ok := exec.(extensions.UnitReader); ok && reader.PlansUnits(call.NodeType) {
 		return r.readInUnits(ctx, node, exec, reader, call)
 	}
-	result, err := exec.Execute(call)
+	result, err := r.executeStep(ctx, node, exec, call)
 	return executorOutput(call, node, exec, result, err)
 }
 

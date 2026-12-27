@@ -516,6 +516,19 @@
   animation: bk-shimmer 1.2s linear infinite;
   background-color: var(--tone);
 }
+.bk-run-waits {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 0 8px;
+  color: var(--bk-color-text-muted);
+  font-size: var(--bk-text-sm);
+  list-style: none;
+}
+.bk-run-waits strong {
+  color: var(--bk-color-text);
+  font-weight: 500;
+}
 .bk-timeline-waiting {
   position: absolute;
   inset: 0;

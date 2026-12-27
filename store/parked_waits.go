@@ -29,11 +29,22 @@ func (s sqlStore) CountParkedWaits() (int, error) {
 	return s.count(`SELECT COUNT(*) FROM parked_waits`)
 }
 
+func scanParkedWait(row scanner) (*models.ParkedWait, error) {
+	var w models.ParkedWait
+	return &w, row.Scan(&w.RunID, &w.PipelineID, &w.NodeID, &w.Condition, &w.PollInterval,
+		dbTime{&w.NextPollAt}, dbTime{&w.ExpiresAt}, dbTime{&w.CreatedAt})
+}
+
+// GetParkedWait returns what a run waits for, or nil if it does not wait.
+func (s sqlStore) GetParkedWait(runID string) (*models.ParkedWait, error) {
+	waits, err := collect(s, scanParkedWait, `SELECT `+parkedWaitColumns+` FROM parked_waits WHERE run_id = ?`, runID)
+	if err != nil || len(waits) == 0 {
+		return nil, wrapStoreErr("GetParkedWait", runID, err)
+	}
+	return &waits[0], nil
+}
+
 func (s sqlStore) ListDueParkedWaits(now time.Time, limit int) ([]models.ParkedWait, error) {
-	return collect(s, func(row scanner) (*models.ParkedWait, error) {
-		var w models.ParkedWait
-		return &w, row.Scan(&w.RunID, &w.PipelineID, &w.NodeID, &w.Condition, &w.PollInterval,
-			dbTime{&w.NextPollAt}, dbTime{&w.ExpiresAt}, dbTime{&w.CreatedAt})
-	}, `SELECT `+parkedWaitColumns+` FROM parked_waits WHERE next_poll_at <= ? OR expires_at <= ? ORDER BY next_poll_at LIMIT ?`,
+	return collect(s, scanParkedWait, `SELECT `+parkedWaitColumns+` FROM parked_waits WHERE next_poll_at <= ? OR expires_at <= ? ORDER BY next_poll_at LIMIT ?`,
 		s.at(now), s.at(now), limit)
 }

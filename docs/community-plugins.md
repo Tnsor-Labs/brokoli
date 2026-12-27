@@ -282,6 +282,77 @@ writes as `record` lines is the node's output, and an action with nothing to say
   `idempotency_key`. The key is the same only when the same attempt is made again, for
   example after the machine that ran it was lost.
 
+#### Waiting without a process
+
+An action that waits for something outside, such as a job on another system or a file, does
+not have to stay alive for it. It can end and ask to be called again:
+
+```python
+    elif cmd == "run":
+        params = json.loads(sys.stdin.readline())
+        waited = params.get("waited")
+        if waited:
+            job = waited["state"]["job"]
+        else:
+            rows = [json.loads(line)["data"] for line in sys.stdin]
+            job = start_job(params["config"]["job"], rows, request_id=params["run"]["idempotency_key"])
+        state = job_state(job)
+        if state == "failed":
+            sys.exit(f"job {job} failed")
+        if state == "done":
+            print(json.dumps({"type": "record", "data": {"job_id": job}}))
+        elif params["run"].get("can_wait"):
+            print(json.dumps({"type": "wait", "seconds": 60, "state": {"job": job}, "message": f"job {job} is {state}"}))
+        else:
+            wait_here(job)
+    elif cmd == "stop":
+        cancel_job(json.loads(sys.stdin.readline())["waited"]["state"]["job"])
+```
+
+The run is put aside until the 60 seconds are over. It holds no process and no place among the
+runs that execute, and a restart of the server does not lose it. Then the plugin is called with
+`run` again, for the same attempt:
+
+```json
+{"config": {"job": "load"}, "run": {"id": "01a2...", "pipeline_id": "orders", "node_id": "start_job", "attempt": 0, "idempotency_key": "01a2...:start_job:0", "can_wait": true}, "waited": {"state": {"job": 7}, "since": "2026-01-02T03:04:05Z"}}
+```
+
+- `seconds` is more than 0, and may be a fraction. The server looks every two seconds, so a
+  shorter wait takes that long. Each look starts a process and is kept in the history of the run,
+  so for a wait of hours choose a minute or more.
+- `state` is any JSON, and comes back in `waited` as it was. Brokoli stores it with the run
+  and does not hide it, so keep credentials out of it. Take them from the config or a
+  connection, which each call gets again.
+- The records of the input come with the first call only. Keep in `state` what a later call
+  needs of them.
+- `message` says what the step waits for. The page of the run shows it, with the time of the
+  next look and the time at which the step gives up. The log has it when it changes.
+- A call that asks to wait has no records. The output comes from the call that is done.
+
+What ends a wait:
+
+| | What happens |
+| --- | --- |
+| The step is done | It writes its records and ends without `wait`, as any action. |
+| The node's `timeout` | It counts from the first call of the attempt, waits included, and is 30 minutes unless the node sets it. So a step that waits for hours needs one. The plugin is called with `stop`, and the attempt fails. |
+| A call that fails | The attempt fails. `stop` is not called: the plugin was running, and knows best what it leaves. |
+| A retry (`max_retries`) | The next attempt starts from nothing: no `waited`, the input again and another `idempotency_key`. |
+| The run is cancelled, or fails at another node | The plugin is called with `stop`. |
+
+`stop` gets the same line as `run`, with a `reason`: `cancelled`, `timeout` or `failed`. It has
+20 seconds to stop what `state` names, and nothing to answer. When it fails, the log of the node
+says so and the run ends all the same. When the plugin is looking at that moment, it gets a
+`SIGTERM` first, as every action does, and `stop` comes after it with the state of the last wait.
+
+- `can_wait` says that the server takes a `wait`. An older one does not send it, and would take
+  the end of the plugin for success. A plugin that finds no `can_wait` waits in its own process.
+- In a preview, and on a worker that is given whole runs, the step waits in place: the same calls
+  are made, no process stays alive between them, but the run keeps its place.
+- A server that stops while the plugin is looking treats it like any step in progress. It waits
+  for the look to end if it is given the time.
+- A step in a group waits per item, and its item keeps one of the group's `max_parallel`.
+- Only an action can wait. A source, a sink or a transform that asks for it fails.
+
 #### Using saved connections
 
 A plugin that needs a host and a password does not have to ask for them in the config. With

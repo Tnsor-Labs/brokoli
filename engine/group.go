@@ -248,7 +248,10 @@ type itemScopeKey struct{}
 
 // itemScopeEscaper keeps the "/" that ends an id or a key apart from one
 // inside it: both may hold any text.
-var itemScopeEscaper = strings.NewReplacer("~", "~0", "/", "~1")
+var (
+	itemScopeEscaper   = strings.NewReplacer("~", "~0", "/", "~1")
+	itemScopeUnescaper = strings.NewReplacer("~0", "~", "~1", "/")
+)
 
 // withItemScope marks what runs under ctx as running for one item of a
 // group. A node inside a group runs once per item under one node id, which

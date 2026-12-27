@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -61,11 +62,20 @@ type waitCondition struct {
 	// that wakes a wait wakes a call when its child finishes.
 	ChildRunID string `json:"child_run_id,omitempty"`
 
-	// any: see waitsForAny. Not a condition an author can write either.
+	// any and time: see waitsForAny and waitsForTime. Not conditions an
+	// author can write either.
 	Any []pendingWait `json:"any,omitempty"`
+	At  time.Time     `json:"at,omitzero"`
+	// Message is what a step says it waits for.
+	Message string `json:"message,omitempty"`
 
 	PollInterval string `json:"poll_interval,omitempty"`
 	Timeout      string `json:"timeout,omitempty"`
+}
+
+// forStep says that a step is among what is waited for (step_wait.go).
+func (c waitCondition) forStep() bool {
+	return c.Type == waitsForTime || slices.ContainsFunc(c.Any, func(w pendingWait) bool { return w.Condition.forStep() })
 }
 
 // WaitParkError is how a wait node whose condition is not yet met leaves
@@ -225,6 +235,8 @@ func waitConditionMet(ctx context.Context, st waitStore, run *models.Run, c wait
 			return false, nil
 		}
 		return isTerminalRunStatus(child.Status), nil
+	case waitsForTime:
+		return !time.Now().Before(c.At), nil
 	case waitsForAny:
 		return anyWaitIsOver(ctx, st, run, c.Any)
 	default:
@@ -340,6 +352,9 @@ type PipelineWaitChecker interface {
 // failed. Execute returns nil after this; the run's slot frees when the
 // runner's goroutine does.
 func (r *Runner) parkRun(p *WaitParkError) error {
+	if err := r.saveStepWaits(); err != nil {
+		return r.failRun(fmt.Errorf("park run: %w", err))
+	}
 	condJSON, err := json.Marshal(p.Condition)
 	if err != nil {
 		return r.failRun(fmt.Errorf("park run: marshal condition: %w", err))
@@ -457,6 +472,9 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 		}
 	}
 	runner.earlierItems = sync.OnceValues(itemsOf(e.store, runID))
+	if err := runner.loadStepWaits(runID); err != nil {
+		return e.failAcceptedRun(full, err)
+	}
 	runner.conditionResults = conditionResults
 	runner.artifactSourceRunIDs = artifactSourceRunIDs
 	runner.pipelineVersion = full.PipelineVersion
