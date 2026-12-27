@@ -2,6 +2,7 @@ package taskharness
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -229,4 +230,110 @@ func TestRun_CPULimitIsEnforcedAndReclassified(t *testing.T) {
 	if elapsed > 10*time.Second {
 		t.Errorf("CPU-limited harness took %s to be killed -- the rlimit doesn't appear to be applied", elapsed)
 	}
+}
+
+// A harness that breaks the protocol is told to stop at once, and not when the
+// grace period is over.
+func TestRunStopsAHarnessThatBreaksTheProtocol(t *testing.T) {
+	cmd, env := fakeHarnessCommand("ready|raw:{nonsense|sleep:20s")
+	begin := time.Now()
+	res, err := Run(t.Context(), newStart(t), Options{Command: cmd, Env: env, TerminationGrace: 15 * time.Second}, Handlers{})
+	if err != nil || res.Failure == nil || res.Failure.Code != "frame_decode_error" {
+		t.Fatalf("%+v, %v", res.Failure, err)
+	}
+	if took := time.Since(begin); took > 10*time.Second {
+		t.Errorf("took %s", took)
+	}
+}
+
+func TestATaskCanTakeLongerThanTheHandshake(t *testing.T) {
+	cmd, env := fakeHarnessCommand("ready|sleep:3s|completed")
+	res, err := Run(t.Context(), newStart(t), Options{Command: cmd, Env: env, HandshakeTimeout: 2 * time.Second}, Handlers{})
+	if err != nil || res.Failure != nil {
+		t.Errorf("%+v, %v", res.Failure, err)
+	}
+}
+
+// What a harness wrote to stderr explains a crash. A task that reports its own
+// failure has said what it wants to.
+func TestStderrIsInTheMessageOfACrashOnly(t *testing.T) {
+	for script, want := range map[string]string{
+		"ready|stderr:no such module|exit:1":                       "harness closed its output before sending a terminal frame\nharness stderr: no such module\n",
+		"ready|stderr:no such module|failed:user_code:boom":        "boom",
+		"ready|stderr:no such module|failed:user_code:boom|exit:3": "boom",
+	} {
+		cmd, env := fakeHarnessCommand(script)
+		res, err := Run(t.Context(), newStart(t), Options{Command: cmd, Env: env}, Handlers{})
+		if err != nil || res.Failure == nil || res.Failure.Message != want {
+			t.Errorf("%s: %+v, %v, want %q", script, res.Failure, err, want)
+		}
+	}
+}
+
+func TestEveryEventReachesItsHandler(t *testing.T) {
+	cmd, env := fakeHarnessCommand(`ready|raw:{"type":"progress","completed":"many"}|raw:{"type":"progress","completed":2}|raw:{"type":"warning","message":"w"}|raw:{"type":"metric","name":"m","value":3}|completed`)
+	var got []string
+	res, err := Run(t.Context(), newStart(t), Options{Command: cmd, Env: env}, Handlers{
+		OnProgress: func(p Progress) { got = append(got, fmt.Sprintf("%+v", p)) },
+		OnWarning:  func(w Warning) { got = append(got, fmt.Sprintf("%+v", w)) },
+		OnMetric:   func(m Metric) { got = append(got, fmt.Sprintf("%+v", m)) },
+	})
+	if err != nil || res.Failure != nil || len(got) != 3 {
+		t.Errorf("%q, %+v, %v, want one of each: the first is not well formed", got, res.Failure, err)
+	}
+}
+
+// However a harness misbehaves, Run ends soon after the grace period: a node
+// cannot be cancelled or time out while Run waits for the process.
+func TestRunEndsWhateverTheHarnessDoes(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs signals and setsid")
+	}
+	for _, c := range []struct{ name, script, want string }{
+		{"closes its output and goes on", "ready|close_stdout|sleep:15s", "exited_before_terminal"},
+		{"ends its work, closes its output and goes on", "ready|completed|close_stdout|sleep:15s", "nonzero_exit_after_completed"},
+		{"goes on after its work", "ready|completed|sleep:15s", "nonzero_exit_after_completed"},
+		{"sends nonsense and ignores the signal", "ignore_term|ready|raw:{nonsense|sleep:15s", "frame_decode_error"},
+		{"is never ready and ignores the signal", "ignore_term|sleep:15s", "handshake_timeout"},
+		{"sends an unknown frame and ignores the signal", `ignore_term|ready|raw:{"type":"other"}|sleep:15s`, "unexpected_frame_type"},
+		{"leaves a process behind", "ready|leave_child|completed", ""},
+		{"leaves a process behind and fails", "ready|leave_child|failed:user_code:boom", "fake"},
+		{"leaves a process in its own session", "ready|leave_daemon|completed", ""},
+		{"never stops sending", "ignore_term|ready|completed|flood", "frame_after_terminal"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			cmd, env := fakeHarnessCommand(c.script)
+			begin := time.Now()
+			res, err := Run(t.Context(), newStart(t), Options{
+				Command: cmd, Env: env, TerminationGrace: 2 * time.Second, HandshakeTimeout: 3 * time.Second, // a program with the race detector takes a second to exit
+				Rlimits: proctree.Rlimits{CPUSeconds: 60}, // the kill is ours, not the limit's
+			}, Handlers{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if took := time.Since(begin); took > 9*time.Second {
+				t.Errorf("took %s", took)
+			}
+			got := ""
+			if res.Failure != nil {
+				got = res.Failure.Code
+			}
+			if got != c.want {
+				t.Errorf("%+v, want %q", res.Failure, c.want)
+			}
+		})
+	}
+	// The one that reads the frames ends too.
+	t.Cleanup(func() {
+		for range 50 {
+			stacks := make([]byte, 1<<20)
+			if stacks = stacks[:runtime.Stack(stacks, true)]; !strings.Contains(string(stacks), "taskharness.") ||
+				!strings.Contains(string(stacks), "taskharness/run.go") {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Error("a goroutine of Run is left")
+	})
 }

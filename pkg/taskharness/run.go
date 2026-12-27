@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"sync"
@@ -122,15 +124,48 @@ func Run(ctx context.Context, start StartFrame, opts Options, handlers Handlers)
 	if len(opts.Command) == 0 {
 		return Result{}, fmt.Errorf("taskharness: Options.Command must not be empty")
 	}
-	handshakeTimeout := opts.HandshakeTimeout
-	if handshakeTimeout <= 0 {
-		handshakeTimeout = defaultHandshakeTimeout
+	if opts.HandshakeTimeout <= 0 {
+		opts.HandshakeTimeout = defaultHandshakeTimeout
 	}
-	grace := opts.TerminationGrace
-	if grace <= 0 {
-		grace = defaultTerminationGrace
+	if opts.TerminationGrace <= 0 {
+		opts.TerminationGrace = defaultTerminationGrace
 	}
+	h, err := launch(start, opts)
+	if err != nil {
+		return Result{}, fmt.Errorf("taskharness: %w", err)
+	}
+	defer close(h.over)
+	said := h.converse(ctx, handlers)
+	return Result{Failure: h.finish(said)}, nil
+}
 
+// harness is one running harness process.
+type harness struct {
+	cmd    *exec.Cmd
+	opts   Options
+	stdin  io.Writer
+	stderr stderrTail
+	// frames has what the harness sends, and is closed when its output ends.
+	frames chan frameEvent
+	over   chan struct{} // closed when nobody reads frames any more
+}
+
+// ending is how the exchange with a harness ended. The zero value is a
+// harness that completed its work.
+type ending struct {
+	failure *Failure
+	// cutShort is set when Run ended the exchange, and not the harness with a
+	// frame that says how its work ended. What the harness still sends then is
+	// what it had written before the signal reached it.
+	cutShort bool
+}
+
+// launch starts the harness and sends it the start frame.
+func launch(start StartFrame, opts Options) (*harness, error) {
+	startBytes, err := encodeFrame(start)
+	if err != nil {
+		return nil, fmt.Errorf("encode start frame: %w", err)
+	}
 	cmd := exec.Command(opts.Command[0], opts.Command[1:]...) // #nosec G204 -- Command is caller-constructed (the trusted worker resolves the harness binary itself, matching pkg/plugins.Runner's own idiom)
 	cmd.Dir = opts.Dir
 	if opts.Env != nil {
@@ -140,250 +175,236 @@ func Run(ctx context.Context, start StartFrame, opts Options, handlers Handlers)
 		opts.Prepare(cmd)
 	}
 	proctree.ConfigureProcessGroup(cmd)
+	// A process that the task leaves behind in a session of its own is not
+	// killed with it. It can hold stderr open, and Wait would wait for it.
+	cmd.WaitDelay = opts.TerminationGrace
 
-	var tail stderrTail
-	cmd.Stderr = &tail
-
+	h := &harness{cmd: cmd, opts: opts, frames: make(chan frameEvent), over: make(chan struct{})}
+	cmd.Stderr = &h.stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return Result{}, fmt.Errorf("taskharness: stdin pipe: %w", err)
+		return nil, fmt.Errorf("stdin pipe: %w", err)
 	}
+	h.stdin = stdin
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return Result{}, fmt.Errorf("taskharness: stdout pipe: %w", err)
+		return nil, fmt.Errorf("stdout pipe: %w", err)
 	}
-
 	if err := cmd.Start(); err != nil {
-		return Result{}, fmt.Errorf("taskharness: start %s: %w", opts.Command[0], err)
+		return nil, fmt.Errorf("start %s: %w", opts.Command[0], err)
 	}
 	if err := proctree.ApplyRlimits(cmd.Process.Pid, opts.Rlimits); err != nil {
-		_ = proctree.KillProcessTree(cmd.Process)
+		h.kill()
 		_ = cmd.Wait()
-		return Result{}, fmt.Errorf("taskharness: apply rlimits: %w", err)
-	}
-
-	startBytes, err := encodeFrame(start)
-	if err != nil {
-		_ = proctree.KillProcessTree(cmd.Process)
-		_ = cmd.Wait()
-		return Result{}, fmt.Errorf("taskharness: encode start frame: %w", err)
+		return nil, fmt.Errorf("apply rlimits: %w", err)
 	}
 	if _, err := stdin.Write(startBytes); err != nil {
-		_ = proctree.KillProcessTree(cmd.Process)
+		h.kill()
 		_ = cmd.Wait()
-		return Result{}, fmt.Errorf("taskharness: write start frame: %w", err)
+		return nil, fmt.Errorf("write start frame: %w", err)
 	}
+	go h.read(stdout)
+	return h, nil
+}
 
-	frameCh := make(chan frameEvent)
-	go func() {
-		defer close(frameCh)
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 4096), MaxFrameLine+1)
-		for scanner.Scan() {
-			fields, err := decodeFrameLine(scanner.Bytes())
-			if err != nil {
-				frameCh <- frameEvent{err: err}
-				return
-			}
-			typ, err := frameType(fields)
-			if err != nil {
-				frameCh <- frameEvent{err: err}
-				return
-			}
-			frameCh <- frameEvent{typ: typ, fields: fields}
-		}
-		if err := scanner.Err(); err != nil {
-			frameCh <- frameEvent{err: fmt.Errorf("read harness stdout: %w", err)}
-		}
-	}()
-
-	handshakeTimer := time.NewTimer(handshakeTimeout)
-	defer handshakeTimer.Stop()
-	var cancelTimer *time.Timer
-	defer func() {
-		if cancelTimer != nil {
-			cancelTimer.Stop()
-		}
-	}()
-	var cancelTimerC <-chan time.Time
-
-	var (
-		terminal      *Failure
-		completedSeen bool
-		readyObserved bool
-		// reachedCleanTerminal is true only when the loop ended because
-		// the harness itself sent a valid completed/failed/cancel_ack
-		// frame -- as opposed to Run terminating the process for a
-		// protocol violation it already detected. Only in the former
-		// case does further stdout output during the drain phase below
-		// mean anything (a harness lying about being done); in the
-		// latter, it's just a process we already killed still finishing
-		// a write it queued before the signal landed.
-		reachedCleanTerminal bool
-	)
-	doneCh := ctx.Done()
-
-mainLoop:
-	for {
+// read puts what the harness sends on h.frames until its output ends.
+func (h *harness) read(stdout io.Reader) {
+	defer close(h.frames)
+	send := func(ev frameEvent) bool {
 		select {
-		case <-doneCh:
-			doneCh = nil // handle a cancellation request at most once
-			if readyObserved {
-				if b, encErr := encodeFrame(CancelFrame{Type: "cancel", Reason: "context cancelled"}); encErr == nil {
-					_, _ = stdin.Write(b)
-				}
+		case h.frames <- ev:
+			return true
+		case <-h.over:
+			return false
+		}
+	}
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 4096), MaxFrameLine+1)
+	for scanner.Scan() {
+		var ev frameEvent
+		if ev.fields, ev.err = decodeFrameLine(scanner.Bytes()); ev.err == nil {
+			ev.typ, ev.err = frameType(ev.fields)
+		}
+		if !send(ev) {
+			return
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		send(frameEvent{err: fmt.Errorf("read harness stdout: %w", err)})
+	}
+}
+
+func (h *harness) terminate() { _ = proctree.TerminateProcessTree(h.cmd.Process) }
+func (h *harness) kill()      { _ = proctree.KillProcessTree(h.cmd.Process) }
+
+// violation ends the exchange because the harness broke the protocol.
+func (h *harness) violation(code, format string, args ...any) *ending {
+	h.terminate()
+	return &ending{failure: protocolFailure(code, format, args...), cutShort: true}
+}
+
+// converse reads what the harness sends until one of the two ends it.
+func (h *harness) converse(ctx context.Context, handlers Handlers) ending {
+	handshake := time.NewTimer(h.opts.HandshakeTimeout)
+	defer handshake.Stop()
+	var graceOver <-chan time.Time
+	cancelled, ready := ctx.Done(), false
+	for {
+		var end *ending
+		select {
+		case <-cancelled:
+			cancelled = nil // handle a cancellation request at most once
+			graceOver = time.After(h.opts.TerminationGrace)
+			if ready {
+				h.askToCancel()
 			} else {
-				_ = proctree.TerminateProcessTree(cmd.Process)
-			}
-			cancelTimer = time.NewTimer(grace)
-			cancelTimerC = cancelTimer.C
-
-		case <-cancelTimerC:
-			_ = proctree.TerminateProcessTree(cmd.Process)
-			_ = proctree.KillProcessTree(cmd.Process)
-			terminal = &Failure{Category: FailureCancelled, Code: "cancel_grace_expired", Message: "harness did not exit within the cancellation grace period"}
-			break mainLoop
-
-		case <-handshakeTimer.C:
-			if !readyObserved {
-				_ = proctree.TerminateProcessTree(cmd.Process)
-				terminal = protocolFailure("handshake_timeout", "harness did not send ready within %s", handshakeTimeout)
-				break mainLoop
+				h.terminate()
 			}
 
-		case ev, ok := <-frameCh:
-			if !ok {
-				terminal = protocolFailure("exited_before_terminal", "harness closed its output before sending a terminal frame")
-				break mainLoop
+		case <-graceOver:
+			h.terminate()
+			h.kill()
+			return ending{
+				failure:  &Failure{Category: FailureCancelled, Code: "cancel_grace_expired", Message: "harness did not exit within the cancellation grace period"},
+				cutShort: true,
 			}
-			if ev.err != nil {
-				_ = proctree.TerminateProcessTree(cmd.Process)
-				terminal = protocolFailure("frame_decode_error", "%v", ev.err)
-				break mainLoop
-			}
-			if !readyObserved {
-				if ev.typ != "ready" {
-					_ = proctree.TerminateProcessTree(cmd.Process)
-					terminal = protocolFailure("output_before_ready", "harness emitted %q before ready", ev.typ)
-					break mainLoop
-				}
-				var r Ready
-				if err := decodeInto(ev.fields, &r); err != nil {
-					_ = proctree.TerminateProcessTree(cmd.Process)
-					terminal = protocolFailure("malformed_ready", "%v", err)
-					break mainLoop
-				}
-				readyObserved = true
-				handshakeTimer.Stop()
-				if handlers.OnReady != nil {
-					if err := handlers.OnReady(r); err != nil {
-						_ = proctree.TerminateProcessTree(cmd.Process)
-						terminal = protocolFailure("ready_rejected", "%v", err)
-						break mainLoop
-					}
-				}
-				continue mainLoop
-			}
-			switch ev.typ {
-			case "log":
-				if handlers.OnLog != nil {
-					var l Log
-					if err := decodeInto(ev.fields, &l); err == nil {
-						handlers.OnLog(l)
-					}
-				}
-			case "progress":
-				if handlers.OnProgress != nil {
-					var p Progress
-					if err := decodeInto(ev.fields, &p); err == nil {
-						handlers.OnProgress(p)
-					}
-				}
-			case "warning":
-				if handlers.OnWarning != nil {
-					var w Warning
-					if err := decodeInto(ev.fields, &w); err == nil {
-						handlers.OnWarning(w)
-					}
-				}
-			case "metric":
-				if handlers.OnMetric != nil {
-					var m Metric
-					if err := decodeInto(ev.fields, &m); err == nil {
-						handlers.OnMetric(m)
-					}
-				}
-			case "completed":
-				completedSeen = true
-				reachedCleanTerminal = true
-				break mainLoop
-			case "failed":
-				var f failedFrame
-				if err := decodeInto(ev.fields, &f); err != nil {
-					terminal = protocolFailure("malformed_failed", "%v", err)
-				} else {
-					terminal = &f.Failure
-					reachedCleanTerminal = true
-				}
-				break mainLoop
-			case "cancel_ack":
-				terminal = &Failure{Category: FailureCancelled, Code: "cancelled", Message: "harness acknowledged cancellation"}
-				reachedCleanTerminal = true
-				break mainLoop
+
+		case <-handshake.C:
+			end = h.violation("handshake_timeout", "harness did not send ready within %s", h.opts.HandshakeTimeout)
+
+		case ev, ok := <-h.frames:
+			switch {
+			case !ok:
+				// Without a signal: what it exits with can say why it stopped.
+				return ending{failure: protocolFailure("exited_before_terminal", "harness closed its output before sending a terminal frame"), cutShort: true}
+			case ev.err != nil:
+				end = h.violation("frame_decode_error", "%v", ev.err)
+			case !ready:
+				end = h.greet(ev, handlers)
+				ready = true
+				handshake.Stop()
 			default:
-				terminal = protocolFailure("unexpected_frame_type", "unexpected frame type %q", ev.typ)
-				break mainLoop
+				end = h.handle(ev, handlers)
 			}
 		}
+		if end != nil {
+			return *end
+		}
 	}
+}
 
-	// Drain any remaining frames before Wait: the stdout pipe must be
-	// fully read before calling cmd.Wait (exec.Cmd's own documented
-	// contract). When the loop above ended on a legitimate terminal
-	// frame, this also catches a frame sent after it (framing doc: a
-	// protocol failure), overriding whatever terminal was otherwise
-	// decided -- but only then: when Run itself terminated the process
-	// for a violation it already found, further output here is just
-	// that shutting-down process finishing a write it had already
-	// queued, not a second violation. Bounded by the same grace period
-	// so a harness that never closes stdout after completing doesn't
-	// hang Run forever.
-	drainDeadline := time.NewTimer(grace)
-	defer drainDeadline.Stop()
-drainLoop:
-	for {
+func (h *harness) askToCancel() {
+	if b, err := encodeFrame(CancelFrame{Type: "cancel", Reason: "context cancelled"}); err == nil {
+		_, _ = h.stdin.Write(b)
+	}
+}
+
+// greet takes the first frame, which has to be ready.
+func (h *harness) greet(ev frameEvent, handlers Handlers) *ending {
+	if ev.typ != "ready" {
+		return h.violation("output_before_ready", "harness emitted %q before ready", ev.typ)
+	}
+	var r Ready
+	if err := decodeInto(ev.fields, &r); err != nil {
+		return h.violation("malformed_ready", "%v", err)
+	}
+	if handlers.OnReady != nil {
+		if err := handlers.OnReady(r); err != nil {
+			return h.violation("ready_rejected", "%v", err)
+		}
+	}
+	return nil
+}
+
+// handle takes a frame after ready, and returns an ending if it is the last.
+func (h *harness) handle(ev frameEvent, handlers Handlers) *ending {
+	switch ev.typ {
+	case "log":
+		pass(ev, handlers.OnLog)
+	case "progress":
+		pass(ev, handlers.OnProgress)
+	case "warning":
+		pass(ev, handlers.OnWarning)
+	case "metric":
+		pass(ev, handlers.OnMetric)
+	case "completed":
+		return &ending{}
+	case "failed":
+		var f failedFrame
+		if err := decodeInto(ev.fields, &f); err != nil {
+			return h.violation("malformed_failed", "%v", err)
+		}
+		return &ending{failure: &f.Failure}
+	case "cancel_ack":
+		return &ending{failure: &Failure{Category: FailureCancelled, Code: "cancelled", Message: "harness acknowledged cancellation"}}
+	default:
+		return h.violation("unexpected_frame_type", "unexpected frame type %q", ev.typ)
+	}
+	return nil
+}
+
+// pass gives an event to its handler. One that is not well formed is left
+// out: it only informs, and is no reason to stop the task.
+func pass[T any](ev frameEvent, handler func(T)) {
+	if handler == nil {
+		return
+	}
+	var event T
+	if err := decodeInto(ev.fields, &event); err == nil {
+		handler(event)
+	}
+}
+
+// finish waits for the process, kills it if it is still there after the grace
+// period, and returns the failure of the attempt, nil if it has none.
+func (h *harness) finish(said ending) *Failure {
+	killed := make(chan struct{})
+	timer := time.AfterFunc(h.opts.TerminationGrace, func() {
+		close(killed) // before it is, so that whoever sees the exit knows
+		h.kill()
+	})
+	defer timer.Stop()
+
+	// The output has to be read to its end before Wait. A frame after the one
+	// that ended the work is a violation, whatever that one said.
+	failure := said.failure
+	for frames := h.frames; frames != nil; {
 		select {
-		case ev, ok := <-frameCh:
+		case ev, ok := <-frames:
 			if !ok {
-				break drainLoop
+				frames = nil
+			} else if ev.err == nil && !said.cutShort {
+				failure = protocolFailure("frame_after_terminal", "harness emitted %q after its terminal frame", ev.typ)
 			}
-			if ev.err == nil && reachedCleanTerminal {
-				terminal = protocolFailure("frame_after_terminal", "harness emitted %q after its terminal frame", ev.typ)
-			}
-		case <-drainDeadline.C:
-			_ = proctree.TerminateProcessTree(cmd.Process)
-			_ = proctree.KillProcessTree(cmd.Process)
-			break drainLoop
+		case <-killed:
+			frames = nil
 		}
 	}
+	exitErr := h.cmd.Wait()
+	if errors.Is(exitErr, exec.ErrWaitDelay) {
+		exitErr = nil // it exited well, and left a process that holds stderr
+	}
 
-	exitErr := cmd.Wait()
-	if terminal != nil && terminal.Category == FailureRuntimeProtocol && exitErr != nil {
+	if failure == nil && exitErr != nil {
+		failure = protocolFailure("nonzero_exit_after_completed", "harness reported completed but exited with an error: %v", exitErr)
+	}
+	if failure == nil || failure.Category != FailureRuntimeProtocol {
+		return failure
+	}
+	select {
+	case <-killed: // by Run, so the signal says nothing about a limit
+	default:
 		// A generic protocol failure (most often "exited_before_terminal")
 		// may really be a resource ceiling: rlimits deliver SIGXCPU/SIGKILL/
 		// SIGXFSZ, which look identical to a crash unless the exit signal
 		// is inspected -- mirrors engine.signalBreachError's approach for
 		// code nodes, giving the same diagnostic honesty to task nodes.
-		if rf := resourceLimitFailure(exitErr, opts.Rlimits); rf != nil {
-			terminal = rf
+		if limit := resourceLimitFailure(exitErr, h.opts.Rlimits); limit != nil {
+			return limit
 		}
 	}
-	if completedSeen && terminal == nil && exitErr != nil {
-		terminal = protocolFailure("nonzero_exit_after_completed", "harness reported completed but exited with an error: %v", exitErr)
+	if tail := h.stderr.String(); tail != "" {
+		failure.Message += "\nharness stderr: " + tail
 	}
-	if terminal != nil && terminal.Category == FailureRuntimeProtocol && tail.String() != "" {
-		terminal.Message = terminal.Message + "\nharness stderr: " + tail.String()
-	}
-
-	return Result{Failure: terminal}, nil
+	return failure
 }
