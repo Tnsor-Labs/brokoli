@@ -190,6 +190,7 @@ func savesNothing(q queue) {
 
 func keepsClock(q queue) {
 	q.enqueue(extensions.RunJob{ID: "a1", Tenant: "a", RequiredCapabilities: []string{"gpu"}})
+	q.enqueue(extensions.RunJob{ID: "d1", Tenant: "d", RequiredCapabilities: []string{"none has it"}}) // the queue is never empty
 	q.add("b1", "b2", "b3")
 	for _, want := range []string{"b1", "b2", "b3"} {
 		if job := q.wait(q.claim("cpu")); job.ID != want {
@@ -200,7 +201,11 @@ func keepsClock(q queue) {
 		q.t.Fatalf("claimed %s, want a1", job.ID)
 	}
 	q.add("b4", "c1", "c2")
-	q.claims("b4 c1 c2")
+	for _, want := range []string{"b4", "c1", "c2"} {
+		if job := q.wait(q.claim("cpu")); job.ID != want {
+			q.t.Fatalf("claimed %s, want %s", job.ID, want)
+		}
+	}
 }
 
 func retriedGoesLast(q queue) {
