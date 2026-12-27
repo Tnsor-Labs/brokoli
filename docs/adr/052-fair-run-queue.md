@@ -96,4 +96,9 @@ step in its database. The same test suite runs against all of them.
 
 - The package, the engine's slots, the in-memory queue and `RunJob.Tenant`.
 - The test suite for shared queues.
-- `BROKOLI_MAX_SLOTS_PER_TENANT`, and the waiting jobs per tenant in the metrics.
+- `BROKOLI_MAX_SLOTS_PER_TENANT`, and the waiting runs in the metrics.
+
+All of it is done. The metrics say how many tenants have runs waiting, the most of
+one tenant and the age of the oldest, and not the name of any: `/metrics` answers
+without a login, so a label per tenant would tell anybody who the tenants are and
+how busy each is.

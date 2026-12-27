@@ -829,6 +829,20 @@ type CountStore interface {
 	// is busy, and a worker's own counters vanish when autoscaling
 	// removes the pod.
 	CountRunsByStatus() (map[string]int, error)
+
+	// CountWaitingRuns tells how the runs that have not begun are spread over
+	// the tenants of ADR-052, for the metrics endpoint.
+	CountWaitingRuns() (WaitingRuns, error)
+}
+
+// WaitingRuns is about the runs that have not begun. It names nobody, because
+// whoever reaches the server can read its metrics.
+type WaitingRuns struct {
+	// Tenants is how many organizations have one, or workspaces on a server
+	// without organizations, and Most how many one of them has.
+	Tenants, Most int
+	// Oldest is when the first of them was accepted, zero if none waits.
+	Oldest time.Time
 }
 
 // MaintenanceStore owns retention and size introspection. ADR-015 makes
