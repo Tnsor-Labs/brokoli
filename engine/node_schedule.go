@@ -214,7 +214,7 @@ func (r *Runner) runNodes(outputs *nodeOutputs) error {
 		case failure != nil:
 		case done.err != nil:
 			// A node that waits holds back only what comes after it.
-			if p, waits := errors.AsType[*WaitParkError](done.err); waits && !r.dryRun {
+			if p, waits := errors.AsType[*WaitParkError](done.err); waits {
 				parked = append(parked, p)
 			} else {
 				failure = done.err

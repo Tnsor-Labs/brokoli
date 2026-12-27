@@ -191,6 +191,10 @@ func TestACallInAGroupRunsOncePerItem(t *testing.T) {
 	call := g.child("child", fmt.Sprintf(`
 import time
 with open(%[1]q, "a") as f: f.write("+")
+# The first one waits for a second, however slow the machine is.
+for _ in range(600):
+    if open(%[1]q).read().count("+") > 1: break
+    time.sleep(0.05)
 time.sleep(0.2)
 with open(%[1]q, "a") as f: f.write("-")
 output_data = {"columns": [], "rows": []}

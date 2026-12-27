@@ -17,8 +17,7 @@ import (
 
 // ExecuteInstanceWorkOrder runs a WorkOrder's actual work — the worker-side
 // half of ADR-017's remote-instance dispatch. The dispatcher side is
-// engine/expansion.go's dispatchExpansionInstanceRemotely; this is the
-// shared primitive every dispatch-surface consumer of a WorkOrder-bearing
+// dispatchWorkOrder; this is the shared primitive every dispatch-surface consumer of a WorkOrder-bearing
 // job calls to actually do the work, so "how do I run one of these" is
 // answered once, not once per transport. ExecuteInstanceJob below and the
 // Enterprise WorkPool worker both reach this same function rather than
@@ -228,7 +227,7 @@ func executeSourceAPIPageWorkOrder(ctx context.Context, wo *extensions.InstanceW
 // on this worker's own side (can't reach the store) is worth surfacing as
 // a job failure, so the caller can Fail the job and let another worker's
 // redelivery retry it — the underlying lease stays valid throughout
-// (dispatchExpansionInstanceRemotely's own renewal goroutine keeps
+// (dispatchWorkOrder's own renewal goroutine keeps
 // renewing it independently of job-queue redelivery), so a retry with the
 // same FencingGeneration the job already carries is safe and meaningful,
 // not a stale token.

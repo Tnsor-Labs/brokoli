@@ -366,22 +366,11 @@ func (r *Runner) runMappedSourceAPI(ctx context.Context, node models.Node, edgeI
 	if errs := mappedAPIErrors(node); len(errs) > 0 {
 		return nodeExecutionResult{}, fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
-	cfg, err := parseMapConfig(node)
+	cfg, rows, err := r.mapOver(node, edgeInputsByFrom)
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}
-	items, _, err := resolveExpansionItems(node, cfg, edgeInputsByFrom)
-	if err != nil {
-		return nodeExecutionResult{}, err
-	}
-	if r.dryRun && len(items) > dryRunMappedItems {
-		r.log(node.ID, models.LogLevelInfo, "dry run: mapping the first %d of %d item(s)", dryRunMappedItems, len(items))
-		items = items[:dryRunMappedItems]
-	}
-	timeoutSec := defaultMappedSourceTimeoutSec
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
+	timeoutSec := configTimeout(node, defaultMappedSourceTimeoutSec)
 	// With requests_per_second (and so one item at a time) the pause
 	// between requests also separates the last request of one item from
 	// the first of the next, so the rate holds across items.
@@ -391,17 +380,16 @@ func (r *Runner) runMappedSourceAPI(ctx context.Context, node models.Node, edgeI
 			pause = time.Duration(float64(time.Second) / rps)
 		}
 	}
-	output, err := r.fanOut(ctx, node, cfg, items, nodeAttempt, false, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
-		if pause > 0 && i > 0 {
+	output, err := r.fanOut(ctx, node, cfg, rows, nodeAttempt, false, func(ctx context.Context, item mappedItem) (*common.DataSet, error) {
+		if pause > 0 && item.index > 0 {
 			select {
 			case <-time.After(pause):
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
 		}
-		return r.executeMappedInstance(ctx, node, nodeAttempt, i, key, len(items), timeoutSec, false, func(ctx context.Context, _ int64, _ bool) (*common.DataSet, string, error) {
-			ds, err := r.runSourceAPI(withMapItem(ctx, items[i]), node)
-			return ds, "", err
+		return r.runMappedItem(ctx, item, timeoutSec, func(ctx context.Context, _ int64) (*common.DataSet, error) {
+			return r.runSourceAPI(withMapItem(ctx, rows[item.index]), node)
 		})
 	})
 	if err != nil {

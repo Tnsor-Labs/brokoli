@@ -39,35 +39,24 @@ func nodeIsMapped(n models.Node) bool {
 // fanOut, each item recorded as its own instance. Items run on this runner;
 // they are not dispatched to remote workers.
 func (r *Runner) runMappedSourceDB(ctx context.Context, node models.Node, edgeInputsByFrom map[string]*common.DataSet, nodeAttempt int) (nodeExecutionResult, error) {
-	cfg, err := parseMapConfig(node)
+	cfg, rows, err := r.mapOver(node, edgeInputsByFrom)
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}
-	items, _, err := resolveExpansionItems(node, cfg, edgeInputsByFrom)
-	if err != nil {
-		return nodeExecutionResult{}, err
-	}
-	if r.dryRun && len(items) > dryRunMappedItems {
-		r.log(node.ID, models.LogLevelInfo, "dry run: mapping the first %d of %d item(s)", dryRunMappedItems, len(items))
-		items = items[:dryRunMappedItems]
-	}
-	timeoutSec := defaultMappedSourceTimeoutSec
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
-	output, err := r.fanOut(ctx, node, cfg, items, nodeAttempt, false, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
-		return r.executeMappedInstance(ctx, node, nodeAttempt, i, key, len(items), timeoutSec, false, func(ctx context.Context, _ int64, _ bool) (*common.DataSet, string, error) {
-			res, err := r.runSourceDB(withMapItem(ctx, items[i]), node, nodeAttempt)
+	timeoutSec := configTimeout(node, defaultMappedSourceTimeoutSec)
+	output, err := r.fanOut(ctx, node, cfg, rows, nodeAttempt, false, func(ctx context.Context, item mappedItem) (*common.DataSet, error) {
+		return r.runMappedItem(ctx, item, timeoutSec, func(ctx context.Context, _ int64) (*common.DataSet, error) {
+			res, err := r.runSourceDB(withMapItem(ctx, rows[item.index]), node, item.attempt)
 			if err != nil {
-				return nil, "", err
+				return nil, err
 			}
 			if res.output == nil {
 				// A native or pushed-down read answers with a reference
 				// rather than rows; neither applies to a query with item
 				// references, and combining references is not built.
-				return nil, "", fmt.Errorf("item %d's read returned no rows in memory; a mapped source_db cannot combine references", i+1)
+				return nil, fmt.Errorf("item %d's read returned no rows in memory; a mapped source_db cannot combine references", item.index+1)
 			}
-			return res.output, "", nil
+			return res.output, nil
 		})
 	})
 	if err != nil {

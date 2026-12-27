@@ -460,10 +460,7 @@ func (r *Runner) runCode(ctx context.Context, node models.Node, input *common.Da
 		}
 	}
 
-	timeoutSec := 30
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
+	timeoutSec := configTimeout(node, 30)
 
 	// Remove the script source from config before passing to the script
 	// (avoid circular ref).
@@ -501,14 +498,7 @@ func (r *Runner) runCode(ctx context.Context, node models.Node, input *common.Da
 				r.log(node.ID, models.LogLevelInfo, "progress %d%%: %s", percent, message)
 			})
 	}()
-	if stderr != "" {
-		// Log stderr as warnings (user print statements, warnings, etc.)
-		for _, line := range splitLines(stderr) {
-			if line != "" {
-				r.log(node.ID, models.LogLevelWarning, "%s: %s", language, line)
-			}
-		}
-	}
+	r.logStderr(node.ID, language, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -547,19 +537,21 @@ func truncateList(items []string, max int) string {
 	return result.String()
 }
 
-func splitLines(s string) []string {
-	var lines []string
-	start := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\n' {
-			lines = append(lines, s[start:i])
-			start = i + 1
+// logStderr logs each line of what a script printed.
+func (r *Runner) logStderr(nodeID, source, stderr string) {
+	for line := range strings.SplitSeq(stderr, "\n") {
+		if line != "" {
+			r.log(nodeID, models.LogLevelWarning, "%s: %s", source, line)
 		}
 	}
-	if start < len(s) {
-		lines = append(lines, s[start:])
+}
+
+// configTimeout is the node's own time limit in seconds, or fallback.
+func configTimeout(node models.Node, fallback int) int {
+	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
+		return int(t)
 	}
-	return lines
+	return fallback
 }
 
 // joinConfig is a join node's settings.
@@ -682,13 +674,7 @@ func (r *Runner) runPartitionTransform(node models.Node, input *common.DataSet, 
 	}
 
 	result, fnName, stderr, err := ExecutePartitionTransform(node.Config, input, runParams, r.parameters, kind)
-	if stderr != "" {
-		for _, line := range splitLines(stderr) {
-			if line != "" {
-				r.log(node.ID, models.LogLevelWarning, "python: %s", line)
-			}
-		}
-	}
+	r.logStderr(node.ID, "python", stderr)
 	if err != nil {
 		return nil, err
 	}

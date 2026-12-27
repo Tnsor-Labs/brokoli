@@ -190,28 +190,26 @@ func (r *Runner) readInUnits(ctx context.Context, node models.Node, exec extensi
 	}
 	authored, capability := r.remoteUnits(ctx, node, exec, parallel)
 	remote := authored != nil
-	out, err := r.fanOut(ctx, node, cfg, items, call.Attempt, remote, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
-		return r.executeMappedInstance(ctx, node, call.Attempt, i, key, len(items), seconds(), remote, func(ctx context.Context, fencing int64, _ bool) (*common.DataSet, string, error) {
-			unit := plan.Units[i]
+	out, err := r.fanOut(ctx, node, cfg, items, call.Attempt, remote, func(ctx context.Context, item mappedItem) (*common.DataSet, error) {
+		return r.runMappedItem(ctx, item, seconds(), func(ctx context.Context, fencing int64) (*common.DataSet, error) {
+			unit := plan.Units[item.index]
 			if unit.Label != "" {
 				r.log(node.ID, models.LogLevelInfo, "unit %s: %s", unit.ID, unit.Label)
 			}
-			if remote {
-				ds, err := r.dispatchWorkOrder(r.unitJobQueue, node.ID, call.Attempt, key, fencing, &extensions.InstanceWorkOrder{
+			if item.remote {
+				return r.dispatchWorkOrder(r.unitJobQueue, node.ID, item.attempt, item.key, fencing, &extensions.InstanceWorkOrder{
 					NodeType: string(node.Type), Config: authored.Config, WorkspaceID: r.workspaceID(), TimeoutSeconds: seconds(), RunParams: r.varCtx.Params,
 					Unit: &extensions.UnitWorkOrder{
 						Unit: unit, State: plan.State, NextState: plan.NextState, NodeName: node.Name,
 						RunStartedAt: r.varCtx.StartedAt, IntervalStart: r.varCtx.IntervalStart, IntervalEnd: r.varCtx.IntervalEnd,
 					},
 				}, seconds(), []string{capability})
-				return ds, "", err
 			}
 			unitCall := forUnit(call, unit)
 			unitCall.Context = ctx
-			unitCall.IdempotencyKey += ":" + key
+			unitCall.IdempotencyKey += ":" + item.key
 			result, err := reader.ReadUnit(unitCall, plan, unit)
-			ds, err := executorOutput(unitCall, node, exec, result, err)
-			return ds, "", err
+			return executorOutput(unitCall, node, exec, result, err)
 		})
 	})
 	if err != nil {
