@@ -27,6 +27,10 @@ reconstruct from git archaeology.
 - **A secret in the error of a step is masked everywhere.** An error that had the value of a `${secret.*}`
   or a secret `${var.*}` in it was masked in the run and its log, but not in the server's own log, in
   the traces, and in the stored records of attempts and of the items of a mapped step. _hc12r_
+- **A database outage does not sign anybody out.** When the database could not be read, a good agent token,
+  OAuth access token, or session on a WebSocket was refused with 401, as if it had been revoked, and a
+  client that refreshed its OAuth token in that moment lost the connection for good. The answer is now 503,
+  or `server_error` for a refresh, and the connection stays. _hc12r_
 - **A waiting run is always woken.** A run that waited could stay `waiting` for ever: when the leader
   looked at it in the moment it was parked, when a server stopped while it woke the run, or after an
   error of the database. A run that is stuck from before can be cancelled. #1315. _hc12r_

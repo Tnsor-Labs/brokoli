@@ -71,11 +71,8 @@ func (us *UserStore) parseSession(token string) (*jwt.MapClaims, error) {
 	var validFrom, ended int64
 	err = us.db.QueryRow(us.q(`SELECT sessions_valid_from, (SELECT COUNT(*) FROM ended_sessions WHERE jti = ?)
 		FROM users WHERE id = ?`), jti, sub).Scan(&validFrom, &ended)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errSessionEnded
-	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errSessionUnavailable, err)
+		return nil, refusedOr(err, errSessionEnded)
 	}
 	if ended > 0 || int64(math.Round(iat*1000)) < validFrom {
 		return nil, errSessionEnded
@@ -86,6 +83,15 @@ func (us *UserStore) parseSession(token string) (*jwt.MapClaims, error) {
 // errSessionUnavailable is a session that could not be looked up. The
 // request is refused, but as an outage: a 401 would sign the person out.
 var errSessionUnavailable = errors.New("sessions unavailable")
+
+// refusedOr is the error of a lookup that decides whether somebody may sign in:
+// the refusal when there is no such row, and otherwise errSessionUnavailable.
+func refusedOr(err, refusal error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return refusal
+	}
+	return fmt.Errorf("%w: %v", errSessionUnavailable, err)
+}
 
 // endSession ends the one session claims belong to.
 func (us *UserStore) endSession(claims jwt.MapClaims) error {
