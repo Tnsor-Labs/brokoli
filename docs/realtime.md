@@ -129,13 +129,17 @@ at login. The HTTP `JWTAuth` middleware validates the cookie at upgrade time
 and propagates the claims (including `org_id`) into the request context before
 SODP's handler runs.
 
-Non-browser clients can pass the JWT one of three ways:
+Other clients pass a token in one of two ways. It can be a session, an agent
+token or an OAuth access token:
 
 ```
-ws://host/api/ws?token=<jwt>           # query string
-Authorization: Bearer <jwt>             # header
-Cookie: brokoli_session=<jwt>           # cookie
+Authorization: Bearer <token>           # header
+Cookie: brokoli_session=<token>         # cookie
 ```
+
+A token in the query string is refused, because URLs end up in the logs of
+proxies. The answer is `401` for a token that is not good, and `503` when the
+database could not be read: keep the token then, and connect again later.
 
 If `BROKOLI_JWT_SECRET` is unset and no users exist, the server runs in open
 mode and `/api/ws` is rejected with `503` until the first admin is created.
