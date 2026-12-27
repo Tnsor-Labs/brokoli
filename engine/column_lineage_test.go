@@ -49,7 +49,7 @@ func TestEveryNodeTypeDeclaresItsColumnLineage(t *testing.T) {
 	// The other direction: a declaration for a type that no longer
 	// exists is a stale entry whose reason nobody will revisit.
 	for declared := range columnLineageByType {
-		if !models.IsKnownNodeType(declared) {
+		if !slices.Contains(models.AllNodeTypes, declared) {
 			t.Errorf("columnLineageByType declares %q, which is not a known node type", declared)
 		}
 	}

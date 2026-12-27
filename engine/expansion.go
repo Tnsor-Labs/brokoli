@@ -238,10 +238,6 @@ var mappableTypes = map[models.NodeType]bool{
 	models.NodeTypeSinkAPI:   true,
 }
 
-// CheckMapSupported is mapUnsupportedError for callers outside the
-// engine: it refuses a `map` block on a type that cannot map.
-func CheckMapSupported(n models.Node) error { return mapUnsupportedError(n) }
-
 // MappableNodeTypes lists the node types a `map` block can fan out, sorted.
 // /api/capabilities reports it, so an SDK can refuse to deploy a `map` on
 // a type this server would refuse, rather than find out at save.

@@ -258,17 +258,10 @@ func ExtractRecordsAtPath(jsonBytes []byte, path string) ([]map[string]any, erro
 	return records, nil
 }
 
-// ConvertToDataSet builds a dataset from decoded JSON objects, with the
-// columns in alphabetical order. Decoding into Go maps loses the order the
-// keys had in the document; callers that still have the raw bytes use
-// ConvertToDataSetOrdered to keep it.
-func ConvertToDataSet(data []map[string]any) *DataSet {
-	return ConvertToDataSetOrdered(data, nil)
-}
-
 // ConvertToDataSetOrdered builds a dataset whose columns follow order
-// (from KeyOrder): each key's first appearance in the document. Keys the
-// order does not know come after, alphabetically. Either way the columns
+// (from KeyOrder): each key's first appearance in the document, which
+// decoding into Go maps loses. Keys the order does not know, and all of them
+// without an order, come after, alphabetically. Either way the columns
 // are the same on every run: they used to come from ranging over a map,
 // so a JSON source feeding a CSV sink wrote its columns in a different
 // order from one run to the next.

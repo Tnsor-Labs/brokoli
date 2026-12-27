@@ -21,7 +21,7 @@ const defaultStreamBatchRows = 5000
 //
 // CSV can: its header row names the columns before any data is read, so the
 // shape of the result is known up front. JSON cannot, and the reason is
-// structural rather than unfinished work — ConvertToDataSet derives the
+// structural rather than unfinished work — ConvertToDataSetOrdered derives the
 // column set from the union of keys across every object in the file, so the
 // columns are not known until the last object has been parsed. A single-pass
 // JSON reader would have to either guess the columns from the first batch,

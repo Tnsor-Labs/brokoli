@@ -39,7 +39,7 @@ func TestConfiguredDirectoryIsUsableByFileOperations(t *testing.T) {
 	t.Setenv("BROKOLI_DATA_DIRS", dir)
 
 	path := filepath.Join(dir, "shared.csv")
-	if err := SafeWriteFile(path, []byte("a,b\n1,2\n"), 0o644); err != nil {
+	if err := writeInDataDir(path, []byte("a,b\n1,2\n"), 0o644); err != nil {
 		t.Fatalf("writing into a configured directory should work: %v", err)
 	}
 	got, err := SafeReadFile(path)
@@ -57,7 +57,7 @@ func TestConfiguredDirectoryIsUsableByFileOperations(t *testing.T) {
 
 	// And a directory that was not configured stays refused.
 	other := filepath.Join(t.TempDir(), "elsewhere.csv")
-	if err := SafeWriteFile(other, []byte("x"), 0o644); err == nil {
+	if err := writeInDataDir(other, []byte("x"), 0o644); err == nil {
 		t.Error("a path outside the configured directories must be refused")
 	}
 }
@@ -132,7 +132,7 @@ func TestASymlinkOutOfADataDirIsRefused(t *testing.T) {
 		t.Error("opening through a directory symlink that leaves the directory must fail")
 	}
 	planted := filepath.Join(dir, "mnt", "new.csv")
-	if err := SafeWriteFile(planted, []byte("x"), 0o644); err == nil {
+	if err := writeInDataDir(planted, []byte("x"), 0o644); err == nil {
 		t.Error("writing through a symlink that leaves the directory must fail")
 	}
 	if err := MkdirAllInDataDir(filepath.Join(dir, "mnt", "sub"), 0o755); err == nil {
@@ -196,7 +196,7 @@ func TestMkdirAllCreatesAMissingDataDir(t *testing.T) {
 	if err := MkdirAllInDataDir(filepath.Join(dir, "out"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := SafeWriteFile(filepath.Join(dir, "out", "x.csv"), []byte("x"), 0o644); err != nil {
+	if err := writeInDataDir(filepath.Join(dir, "out", "x.csv"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -233,7 +233,7 @@ func TestServerStateIsRefusedToFileNodes(t *testing.T) {
 	if err := PathAllowed(key); err == nil {
 		t.Error("PathAllowed accepted the protected key file")
 	}
-	if err := SafeWriteFile(key, []byte("x"), 0o600); err == nil {
+	if err := writeInDataDir(key, []byte("x"), 0o600); err == nil {
 		t.Error("a file node could overwrite the protected key file")
 	}
 
@@ -335,4 +335,14 @@ func TestRenameStaysInOneDataDirectory(t *testing.T) {
 	if _, err := StatInDataDir(filepath.Join(a, "y.csv")); err != nil {
 		t.Error(err)
 	}
+}
+
+// writeInDataDir writes a file the way a file node does.
+func writeInDataDir(filePath string, data []byte, perm os.FileMode) error {
+	f, err := OpenInDataDir(filePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
 }
