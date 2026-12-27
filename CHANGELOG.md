@@ -19,6 +19,9 @@ reconstruct from git archaeology.
 - **What a step starts ends with it.** A script (with `BROKOLI_CODE_POOL=0`) or a `dbt` step that was
   cancelled or timed out waited for as long as a process that it had started lived. A script or a
   `bash` step that ended well and left such a process behind failed. #1314. _hc12r_
+- **A cancelled or timed-out plugin call always ends.** It hung for as long as a process that the
+  plugin had started lived, when that ignored SIGTERM or had left the plugin's process group.
+  #1314. _hc12r_
 
 ## [0.34.2] - 2026-12-27
 
