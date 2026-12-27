@@ -576,9 +576,13 @@ type NodeRunStore interface {
 	// Parked waits (#399, deferrable waits): a run parked at a wait node,
 	// durable so it survives instance restarts. The leader's watcher owns
 	// this table; recovery deliberately leaves status "waiting" runs to it.
+	//
+	// Only its row wakes a waiting run, so a run never waits without one: the
+	// row is written before the run's status becomes waiting, and deleted after
+	// the status has changed again. CreateParkedWait replaces an earlier row of
+	// the run.
 	CreateParkedWait(w *models.ParkedWait) error
-	// DeleteParkedWait reports whether THIS caller removed the row -- the
-	// watcher's claim against double-waking.
+	// DeleteParkedWait reports whether there was a row.
 	DeleteParkedWait(runID string) (bool, error)
 	// ListDueParkedWaits returns parks whose next poll or expiry is due.
 	ListDueParkedWaits(now time.Time, limit int) ([]models.ParkedWait, error)

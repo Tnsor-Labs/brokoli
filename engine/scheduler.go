@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -741,10 +742,16 @@ func (s *Scheduler) pollParkedWaits() {
 	}
 	for _, w := range due {
 		run, err := s.store.GetRun(w.RunID)
-		if err != nil || run.Status != models.RunStatusWaiting {
-			// A park whose run is not waiting any more is stale -- the
-			// crash-ordering leftovers parkRun documents. Self-heal.
-			_, _ = s.store.DeleteParkedWait(w.RunID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows) || err == nil && isTerminalRunStatus(run.Status):
+			_, _ = s.store.DeleteParkedWait(w.RunID) // left over from a crash
+			continue
+		case err != nil:
+			common.SLog().Warn("wait watcher: read the run", common.RunAttr(w.RunID), "error", err)
+			continue
+		case run.Status != models.RunStatusWaiting:
+			// It has been woken, or is about to wait: parkRun writes the
+			// record first. Nothing else wakes it, so the record stays.
 			continue
 		}
 		var cond waitCondition
@@ -763,10 +770,6 @@ func (s *Scheduler) pollParkedWaits() {
 		}
 		// A cancelled run is woken so that its steps stop what they started.
 		if met || run.CancelRequested {
-			claimed, err := s.store.DeleteParkedWait(w.RunID)
-			if err != nil || !claimed {
-				continue
-			}
 			s.engine.bg.Add(1)
 			go func(runID string) {
 				defer s.engine.bg.Done()

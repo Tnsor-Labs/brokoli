@@ -345,33 +345,40 @@ type PipelineWaitChecker interface {
 	PipelineWaitMet(pipelineID string) (met, found bool, err error)
 }
 
-// parkRun finalizes a run as parked (#399): the ParkedWait row FIRST --
-// a crash between the two writes leaves a running run recovery owns plus
-// a stale park the watcher deletes on its status check -- then the run
-// flips to waiting. No failure hooks, no failure alerts: parked is not
-// failed. Execute returns nil after this; the run's slot frees when the
-// runner's goroutine does.
-func (r *Runner) parkRun(p *WaitParkError) error {
-	if err := r.saveStepWaits(); err != nil {
-		return r.failRun(fmt.Errorf("park run: %w", err))
-	}
-	condJSON, err := json.Marshal(p.Condition)
+// record is what the watcher needs to wake a run that parks for p.
+func (p *WaitParkError) record(runID, pipelineID string) (*models.ParkedWait, error) {
+	cond, err := json.Marshal(p.Condition)
 	if err != nil {
-		return r.failRun(fmt.Errorf("park run: marshal condition: %w", err))
+		return nil, fmt.Errorf("marshal condition: %w", err)
 	}
 	now := time.Now().UTC()
-	if err := r.store.CreateParkedWait(&models.ParkedWait{
-		RunID:        r.run.ID,
-		PipelineID:   r.pipe.ID,
+	return &models.ParkedWait{
+		RunID:        runID,
+		PipelineID:   pipelineID,
 		NodeID:       p.NodeID,
-		Condition:    string(condJSON),
+		Condition:    string(cond),
 		PollInterval: p.Poll.Milliseconds(),
 		NextPollAt:   now.Add(p.Poll),
 		ExpiresAt:    p.Deadline,
 		CreatedAt:    now,
-	}); err != nil {
-		// A park that cannot be persisted must not strand the run in
-		// waiting with nothing to wake it: fail loudly instead.
+	}, nil
+}
+
+// parkRun finalizes a run as parked (#399): the record that wakes it first,
+// then the status. A crash between the two leaves a running run, which
+// recovery owns. No failure hooks, no failure alerts: parked is not failed.
+// Execute returns nil after this; the run's slot frees when the runner's
+// goroutine does.
+func (r *Runner) parkRun(p *WaitParkError) error {
+	if err := r.saveStepWaits(); err != nil {
+		return r.failRun(fmt.Errorf("park run: %w", err))
+	}
+	parked, err := p.record(r.run.ID, r.pipe.ID)
+	if err == nil {
+		err = r.store.CreateParkedWait(parked)
+	}
+	if err != nil {
+		// Without the record nothing would wake the run.
 		return r.failRun(fmt.Errorf("park run at wait node %s: %w", p.NodeID, err))
 	}
 	r.run.Status = models.RunStatusWaiting
@@ -398,8 +405,7 @@ func (r *Runner) parkRun(p *WaitParkError) error {
 
 // WakeParkedRun continues a parked run -- the SAME run row, not a resume
 // lineage child. The claim is the conditional waiting->running flip
-// (store.ClaimWaitingRun), so two watchers cannot both wake it; the
-// caller is expected to have already deleted the ParkedWait. The run
+// (store.ClaimWaitingRun), so two watchers cannot both wake it. The run
 // takes a fresh concurrency slot -- while parked it held none, which is
 // the entire point of a deferrable wait.
 func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
@@ -418,6 +424,11 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 		// Someone else woke it, or it left waiting some other way; both
 		// are the no-op case, not an error.
 		return run, nil
+	}
+	// Only now: a server that stops before the claim leaves the run to the
+	// next one. A record that stays here is replaced when the run waits again.
+	if _, err := e.store.DeleteParkedWait(runID); err != nil {
+		common.SLog().Warn("delete the record of a woken run", common.RunAttr(runID), "error", err)
 	}
 	run.Status = models.RunStatusRunning
 	run.Error = ""
@@ -516,10 +527,10 @@ func (e *Engine) TimeoutParkedRun(w models.ParkedWait, now time.Time) {
 		common.SLog().Error("timeout parked run", common.RunAttr(w.RunID), "error", err)
 		return
 	}
-	_, _ = e.store.DeleteParkedWait(w.RunID)
 	if !failed {
-		return // it woke first; the park row was stale
+		return // it woke first, and may wait again under a new record
 	}
+	_, _ = e.store.DeleteParkedWait(w.RunID)
 	e.appendEvent(&models.RunEvent{
 		RunID:     w.RunID,
 		NodeID:    w.NodeID,

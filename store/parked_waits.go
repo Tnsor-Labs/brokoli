@@ -10,8 +10,12 @@ import (
 
 const parkedWaitColumns = `run_id, pipeline_id, node_id, condition, poll_interval_ms, next_poll_at, expires_at, created_at`
 
+// CreateParkedWait replaces the record that a crash may have left behind.
 func (s sqlStore) CreateParkedWait(w *models.ParkedWait) error {
-	_, err := s.exec(`INSERT INTO parked_waits (`+parkedWaitColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.exec(`INSERT INTO parked_waits (`+parkedWaitColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (run_id) DO UPDATE SET pipeline_id = excluded.pipeline_id, node_id = excluded.node_id,
+			condition = excluded.condition, poll_interval_ms = excluded.poll_interval_ms,
+			next_poll_at = excluded.next_poll_at, expires_at = excluded.expires_at, created_at = excluded.created_at`,
 		w.RunID, w.PipelineID, w.NodeID, w.Condition, w.PollInterval, s.at(w.NextPollAt), s.at(w.ExpiresAt), s.at(w.CreatedAt))
 	return wrapStoreErr("CreateParkedWait", w.RunID, err)
 }

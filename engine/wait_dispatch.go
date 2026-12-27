@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"time"
@@ -103,24 +102,13 @@ func runVariableContext(pipe *models.Pipeline, run *models.Run, params map[strin
 	return vc
 }
 
-// parkBeforeDispatch is parkRun for a run no runner holds: the parked
-// wait first, then the run row, for the same crash-ordering reason.
+// parkBeforeDispatch is parkRun for a run no runner holds.
 func (e *Engine) parkBeforeDispatch(run *models.Run, pipe *models.Pipeline, p *WaitParkError) error {
-	condJSON, err := json.Marshal(p.Condition)
-	if err != nil {
-		return fmt.Errorf("park run: marshal condition: %w", err)
+	parked, err := p.record(run.ID, pipe.ID)
+	if err == nil {
+		err = e.store.CreateParkedWait(parked)
 	}
-	now := time.Now().UTC()
-	if err := e.store.CreateParkedWait(&models.ParkedWait{
-		RunID:        run.ID,
-		PipelineID:   pipe.ID,
-		NodeID:       p.NodeID,
-		Condition:    string(condJSON),
-		PollInterval: p.Poll.Milliseconds(),
-		NextPollAt:   now.Add(p.Poll),
-		ExpiresAt:    p.Deadline,
-		CreatedAt:    now,
-	}); err != nil {
+	if err != nil {
 		_, failErr := e.failAcceptedRun(run, fmt.Errorf("park run at wait node %s: %w", p.NodeID, err))
 		return failErr
 	}
