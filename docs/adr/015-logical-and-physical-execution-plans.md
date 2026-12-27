@@ -94,7 +94,7 @@ Fencing correctness at the instance level specifically — a stale, previously-f
 Genuinely still open, tracked separately rather than blocking this ADR:
 - The literal crash-harness proof (kill a real worker process mid-instance) — the fencing-generation safety net this would exercise is unit-tested (above), but not proven with an actual killed process.
 - Cost-based optimization, operation fusion, and shuffle planning — explicitly out of scope for the first planner (Decision point 9).
-- The durable scheduler's fairness/tenant-quota/queue-priority ADR this document calls for — not yet written.
+- The durable scheduler's fairness/tenant-quota/queue-priority ADR this document calls for: [ADR-052](./052-fair-run-queue.md).
 - Streaming plans with unbounded work-unit discovery, and UI design for very large instance sets.
 
 ## Update - 2026-12-23: a killed worker, for real
@@ -106,4 +106,4 @@ the middle of an item, and checks that the other finishes it, that the run
 succeeds, and that every item already done ran once. It runs with the ordinary
 test suite. ADR-017's update of the same date says what it does and does not show.
 
-Still open from the list above: fairness between tenants (#224).
+Still open from the list above: fairness between tenants, which [ADR-052](./052-fair-run-queue.md) decides (#224).

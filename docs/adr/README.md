@@ -118,6 +118,8 @@ predicted. Do this in the same PR as the code change where possible.
 | [ADR-048](./048-talking-with-agents.md) | Talking with agents: messages, conversations and reminders | Accepted |
 | [ADR-049](./049-tenancy-scope.md) | One place for tenancy: a request scope enforced by the data layer | Accepted |
 | [ADR-050](./050-dynamic-pipelines.md) | Dynamic pipelines: generated structure and mapped groups on a static IR | Accepted |
+| [ADR-051](./051-envelope-encryption.md) | Envelope encryption with rotatable data keys | Accepted |
+| [ADR-052](./052-fair-run-queue.md) | A fair order for runs that wait for a slot | Accepted |
 
 ## How to add a new ADR
 
