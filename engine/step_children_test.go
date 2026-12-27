@@ -11,6 +11,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // A step may start a process that lives on and holds the step's output open.
@@ -50,6 +53,11 @@ output_data = {"columns": ["n"], "rows": [{"n": 1}]}
 			if err == nil {
 				t.Cleanup(func() { _ = os.Remove(out.outputPath) })
 			}
+			return err
+		},
+		"dataset_map": func(ctx context.Context, pidfile, then string) error {
+			node := models.Node{ID: "map", Config: map[string]any{"function": map[string]any{"name": "f", "script": python(pidfile, then)}}}
+			_, err := (&Runner{}).runDatasetMap(ctx, node, &common.DataSet{Columns: []string{"n"}, Rows: []common.DataRow{{"n": 1}}})
 			return err
 		},
 		"bash": func(ctx context.Context, pidfile, then string) error {

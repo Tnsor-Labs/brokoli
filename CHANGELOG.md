@@ -22,6 +22,17 @@ reconstruct from git archaeology.
 - **A cancelled or timed-out plugin call always ends.** It hung for as long as a process that the
   plugin had started lived, when that ignored SIGTERM or had left the plugin's process group.
   #1314. _hc12r_
+- **A cancelled `dataset_map` or `dataset_filter` stops at once.** Its function ran on until the
+  step's timeout. _hc12r_
+- **Without the warm pool, a script gives the same result as with it.** With `BROKOLI_CODE_POOL=0` a
+  `print` in a script broke a result of few rows, and one of 10,000 rows or more lost the order of its
+  columns. _hc12r_
+
+### Changed
+
+- **A script with a large input starts sooner.** pandas and pyarrow were loaded for every input of
+  10,000 rows or more, which took a second or more. They are loaded for a script that uses `pd`,
+  `pyarrow` or `pa_csv` without an import. _hc12r_
 
 ## [0.34.2] - 2026-12-27
 

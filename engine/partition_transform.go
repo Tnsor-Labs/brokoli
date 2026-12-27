@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -68,8 +69,8 @@ func functionRefScript(cfg map[string]any, kind string) (name, script string, er
 //
 // It is a free function (not a Runner method) so it can be unit tested
 // directly without a full Runner/store, matching this package's existing
-// convention for node logic (JoinDatasets, ExecuteCodeNode).
-func ExecutePartitionTransform(cfg map[string]any, input *common.DataSet, runParams map[string]string, taskParams map[string]any, kind string) (result *common.DataSet, fnName string, stderr string, err error) {
+// convention for node logic (JoinDatasets, ExecuteCodeNodeContext).
+func ExecutePartitionTransform(ctx context.Context, cfg map[string]any, input *common.DataSet, runParams map[string]string, taskParams map[string]any, kind string) (result *common.DataSet, fnName string, stderr string, err error) {
 	fnName, script, err := functionRefScript(cfg, kind)
 	if err != nil {
 		return nil, fnName, "", err
@@ -90,6 +91,6 @@ func ExecutePartitionTransform(cfg map[string]any, input *common.DataSet, runPar
 		}
 	}
 
-	result, stderr, err = ExecuteCodeNode(script, input, configForScript, runParams, taskParams, timeoutSec)
+	result, stderr, err = ExecuteCodeNodeContext(ctx, script, input, configForScript, runParams, taskParams, timeoutSec)
 	return result, fnName, stderr, err
 }

@@ -15,7 +15,8 @@
 # installed from PyPI. Tested by the pytest suite in tests/, which CI
 # runs alongside the Go suite.
 
-import sys, json, os, csv, itertools
+import sys, json, os, re, importlib, itertools
+import csv  # not used here: scripts have had the name without an import
 from base64 import b64decode as _b64decode, b64encode as _b64encode
 
 # Resource ceilings (ADR-029 P0): applied first, before pyarrow/pandas
@@ -39,9 +40,7 @@ try:
 except ImportError:
     pass
 
-# Transfer mode detection
-_input_csv = os.environ.get("BROKED_INPUT_CSV", "")
-_output_csv = os.environ.get("BROKED_OUTPUT_CSV", "")
+# The files of a run whose rows do not travel over stdin and stdout
 _input_ndjson = os.environ.get("BROKED_INPUT_NDJSON", "")
 _output_ndjson = os.environ.get("BROKED_OUTPUT_NDJSON", "")
 _output_columns = os.environ.get("BROKED_OUTPUT_COLUMNS", "")
@@ -537,35 +536,6 @@ def _brokoli_excepthook(etype, value, tb):
         sys.exit(3)
     sys.__excepthook__(etype, value, tb)
 sys.excepthook = _brokoli_excepthook
-_use_file = bool(_input_csv) or bool(_input_ndjson)
-
-# Try to use pyarrow/pandas for faster processing — but only when a
-# file-based transfer can actually use them, and never under a memory
-# ceiling (ADR-029). stdin-mode executions get nothing from these
-# imports; and under RLIMIT_AS the imports are not merely slow but
-# LETHAL — numpy's OpenBLAS pre-reserves address space far beyond real
-# usage and, when the reservation fails, exits the process from C
-# ("OpenBLAS error: Memory allocation ... giving up"), which no
-# except clause can catch. A capped execution therefore takes the
-# pure-Python NDJSON/CSV paths, trading transfer speed for the bounded
-# memory the operator asked for. except Exception, not ImportError,
-# for the failures that ARE catchable.
-_mem_capped = int(os.environ.get("BROKED_LIMIT_MEMORY_MB", "0") or 0) > 0
-_has_pyarrow = False
-_has_pandas = False
-if _use_file and not _mem_capped:
-    try:
-        import pyarrow
-        import pyarrow.csv as pa_csv
-        _has_pyarrow = True
-    except Exception:
-        pass
-    try:
-        import pandas as pd
-        _has_pandas = True
-    except Exception:
-        pass
-
 # Read input — NDJSON mode attaches lazily (constant memory until the
 # script itself demands otherwise via len()/indexing)
 if _input_ndjson:
@@ -578,22 +548,6 @@ if _input_ndjson:
             columns = list(_first.keys())
             break
     print("#PROGRESS:5 Input attached lazily via NDJSON (constant memory)", file=sys.stderr)
-elif _use_file and _has_pyarrow:
-    _table = pa_csv.read_csv(_input_csv)
-    columns = _table.column_names
-    rows = _table.to_pylist()
-    print(f"#PROGRESS:5 Loaded {len(rows)} rows via Arrow (fast mode)", file=sys.stderr)
-elif _use_file and _has_pandas:
-    _df = pd.read_csv(_input_csv, keep_default_na=False)
-    columns = list(_df.columns)
-    rows = _df.to_dict('records')
-    print(f"#PROGRESS:5 Loaded {len(rows)} rows via pandas", file=sys.stderr)
-elif _use_file:
-    with open(_input_csv, 'r') as f:
-        reader = csv.DictReader(f)
-        columns = reader.fieldnames or []
-        rows = list(reader)
-    print(f"#PROGRESS:5 Loaded {len(rows)} rows via CSV", file=sys.stderr)
 else:
     _raw = sys.stdin.read()
     input_data = json.loads(_raw) if _raw.strip() else {"columns": [], "rows": [], "config": {}, "params": {}}
@@ -669,6 +623,17 @@ _script_path = os.environ.get("BROKED_SCRIPT", "")
 if _script_path:
     with open(_script_path) as _f:
         _brokoli_user_source = _f.read()
+    if _input_ndjson and int(os.environ.get("BROKED_LIMIT_MEMORY_MB", "0") or 0) <= 0:
+        # The wrapper once used these itself for input from a file, so a script
+        # may use the names without an import. They take a second or more to
+        # load: only for a script that has the name. Not under a memory limit,
+        # where loading numpy can end the process (ADR-029).
+        for _name, _library in (("pyarrow", "pyarrow"), ("pa_csv", "pyarrow.csv"), ("pd", "pandas")):
+            if re.search(r"\b%s\b" % _name, _brokoli_user_source):
+                try:
+                    globals()[_name] = importlib.import_module(_library)
+                except Exception:
+                    pass
     try:
         exec(compile(_brokoli_user_source, "<code-node>", "exec"))
     except _BrokoliPreviewHasRows:
@@ -730,17 +695,6 @@ elif _output_ndjson and _out_rows is not None:
             with open(_output_columns, 'w') as _f:
                 json.dump(list(_out_cols), _f)
         print(f"#PROGRESS:95 Wrote {_written} rows via NDJSON", file=sys.stderr)
-elif _output_csv and _out_rows:
-    if _has_pandas:
-        _df_out = pd.DataFrame(_out_rows, columns=_out_cols)
-        _df_out.to_csv(_output_csv, index=False)
-        print(f"#PROGRESS:95 Wrote {len(_out_rows)} rows via pandas", file=sys.stderr)
-    else:
-        with open(_output_csv, 'w', newline='') as f:
-            writer = csv.DictWriter(f, fieldnames=_out_cols, extrasaction='ignore')
-            writer.writeheader()
-            writer.writerows(_out_rows)
-        print(f"#PROGRESS:95 Wrote {len(_out_rows)} rows via CSV", file=sys.stderr)
 else:
     _rows_val = output_data.get("rows", [])
     if not isinstance(_rows_val, list):
