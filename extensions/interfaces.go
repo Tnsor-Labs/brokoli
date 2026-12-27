@@ -470,6 +470,7 @@ type EventMessage struct {
 
 // JobQueue manages pipeline execution jobs. The tenants whose jobs wait take
 // turns, and those of one tenant are claimed in their order (ADR-052).
+// The tests in extensions/queuetest say what each of them has to do.
 // Open source: in-memory (runs in goroutines in the same process).
 // Enterprise: Redis queue (distributed workers).
 type JobQueue interface {
