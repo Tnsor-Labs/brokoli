@@ -11,6 +11,19 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **Workers read the pages of a source that tells how many there are.** A `source_api` with
+  `total_pages_path` or `end_flag` was read by the process that ran it, also where workers read the pages
+  of other sources. Each page is now a job of its own, so a page that was being read by a worker that died
+  is read again by another one and the rest are not. A worker of an older version cannot do this. The
+  server notices and reads the pages itself. #143. _hc12r_
+
+### Changed
+
+- **No request for a page past the last one.** With `max_concurrency`, a source that tells how many pages
+  it has was still asked for pages after the last, up to a full batch. _hc12r_
+
 ### Fixed
 
 - **Workers read a paginated API to its end when it answers with plain lists.** Such an API ends with an

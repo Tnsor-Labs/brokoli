@@ -12,6 +12,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/fetchers"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
@@ -20,11 +21,10 @@ const (
 	remotePaginationMaxPages       = 100000
 )
 
-// runSourceAPIRemotePages dispatches the safe subset of offset/numbered
-// pagination whose termination is visible from the returned dataset (an
-// empty page or max_records). Response metadata such as end_flag and
-// total_pages_path remains on the existing in-process path until the worker
-// result protocol carries page control metadata as well.
+// runSourceAPIRemotePages reads a source with offset or numbered pages through
+// the workers. It reports false when the pages are to be read here instead: the
+// request for a page then depends on the one before, or the source is
+// configured to keep track of its pages (a checkpoint, a request rate).
 func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType string, paginationCfg, execCfg map[string]any) (*common.DataSet, bool, error) {
 	if r.instanceJobQueue == nil || r.dryRun || sourceType != "rest" {
 		return nil, false, nil
@@ -43,14 +43,10 @@ func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType st
 	if strategy != "offset" && strategy != "numbered" {
 		return nil, false, nil
 	}
-	if strategy == "offset" {
-		if intOptRemote(paginationCfg, "page_size", 0) <= 0 || stringOptRemote(paginationCfg, "end_flag", "") != "" {
-			return nil, false, nil
-		}
-	}
-	if strategy == "numbered" && stringOptRemote(paginationCfg, "total_pages_path", "") != "" {
+	if strategy == "offset" && intOptRemote(paginationCfg, "page_size", 0) <= 0 {
 		return nil, false, nil
 	}
+	tellsCount := fetchers.TellsPageCount(paginationCfg)
 
 	maxConcurrency := max(intOptRemote(execCfg, "max_concurrency", 1), 1)
 	maxRecords := intOptRemote(paginationCfg, "max_records", 0)
@@ -84,8 +80,9 @@ func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType st
 	allRows := make([]common.DataRow, 0)
 	var columns []string
 	pagesFetched := 0
+	count := fetchers.UnknownPageCount
 	for pagesFetched < remotePaginationMaxPages {
-		batch := min(maxConcurrency, remotePaginationMaxPages-pagesFetched)
+		batch := min(count.Batch(maxConcurrency, pagesFetched), remotePaginationMaxPages-pagesFetched)
 		specs := make([]remotePageSpec, batch)
 		for i := range specs {
 			pageNumber := pagesFetched + i
@@ -110,6 +107,11 @@ func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType st
 			if result.data == nil {
 				return nil, true, fmt.Errorf("pagination page %s returned no dataset", specs[i].instanceKey)
 			}
+			var told bool
+			if count, told = takePageCount(result.data); tellsCount && !told {
+				r.log(node.ID, models.LogLevelWarning, "A worker of an older version cannot tell how many pages there are: reading them here")
+				return nil, false, nil
+			}
 			columns = mergeColumns(columns, result.data.Columns)
 			allRows = append(allRows, result.data.Rows...)
 			pagesFetched++
@@ -117,7 +119,7 @@ func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType st
 				allRows = allRows[:maxRecords]
 				return &common.DataSet{Columns: columns, Rows: allRows}, true, nil
 			}
-			if len(result.data.Rows) == 0 {
+			if len(result.data.Rows) == 0 || count.Reached(pagesFetched) {
 				return &common.DataSet{Columns: columns, Rows: allRows}, true, nil
 			}
 		}
@@ -128,6 +130,7 @@ func (r *Runner) runSourceAPIRemotePages(node models.Node, source, sourceType st
 type remotePageSpec struct {
 	instanceKey string
 	params      map[string]string
+	number      int // see InstanceWorkOrder.PageNumber
 }
 
 type remotePageResult struct {
@@ -141,6 +144,7 @@ func buildRemotePageSpec(strategy string, cfg map[string]any, index int) remoteP
 		offset := index * pageSize
 		return remotePageSpec{
 			instanceKey: fmt.Sprintf("page-%d", index),
+			number:      index + 1,
 			params: map[string]string{
 				stringOptRemote(cfg, "offset_param", "offset"): strconv.Itoa(offset),
 				stringOptRemote(cfg, "limit_param", "limit"):   strconv.Itoa(pageSize),
@@ -150,6 +154,7 @@ func buildRemotePageSpec(strategy string, cfg map[string]any, index int) remoteP
 	page := intOptRemote(cfg, "start", 1) + index
 	return remotePageSpec{
 		instanceKey: fmt.Sprintf("page-%d", page),
+		number:      index + 1,
 		params: map[string]string{
 			stringOptRemote(cfg, "page_param", "page"): strconv.Itoa(page),
 		},
@@ -169,6 +174,7 @@ func (r *Runner) dispatchSourceAPIPage(node models.Node, source, sourceType stri
 			SourceURL:      source,
 			SourceType:     sourceType,
 			PageParams:     spec.params,
+			PageNumber:     spec.number,
 			TimeoutSeconds: timeoutSec,
 			WorkspaceID:    r.workspaceID(),
 		}

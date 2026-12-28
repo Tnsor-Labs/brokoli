@@ -107,3 +107,12 @@ succeeds, and that every item already done ran once. It runs with the ordinary
 test suite. ADR-017's update of the same date says what it does and does not show.
 
 Still open from the list above: fairness between tenants, which [ADR-052](./052-fair-run-queue.md) decides (#224).
+
+## Update - 2026-12-28: pages are work units everywhere they can be
+
+Pages of a source that tells how many there are (`end_flag`, `total_pages_path`)
+are now instances too, so every source whose pages can be asked for on their own
+is read by the workers. Pages that depend on the one before are still read by one
+process. ADR-017 has the details and the reasons. With this, what #267 asked for
+is done: the killed-worker proof, the pages, and fairness between tenants
+(ADR-052).

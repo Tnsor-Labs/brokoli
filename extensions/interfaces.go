@@ -791,6 +791,8 @@ type InstanceWorkOrder struct {
 	SourceType string            `json:"source_type,omitempty"`
 	PageURL    string            `json:"page_url,omitempty"`
 	PageParams map[string]string `json:"page_params,omitempty"`
+	// PageNumber is the page's place in the order they are read, from 1.
+	PageNumber int `json:"page_number,omitempty"`
 	// WorkspaceID is the owning pipeline's workspace: the scope a worker
 	// resolves a conn_id in, the one the dispatcher would have used.
 	WorkspaceID string `json:"workspace_id,omitempty"`

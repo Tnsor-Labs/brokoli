@@ -70,19 +70,3 @@ type CheckpointingFetcher interface {
 type CheckpointingContextFetcher interface {
 	FetchPaginatedResumableContext(ctx context.Context, source string, options map[string]any, resume *PaginationCheckpoint, resumeRecords []map[string]any, onCheckpoint CheckpointSaver) (*common.DataSet, error)
 }
-
-// PageFetcher executes exactly one already-planned pagination request. The
-// engine uses this narrow contract for a source_api page WorkOrder so a remote
-// worker does not need to recreate the coordinator's pagination loop.
-type PageFetcher interface {
-	FetchPage(source string, options map[string]any, pageURL string, pageParams map[string]string) (*common.DataSet, error)
-}
-
-// ContextPageFetcher is the cancellable form of PageFetcher. Workers use it
-// when a parent run can be cancelled while an HTTP page request is in flight.
-// Implementations that only satisfy PageFetcher retain the legacy behavior and
-// are still checked for cancellation before and after the fetch.
-type ContextPageFetcher interface {
-	PageFetcher
-	FetchPageContext(ctx context.Context, source string, options map[string]any, pageURL string, pageParams map[string]string) (*common.DataSet, error)
-}
