@@ -36,6 +36,9 @@ reconstruct from git archaeology.
 
 - **A CSV with one column keeps its empty rows.** A row whose only value was null or empty text became a blank line, which readers
   skip: of four rows written, two could come back. It is written as `""` now. _hc12r_
+- **A plugin that leaves a process behind no longer holds up its step.** When a plugin had ended, but something that it had started
+  still held its output open, the step waited until its timeout and failed. It succeeds 5 seconds after the plugin now, with what
+  the plugin wrote, and that process is stopped. One that does not hold the output stays, as before. _hc12r_
 - **A worker masks the secrets of its work.** When an item of a mapped node failed on a worker, the database kept the error as the
   worker reported it, with any `${secret...}` that the script had printed. The log and the errors of the run were masked. An order
   names the secrets that it carries now, and the worker masks them in what it reports. _hc12r_

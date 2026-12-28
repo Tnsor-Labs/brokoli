@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"sync"
 	"time"
 
@@ -146,49 +147,53 @@ func (r *Runner) Run(ctx context.Context, cmd Command, header []byte, records io
 	if err != nil {
 		return nil, fmt.Errorf("plugin %s: stdin pipe: %w", r.manifest.Name, err)
 	}
-	stdout, err := proc.StdoutPipe()
-	if err != nil {
-		return nil, fmt.Errorf("plugin %s: stdout pipe: %w", r.manifest.Name, err)
-	}
-	stderr, err := proc.StderrPipe()
-	if err != nil {
-		return nil, fmt.Errorf("plugin %s: stderr pipe: %w", r.manifest.Name, err)
-	}
+	// Not StdoutPipe: os/exec stops waiting for output that it copies itself
+	// terminationGrace after the plugin or ctx has ended. What the plugin
+	// spawned may ignore SIGTERM, or have left its process group, and hold the
+	// output open, and the call would never return.
+	stdout, toStdout := io.Pipe()
+	stderr, toStderr := io.Pipe()
+	proc.Stdout, proc.Stderr = toStdout, toStderr
 	if err := proc.Start(); err != nil {
 		return nil, fmt.Errorf("plugin %s: start %s: %w", r.manifest.Name, r.manifest.BinaryPath(), err)
 	}
 
-	// What the plugin spawned may ignore SIGTERM, or have left its process
-	// group, and hold these pipes open. Stop reading them some time after the
-	// end of ctx, or the call never returns. The standard library does this only
-	// for output that it copies itself.
-	defer context.AfterFunc(ctx, func() {
-		time.AfterFunc(r.terminationGrace, func() {
-			_ = stdout.Close()
-			_ = stderr.Close()
-		})
-	})()
-
 	// All three pipes at once, or the plugin blocks on one of them.
 	fed := make(chan error, 1)
 	go func() { fed <- feed(stdin, header, records) }()
+	exited := make(chan error, 1)
+	go func() {
+		exited <- r.wait(ctx, proc)
+		_ = toStdout.Close()
+		_ = toStderr.Close()
+	}()
 	var logged sync.WaitGroup
 	logged.Go(func() { r.logStderr(stderr) })
 	answer := answer{runner: r, cmd: cmd, seen: map[string]bool{}}
 	decodeErr := DecodeStream(stdout, answer.take)
+	_ = stdout.CloseWithError(decodeErr) // or the plugin blocks on what nobody reads
 	logged.Wait()
-	exitErr := proc.Wait()
-
-	// What the plugin spawned may still live, and keeps the process group alive
-	// for this.
-	if ctx.Err() != nil {
-		_ = proctree.KillProcessTree(proc.Process)
-	}
+	exitErr := <-exited
 
 	if err := r.failure(ctx, answer.err, fed, decodeErr, exitErr); err != nil {
 		return &answer.result, fmt.Errorf("plugin %s %s: %w", r.manifest.Name, cmd, err)
 	}
 	return &answer.result, nil
+}
+
+// wait waits for the plugin to end. What it spawned is killed if the call was
+// cut short, or if it holds the output open, which does not make a plugin that
+// ended well fail. Other processes may stay: a later call may ask for them.
+func (r *Runner) wait(ctx context.Context, proc *exec.Cmd) error {
+	err := proc.Wait()
+	heldOpen := errors.Is(err, exec.ErrWaitDelay)
+	if heldOpen || ctx.Err() != nil {
+		_ = proctree.KillProcessTree(proc.Process)
+	}
+	if heldOpen {
+		return nil
+	}
+	return err
 }
 
 // Check runs the `check` command and returns nil on success or a
