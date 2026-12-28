@@ -501,6 +501,10 @@ type dialect struct {
 	// binaryColumns is SQLGenConfig.BinaryColumns.
 	binaryColumns map[string]bool
 
+	// booleanColumns are the ones where the text true or false is written as a
+	// boolean, because the database does not read the text as one.
+	booleanColumns map[string]bool
+
 	// createTableSuffix is what this dialect requires after the column
 	// list of a CREATE TABLE. Empty for every backend but ClickHouse,
 	// whose language has no default: a table must declare an ENGINE, and
@@ -855,6 +859,8 @@ func (d dialect) insertBatch(table string, columns []string, rows []common.DataR
 		for j, col := range columns {
 			b, ok := row[col].(common.Binary)
 			switch {
+			case d.booleanColumns[col]:
+				vals[j] = d.formatValue(textAsBool(row[col]))
 			case !ok || !d.binaryColumns[col]:
 				vals[j] = d.formatValue(row[col])
 			case d.name == "postgres":
