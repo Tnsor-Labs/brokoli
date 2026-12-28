@@ -1,12 +1,16 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/Tnsor-Labs/brokoli/extensions"
 )
 
 // Resolved credentials are redacted from what a run records (ADR-041
@@ -50,7 +54,10 @@ func addRunSecret(runID, value string) {
 	if runID == "" || len(value) < minMaskableSecretBytes {
 		return
 	}
-	set := redactionsOf(runID)
+	redactionsOf(runID).add(value)
+}
+
+func (set *redactionSet) add(value string) {
 	set.mu.Lock()
 	defer set.mu.Unlock()
 	for _, form := range secretForms(value) {
@@ -193,6 +200,51 @@ func runSecrets(runID string) []string {
 		return nil
 	}
 	return v.(*redactionSet).all()
+}
+
+// secretsIn returns the resolved credentials of the run that order contains,
+// for a worker to mask. It has them already, but cannot tell which they are.
+func (r *Runner) secretsIn(order *extensions.InstanceWorkOrder) ([]string, error) {
+	secrets := runSecrets(r.secretsKey())
+	if len(secrets) == 0 {
+		return nil, nil
+	}
+	sent, err := json.Marshal(order)
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	for _, secret := range secrets {
+		quoted, err := json.Marshal(secret)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Contains(sent, quoted[1:len(quoted)-1]) {
+			found = append(found, secret)
+		}
+	}
+	return found, nil
+}
+
+// orderSecrets masks what a worker reports about order.
+func orderSecrets(order *extensions.InstanceWorkOrder) *redactionSet {
+	set := &redactionSet{}
+	for _, secret := range order.Secrets {
+		set.add(secret)
+	}
+	return set
+}
+
+// maskError is err without the secrets of the set in its text. An error that
+// has none stays what it is.
+func (set *redactionSet) maskError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if masked := set.mask(err.Error()); masked != err.Error() {
+		return errors.New(masked)
+	}
+	return err
 }
 
 func (set *redactionSet) all() []string {

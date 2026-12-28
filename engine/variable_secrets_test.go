@@ -2,9 +2,12 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +16,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/store"
@@ -156,6 +160,78 @@ func everythingRecorded(t *testing.T, st store.Store, run *models.Run) string {
 		t.Fatal(err)
 	}
 	return b.String()
+}
+
+// A script that fails has what it printed in its error, and the item of a
+// mapped node may run on a worker, which does not know the secrets of the run.
+func TestTheErrorOfAMappedItemIsMasked(t *testing.T) {
+	const secret = "the-secret-from-the-environment"
+	t.Setenv("BROKOLI_SECRET_TOKEN", secret)
+	onBoth(t, func(t *testing.T, remote bool) {
+		nodes := []models.Node{
+			{ID: "items", Name: "Items", Type: models.NodeTypeSourceFile, Config: map[string]any{
+				"path": writeCSV(t, t.TempDir(), "items.csv", "n\n1\n")}},
+			{ID: "in", Name: "In", Type: models.NodeTypeCode, Config: map[string]any{
+				"language": "python", "expansion": map[string]any{"over": map[string]any{"n": "items"}},
+				"script": "import sys\nprint('token ${secret.token}', file=sys.stderr)\nraise ValueError('no')"}},
+		}
+		run, st := runSQLRecordPipeline(t, nodes, []models.Edge{{From: "items", To: "in"}}, func(e *Engine) {
+			if !remote {
+				return
+			}
+			e.ArtifactStore = NewLocalDiskArtifactStore(t.TempDir())
+			e.InstanceJobQueue = &fakeInstanceJobQueue{
+				attempts: e.store.(store.ExecutionAttemptStore), artifacts: e.ArtifactStore,
+				respond: func(job extensions.RunJob) ([]string, []common.DataRow, string) {
+					if _, err := ExecuteInstanceWorkOrder(job.WorkOrder); err != nil {
+						return nil, nil, err.Error()
+					}
+					return nil, nil, ""
+				},
+			}
+		})
+		if run.Status != models.RunStatusFailed {
+			t.Fatalf("run status = %s, want failed", run.Status)
+		}
+		recorded := everythingRecorded(t, st, run)
+		if strings.Contains(recorded, secret) {
+			t.Errorf("the secret was recorded:\n%s", recorded)
+		}
+		if !strings.Contains(recorded, "token "+recordedSecretMask) {
+			t.Errorf("the output of the script is not there:\n%s", recorded)
+		}
+	})
+}
+
+// An order names the secrets that it carries, and must not bring a worker any
+// that it does not.
+func TestAnOrderNamesOnlyTheSecretsItCarries(t *testing.T) {
+	r := &Runner{run: &models.Run{ID: common.NewID()}}
+	defer r.holdSecrets()()
+	const multiline, inRow, elsewhere = "a \"quoted\" key\nof <two> lines", "secret-in-the-row", "secret-of-another-node"
+	order := &extensions.InstanceWorkOrder{
+		NodeType: "code", Script: "key = " + multiline,
+		ItemColumns: []string{"v"}, ItemRow: common.WireRow{"v": "x " + inRow},
+	}
+	if got, err := r.secretsIn(order); err != nil || got != nil {
+		t.Errorf("a run without secrets: %q, %v", got, err)
+	}
+	for _, secret := range []string{multiline, inRow, elsewhere} {
+		addRunSecret(r.secretsKey(), secret)
+	}
+	got, err := r.secretsIn(order)
+	if err != nil || !slices.Equal(slices.Sorted(slices.Values(got)), []string{multiline, inRow}) {
+		t.Errorf("the order names %q, %v", got, err)
+	}
+
+	order.Secrets = got
+	failed := errors.New("Get https://host/?key=" + url.QueryEscape(multiline) + ": refused")
+	if masked := orderSecrets(order).maskError(failed).Error(); masked != "Get https://host/?key="+recordedSecretMask+": refused" {
+		t.Errorf("an error with an escaped secret: %s", masked)
+	}
+	if plain := errors.New("refused"); orderSecrets(order).maskError(plain) != plain {
+		t.Error("an error without a secret was changed")
+	}
 }
 
 func TestAnUnreadableSecretVariableStopsTheNode(t *testing.T) {
