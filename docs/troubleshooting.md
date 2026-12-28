@@ -25,15 +25,19 @@ By default the UI and API are at http://localhost:8080. If port 8080 is already 
 
 ## A connection test fails
 
-- Check the host, port and database name first. A connection that works from another client on the same machine rules out most network problems.
-- For PostgreSQL and MySQL, confirm that the user can connect from your address and that the database accepts connections from outside its container or VPC.
-- For Snowflake, BigQuery and Databricks, check the account, warehouse, project and region values as well as the credentials.
-- Never paste passwords, connection strings with credentials, private keys or warehouse tokens into an issue. Replace them with placeholders and keep the structure.
+- Check the host, port and database name first. A connection is reached from the machine that runs the Brokoli server, so check that the database accepts connections from that machine, not only from your own computer.
+- For PostgreSQL and MySQL, confirm that the user can connect from the server address and that the database accepts connections from outside its container or VPC.
+- For Snowflake, BigQuery and Databricks, check the account, warehouse, project and region values against the guide for that system in this directory.
+- Never paste passwords, connection strings with credentials, private keys or warehouse tokens into an issue. Remove them from logs and screenshots too.
 
 ## A pipeline run fails part way through
 
-Use the pipeline validate, dry-run and preview commands with sample data to narrow the problem down before a full run. Note which node failed and whether earlier nodes completed, and check the logs and per-node run stats for the failing node. Try the smallest pipeline that still shows the problem, then add nodes back until it fails again. Include the pipeline shape, the node types and the exact error, with credentials and private table contents removed.
+Start with the first error in the run output, not the final summary. `brokoli status` and `brokoli logs` show it from the command line, and `brokoli validate` checks a pipeline against a server and runs nothing. Note which step failed, whether the same pipeline worked before, and what changed in the source data, destination or credentials since the last successful run.
 
 ## Data lands in the wrong shape
 
-Check the mapping and transformation nodes before blaming the destination. Note the source column types, the destination column types and one example row with private values replaced. If a quality check rejected the data, include the check name and the reason it reported.
+Check the mapping and transformation nodes before blaming the destination. Note the source column types, the destination column types and one example row with private values removed. A small sample often shows whether the problem is a type conversion, a null value or a renamed field.
+
+## Still stuck?
+
+Search existing issues first. If you open a new issue, include your operating system, the Brokoli version from `brokoli --version`, the command you ran, the smallest pipeline that shows the problem and the full error message. Remove credentials, tokens and private data before sharing.
