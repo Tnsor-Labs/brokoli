@@ -36,6 +36,10 @@ reconstruct from git archaeology.
   a file to a file took 8.5 seconds and take 3.7. With a transform that adds a column in between it was
   14.5 and is 7.7. The files are the same byte for byte. A CSV file with a column that is empty in its
   first rows is stored as Arrow too, where before it fell back to NDJSON. #330. _hc12r_
+- **`length` and `%` of an `add_column` run in the database.** A transform between two tables on the same
+  PostgreSQL or MySQL server stays there when an expression counts the characters of a text or takes the
+  remainder of a division, on PostgreSQL between whole numbers. A length can go into a whole number
+  column. The remainder of `-4 % 2` is now `0`, where the engine gave `-0`. #331. _hc12r_
 - **No request for a page past the last one.** With `max_concurrency`, a source that tells how many pages
   it has was still asked for pages after the last, up to a full batch. _hc12r_
 - **A table with a timestamp is stored as Arrow.** One column of times was enough to send all of a large

@@ -95,6 +95,26 @@ func (postgres) JoinTextSQL(parts []string) string {
 	return "(" + strings.Join(parts, " || ") + ")"
 }
 
+func (postgres) TextLengthSQL(expr string) string { return "CHAR_LENGTH(" + expr + ")" }
+
+// RemainderSQL divides as NUMERIC, since PostgreSQL has no remainder for
+// doubles.
+func (p postgres) RemainderSQL(dividend, divisor string, wholeBits int) (string, bool) {
+	if wholeBits < 1 || wholeBits > 115 {
+		return "", false
+	}
+	exact := func(x string) string {
+		if wholeBits < 63 {
+			return "CAST(CAST(" + x + " AS BIGINT) AS NUMERIC)"
+		}
+		// A cast to NUMERIC keeps 15 digits, so each half goes through a BIGINT.
+		const half = "9007199254740992" // 2^53
+		high := "TRUNC(" + x + " / " + half + ")"
+		return "(CAST(CAST(" + high + " AS BIGINT) AS NUMERIC) * " + half + " + CAST(" + x + " - " + high + " * " + half + " AS BIGINT))"
+	}
+	return p.CastToFloat("MOD(" + exact(dividend) + ", NULLIF(" + exact(divisor) + ", 0))"), true
+}
+
 // DoubleToDecimal goes through text, since a cast of a double to NUMERIC keeps
 // 15 digits only.
 func (p postgres) DoubleToDecimal(expr string) string {
