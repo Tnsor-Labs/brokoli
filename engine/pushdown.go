@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
@@ -146,7 +148,7 @@ func (r *Runner) composeNativeFilterOntoTableRef(node models.Node, in *TableRef)
 	if !ok {
 		return nil, false
 	}
-	return &TableRef{ConnURI: in.ConnURI, Query: compiled.Query, Columns: compiled.Columns, Dialect: in.Dialect, Absorbed: append(append([]string{}, in.Absorbed...), node.ID)}, true
+	return in.with(node.ID, compiled.Query, compiled.Columns, []TransformRule{rule}), true
 }
 
 // singleConsumer returns the one node reading this node's output, or false if
@@ -299,15 +301,76 @@ func prepares(ctx context.Context, uri, statement string) bool {
 // that cannot use them where they are. A source_db looks ahead and offers a
 // reference only to a chain that can take it. A dbt node offers one to
 // whatever reads its output_model, so any node can be given one.
-func (r *Runner) materializeTableRef(ctx context.Context, nodeID string, in *TableRef, attempt int) (*common.DataSet, error) {
-	r.recordExecutedSQL(nodeID, attempt, in.Query)
-	ds, err := QueryDatabaseContext(ctx, in.ConnURI, in.Query)
-	if err != nil {
-		return nil, fmt.Errorf("read the rows that %s left in the database: %w", strings.Join(in.Absorbed, ", "), err)
+func (r *Runner) materializeTableRef(ctx context.Context, nodeID string, in *TableRef, refused bool, attempt int) (ds *common.DataSet, err error) {
+	err = r.readTableRef(nodeID, in, refused, attempt, func(query string, steps [][]TransformRule) (rows int64, err error) {
+		if ds, err = QueryDatabaseContext(ctx, in.ConnURI, query); err != nil {
+			return 0, err
+		}
+		rows = int64(len(ds.Rows))
+		for _, rules := range steps {
+			if err := ApplyTransforms(rules, ds); err != nil {
+				return 0, err
+			}
+		}
+		return rows, nil
+	})
+	return ds, err
+}
+
+// streamTableRef is materializeTableRef for a node that reads a batch at a
+// time. The rows go to the store.
+func (r *Runner) streamTableRef(ctx context.Context, nodeID string, in *TableRef, refused bool, outputs *nodeOutputs, attempt int) (ref *artifact.DatasetRef, err error) {
+	err = r.readTableRef(nodeID, in, refused, attempt, func(query string, steps [][]TransformRule) (rows int64, err error) {
+		var columns []string
+		ref, err = outputs.PutStream(func(emit func(*common.DataSet) error) (err error) {
+			columns, _, err = streamQueryDatabase(ctx, in.ConnURI, query, nil, 0, emit)
+			return err
+		}, func() []string { return columns })
+		if err != nil {
+			return 0, err
+		}
+		rows = ref.RowCount
+		for _, rules := range steps {
+			plan, ok := planTransformRules(rules)
+			if !ok {
+				return 0, errors.New("a transform that ran in the database cannot run a batch at a time")
+			}
+			if ref, err = streamTransformToRef(outputs, ref, plan); err != nil {
+				return 0, err
+			}
+		}
+		return rows, nil
+	})
+	return ref, err
+}
+
+// readTableRef has the rows of a reference read by its query. When the database
+// has refused that, or does now, they are read as they were before the
+// pipeline's transforms, which the engine then has to do.
+func (r *Runner) readTableRef(nodeID string, in *TableRef, refused bool, attempt int, read func(query string, steps [][]TransformRule) (int64, error)) error {
+	var rows int64
+	if !refused {
+		r.recordExecutedSQL(nodeID, attempt, in.Query)
+		var err error
+		rows, err = read(in.Query, nil)
+		if refused = in.refusedBy(err); err != nil && !refused {
+			return fmt.Errorf("read the rows that %s left in the database: %w", strings.Join(in.Absorbed, ", "), err)
+		}
 	}
-	r.log(nodeID, models.LogLevelInfo,
-		"Read %d row(s) from the database: this node cannot work on them there", len(ds.Rows))
-	return ds, nil
+	if !refused {
+		r.log(nodeID, models.LogLevelInfo,
+			"Read %d row(s) from the database: this node cannot work on them there", rows)
+		return nil
+	}
+	r.recordExecutedSQL(nodeID, attempt, in.Origin)
+	rows, err := read(in.Origin, in.Steps)
+	if err != nil {
+		return fmt.Errorf("do the work of %s in the engine: %w", strings.Join(in.Absorbed, ", "), err)
+	}
+	r.log(nodeID, models.LogLevelWarning,
+		"A computed number does not fit in the database's double precision, so the engine read %d row(s) and did the work of %s",
+		rows, strings.Join(in.Absorbed, ", "))
+	return nil
 }
 
 // composeTransformOntoTableRef rewrites a reference's query with a transform's
@@ -345,13 +408,7 @@ func (r *Runner) composeTransformOntoTableRef(node models.Node, in *TableRef) (*
 	if !allTrue(r.ctx, in.ConnURI, compiled.Requires) {
 		return nil, false
 	}
-	return &TableRef{
-		ConnURI:  in.ConnURI,
-		Query:    compiled.Query,
-		Columns:  compiled.Columns,
-		Dialect:  in.Dialect,
-		Absorbed: append(append([]string{}, in.Absorbed...), node.ID),
-	}, true
+	return in.with(node.ID, compiled.Query, compiled.Columns, rules), true
 }
 
 // allTrue reports whether every query, each for one boolean, answers true.

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -96,7 +97,7 @@ func (r *Runner) takeInput(in *nodeInputs, node models.Node, from string, output
 
 	ds, ok, err := outputs.Get(from)
 	if isTable {
-		ds, err = r.materializeTableRef(r.ctx, node.ID, table, 0)
+		ds, err = r.materializeTableRef(r.ctx, node.ID, table, false, 0)
 		ok = true
 	}
 	if err != nil {
@@ -114,6 +115,22 @@ func (r *Runner) takeInput(in *nodeInputs, node models.Node, from string, output
 	in.allSchemas = append(in.allSchemas, schema)
 	in.byNode[from] = ds
 	return nil
+}
+
+// withRows is the input of a node that cannot use its table reference: the rows
+// behind it, which refused says the database cannot compute.
+func (in *nodeInputs) withRows(ctx context.Context, r *Runner, node models.Node, refused bool, outputs *nodeOutputs, attempt int) (*nodeInputs, error) {
+	read := *in
+	if r.streamEligible(node, outputs) {
+		ref, err := r.streamTableRef(ctx, node.ID, in.table, refused, outputs, attempt)
+		read.ref = ref
+		read.streamed = read.canStream(node.Type)
+		return &read, err
+	}
+	ds, err := r.materializeTableRef(ctx, node.ID, in.table, refused, attempt)
+	read.data, read.all, read.allSchemas = ds, []*common.DataSet{ds}, []columnSchema{in.schema}
+	read.byNode = map[string]*common.DataSet{in.tableFrom: ds}
+	return &read, err
 }
 
 // canStream reports whether a node that may stream has something to stream

@@ -325,21 +325,33 @@ func (a *nodeAttempt) dispatch(ctx context.Context, in *nodeInputs, outputs *nod
 		return nodeExecutionResult{}, err
 	}
 	// Work that can stay in the database does (ADR-023).
-	if pushed, handled, err := r.tryPushdown(node, in.table, a.number); handled || err != nil {
+	pushed, handled, err := r.tryPushdown(node, in.table, a.number)
+	refused := in.table.refusedBy(err)
+	if !refused && (handled || err != nil) {
 		return pushed, err
 	}
+	if in.table == nil {
+		return a.runOn(ctx, in, outputs)
+	}
+	// This node cannot use the reference. Read the rows rather than run it
+	// against nothing, which would report success having written zero.
+	read, err := in.withRows(ctx, r, node, refused, outputs, a.number)
+	if err != nil {
+		return nodeExecutionResult{}, err
+	}
+	result, err := a.runOn(ctx, read, outputs)
+	result.inputRead = read
+	if refused {
+		result.pushedAbsorbed = in.table.Absorbed // whose work was done here
+		result.pushedRowCount = int64(nodeRowCount(result.output, result.outputRef, read.data, read.ref))
+	}
+	return result, err
+}
+
+// runOn runs the node on the rows it was given.
+func (a *nodeAttempt) runOn(ctx context.Context, in *nodeInputs, outputs *nodeOutputs) (nodeExecutionResult, error) {
+	r, node := a.r, a.node.Node
 	switch {
-	case in.table != nil:
-		// This node cannot use the reference. Read the rows rather than run
-		// it against nothing, which would report success having written zero.
-		ds, err := r.materializeTableRef(ctx, node.ID, in.table, a.number)
-		if err != nil {
-			return nodeExecutionResult{}, err
-		}
-		result, err := r.runNodeLogic(node, ds, in.schema, []*common.DataSet{ds}, []columnSchema{in.schema},
-			map[string]*common.DataSet{in.tableFrom: ds}, a.number, a.key, ctx, a.fence)
-		result.inputRead = ds
-		return result, err
 	case in.join != nil:
 		return r.runJoinStreamed(ctx, node, in.join, outputs)
 	case in.streamed:
@@ -405,11 +417,10 @@ func (a *nodeAttempt) succeed(result nodeExecutionResult, in *nodeInputs, output
 }
 
 func (a *nodeAttempt) countRows(result nodeExecutionResult, in *nodeInputs) {
-	input := in.data
 	if result.inputRead != nil {
-		input = result.inputRead
+		in = result.inputRead
 	}
-	rows := nodeRowCount(result.output, result.outputRef, input, in.ref)
+	rows := nodeRowCount(result.output, result.outputRef, in.data, in.ref)
 	if result.pushedRowCount > 0 || len(result.pushedAbsorbed) > 0 {
 		// Work done in the database has one count, the server's, and it is
 		// the count of every node that took part (ADR-023).

@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +14,8 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
+	"github.com/go-sql-driver/mysql"
 )
 
 // A node that is offered a table reference and cannot use it reads the
@@ -33,6 +38,8 @@ func TestANodeThatCannotUseATableReferenceReadsItsRows(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE ` + table) })
 	ref := &TableRef{ConnURI: uri, Query: "SELECT id, city FROM " + table + " ORDER BY id", Columns: []string{"id", "city"}, Dialect: "postgres", Absorbed: []string{"model"}}
+	refused := (&TableRef{ConnURI: uri, Query: ref.Query, Columns: ref.Columns, Dialect: "postgres", Absorbed: ref.Absorbed}).
+		with("larger", "SELECT id, city, id * 1e308::float8 * 1e10 AS x FROM "+table, []string{"id", "city", "x"}, []TransformRule{{Type: "add_column", Name: "x", Expression: "id * 1e308 * 1e10"}})
 	inline := &common.DataSet{Columns: []string{"id", "city"}, Rows: []common.DataRow{{"id": int64(2), "city": "other"}}}
 
 	file := filepath.Join(t.TempDir(), "out.csv")
@@ -41,6 +48,8 @@ func TestANodeThatCannotUseATableReferenceReadsItsRows(t *testing.T) {
 		node models.Node
 		// other says that a second input arrives as rows.
 		other bool
+		// ref is the reference, when it is not the usual one.
+		ref *TableRef
 		// rows is the row count the node reports, out the rows it hands on.
 		rows, out int
 	}{
@@ -52,6 +61,9 @@ func TestANodeThatCannotUseATableReferenceReadsItsRows(t *testing.T) {
 		{name: "file sink", rows: 3, node: models.Node{Type: models.NodeTypeSinkFile, Config: map[string]any{"path": file, "format": "csv"}}},
 		{name: "sink on another server", rows: 3, node: models.Node{Type: models.NodeTypeSinkDB,
 			Config: map[string]any{"uri": "sqlite://" + filepath.Join(t.TempDir(), "x.db"), "table": "t", "create_table": true}}},
+		{name: "quality check on what the database cannot compute", ref: refused, rows: 3, out: 3, node: models.Node{Type: models.NodeTypeQualityCheck,
+			Config: map[string]any{"rules": []any{map[string]any{"column": "x", "rule": "max_null_pct", "on_failure": "warn"}}}}},
+		{name: "file sink of what the database cannot compute", ref: refused, rows: 3, node: models.Node{Type: models.NodeTypeSinkFile, Config: map[string]any{"path": file + ".x", "format": "csv"}}},
 		{name: "union with a second input", other: true, rows: 4, out: 4, node: models.Node{Type: models.NodeTypeUnion, Config: map[string]any{}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -62,7 +74,7 @@ func TestANodeThatCannotUseATableReferenceReadsItsRows(t *testing.T) {
 			}
 			r := runnerForOneNode(t, c.node, others...)
 			outputs := r.newOutputs()
-			outputs.PutTable("model", ref)
+			outputs.PutTable("model", cmp.Or(c.ref, ref))
 			if c.other {
 				outputs.putInline("other", inline)
 			}
@@ -133,4 +145,20 @@ func runnerForOneNode(t *testing.T, node models.Node, others ...string) *Runner 
 		t.Fatal(err)
 	}
 	return r
+}
+
+// Only what the pipeline's transforms computed can be done in the engine. A
+// source's own query that fails would fail there as well.
+func TestASourceThatFailsIsNotRefused(t *testing.T) {
+	d, _ := dbdialect.For("mysql")
+	failed := fmt.Errorf("write: %w", &mysql.MySQLError{Number: 1690})
+	if !d.(dbdialect.Doubles).OutOfRange(failed) {
+		t.Fatal("the error is not one of a number out of range")
+	}
+	source := &TableRef{Query: "SELECT f * 10 AS f FROM t", Columns: []string{"f"}, Dialect: "mysql"}
+	computed := source.with("t", "SELECT f, f * 2 AS g FROM t", []string{"f", "g"}, []TransformRule{{Type: "add_column", Name: "g", Expression: "f * 2"}})
+	var none *TableRef
+	if source.refusedBy(failed) || none.refusedBy(failed) || computed.refusedBy(nil) || computed.refusedBy(errors.New("no such table")) || !computed.refusedBy(failed) {
+		t.Error("the wrong failures are taken for a number that does not fit")
+	}
 }
