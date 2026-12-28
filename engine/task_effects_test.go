@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskruntime"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
@@ -192,6 +194,23 @@ func TestATaskThatMustNotRunTwiceIsRefusedToASecondWorker(t *testing.T) {
 	}
 }
 
+// Its platform does not matter to a worker that may not run the task at all.
+func TestARefusedStartIsSaidOnAnyPlatform(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("0", 64)
+	manifest := &taskbundlev2.Manifest{InterfaceDigest: digest, Payloads: []taskbundlev2.Payload{{
+		ID: "elsewhere", Runtime: taskbundlev2.RuntimePython, OS: "plan9", Arch: "any", PayloadDigest: digest,
+		Effects: taskbundlev2.EffectNonIdempotent,
+	}}}
+	s := newTaskEngine(t).s
+	record := &taskruntime.ResolvedExecutionRecord{BundleDigest: digest, PayloadID: "elsewhere"}
+	if err := claimOnlyStart(s, "run", "task", record); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := resolveExecutionRecord(s, "run", "task", digest, manifest); !errors.Is(err, errTaskAlreadyStarted) {
+		t.Errorf("refused with %v", err)
+	}
+}
+
 func TestOfTwoWorkersOneMayStartTheTask(t *testing.T) {
 	b := newEffectBench(t, taskbundlev2.EffectNonIdempotent, false)
 	node := b.task("task", "    return 7", map[string]any{})
@@ -261,8 +280,8 @@ func TestATaskInAGroupStartsOncePerItem(t *testing.T) {
 func TestATaskThatMustNotRunTwiceIsNotRetriedAfterATimeout(t *testing.T) {
 	b := newEffectBench(t, taskbundlev2.EffectNonIdempotent, false)
 	run := b.run([]models.Node{b.task("task", "    import time; time.sleep(30)", map[string]any{"timeout": 1.0})})
-	if items, _ := b.starts(); run.Status != models.RunStatusFailed || len(items) != 1 {
-		t.Errorf("the run is %s after %d starts, want it failed after one: %s", run.Status, len(items), run.Error)
+	if items, _ := b.starts(); run.Status != models.RunStatusFailed || len(items) != 1 || strings.Contains(run.Error, "already started") {
+		t.Errorf("the run is %s after %d starts, want it failed after one, with the timeout: %s", run.Status, len(items), run.Error)
 	}
 }
 
