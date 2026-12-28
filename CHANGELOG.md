@@ -33,6 +33,10 @@ reconstruct from git archaeology.
   first rows is stored as Arrow too, where before it fell back to NDJSON. #330. _hc12r_
 - **No request for a page past the last one.** With `max_concurrency`, a source that tells how many pages
   it has was still asked for pages after the last, up to a full batch. _hc12r_
+- **A table with a timestamp is stored as Arrow.** One column of times was enough to send all of a large
+  dataset through JSON. A time is now a text in Arrow, the same text that it is in JSON, so nothing
+  changes for the node that reads it. A million rows of eight columns with one timestamp are read from
+  PostgreSQL in 4 seconds instead of 8.6, and a transform after it takes 2.9 instead of 6.2. #330. _hc12r_
 
 ### Fixed
 
