@@ -410,9 +410,8 @@ func TestSchemaWorkIsSkippedWhenNothingWouldUseIt(t *testing.T) {
 	}
 }
 
-// A rename onto an occupied name leaves two columns sharing it, and which
-// value survives is a map-iteration detail. Carrying either type would be
-// carrying a coin flip.
+// A rename onto an occupied name leaves two columns sharing it, so neither
+// type is carried.
 func TestRenameOntoAnOccupiedNameInvalidatesIt(t *testing.T) {
 	in := columnSchema{
 		"a": {Class: dbdialect.TypeInt, Bits: 64},

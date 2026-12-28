@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"math/big"
 	"slices"
@@ -137,17 +138,32 @@ func project(r TransformRule, ds *common.DataSet) error {
 	return nil
 }
 
+// renameColumns gives columns other names, all at once: two can swap theirs.
+// Of two that get the same name, the later one has its values in the rows, and
+// a renamed column wins from one that had the name already.
 func renameColumns(r TransformRule, ds *common.DataSet) error {
-	for i, col := range ds.Columns {
-		if newName, ok := r.Mapping[col]; ok {
-			ds.Columns[i] = newName
+	var from []string
+	for i, column := range ds.Columns {
+		if name, ok := r.Mapping[column]; ok {
+			from = append(from, column)
+			ds.Columns[i] = name
 		}
 	}
+	for _, column := range slices.Sorted(maps.Keys(r.Mapping)) {
+		if !slices.Contains(from, column) { // a value of the rows that no column is there for
+			from = append(from, column)
+		}
+	}
+	values := make([]any, len(from))
+	present := make([]bool, len(from))
 	for _, row := range ds.Rows {
-		for old, new_ := range r.Mapping {
-			if val, ok := row[old]; ok {
-				row[new_] = val
-				delete(row, old)
+		for i, column := range from {
+			values[i], present[i] = row[column]
+			delete(row, column)
+		}
+		for i, column := range from {
+			if present[i] {
+				row[r.Mapping[column]] = values[i]
 			}
 		}
 	}

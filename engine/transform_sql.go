@@ -119,10 +119,8 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 			if len(rule.Mapping) == 0 {
 				return prefixSQL{}, false
 			}
-			// The Go executor renames by writing the new key and deleting the
-			// old one. If a rename collides with a column that already exists
-			// the surviving value depends on map iteration order, so refuse
-			// rather than pick one.
+			// A rename onto a column that already exists leaves two of one
+			// name, of which a row has one. A query would give both.
 			existing := make(map[string]bool, len(cols))
 			for _, c := range cols {
 				existing[c.out] = true

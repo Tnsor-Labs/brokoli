@@ -215,9 +215,7 @@ func applyRuleToSchema(rule TransformRule, in columnSchema) columnSchema {
 			out[col] = ct
 		}
 		// A rename onto a name that is still occupied leaves the dataset
-		// with two columns of that name, and which value survives is a
-		// map-iteration detail. Rather than carry whichever type won,
-		// drop it: the answer is genuinely not knowable.
+		// with two columns of that name. Its type is not carried.
 		for from, to := range rule.Mapping {
 			if _, occupied := in[to]; !occupied || to == from {
 				continue

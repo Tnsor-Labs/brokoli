@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -156,6 +157,8 @@ func streamTransformToRef(outputs *nodeOutputs, inputRef *artifact.DatasetRef, p
 			if err != nil {
 				return outCols, fmt.Errorf("read streamed input: %w", err)
 			}
+			// The rules change the list, and it is the one of the input's reference.
+			batch.Columns = slices.Clone(batch.Columns)
 			if err := ApplyTransforms(plan.prefix, batch); err != nil {
 				return outCols, err
 			}
