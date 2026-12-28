@@ -29,41 +29,35 @@ type StateStore struct {
 	maxKeys int                 // hard cap on total keys
 }
 
-// ringLog is a fixed-capacity circular buffer for delta entries.
-// O(1) append, O(n) scan for DeltasSince (but n is capped at logCap).
+// ringLog keeps the last cap delta entries. O(1) append, O(n) scan for
+// DeltasSince (but n is capped at logCap).
+//
+// It grows to that size: most keys are a run's nodes, which change two or three
+// times, and room for a thousand changes to each was most of the memory that a
+// server used.
 type ringLog struct {
-	buf  []DeltaEntry
-	head int // next write position
-	len  int // entries currently stored
-	cap  int
+	buf    []DeltaEntry
+	oldest int // index of the oldest entry, 0 until the buffer is full
+	cap    int
 }
 
 func newRingLog(cap int) *ringLog {
-	return &ringLog{buf: make([]DeltaEntry, cap), cap: cap}
+	return &ringLog{cap: cap}
 }
 
 func (r *ringLog) push(e DeltaEntry) {
-	r.buf[r.head] = e
-	r.head = (r.head + 1) % r.cap
-	if r.len < r.cap {
-		r.len++
+	if len(r.buf) < r.cap {
+		r.buf = append(r.buf, e)
+		return
 	}
-}
-
-// oldest returns the index of the oldest entry.
-func (r *ringLog) oldest() int {
-	if r.len < r.cap {
-		return 0
-	}
-	return r.head // head is one past the newest, which wraps to oldest
+	r.buf[r.oldest] = e
+	r.oldest = (r.oldest + 1) % r.cap
 }
 
 // scan calls fn for each entry in chronological order. Stops if fn returns false.
 func (r *ringLog) scan(fn func(DeltaEntry) bool) {
-	start := r.oldest()
-	for i := 0; i < r.len; i++ {
-		idx := (start + i) % r.cap
-		if !fn(r.buf[idx]) {
+	for i := range r.buf {
+		if !fn(r.buf[(r.oldest+i)%len(r.buf)]) {
 			return
 		}
 	}
@@ -71,10 +65,10 @@ func (r *ringLog) scan(fn func(DeltaEntry) bool) {
 
 // oldestVersion returns the version of the oldest entry, or 0 if empty.
 func (r *ringLog) oldestVersion() uint64 {
-	if r.len == 0 {
+	if len(r.buf) == 0 {
 		return 0
 	}
-	return r.buf[r.oldest()].Version
+	return r.buf[r.oldest].Version
 }
 
 // NewStateStore creates an empty state store.
@@ -193,6 +187,21 @@ func (s *StateStore) Snapshot(prefix string) map[string]stateEntry {
 	return result
 }
 
+// eachChild calls fn with the name and value of each key directly under a
+// prefix: for "runs" the runs, and not their nodes or logs. fn must not use the
+// store, which is locked while it runs.
+func (s *StateStore) eachChild(prefix string, fn func(name string, value any)) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for k, entry := range s.entries {
+		if hasPrefix(k, prefix) {
+			if name := k[len(prefix)+1:]; !strings.Contains(name, ".") {
+				fn(name, entry.Value)
+			}
+		}
+	}
+}
+
 // DeltasSince returns all delta entries for a key with version > sinceVersion.
 // Returns nil if the history doesn't go back far enough (caller should send full state).
 func (s *StateStore) DeltasSince(key string, sinceVersion uint64) []DeltaEntry {
@@ -200,7 +209,7 @@ func (s *StateStore) DeltasSince(key string, sinceVersion uint64) []DeltaEntry {
 	defer s.mu.RUnlock()
 
 	ring := s.deltas[key]
-	if ring == nil || ring.len == 0 {
+	if ring == nil || len(ring.buf) == 0 {
 		return nil
 	}
 
@@ -240,14 +249,11 @@ func (s *StateStore) EvictCompleted(ttl time.Duration) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// First pass: find completed run keys past TTL
-	var deadPrefixes []string
+	// First pass: find completed runs past TTL, by their top-level keys
+	dead := make(map[string]bool)
 	for k, entry := range s.entries {
-		if !strings.HasPrefix(k, "runs.") {
-			continue
-		}
-		// Only check top-level run keys (runs.{id}), not children
-		if strings.Count(k, ".") != 1 {
+		id, isRun := strings.CutPrefix(k, "runs.")
+		if !isRun || strings.Contains(id, ".") {
 			continue
 		}
 		m, ok := entry.Value.(map[string]any)
@@ -259,26 +265,21 @@ func (s *StateStore) EvictCompleted(ttl time.Duration) int {
 			continue
 		}
 		finishedStr, _ := m["finished_at"].(string)
-		if finishedStr == "" {
-			continue
+		if finished, err := time.Parse(time.RFC3339, finishedStr); err == nil && finished.Before(cutoff) {
+			dead[id] = true
 		}
-		finished, err := time.Parse(time.RFC3339, finishedStr)
-		if err != nil {
-			continue
-		}
-		if finished.Before(cutoff) {
-			deadPrefixes = append(deadPrefixes, k)
-		}
+	}
+	if len(dead) == 0 {
+		return 0
 	}
 
 	// Second pass: delete run key and all children (nodes, logs)
-	for _, prefix := range deadPrefixes {
-		for k := range s.entries {
-			if k == prefix || hasPrefix(k, prefix) {
-				delete(s.entries, k)
-				delete(s.deltas, k)
-				evicted++
-			}
+	for k := range s.entries {
+		rest, isRun := strings.CutPrefix(k, "runs.")
+		if id, _, _ := strings.Cut(rest, "."); isRun && dead[id] {
+			delete(s.entries, k)
+			delete(s.deltas, k)
+			evicted++
 		}
 	}
 
