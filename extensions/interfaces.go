@@ -779,6 +779,10 @@ type InstanceWorkOrder struct {
 	// one that the script names as ${secret.token}. The worker masks them in
 	// what it reports. A value that is nowhere else in the order is not here.
 	Secrets []string `json:"secrets,omitempty"`
+	// LogAs begins each line of the script's output in the run's log. Without
+	// it the worker logs none: the order is from a server that does not name
+	// the secrets in it.
+	LogAs string `json:"log_as,omitempty"`
 
 	// SourceURL/SourceType/PageURL/PageParams describe one source_api page.
 	// They are populated only when NodeType is "source_api"; code expansion

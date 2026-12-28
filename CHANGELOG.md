@@ -18,7 +18,8 @@ reconstruct from git archaeology.
   of the task's step, and uses the step's timeout and limits. `brokoli bundle inspect <bundle>` shows what is in a bundle, and
   which part of it this machine can run. #1339. _hc12r_
 - **The log of a task that runs on a worker.** What the task prints, its log messages and its progress are in the run's log, as when
-  the server runs it. They were thrown away. The output of a `code` step on a worker still is. _hc12r_
+  the server runs it. They were thrown away. So was the output of a mapped `code` step, which is there once the server and the
+  worker are both on this version. #1362. _hc12r_
 
 ### Changed
 
