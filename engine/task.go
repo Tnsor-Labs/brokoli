@@ -505,6 +505,11 @@ func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store,
 			return nil, fmt.Errorf("task bundle %s: %w", digest, err)
 		}
 		defer func() {
+			// The result of a task that completes when the time of its attempt
+			// is over does not count, and its node must know that it ran.
+			if err == nil {
+				err = ctx.Err()
+			}
 			if err != nil {
 				err = &startedOnceError{err}
 			}
