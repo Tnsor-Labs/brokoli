@@ -67,11 +67,13 @@ func TestColumnsAreRenamedAllAtOnce(t *testing.T) {
 func TestAStreamedTransformLeavesItsInputAsItWas(t *testing.T) {
 	in := &common.DataSet{Columns: []string{"a", "b", "c"}}
 	for i := range 2*streamBatchRows + 1 {
-		in.Rows = append(in.Rows, common.DataRow{"a": fmt.Sprint("a", i), "b": fmt.Sprint("b", i), "c": "c"})
+		in.Rows = append(in.Rows, common.DataRow{"a": fmt.Sprint("a", i), "b": fmt.Sprint("b", i), "c": fmt.Sprint("c", i/600)})
 	}
 	for name, rules := range map[string][]TransformRule{
 		"swap": {{Type: "rename_columns", Mapping: map[string]string{"a": "b", "b": "a"}}},
 		"all":  {{Type: "rename", Mapping: map[string]string{"a": "x"}}, {Type: "add_column", Name: "n", Expression: "'v'"}, {Type: "drop_columns", Columns: []string{"b"}}},
+		// Groups that begin in one batch and end in the next.
+		"groups": {{Type: "add_column", Name: "late", Expression: "'v'"}, {Type: "aggregate", GroupBy: []string{"c"}, AggFields: []AggField{{Column: "a", Function: "min"}, {Column: "b", Function: "max"}}}},
 	} {
 		for _, codec := range []string{"arrow", "ndjson"} {
 			t.Setenv(streamCodecEnv, codec)

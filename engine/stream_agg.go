@@ -189,8 +189,8 @@ type streamAggState struct {
 }
 
 type streamAggGroup struct {
-	keyRow common.DataRow
-	aggs   []aggregator // one per field, same index order as fields
+	key  []any        // its values of the group_by columns
+	aggs []aggregator // one per field, same index order as fields
 }
 
 func newStreamAggState(rule TransformRule) (*streamAggState, error) {
@@ -216,7 +216,10 @@ func (s *streamAggState) fold(batch *common.DataSet) {
 		key := groupKey(row, s.rule.GroupBy)
 		g, ok := s.groups[key]
 		if !ok {
-			g = &streamAggGroup{keyRow: row, aggs: make([]aggregator, len(s.fields))}
+			g = &streamAggGroup{key: make([]any, len(s.rule.GroupBy)), aggs: make([]aggregator, len(s.fields))}
+			for i, col := range s.rule.GroupBy {
+				g.key[i] = row[col]
+			}
 			for i, af := range s.fields {
 				g.aggs[i] = newAggregator(af.Function)
 			}
@@ -256,8 +259,8 @@ func (s *streamAggState) finalize() *common.DataSet {
 	for _, key := range s.order {
 		g := s.groups[key]
 		row := make(common.DataRow)
-		for _, col := range s.rule.GroupBy {
-			row[col] = g.keyRow[col]
+		for i, col := range s.rule.GroupBy {
+			row[col] = g.key[i]
 		}
 		for i, af := range s.fields {
 			name := af.Alias

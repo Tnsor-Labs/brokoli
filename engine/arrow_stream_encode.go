@@ -92,15 +92,21 @@ func (e *arrowStreamEncoder) WriteBatch(ds *common.DataSet) error {
 				return err
 			}
 		}
-		e.rows++
-		e.pending++
-		if e.pending >= arrowRecordRows {
-			if err := e.flush(); err != nil {
-				return err
-			}
+		if err := e.rowDone(); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// rowDone counts a row whose cells have all been appended.
+func (e *arrowStreamEncoder) rowDone() error {
+	e.rows++
+	e.pending++
+	if e.pending < arrowRecordRows {
+		return nil
+	}
+	return e.flush()
 }
 
 // checkColumns refuses a batch whose column set differs from the schema.

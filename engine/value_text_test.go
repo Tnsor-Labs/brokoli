@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"bytes"
+	"encoding/csv"
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -19,7 +21,12 @@ func TestNestedValuesAreWrittenAsJSON(t *testing.T) {
 		"postgres COPY":   copyEscape,
 		"mysql LOAD DATA": mysqlLoadEscape,
 		"csv": func(v any) string {
-			return csvRecordFor(common.DataRow{"c": v}, []string{"c"})[0]
+			file := marshalCSV(&common.DataSet{Columns: []string{"c"}, Rows: []common.DataRow{{"c": v}}})
+			records, err := csv.NewReader(bytes.NewReader(file)).ReadAll()
+			if err != nil || len(records) != 2 {
+				t.Fatalf("read back %q: %v", file, err)
+			}
+			return records[1][0]
 		},
 		"postgres literal": func(v any) string { return getDialect("postgres").formatValue(v) },
 	}

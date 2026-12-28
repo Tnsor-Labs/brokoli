@@ -42,6 +42,9 @@ type ArrowBatchReader struct {
 	rdr     *ipc.Reader
 	columns []string
 	err     error
+
+	reuseRows bool
+	rows      []common.DataRow // the ones to use again
 }
 
 // NewArrowBatchReader wraps r, which must contain an Arrow IPC stream.
@@ -64,6 +67,10 @@ func NewArrowBatchReader(r io.Reader, columns []string) (*ArrowBatchReader, erro
 	}
 	return b, nil
 }
+
+// ReuseRows makes Next fill the rows of the batch before again, for a caller
+// that keeps none of them.
+func (b *ArrowBatchReader) ReuseRows() { b.reuseRows = true }
 
 // Next returns the next record batch as rows, or io.EOF when the stream
 // ends.
@@ -93,7 +100,7 @@ func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
 
 	rows := make([]common.DataRow, 0, rec.NumRows())
 	for i := int64(0); i < rec.NumRows(); i++ {
-		row := make(common.DataRow, rec.NumCols())
+		row := b.newRow(int(i), int(rec.NumCols()))
 		for c, col := range rec.Columns() {
 			v, err := arrowValue(col, int(i))
 			if err != nil {
@@ -110,6 +117,19 @@ func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
 		return b.Next()
 	}
 	return &common.DataSet{Columns: b.columns, Rows: rows}, nil
+}
+
+// newRow returns an empty row to be the one at index i of a batch.
+func (b *ArrowBatchReader) newRow(i, columns int) common.DataRow {
+	if i < len(b.rows) {
+		clear(b.rows[i])
+		return b.rows[i]
+	}
+	row := make(common.DataRow, columns)
+	if b.reuseRows {
+		b.rows = append(b.rows, row)
+	}
+	return row
 }
 
 // arrowStreamEnd is the error a finished rdr ended with, if any. It reads src
