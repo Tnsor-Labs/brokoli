@@ -11,6 +11,12 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Workers read a paginated API to its end when it answers with plain lists.** Such an API ends with an
+  empty list, `[]`. A worker took that for a bad response, so a run whose pages were read by workers failed
+  on its last page. A server that reads its own pages did not. _hc12r_
+
 ## [0.35.0] - 2026-12-27
 
 ### Added

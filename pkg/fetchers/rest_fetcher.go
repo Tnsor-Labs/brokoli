@@ -165,11 +165,17 @@ func (f *RESTFetcher) FetchPageContext(ctx context.Context, source string, optio
 		pageURL = source
 	}
 
-	responseBody, headers, err := f.executeRequestContext(ctx, pageURL, requestOptions)
+	body, _, err := f.executeRequestContext(ctx, pageURL, requestOptions)
 	if err != nil {
 		return nil, err
 	}
-	return f.parseResponseContract(responseBody, options, headers.Get("Content-Type"))
+	// As fetchPaginated reads a page, not as a single request is read: an
+	// empty list is the end of the pages here, and an error there.
+	records, err := extractDatasetRecords(body, options)
+	if err != nil {
+		return nil, err
+	}
+	return common.ConvertToDataSetOrdered(records, common.KeyOrder(body)), nil
 }
 
 // outboundPolicy is the SSRF policy used for externally-supplied
