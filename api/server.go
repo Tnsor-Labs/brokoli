@@ -80,32 +80,8 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 	r.Get("/health", HealthHandler(s))
 	r.Get("/metrics", PrometheusHandler(metrics, s, e, sched))
 
-	// SODP state server replaces the old WebSocket hub.
-	// Engine events are bridged into state mutations with delta fanout.
-	sodpSrv := sodp.NewServer()
-	sodpWorkspaceIsolation(sodpSrv, s)
-	bridgeCh := make(chan sodp.BridgeEvent, 512)
-	sodp.Bridge(sodpSrv, bridgeCh)
-
-	// Evict completed run state after 30 minutes (prevents unbounded memory growth)
 	evictDone := make(chan struct{})
-	sodpSrv.StartEviction(30*time.Minute, 5*time.Minute, evictDone)
-
-	// Local engine events (all-in-one mode and the API's own engine instance).
-	go func() {
-		for ev := range e.Events() {
-			bridgeCh <- modelEventToBridge(ev)
-		}
-	}()
-
-	// Distributed mode: subscribe to the EventBus and forward worker-published
-	// events into the same bridge channel. In all-in-one mode without any
-	// remote workers, this subscriber sits idle. In distributed mode, this is
-	// the only path that delivers events from worker pods to the API's SODP
-	// fanout — the API's own engine.Events() is empty because workers run jobs.
-	if ext != nil && ext.EventBus != nil {
-		startEventBusBridge(ext.EventBus, bridgeCh)
-	}
+	sodpSrv := serveState(s, e, ext, evictDone)
 
 	// Enterprise: Git sync webhook
 	if ext != nil && ext.GitSync != nil && ext.GitSync.Enabled() {
@@ -113,141 +89,17 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 		log.Println("Enterprise: Git sync enabled")
 	}
 
-	pc := NewPermissionChecker(s)
 	RegisterRoutes(r, s, e, sodpSrv, sched, ext, userStore, cryptoCfg...)
 
-	// Auth routes
 	if userStore != nil {
-		loginLimiter := RateLimiter(3) // 3 req/s for auth — prevents brute force
-		r.With(loginLimiter).Post("/api/auth/login", withSessionCookie(LoginHandler(userStore), r))
-		r.Post("/api/auth/logout", logoutHandler(userStore))
-		r.Post("/api/auth/users/{id}/end-sessions", endUserSessionsHandler(userStore))
-		// Self-service signup is registered by enterprise platform provider
-		r.Get("/api/auth/me", MeHandler(s))
-		// OAuth for MCP clients (ADR-046 phase 5): discovery and the
-		// authorization server's endpoints sit outside /api (no session);
-		// the approval itself is an authenticated API call.
-		r.Get("/.well-known/oauth-protected-resource", oauthProtectedResource)
-		r.Get("/.well-known/oauth-protected-resource/api/mcp", oauthProtectedResource)
-		r.Get("/.well-known/oauth-authorization-server", oauthAuthorizationServer)
-		r.With(RateLimiter(2)).Post("/oauth/register", oauthRegister(userStore))
-		r.Get("/oauth/authorize", oauthAuthorize(userStore))
-		r.With(RateLimiter(10)).Post("/oauth/token", oauthToken(userStore))
-		r.Post("/oauth/revoke", oauthRevoke(userStore))
-		r.Get("/api/oauth/authorize", oauthRequestInfo(userStore))
-		r.Post("/api/oauth/authorize", oauthDecide(userStore))
-		r.Get("/api/oauth/connections", oauthConnections(userStore))
-		r.Delete("/api/oauth/connections/{id}", oauthDisconnect(userStore))
-		r.Post("/api/auth/session", func(w http.ResponseWriter, req *http.Request) {
-			authHeader := req.Header.Get("Authorization")
-			if !strings.HasPrefix(authHeader, "Bearer ") {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bearer token required"})
-				return
-			}
-			SetSessionCookie(w, req, strings.TrimPrefix(authHeader, "Bearer "))
-			w.WriteHeader(http.StatusNoContent)
-		})
-		r.Get("/api/auth/me/permissions", func(w http.ResponseWriter, req *http.Request) {
-			claims := req.Context().Value("claims")
-			if claims == nil {
-				// Open mode — return all permissions
-				writeJSON(w, http.StatusOK, models.AllPermissions())
-				return
-			}
-			mapClaims, ok := claims.(*jwt.MapClaims)
-			if !ok || mapClaims == nil {
-				writeJSON(w, http.StatusOK, []models.Permission{})
-				return
-			}
-			writeJSON(w, http.StatusOK, pc.requestPermissions(req, mapClaims))
-		})
-		// Agent identities (ADR-046 phase 2), and the triggers that start
-		// their work (ADR-047). Trigger secrets are sealed with the key
-		// that protects connection credentials.
-		registerAgentRoutes(r, userStore, pc)
-		var triggerKey *crypto.Config
+		pc := NewPermissionChecker(s)
+		registerAuthRoutes(r, s, userStore, pc)
+		registerOAuthRoutes(r, userStore)
+		var key *crypto.Config
 		if len(cryptoCfg) > 0 {
-			triggerKey = cryptoCfg[0]
+			key = cryptoCfg[0]
 		}
-		if ts, err := NewTriggerStore(userStore.db, triggerKey); err != nil {
-			log.Printf("agent triggers unavailable: %v", err)
-		} else {
-			registerAgentTriggerRoutes(r, userStore, pc, ts)
-		}
-		// Messages between agents and people (ADR-048).
-		if ms, err := NewMessageStore(userStore.db); err != nil {
-			log.Printf("agent messages unavailable: %v", err)
-		} else {
-			registerMessageRoutes(r, userStore, pc, ms)
-		}
-		r.Get("/api/auth/users", ListUsersHandler(userStore))
-		r.Post("/api/auth/users", CreateUserHandler(userStore))
-		r.Get("/api/auth/setup", func(w http.ResponseWriter, r *http.Request) {
-			// A database outage is not a fresh install: answering
-			// "needs_setup: true" here would send a provisioned system's
-			// operators to the bootstrap screen.
-			count, err := userStore.UserCountErr()
-			if err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-					"error": "cannot determine setup state",
-				})
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{
-				"needs_setup": count == 0,
-			})
-		})
-		r.Get("/api/auth/methods", authMethodsHandler)
-		r.Post("/api/auth/admin-reset-password", func(w http.ResponseWriter, r *http.Request) {
-			var req struct {
-				UserID      string `json:"user_id"`
-				NewPassword string `json:"new_password"`
-			}
-			if err := decodeJSON(w, r, &req); err != nil {
-				writeError(w, http.StatusBadRequest, "invalid JSON")
-				return
-			}
-			if !mayAdministerUser(w, r, userStore, "admin_reset_password", req.UserID) {
-				return
-			}
-			if err := userStore.AdminResetPassword(req.UserID, req.NewPassword); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]string{"status": "password reset"})
-		})
-		// #604: the calling user edits their own profile. The account
-		// comes from the token, so this route needs no authorisation
-		// beyond being authenticated.
-		r.Put("/api/auth/me/profile", UpdateProfileHandler(userStore))
-		r.Post("/api/auth/change-password", func(w http.ResponseWriter, r *http.Request) {
-			claimsRaw := r.Context().Value("claims")
-			claims, _ := claimsRaw.(*jwt.MapClaims)
-			if claims == nil {
-				writeError(w, http.StatusUnauthorized, "authentication required")
-				return
-			}
-			var req struct {
-				CurrentPassword string `json:"current_password"`
-				NewPassword     string `json:"new_password"`
-			}
-			if err := decodeJSON(w, r, &req); err != nil {
-				writeError(w, http.StatusBadRequest, "invalid JSON")
-				return
-			}
-			userID, _ := (*claims)["sub"].(string)
-			if err := userStore.ChangePassword(userID, req.CurrentPassword, req.NewPassword); err != nil {
-				AuditLog(r, "auth.password_change", "auth", userID, nil, map[string]any{"success": false})
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			AuditLog(r, "auth.password_change", "auth", userID, nil, map[string]any{"success": true})
-			// That ended the caller's session too. They are still here, so
-			// they get a new one.
-			answer := map[string]string{"status": "password changed"}
-			addRenewedSession(w, r, userID, answer)
-			writeJSON(w, http.StatusOK, answer)
-		})
+		registerAgents(r, userStore, pc, key)
 	}
 
 	// Agents (ADR-046): MCP over Streamable HTTP. Every tool is a request
@@ -267,6 +119,35 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 	}
 
 	return &Server{router: r, port: port, sodp: sodpSrv, ext: ext, evictDone: evictDone}
+}
+
+// serveState starts the SODP state server: engine events become state mutations
+// with delta fanout. Closing done stops the eviction of old state.
+func serveState(s store.Store, e *engine.Engine, ext *extensions.Registry, done <-chan struct{}) *sodp.Server {
+	sodpSrv := sodp.NewServer()
+	sodpWorkspaceIsolation(sodpSrv, s)
+	bridgeCh := make(chan sodp.BridgeEvent, 512)
+	sodp.Bridge(sodpSrv, bridgeCh)
+
+	// Evict completed run state after 30 minutes (prevents unbounded memory growth)
+	sodpSrv.StartEviction(30*time.Minute, 5*time.Minute, done)
+
+	// Local engine events (all-in-one mode and the API's own engine instance).
+	go func() {
+		for ev := range e.Events() {
+			bridgeCh <- modelEventToBridge(ev)
+		}
+	}()
+
+	// Distributed mode: subscribe to the EventBus and forward worker-published
+	// events into the same bridge channel. In all-in-one mode without any
+	// remote workers, this subscriber sits idle. In distributed mode, this is
+	// the only path that delivers events from worker pods to the API's SODP
+	// fanout — the API's own engine.Events() is empty because workers run jobs.
+	if ext != nil && ext.EventBus != nil {
+		startEventBusBridge(ext.EventBus, bridgeCh)
+	}
+	return sodpSrv
 }
 
 // uiHandler serves the UI bundle: a file that exists as itself, and
