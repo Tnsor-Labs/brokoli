@@ -45,6 +45,12 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A large output no longer fails when a column changes type on the way.** The types of the columns were
+  taken from the first 1,000 rows. A later row with another type ended the run, usually with "some fields
+  have excessive number of rows". A column of decimal numbers that begins with 1,000 whole ones was enough.
+  The rows from there on are now stored with types that fit them. Such an output has a format of its own,
+  `arrow-parts`, which a worker of an older version refuses by name. A column without a value in the first
+  1,000 rows no longer sends the output through JSON either. #1352. _hc12r_
 - **A task that must not run twice is started once per run.** A bundle can declare `non_idempotent`, and
   Brokoli started such a task again when it failed and its step had retries, and when its worker died and
   another one got the job. Now the run fails and says why. What failed before the task started is still

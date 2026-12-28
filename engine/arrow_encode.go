@@ -53,10 +53,35 @@ func arrowEncodableSchema(ds *common.DataSet) (*arrow.Schema, bool) {
 // and it was silent, so a dataset could miss Arrow on every run with
 // nobody knowing why (#529, #521).
 func arrowSchemaFor(ds *common.DataSet) (*arrow.Schema, string) {
+	types, reason := arrowTypesOf(ds)
+	if types == nil {
+		return nil, reason
+	}
+	return arrowSchemaOf(ds.Columns, types), ""
+}
+
+// arrowSchemaOf is the schema of columns with these types. A column without a
+// type has no values, and is one of text: every reader gives nulls for it, and
+// a text that comes later fits.
+func arrowSchemaOf(columns []string, types []arrow.DataType) *arrow.Schema {
+	fields := make([]arrow.Field, len(columns))
+	for i, column := range columns {
+		fields[i] = arrow.Field{Name: column, Type: types[i], Nullable: true}
+		if types[i] == nil {
+			fields[i].Type = arrow.BinaryTypes.String
+		}
+	}
+	return arrow.NewSchema(fields, nil)
+}
+
+// arrowTypesOf returns the type of each column, which is nil for one that is
+// null in every row. It returns no types and the reason when a column has
+// values that no type holds exactly.
+func arrowTypesOf(ds *common.DataSet) ([]arrow.DataType, string) {
 	if ds == nil || len(ds.Columns) == 0 || len(ds.Rows) == 0 {
 		return nil, ""
 	}
-	fields := make([]arrow.Field, 0, len(ds.Columns))
+	types := make([]arrow.DataType, 0, len(ds.Columns))
 	for _, col := range ds.Columns {
 		var dt arrow.DataType
 		// Set by an integer too large to survive a widening to Float64.
@@ -135,18 +160,15 @@ func arrowSchemaFor(ds *common.DataSet) (*arrow.Schema, string) {
 			}
 			return nil, fmt.Sprintf("column %q holds both %s and %s values", col, dt, this)
 		}
-		if dt == nil {
-			return nil, fmt.Sprintf("column %q is null in every row, so it has no type", col)
-		}
 		// Re-checked after the whole column is scanned, not only where the
 		// widening was decided: the integer that cannot survive it may
 		// appear after the float that forces it.
 		if widened && lossyIfWidened {
 			return nil, fmt.Sprintf("column %q mixes whole and fractional numbers, and holds an integer beyond 2^53 that a float64 would round", col)
 		}
-		fields = append(fields, arrow.Field{Name: col, Type: dt, Nullable: true})
+		types = append(types, dt)
 	}
-	return arrow.NewSchema(fields, nil), ""
+	return types, ""
 }
 
 // arrowValueKind names a value's kind for a refusal message, in the

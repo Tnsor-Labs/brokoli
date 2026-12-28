@@ -133,15 +133,16 @@ func TestPutStreamFallsBackToNDJSONForMixedColumns(t *testing.T) {
 	}
 }
 
-// A stream whose first batch is representable and whose later rows are
-// not cannot be recovered: the schema is already on the wire. It must
-// fail by name rather than write something that reads back wrong.
-func TestPutStreamRefusesTypeDriftAfterTheSchemaIsCommitted(t *testing.T) {
-	first := &common.DataSet{Columns: []string{"v"}, Rows: []common.DataRow{{"v": int64(1)}}}
-	drifted := &common.DataSet{Columns: []string{"v"}, Rows: []common.DataRow{{"v": "now a string"}}}
+// With Arrow asked for, a stream whose later rows do not fit the schema fails
+// by name. The value stands in the middle of its row, which used to panic.
+func TestAForcedArrowStreamRefusesTypeDrift(t *testing.T) {
+	t.Setenv(streamCodecEnv, artifact.FormatArrowIPC)
+	columns := []string{"id", "v", "after"}
+	first := &common.DataSet{Columns: columns, Rows: []common.DataRow{{"id": "a", "v": int64(1), "after": "x"}}}
+	drifted := &common.DataSet{Columns: columns, Rows: []common.DataRow{{"id": "b", "v": int64(2), "after": "x"}, {"id": "c", "v": "now a string", "after": "x"}}}
 
 	o := streamOutputs(t)
-	_, err := o.PutStream(emitBatches(first, drifted), func() []string { return []string{"v"} })
+	_, err := o.PutStream(emitBatches(first, drifted), func() []string { return columns })
 	if err == nil {
 		t.Fatal("a column that changed type mid-stream was accepted")
 	}
@@ -154,7 +155,8 @@ func TestPutStreamRefusesTypeDriftAfterTheSchemaIsCommitted(t *testing.T) {
 
 // Adding or dropping a column mid-stream is the same problem: a value
 // with no field to go into would otherwise vanish.
-func TestPutStreamRefusesAColumnSetChange(t *testing.T) {
+func TestAForcedArrowStreamRefusesAColumnSetChange(t *testing.T) {
+	t.Setenv(streamCodecEnv, artifact.FormatArrowIPC)
 	first := &common.DataSet{Columns: []string{"a"}, Rows: []common.DataRow{{"a": int64(1)}}}
 	wider := &common.DataSet{
 		Columns: []string{"a", "b"},
@@ -427,7 +429,8 @@ func TestStreamTransformAggregatedOutputChoosesACodec(t *testing.T) {
 // schema pass checks every value it can see, but on a stream it only
 // sees the first batch, so this is the one case the widening cannot rule
 // out up front. It must fail rather than round the value.
-func TestPutStreamRefusesAnIntegerTooLargeForAWidenedColumn(t *testing.T) {
+func TestAForcedArrowStreamRefusesAnIntegerTooLargeForAWidenedColumn(t *testing.T) {
+	t.Setenv(streamCodecEnv, artifact.FormatArrowIPC)
 	// Mixed int64/float64, so the schema pass widens "v" to float64.
 	first := &common.DataSet{
 		Columns: []string{"v"},

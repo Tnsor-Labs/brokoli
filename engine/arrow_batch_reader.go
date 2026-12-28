@@ -74,7 +74,7 @@ func (b *ArrowBatchReader) ReuseRows() { b.reuseRows = true }
 
 // reuseRows is ReuseRows for a reader of any format.
 func reuseRows(batches DatasetBatchReader) {
-	if typed, ok := batches.(*ArrowBatchReader); ok {
+	if typed, ok := batches.(interface{ ReuseRows() }); ok {
 		typed.ReuseRows()
 	}
 }
@@ -146,6 +146,9 @@ func (b *ArrowBatchReader) newRow(i, columns int) common.DataRow {
 func arrowStreamEnd(rdr *ipc.Reader, src io.Reader) error {
 	if err := rdr.Err(); err != nil && err != io.EOF {
 		return err
+	}
+	if src == nil {
+		return nil // more follows: see arrowPartsReader
 	}
 	_, err := io.Copy(io.Discard, src)
 	return err

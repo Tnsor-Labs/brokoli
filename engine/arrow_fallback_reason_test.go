@@ -28,7 +28,6 @@ func TestArrowSchemaForSaysWhyItDeclined(t *testing.T) {
 		{"nested object", oneColumn(map[string]any{"a": 1.0}), []string{`column "c"`, "nested object"}},
 		{"list", oneColumn([]any{1.0}), []string{`column "c"`, "list"}},
 		{"mixed types", oneColumn("x", true), []string{`column "c"`, "utf8", "bool"}},
-		{"all null", oneColumn(nil, nil), []string{`column "c"`, "null in every row"}},
 		{"lossy widening", oneColumn(1.5, int64(1)<<60+1), []string{`column "c"`, "2^53"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -49,6 +48,9 @@ func TestArrowSchemaForSaysWhyItDeclined(t *testing.T) {
 	// Accepted, and nothing to report.
 	if schema, reason := arrowSchemaFor(oneColumn(int64(1), 2.5, nil)); schema == nil || reason != "" {
 		t.Errorf("a nullable numeric column: schema %v, reason %q", schema, reason)
+	}
+	if schema, reason := arrowSchemaFor(oneColumn(nil, nil)); schema == nil || reason != "" {
+		t.Errorf("a column without values: schema %v, reason %q", schema, reason)
 	}
 	// Nothing to infer from is not a refusal worth reporting.
 	if schema, reason := arrowSchemaFor(&common.DataSet{Columns: []string{"c"}}); schema != nil || reason != "" {
@@ -76,7 +78,7 @@ func TestSpillAnnouncesWhyADatasetMissedArrow(t *testing.T) {
 		t.Fatalf("logged %q, want one line naming the column and the cause", lines)
 	}
 	// A different cause is announced too.
-	if _, err := outputs.spill(oneColumn(nil, nil), ""); err != nil {
+	if _, err := outputs.spill(oneColumn("x", true), ""); err != nil {
 		t.Fatal(err)
 	}
 	// Asking for NDJSON is a choice, not a fallback, and an Arrow dataset
@@ -91,8 +93,8 @@ func TestSpillAnnouncesWhyADatasetMissedArrow(t *testing.T) {
 	if _, err := outputs.spill(&common.DataSet{Columns: []string{"c"}}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if lines := logged(); len(lines) != 2 || !strings.Contains(lines[1], "null in every row") {
-		t.Errorf("logged %q, want a second line for the all-null column and nothing else", lines)
+	if lines := logged(); len(lines) != 2 || !strings.Contains(lines[1], "holds both") {
+		t.Errorf("logged %q, want a second line for the mixed column and nothing else", lines)
 	}
 }
 

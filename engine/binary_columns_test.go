@@ -248,7 +248,7 @@ func TestBinaryKeepsItsTypeInJSON(t *testing.T) {
 		}
 	})
 	t.Run("without bytes it is plain JSON", func(t *testing.T) {
-		ref, err := PutDataset(t.Context(), disk.Blobs(), "run", &common.DataSet{Columns: []string{"v"}, Rows: []common.DataRow{{"v": nil}}})
+		ref, err := PutDataset(t.Context(), disk.Blobs(), "run", &common.DataSet{Columns: []string{"v"}, Rows: []common.DataRow{{"v": []any{"a list"}}}})
 		if err != nil || ref.Format != artifact.FormatNDJSON {
 			t.Errorf("format %q, %v", ref.Format, err)
 		}

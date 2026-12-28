@@ -46,10 +46,6 @@ func TestArrowEncodableSchema_RefusesWhatItCannotRoundTrip(t *testing.T) {
 			Columns: []string{"v"},
 			Rows:    []common.DataRow{{"v": "a string"}, {"v": float64(2)}},
 		},
-		"all-null column has no inferable type": {
-			Columns: []string{"v"},
-			Rows:    []common.DataRow{{"v": nil}, {"v": nil}},
-		},
 		"nested value": {
 			Columns: []string{"v"},
 			Rows:    []common.DataRow{{"v": map[string]any{"a": 1}}},

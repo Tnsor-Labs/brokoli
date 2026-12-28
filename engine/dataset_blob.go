@@ -114,6 +114,8 @@ func decodeDatasetRef(r io.Reader, ref *artifact.DatasetRef) (*common.DataSet, e
 		return batches.all()
 	case *ArrowBatchReader:
 		defer batches.Release()
+	case *arrowPartsReader:
+		defer batches.Release()
 	}
 	out := &common.DataSet{Columns: batches.Columns()}
 	for {
@@ -154,6 +156,8 @@ func newDatasetReader(r io.Reader, ref *artifact.DatasetRef) (DatasetBatchReader
 	switch ref.Format {
 	case artifact.FormatArrowIPC:
 		return NewArrowBatchReader(r, ref.Columns)
+	case artifact.FormatArrowParts, artifact.FormatArrowPartsBytes:
+		return newArrowPartsReader(r, ref), nil
 	case artifact.FormatNDJSON, "":
 		return NewNDJSONBatchReader(r, ref.Columns, 0), nil
 	case artifact.FormatNDJSONBytes:
@@ -164,6 +168,7 @@ func newDatasetReader(r io.Reader, ref *artifact.DatasetRef) (DatasetBatchReader
 }
 
 func errUnknownFormat(ref *artifact.DatasetRef) error {
-	return fmt.Errorf("dataset ref declares format %q, which this server cannot read (supported: %s, %s, %s)",
-		ref.Format, artifact.FormatNDJSON, artifact.FormatNDJSONBytes, artifact.FormatArrowIPC)
+	return fmt.Errorf("dataset ref declares format %q, which this server cannot read (supported: %s, %s, %s, %s, %s)",
+		ref.Format, artifact.FormatNDJSON, artifact.FormatNDJSONBytes, artifact.FormatArrowIPC,
+		artifact.FormatArrowParts, artifact.FormatArrowPartsBytes)
 }
