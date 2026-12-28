@@ -19,15 +19,13 @@ package engine
 // that works today stops working.
 //
 // What that leaves is a stream whose first batch is uniformly typed and
-// whose later rows are not. By then the schema is on the wire and there
-// is no honest recovery: widening the column would change the logical
-// dataset contract section 8 forbids, and re-encoding would mean
-// re-reading a source that may have moved underneath us. So it fails,
-// naming the column, both types and the row ordinal. That is #529's
-// rule -- a degradation path must log or fail, never quietly succeed --
-// applied to the one case where degrading is not available.
+// whose later rows are not. By then the schema is on the wire. So the stream
+// is ended before the first row that does not fit, and another one with wider
+// types follows it in the same blob (artifact.FormatArrowParts), or NDJSON when
+// no type holds the values. See datasetStreamWriter.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -58,6 +56,15 @@ type arrowStreamEncoder struct {
 	pending int
 	rows    int64
 	text    []byte // of the last time
+	halfRow bool   // the last row of the builder is not one: see dropRow
+}
+
+// misfitError is of a row that the schema of a stream does not hold. The rows
+// before it were written.
+type misfitError struct{ error }
+
+func misfit(format string, args ...any) error {
+	return misfitError{fmt.Errorf(format, args...)}
 }
 
 func newArrowStreamEncoder(w io.Writer, schema *arrow.Schema) *arrowStreamEncoder {
@@ -91,6 +98,7 @@ func (e *arrowStreamEncoder) WriteBatch(ds *common.DataSet) error {
 	for _, row := range ds.Rows {
 		for i, col := range e.columns {
 			if err := e.appendValue(i, col, row); err != nil {
+				e.dropRow(i)
 				return err
 			}
 		}
@@ -99,6 +107,16 @@ func (e *arrowStreamEncoder) WriteBatch(ds *common.DataSet) error {
 		}
 	}
 	return nil
+}
+
+// dropRow leaves out the row whose cell in column i could not be written. A
+// builder cannot take back the cells before it, so the row is completed, and
+// cut off when the batch is written. Nothing can be added after it.
+func (e *arrowStreamEncoder) dropRow(i int) {
+	for ; i < len(e.columns); i++ {
+		e.b.Field(i).AppendNull()
+	}
+	e.halfRow = true
 }
 
 // rowDone counts a row whose cells have all been appended.
@@ -141,7 +159,7 @@ func (e *arrowStreamEncoder) checkColumns(cols []string) error {
 	if len(added) == 0 && len(dropped) == 0 {
 		return nil
 	}
-	return fmt.Errorf(
+	return misfit(
 		"arrow stream: batch at row %d changes the column set fixed by the first batch (added %v, dropped %v); "+
 			"an arrow stream cannot change schema once its first bytes are written",
 		e.rows, added, dropped)
@@ -232,7 +250,7 @@ func (e *arrowStreamEncoder) appendValue(i int, col string, row common.DataRow) 
 // escape hatch because the operator's realistic next move is to stop
 // choosing arrow for this pipeline rather than to fix the source.
 func (e *arrowStreamEncoder) driftError(col, want string, got any) error {
-	return fmt.Errorf(
+	return misfit(
 		"arrow stream: column %q was %s in the first batch and is %T at row %d; "+
 			"an arrow stream cannot widen a column once its schema is written. "+
 			"Set %s=ndjson to write this pipeline's streamed outputs as ndjson, which represents any value",
@@ -248,7 +266,7 @@ func (e *arrowStreamEncoder) driftError(col, want string, got any) error {
 // happen on a streaming write, where the schema was inferred from one
 // batch and this integer was in a later one.
 func (e *arrowStreamEncoder) lossyWideningError(col string, v int64) error {
-	return fmt.Errorf(
+	return misfit(
 		"arrow stream: column %q holds both integers and floats, so it was written as float64, "+
 			"and %d at row %d cannot be represented exactly that way (integers past 2^53 lose precision). "+
 			"Set %s=ndjson to write this pipeline's streamed outputs as ndjson, which keeps it exact",
@@ -257,7 +275,12 @@ func (e *arrowStreamEncoder) lossyWideningError(col string, v int64) error {
 
 func (e *arrowStreamEncoder) flush() error {
 	rec := e.b.NewRecordBatch()
-	defer rec.Release()
+	defer func() { rec.Release() }()
+	if e.halfRow {
+		whole := rec.NewSlice(0, rec.NumRows()-1)
+		rec.Release()
+		rec, e.halfRow = whole, false
+	}
 	if rec.NumRows() == 0 {
 		return nil
 	}
@@ -331,12 +354,20 @@ func streamCodecFromEnv() streamCodec {
 // the blob's media type is an argument to Put, which starts consuming
 // the pipe this writes into: by the time a byte exists it is too late to
 // label it.
+//
+// The types of a column may change after the first batch. The rows from there on
+// are then a part of their own: Arrow with wider types if there are any, and
+// NDJSON to the end if not. Every new part gives a column its first type or
+// makes whole numbers fractional, so there are never many. With
+// streamCodecArrow such a stream fails instead.
 type datasetStreamWriter struct {
 	w       io.Writer
 	codec   streamCodec
 	decided bool
 	arrow   *arrowStreamEncoder
+	types   []arrow.DataType // of arrow's columns, as arrowTypesOf gives them
 	ndjson  *ndjsonStreamEncoder
+	parts   bool // there is more than one
 	rows    int64
 }
 
@@ -357,8 +388,8 @@ func (d *datasetStreamWriter) Decide(first *common.DataSet) (mediaType string, e
 	}
 	d.decided = true
 
-	schema, reason := arrowSchemaFor(first)
-	encodable := schema != nil
+	types, reason := arrowTypesOf(first)
+	encodable := types != nil
 	switch {
 	case d.codec == streamCodecNDJSON:
 		return d.decideNDJSON()
@@ -374,7 +405,7 @@ func (d *datasetStreamWriter) Decide(first *common.DataSet) (mediaType string, e
 				"unset %s to fall back to ndjson automatically",
 			streamCodecEnv, reason, streamCodecEnv)
 	default:
-		d.arrow = newArrowStreamEncoder(d.w, schema)
+		d.arrow, d.types = newArrowStreamEncoder(d.w, arrowSchemaOf(first.Columns, types)), types
 		return artifact.MediaTypeArrowIPC, nil
 	}
 }
@@ -388,6 +419,10 @@ func (d *datasetStreamWriter) decideNDJSON() (mediaType string, err error) {
 // closed: bytes may come in the last row of one that is NDJSON.
 func (d *datasetStreamWriter) Format() string {
 	switch {
+	case d.parts && d.ndjson != nil && d.ndjson.marked:
+		return artifact.FormatArrowPartsBytes
+	case d.parts:
+		return artifact.FormatArrowParts
 	case d.arrow != nil:
 		return artifact.FormatArrowIPC
 	case d.ndjson != nil && d.ndjson.marked:
@@ -405,15 +440,78 @@ func (d *datasetStreamWriter) WriteBatch(ds *common.DataSet) error {
 		return nil
 	}
 	if d.arrow != nil {
-		if err := d.arrow.WriteBatch(ds); err != nil {
+		before := d.arrow.Rows()
+		err := d.arrow.WriteBatch(ds)
+		fitted := d.arrow.Rows() - before
+		d.rows += fitted
+		if _, ok := errors.AsType[misfitError](err); !ok || d.codec == streamCodecArrow {
 			return err
 		}
-		d.rows = d.arrow.Rows()
-		return nil
+		rest := &common.DataSet{Columns: ds.Columns, Rows: ds.Rows[fitted:]}
+		if err := d.newPart(rest); err != nil {
+			return err
+		}
+		return d.WriteBatch(rest)
 	}
 	n, err := d.ndjson.WriteBatch(ds)
 	d.rows += n
 	return err
+}
+
+// newPart ends the Arrow stream and starts what holds the rows of rest.
+func (d *datasetStreamWriter) newPart(rest *common.DataSet) error {
+	if len(rest.Columns) == 0 {
+		rest.Columns = d.arrow.columns
+	}
+	if err := d.arrow.Close(); err != nil {
+		return err
+	}
+	d.parts = true
+	types, reason := widerArrowTypes(d.arrow.columns, d.types, rest)
+	if types == nil {
+		announceArrowFallback(reason)
+		d.arrow, d.ndjson = nil, newNDJSONStreamEncoder(d.w)
+		return nil
+	}
+	d.arrow, d.types = newArrowStreamEncoder(d.w, arrowSchemaOf(rest.Columns, types)), types
+	return nil
+}
+
+// widerArrowTypes returns types for the rows of rest that hold what the types
+// before held as well. It returns none, and the reason, when there are none, or
+// none that are wider than before: a part that is no wider would end at once.
+func widerArrowTypes(columns []string, before []arrow.DataType, rest *common.DataSet) ([]arrow.DataType, string) {
+	types, reason := arrowTypesOf(rest)
+	if types == nil {
+		return nil, reason
+	}
+	had := make(map[string]arrow.DataType, len(columns))
+	for i, column := range columns {
+		had[column] = before[i]
+	}
+	wider := false
+	for i, column := range rest.Columns {
+		was, known := had[column]
+		switch {
+		case !known:
+			return nil, fmt.Sprintf("column %q is not in the rows before", column)
+		case types[i] == nil:
+			types[i] = was
+		case was == nil:
+			wider = true
+		case was.ID() == types[i].ID():
+		case was.ID() == arrow.INT64 && types[i].ID() == arrow.FLOAT64:
+			wider = true
+		case was.ID() == arrow.FLOAT64 && types[i].ID() == arrow.INT64:
+			types[i] = was // one that is too large ends up here again, and nothing is wider
+		default:
+			return nil, fmt.Sprintf("column %q holds both %s and %s values", column, was, types[i])
+		}
+	}
+	if !wider {
+		return nil, "its columns are not the same in every batch"
+	}
+	return types, ""
 }
 
 // Close finishes the stream and reports how many rows went into it.

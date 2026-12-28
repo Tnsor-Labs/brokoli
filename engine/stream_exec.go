@@ -270,6 +270,14 @@ func writeRefAsNDJSON(ref *artifact.DatasetRef, rc io.Reader, w io.Writer) error
 		}
 		return nil
 	}
+	if ref.Format == artifact.FormatArrowParts || ref.Format == artifact.FormatArrowPartsBytes {
+		parts := newArrowPartsReader(rc, ref)
+		defer parts.Release()
+		if err := parts.WriteNDJSON(w); err != nil {
+			return fmt.Errorf("stage input: %w", err)
+		}
+		return nil
+	}
 	return fmt.Errorf("stage input: %w", errUnknownFormat(ref))
 }
 
