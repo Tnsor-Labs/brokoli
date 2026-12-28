@@ -289,7 +289,7 @@ func TestATaskWithANaNInItsInput(t *testing.T) {
 		}
 	}
 	run := func(digest string, row map[string]any) (*common.DataSet, error) {
-		return executeTaskBundle(t.Context(), e.s, nil, taskOrg, "run", "task-"+digest[7:15], digest, map[string]any{}, port(row), nil, nil, ds, 60, taskharness.Handlers{})
+		return executeTaskBundle(t.Context(), e.s, nil, taskOrg, "run", "task-"+digest[7:15], "", digest, map[string]any{}, port(row), nil, nil, ds, 60, taskharness.Handlers{})
 	}
 	for name, digest := range digests {
 		got, err := run(digest, map[string]any{"kind": "unknown"})

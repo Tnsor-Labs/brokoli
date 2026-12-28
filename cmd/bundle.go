@@ -47,6 +47,7 @@ var (
 	bundleJVMEntrypoint string
 	bundleJVMName       string
 	bundleJVMOut        string
+	bundleJVMEffects    string
 )
 
 var bundleJVMCmd = &cobra.Command{
@@ -71,7 +72,16 @@ runtime on the classpath at run time, so pass its jar too:
     --jar /usr/share/groovy/lib/groovy-4.0.0.jar ...
 
 Every jar in the bundle is placed on the task's classpath automatically;
-the bundle root comes first, so plain class files need no extra flags.`,
+the bundle root comes first, so plain class files need no extra flags.
+
+--effects says what the task does besides returning its output, and so
+whether Brokoli may run it twice:
+
+  pure                 it changes nothing, and may
+  idempotent_with_key  it hands the key it finds in the variable
+                       BROKOLI_EFFECT_IDEMPOTENCY_KEY to the system it
+                       changes, and may
+  non_idempotent       a run starts it once, whatever fails`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if len(bundleJVMClasses) == 0 && len(bundleJVMJars) == 0 {
 			return fmt.Errorf("nothing to package: pass --classes and/or --jar")
@@ -101,7 +111,7 @@ the bundle root comes first, so plain class files need no extra flags.`,
 			return fmt.Errorf("no .class or .jar files found under %s", strings.Join(bundleJVMClasses, ", "))
 		}
 
-		manifest, err := jvmManifest(bundleJVMName, className, methodName, files)
+		manifest, err := jvmManifest(bundleJVMName, className, methodName, bundleJVMEffects, files)
 		if err != nil {
 			return err
 		}
@@ -186,7 +196,7 @@ func collectClassTree(dir string, files map[string]string) error {
 // Module/Symbol carry the class and method: the managed-language
 // entrypoint shape task-bundle/v2 already defines fits the JVM as-is,
 // which is why packaging one needs no new manifest fields.
-func jvmManifest(name, className, methodName string, files map[string]string) (*taskbundlev2.Manifest, error) {
+func jvmManifest(name, className, methodName, effects string, files map[string]string) (*taskbundlev2.Manifest, error) {
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		paths = append(paths, p)
@@ -213,7 +223,7 @@ func jvmManifest(name, className, methodName string, files map[string]string) (*
 	// having.
 	sourceDigest := "sha256:" + hex.EncodeToString(contentHash.Sum(nil))
 
-	return &taskbundlev2.Manifest{
+	manifest := &taskbundlev2.Manifest{
 		Format: taskbundlev2.Format,
 		Name:   name,
 		// No interface is declared: this command packages compiled
@@ -232,11 +242,15 @@ func jvmManifest(name, className, methodName string, files map[string]string) (*
 				Module: className,
 				Symbol: methodName,
 			},
-			Effects:       taskbundlev2.EffectPure,
+			Effects:       effects,
 			PayloadDigest: sourceDigest,
 		}},
 		Files: entries,
-	}, nil
+	}
+	if err := manifest.Validate(); err != nil {
+		return nil, fmt.Errorf("describe the bundle: %w", err)
+	}
+	return manifest, nil
 }
 
 func init() {
@@ -247,6 +261,8 @@ func init() {
 	bundleJVMCmd.Flags().StringVar(&bundleJVMEntrypoint, "entrypoint", "",
 		"public static method to call, as fully.qualified.Class#method")
 	bundleJVMCmd.Flags().StringVar(&bundleJVMName, "name", "", "bundle name recorded in the manifest")
+	bundleJVMCmd.Flags().StringVar(&bundleJVMEffects, "effects", taskbundlev2.EffectPure,
+		"what the task does besides its output: pure, idempotent_with_key or non_idempotent")
 	bundleJVMCmd.Flags().StringVar(&bundleJVMOut, "out", "", "output path (default <name>.tar.gz)")
 	_ = bundleJVMCmd.MarkFlagRequired("entrypoint")
 	_ = bundleJVMCmd.MarkFlagRequired("name")

@@ -73,7 +73,7 @@ func TestJVMBundleIsAValidRunnableBundle(t *testing.T) {
 	if err := collectClassTree(classes, files); err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := jvmManifest("rollup", "com.example.Rollup", "run", files)
+	manifest, err := jvmManifest("rollup", "com.example.Rollup", "run", taskbundlev2.EffectPure, files)
 	if err != nil {
 		t.Fatalf("jvmManifest: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestJVMBundleDigestIsStableForIdenticalInput(t *testing.T) {
 		if err := collectClassTree(classes, files); err != nil {
 			t.Fatal(err)
 		}
-		m, err := jvmManifest("rollup", "com.example.Rollup", "run", files)
+		m, err := jvmManifest("rollup", "com.example.Rollup", "run", taskbundlev2.EffectPure, files)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,6 +128,19 @@ func TestJVMBundleDigestIsStableForIdenticalInput(t *testing.T) {
 	}
 	if a, b := digestOnce(), digestOnce(); a != b {
 		t.Fatalf("digest is not stable: %s vs %s", a, b)
+	}
+}
+
+func TestJVMBundleDeclaresItsEffects(t *testing.T) {
+	files := map[string]string{"com/example/Rollup.class": "bytecode"}
+	for effects, ok := range map[string]bool{"pure": true, "idempotent_with_key": true, "non_idempotent": true, "sometimes": false, "": false} {
+		m, err := jvmManifest("rollup", "com.example.Rollup", "run", effects, files)
+		if (err == nil) != ok || ok && m.Payloads[0].Effects != effects {
+			t.Errorf("effects %q: %+v, %v", effects, m, err)
+		}
+	}
+	if def := bundleJVMCmd.Flags().Lookup("effects").DefValue; def != taskbundlev2.EffectPure {
+		t.Errorf("the default is %q", def)
 	}
 }
 
