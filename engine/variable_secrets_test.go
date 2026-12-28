@@ -20,6 +20,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/store"
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
 // A secret that a ${...} reference puts into a node is kept out of what the
@@ -162,45 +163,104 @@ func everythingRecorded(t *testing.T, st store.Store, run *models.Run) string {
 	return b.String()
 }
 
-// A script that fails has what it printed in its error, and the item of a
-// mapped node may run on a worker, which does not know the secrets of the run.
-func TestTheErrorOfAMappedItemIsMasked(t *testing.T) {
+// What a script prints is in the run's log, and in its error if it fails. The
+// items of a mapped node may run on a worker, which knows only the secrets
+// that their order names.
+func TestTheOutputOfAMappedItemIsLoggedAndMasked(t *testing.T) {
 	const secret = "the-secret-from-the-environment"
 	t.Setenv("BROKOLI_SECRET_TOKEN", secret)
-	onBoth(t, func(t *testing.T, remote bool) {
+	run := func(t *testing.T, end string, remote bool, change func(*extensions.InstanceWorkOrder)) (*models.Run, string, []string) {
 		nodes := []models.Node{
 			{ID: "items", Name: "Items", Type: models.NodeTypeSourceFile, Config: map[string]any{
-				"path": writeCSV(t, t.TempDir(), "items.csv", "n\n1\n")}},
+				"path": writeCSV(t, t.TempDir(), "items.csv", "n\n1\n2\n")}},
 			{ID: "in", Name: "In", Type: models.NodeTypeCode, Config: map[string]any{
 				"language": "python", "expansion": map[string]any{"over": map[string]any{"n": "items"}},
-				"script": "import sys\nprint('token ${secret.token}', file=sys.stderr)\nraise ValueError('no')"}},
+				"script": "import sys\nprint('token ${secret.token}', file=sys.stderr)\nprint('two', file=sys.stderr)\n" + end}},
 		}
 		run, st := runSQLRecordPipeline(t, nodes, []models.Edge{{From: "items", To: "in"}}, func(e *Engine) {
-			if !remote {
-				return
-			}
-			e.ArtifactStore = NewLocalDiskArtifactStore(t.TempDir())
-			e.InstanceJobQueue = &fakeInstanceJobQueue{
-				attempts: e.store.(store.ExecutionAttemptStore), artifacts: e.ArtifactStore,
-				respond: func(job extensions.RunJob) ([]string, []common.DataRow, string) {
-					if _, err := ExecuteInstanceWorkOrder(job.WorkOrder); err != nil {
-						return nil, nil, err.Error()
-					}
-					return nil, nil, ""
-				},
+			if remote {
+				e.ArtifactStore = NewLocalDiskArtifactStore(t.TempDir())
+				worker := NewEngine(e.store)
+				worker.ArtifactStore = e.ArtifactStore
+				e.InstanceJobQueue = &workerQueue{worker: worker, change: change}
 			}
 		})
-		if run.Status != models.RunStatusFailed {
-			t.Fatalf("run status = %s, want failed", run.Status)
+		logs, err := st.GetLogs(run.ID)
+		if err != nil {
+			t.Fatal(err)
 		}
-		recorded := everythingRecorded(t, st, run)
+		var printed []string
+		for _, l := range logs {
+			if l.NodeID == "in" && strings.HasPrefix(l.Message, "python[") {
+				printed = append(printed, l.Message)
+			}
+		}
+		slices.Sort(printed)
+		return run, everythingRecorded(t, st, run), printed
+	}
+	const token = ": token " + recordedSecretMask
+	want := []string{"python[instance 0]" + token, "python[instance 0]: two", "python[instance 1]" + token, "python[instance 1]: two"}
+
+	onBoth(t, func(t *testing.T, remote bool) {
+		done, recorded, printed := run(t, "output_data = {'columns': ['n'], 'rows': rows}", remote, nil)
+		if done.Status != models.RunStatusSuccess || !slices.Equal(printed, want) {
+			t.Errorf("run %s (%s), printed %q, want %q", done.Status, done.Error, printed, want)
+		}
 		if strings.Contains(recorded, secret) {
 			t.Errorf("the secret was recorded:\n%s", recorded)
 		}
-		if !strings.Contains(recorded, "token "+recordedSecretMask) {
-			t.Errorf("the output of the script is not there:\n%s", recorded)
+
+		failed, recorded, printed := run(t, "raise ValueError('no')", remote, nil)
+		if failed.Status != models.RunStatusFailed || !strings.Contains(failed.Error, "token "+recordedSecretMask) {
+			t.Errorf("run %s, and its error does not have the output: %s", failed.Status, failed.Error)
+		}
+		// The second item may not have begun when the first one fails.
+		if len(printed) < 2 || !slices.Contains(printed, want[1]) && !slices.Contains(printed, want[3]) {
+			t.Errorf("items that fail printed %q", printed)
+		}
+		if strings.Contains(recorded, secret) {
+			t.Errorf("the secret was recorded:\n%s", recorded)
 		}
 	})
+
+	// A server that is older than the worker names no secrets in its orders.
+	older := func(wo *extensions.InstanceWorkOrder) { wo.Secrets, wo.LogAs = nil, "" }
+	if done, recorded, _ := run(t, "output_data = {'columns': ['n'], 'rows': rows}", true, older); done.Status != models.RunStatusSuccess || strings.Contains(recorded, "token ") {
+		t.Errorf("an order of an older server: run %s (%s), recorded:\n%s", done.Status, done.Error, recorded)
+	}
+}
+
+// A worker is another process than the one that executes the run, so it has
+// the secrets from the order alone. All lines are stored when it reports.
+func TestAWorkerLogsWithTheSecretsOfTheOrder(t *testing.T) {
+	st, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "runs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.CreatePipeline(&models.Pipeline{ID: "p", Name: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateRun(&models.Run{ID: "a-run-of-another-process", PipelineID: "p", Status: models.RunStatusRunning}); err != nil {
+		t.Fatal(err)
+	}
+	const secret = "the-secret-of-the-order"
+	order := &extensions.InstanceWorkOrder{
+		NodeType: "code", TimeoutSeconds: 60, Secrets: []string{secret}, LogAs: "python[instance 3]",
+		Script: "import sys\nfor i in range(3000): print('" + secret + "', file=sys.stderr)\noutput_data = {'columns': [], 'rows': []}",
+	}
+	if _, err := ExecuteInstanceWorkOrderLogging(t.Context(), st, "a-run-of-another-process", "in", order, nil); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := st.GetLogs("a-run-of-another-process")
+	if err != nil || len(logs) != 3000 {
+		t.Fatalf("%d lines are stored, want 3000: %v", len(logs), err)
+	}
+	for _, l := range logs {
+		if l.NodeID != "in" || l.Message != "python[instance 3]: "+recordedSecretMask {
+			t.Fatalf("logged %+v", l)
+		}
+	}
 }
 
 // An order names the secrets that it carries, and must not bring a worker any

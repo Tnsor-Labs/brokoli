@@ -45,7 +45,31 @@ func ExecuteInstanceWorkOrderContext(ctx context.Context, wo *extensions.Instanc
 // worker resolves it here, with cr, in the work order's workspace. A page
 // that names a connection fails on a worker with no resolver, rather than
 // fetching without the credentials.
-func ExecuteInstanceWorkOrderResolving(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (_ *common.DataSet, err error) {
+//
+// What a script prints is lost. ExecuteInstanceWorkOrderLogging keeps it.
+func ExecuteInstanceWorkOrderResolving(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (*common.DataSet, error) {
+	return executeInstanceWorkOrder(ctx, wo, cr, func(string) {})
+}
+
+// ExecuteInstanceWorkOrderLogging is ExecuteInstanceWorkOrderResolving on a
+// worker that can write to the run's log, through s. It returns when the
+// lines are stored, so they are there when the run learns of the result.
+func ExecuteInstanceWorkOrderLogging(ctx context.Context, s store.Store, runID, nodeID string, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (*common.DataSet, error) {
+	if wo == nil || wo.LogAs == "" {
+		return ExecuteInstanceWorkOrderResolving(ctx, wo, cr)
+	}
+	r := logRunner(s, runID, wo)
+	defer r.flushLogs()
+	return executeInstanceWorkOrder(ctx, wo, cr, func(printed string) { r.logStderr(nodeID, wo.LogAs, printed) })
+}
+
+// logRunner is a runner that only writes to the log of the run that wo is
+// from, without the secrets of wo.
+func logRunner(s store.Store, runID string, wo *extensions.InstanceWorkOrder) *Runner {
+	return &Runner{store: s, orgID: wo.OrgID, run: &models.Run{ID: runID}, redactions: orderSecrets(wo)}
+}
+
+func executeInstanceWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver, logPrinted func(string)) (_ *common.DataSet, err error) {
 	if wo == nil {
 		return nil, fmt.Errorf("execute instance work order: nil work order")
 	}
@@ -56,7 +80,7 @@ func ExecuteInstanceWorkOrderResolving(ctx context.Context, wo *extensions.Insta
 	ctx = workOrderTenant(ctx, wo)
 	switch wo.NodeType {
 	case string(models.NodeTypeCode):
-		return executeCodeWorkOrder(ctx, wo)
+		return executeCodeWorkOrder(ctx, wo, logPrinted)
 	case string(models.NodeTypeMigrate):
 		return executeMigrateWorkOrder(ctx, wo, cr)
 	case string(models.NodeTypeSourceAPI):
@@ -138,7 +162,7 @@ func resolveMigrateWorkOrderURI(cr *ConnectionResolver, workspaceID, runID, conn
 	return uri, nil
 }
 
-func executeCodeWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder) (*common.DataSet, error) {
+func executeCodeWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, logPrinted func(string)) (*common.DataSet, error) {
 	itemDS := &common.DataSet{Columns: wo.ItemColumns}
 	if wo.ItemRow != nil {
 		itemDS.Rows = []common.DataRow{common.DataRow(wo.ItemRow)}
@@ -148,11 +172,8 @@ func executeCodeWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder)
 	} else if isBundle {
 		return nil, fmt.Errorf("execute code instance work order: task_bundle code nodes (%s) are not dispatched to remote instance workers in this version — the remote-instance path runs bare-script code nodes only", digest)
 	}
-	result, _, err := ExecuteCodeNodeContext(ctx, wo.Script, itemDS, wo.Config, wo.RunParams, wo.TypedParams, wo.TimeoutSeconds)
-	// wo's stderr is deliberately dropped here, not logged: this function
-	// has no Runner (and so no run-scoped log sink) to attribute it to —
-	// see ExecuteInstanceJob below, which is the layer that actually knows
-	// which run/node/instance this belongs to.
+	result, printed, err := ExecuteCodeNodeContext(ctx, wo.Script, itemDS, wo.Config, wo.RunParams, wo.TypedParams, wo.TimeoutSeconds)
+	logPrinted(printed)
 	return result, err
 }
 
@@ -273,7 +294,7 @@ func (e *Engine) executeInstanceJobContext(ctx context.Context, job extensions.R
 	case job.WorkOrder.Unit != nil:
 		result, execErr = e.readUnit(ctx, job)
 	default:
-		result, execErr = ExecuteInstanceWorkOrderResolving(ctx, job.WorkOrder, e.ConnResolver)
+		result, execErr = ExecuteInstanceWorkOrderLogging(ctx, e.store, job.RunID, job.NodeID, job.WorkOrder, e.ConnResolver)
 	}
 	if execErr != nil {
 		if failErr := attemptStore.FailAttempt(job.RunID, job.NodeID, job.InstanceKey, job.Attempt, job.FencingGeneration, execErr.Error()); failErr != nil {

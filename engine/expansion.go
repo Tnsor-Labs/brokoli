@@ -643,17 +643,17 @@ func (r *Runner) runCodeExpansion(ctx context.Context, node models.Node, edgeInp
 	}
 
 	return r.fanOut(ctx, node, cfg, rows, nodeAttempt, remote, func(ctx context.Context, item mappedItem) (*common.DataSet, error) {
-		row := rows[item.index]
+		row, logAs := rows[item.index], fmt.Sprintf("python[instance %d]", item.index)
 		return r.runMappedItem(ctx, item, timeoutSec, func(ctx context.Context, fencing int64) (*common.DataSet, error) {
 			if item.remote {
 				return r.dispatchInstanceWorkOrderRemotely(node.ID, item.attempt, item.key, fencing, &extensions.InstanceWorkOrder{
 					NodeType: string(node.Type), Script: script, Config: config,
 					ItemColumns: columnsOf(row), ItemRow: common.WireRow(row),
-					RunParams: runParams, TypedParams: r.parameters, TimeoutSeconds: timeoutSec,
+					RunParams: runParams, TypedParams: r.parameters, TimeoutSeconds: timeoutSec, LogAs: logAs,
 				}, timeoutSec, nil)
 			}
 			out, stderr, err := runLocally(ctx, rowDataset(row))
-			r.logStderr(node.ID, fmt.Sprintf("python[instance %d]", item.index), stderr)
+			r.logStderr(node.ID, logAs, stderr)
 			return out, err
 		})
 	})

@@ -1136,9 +1136,7 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 		}
 		input = &common.DataSet{Columns: wo.InputColumns, Rows: rows}
 	}
-	// A runner of its own, for the log only. It has no secrets of the run to
-	// mask, and the task was given none.
-	r := &Runner{store: s, orgID: wo.OrgID, run: &models.Run{ID: runID}}
+	r := logRunner(s, runID, wo)
 	handlers, done := r.taskHandlers(nodeID)
 	defer func() {
 		done()
