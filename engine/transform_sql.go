@@ -34,8 +34,9 @@ import (
 // Compiled: drop_columns and rename_columns, which move and remove columns
 // without inspecting a value; filters, where the column types allow it;
 // apply_function's trim and replace_values on a text column; and add_column
-// with arithmetic, conditions and joined text (see text_expression_sql.go). upper, lower and title change letters by rules of
-// their own on each side (#326).
+// with arithmetic, conditions and joined text (see text_expression_sql.go).
+// upper, lower and title change letters by rules of their own on each side
+// (#326).
 type prefixSQL struct {
 	// Query is a SELECT wrapping the source query.
 	Query string
@@ -55,10 +56,9 @@ type prefixSQL struct {
 // not split, because a half-pushed transform would need the engine to hold the
 // intermediate anyway.
 //
-// It takes the source column types
-// the caller was able to learn. Rules that need to know whether a column is
-// text or numeric are compiled only when they are present; without them the
-// compiler behaves as it did before types existed and declines those rules.
+// It takes the source column types the caller was able to learn. Rules that need
+// to know whether a column is text or numeric are compiled only when they are
+// present.
 func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns []string, dialect string, kinds map[string]sqlColumnKind) (prefixSQL, bool) {
 	if srcQuery == "" || len(srcColumns) == 0 {
 		return prefixSQL{}, false
@@ -70,181 +70,183 @@ func compilePrefixToSQLTyped(prefix []TransformRule, srcQuery string, srcColumns
 		// such proof, so the transform runs in the engine.
 		return prefixSQL{}, false
 	}
-
-	var wheres, requires []string
-	require := func(query string) {
-		if !slices.Contains(requires, query) {
-			requires = append(requires, query)
-		}
-	}
-
-	// projected is an output column and the expression that computes it.
-	type projected struct {
-		out string
-		sqlColumnRef
-	}
-	cols := make([]projected, 0, len(srcColumns))
+	p := &prefixCompiler{dialect: d, cols: make([]projectedColumn, 0, len(srcColumns))}
 	for _, c := range srcColumns {
-		cols = append(cols, projected{c, sqlColumnRef{Ident: d.QuoteIdent(c), Kind: kinds[c]}})
+		p.cols = append(p.cols, projectedColumn{c, sqlColumnRef{Ident: d.QuoteIdent(c), Kind: kinds[c]}})
 	}
-	// refs are the columns a filter can read, as they stand at this point in
-	// the prefix: under their current names, with the rules so far applied.
-	refs := func() map[string]sqlColumnRef {
-		current := make(map[string]sqlColumnRef, len(cols))
-		for _, c := range cols {
-			current[c.out] = c.sqlColumnRef
-		}
-		return current
-	}
-
 	for _, rule := range prefix {
-		switch rule.Type {
-		case "drop_columns", "drop":
-			if len(rule.Columns) == 0 {
-				return prefixSQL{}, false
-			}
-			drop := make(map[string]bool, len(rule.Columns))
-			for _, c := range rule.Columns {
-				drop[c] = true
-			}
-			kept := cols[:0:0]
-			for _, c := range cols {
-				if !drop[c.out] {
-					kept = append(kept, c)
-				}
-			}
-			cols = kept
-
-		case "rename_columns", "rename":
-			if len(rule.Mapping) == 0 {
-				return prefixSQL{}, false
-			}
-			// A rename onto a column that already exists leaves two of one
-			// name, of which a row has one. A query would give both.
-			existing := make(map[string]bool, len(cols))
-			for _, c := range cols {
-				existing[c.out] = true
-			}
-			for old, new := range rule.Mapping {
-				if !existing[old] {
-					continue
-				}
-				if existing[new] && new != old {
-					return prefixSQL{}, false
-				}
-			}
-			for i, c := range cols {
-				if nn, ok := rule.Mapping[c.out]; ok {
-					cols[i].out = nn
-				}
-			}
-
-		case "filter_rows", "filter":
-			if rule.Condition == "" {
-				return prefixSQL{}, false
-			}
-			expr, ok := compileFilterToSQL(rule.Condition, refs(), d)
-			if !ok {
-				return prefixSQL{}, false
-			}
-			wheres = append(wheres, expr)
-
-		case "filter_native":
-			if rule.ExpressionVersion != 1 || len(rule.Predicate) == 0 {
-				return prefixSQL{}, false
-			}
-			expr, ok := compileNativePredicateToSQL(rule.Predicate, refs(), d)
-			if !ok {
-				return prefixSQL{}, false
-			}
-			wheres = append(wheres, expr)
-
-		case "apply_function", "function":
-			trimmer, ok := d.(dbdialect.TextTrimmer)
-			if !ok || !strings.EqualFold(rule.Function, "trim") {
-				return prefixSQL{}, false
-			}
-			for i, c := range cols {
-				if c.out != rule.Column {
-					continue
-				}
-				// The engine turns any other type into its text, in a
-				// spelling SQL would have to match.
-				if c.Kind != kindText {
-					return prefixSQL{}, false
-				}
-				cols[i].Ident = trimmer.TrimText(c.Ident, trimmedSpace())
-				require(trimmer.ReadsCharsSQL(trimmedSpace()))
-			}
-
-		case "replace_values", "replace":
-			if len(rule.Mapping) == 0 {
-				return prefixSQL{}, false
-			}
-			for i, c := range cols {
-				if c.out != rule.Column {
-					continue
-				}
-				// As for a trim, any other type is looked up by its text.
-				if c.Kind != kindText {
-					return prefixSQL{}, false
-				}
-				if cols[i].Ident, ok = replaceTextSQL(c.Ident, rule.Mapping, d, require); !ok {
-					return prefixSQL{}, false
-				}
-			}
-
-		case "add_column":
-			names := make([]string, len(cols))
-			for i, c := range cols {
-				names[i] = c.out
-			}
-			// Under a name that is taken, the engine writes over that column.
-			if rule.Name == "" || slices.Contains(names, rule.Name) {
-				return prefixSQL{}, false
-			}
-			ref, ok := compileTextExpression(rule.Expression, names, sqlScope{Dialect: d, cols: refs(), require: require})
-			if !ok {
-				return prefixSQL{}, false
-			}
-			cols = append(cols, projected{rule.Name, ref})
-
-		default:
-			// Not proven equivalent yet.
+		if !p.apply(rule) {
 			return prefixSQL{}, false
 		}
 	}
-
-	if len(cols) == 0 {
+	if len(p.cols) == 0 {
 		return prefixSQL{}, false
 	}
+	return p.selectFrom(srcQuery), true
+}
 
-	parts := make([]string, 0, len(cols))
-	out := make([]string, 0, len(cols))
-	outKinds := make(map[string]sqlColumnKind, len(cols))
-	for _, c := range cols {
-		if name := d.QuoteIdent(c.out); c.Ident == name {
+// projectedColumn is an output column and the expression that computes it.
+type projectedColumn struct {
+	out string
+	sqlColumnRef
+}
+
+// prefixCompiler holds a SELECT while the rules of a prefix change it, one after
+// the other. The method of a rule reports whether SQL does the same.
+type prefixCompiler struct {
+	dialect  dbdialect.Dialect
+	cols     []projectedColumn
+	wheres   []string
+	requires []string
+}
+
+func (p *prefixCompiler) apply(rule TransformRule) bool {
+	switch rule.Type {
+	case "drop_columns", "drop":
+		return p.drop(rule.Columns)
+	case "rename_columns", "rename":
+		return p.rename(rule.Mapping)
+	case "filter_rows", "filter":
+		if rule.Condition == "" {
+			return false
+		}
+		return p.where(compileFilterToSQL(rule.Condition, p.refs(), p.dialect))
+	case "filter_native":
+		if rule.ExpressionVersion != 1 || len(rule.Predicate) == 0 {
+			return false
+		}
+		return p.where(compileNativePredicateToSQL(rule.Predicate, p.refs(), p.dialect))
+	case "apply_function", "function":
+		return strings.EqualFold(rule.Function, "trim") && p.trim(rule.Column)
+	case "replace_values", "replace":
+		return p.replace(rule.Column, rule.Mapping)
+	case "add_column":
+		return p.add(rule.Name, rule.Expression)
+	}
+	return false // not proven equivalent yet
+}
+
+// refs are the columns a rule can read, as they stand at this point in the
+// prefix: under their current names, with the rules so far applied.
+func (p *prefixCompiler) refs() map[string]sqlColumnRef {
+	current := make(map[string]sqlColumnRef, len(p.cols))
+	for _, c := range p.cols {
+		current[c.out] = c.sqlColumnRef
+	}
+	return current
+}
+
+func (p *prefixCompiler) require(query string) {
+	if !slices.Contains(p.requires, query) {
+		p.requires = append(p.requires, query)
+	}
+}
+
+func (p *prefixCompiler) drop(names []string) bool {
+	p.cols = slices.DeleteFunc(p.cols, func(c projectedColumn) bool { return slices.Contains(names, c.out) })
+	return len(names) > 0
+}
+
+// rename gives columns other names, all at once: two can swap theirs. It is not
+// compiled when a new name is not the only one of its kind. A row then has one
+// value for it, and a query both.
+func (p *prefixCompiler) rename(mapping map[string]string) bool {
+	var renamed []string
+	for i, c := range p.cols {
+		if name, ok := mapping[c.out]; ok {
+			p.cols[i].out = name
+			renamed = append(renamed, name)
+		}
+	}
+	return len(mapping) > 0 && !slices.ContainsFunc(renamed, func(name string) bool { return p.named(name) > 1 })
+}
+
+// named counts the columns of a name. MySQL takes names that differ in case
+// for the same one.
+func (p *prefixCompiler) named(name string) int {
+	n := 0
+	for _, c := range p.cols {
+		if strings.EqualFold(c.out, name) {
+			n++
+		}
+	}
+	return n
+}
+
+func (p *prefixCompiler) where(expr string, ok bool) bool {
+	p.wheres = append(p.wheres, expr)
+	return ok
+}
+
+func (p *prefixCompiler) trim(column string) bool {
+	trimmer, ok := p.dialect.(dbdialect.TextTrimmer)
+	return ok && p.changeText(column, func(ident string) (string, bool) {
+		p.require(trimmer.ReadsCharsSQL(trimmedSpace()))
+		return trimmer.TrimText(ident, trimmedSpace()), true
+	})
+}
+
+func (p *prefixCompiler) replace(column string, mapping map[string]string) bool {
+	return len(mapping) > 0 && p.changeText(column, func(ident string) (string, bool) {
+		return replaceTextSQL(ident, mapping, p.dialect, p.require)
+	})
+}
+
+// changeText changes the expression of a text column. The engine turns any other
+// type into its text, in a spelling that SQL would have to match.
+func (p *prefixCompiler) changeText(column string, change func(ident string) (string, bool)) bool {
+	for i, c := range p.cols {
+		if c.out != column {
+			continue
+		}
+		if c.Kind != kindText {
+			return false
+		}
+		ident, ok := change(c.Ident)
+		if !ok {
+			return false
+		}
+		p.cols[i].Ident = ident
+	}
+	return true
+}
+
+func (p *prefixCompiler) add(name, expression string) bool {
+	// Under a name that is taken, the engine writes over that column.
+	if name == "" || p.named(name) > 0 {
+		return false
+	}
+	names := make([]string, len(p.cols))
+	for i, c := range p.cols {
+		names[i] = c.out
+	}
+	ref, ok := compileTextExpression(expression, names, sqlScope{Dialect: p.dialect, cols: p.refs(), require: p.require})
+	p.cols = append(p.cols, projectedColumn{name, ref})
+	return ok
+}
+
+// selectFrom is the query that the rules came to.
+func (p *prefixCompiler) selectFrom(srcQuery string) prefixSQL {
+	parts := make([]string, 0, len(p.cols))
+	out := prefixSQL{Columns: make([]string, 0, len(p.cols)), Kinds: make(map[string]sqlColumnKind, len(p.cols)), Requires: p.requires}
+	for _, c := range p.cols {
+		if name := p.dialect.QuoteIdent(c.out); c.Ident == name {
 			parts = append(parts, name)
 		} else {
 			parts = append(parts, c.Ident+" AS "+name)
 		}
-		out = append(out, c.out)
-		outKinds[c.out] = c.Kind
+		out.Columns = append(out.Columns, c.out)
+		out.Kinds[c.out] = c.Kind
 	}
-	query := fmt.Sprintf("SELECT %s FROM (%s) AS brokoli_src", strings.Join(parts, ", "), srcQuery)
-	if len(wheres) > 0 {
+	out.Query = fmt.Sprintf("SELECT %s FROM (%s) AS brokoli_src", strings.Join(parts, ", "), srcQuery)
+	if len(p.wheres) > 0 {
 		// A filter partway through a prefix still applies to the whole
 		// projection: no rule before it can remove a row, and refs gave it
 		// the columns as they stood there, so ordering the WHERE last is
 		// equivalent.
-		query += " WHERE " + strings.Join(wheres, " AND ")
+		out.Query += " WHERE " + strings.Join(p.wheres, " AND ")
 	}
-	return prefixSQL{
-		Query:    query,
-		Columns:  out,
-		Kinds:    outKinds,
-		Requires: requires,
-	}, true
+	return out
 }
 
 // textLiteralSQL is a literal that the database reads as exactly this text.
