@@ -299,8 +299,8 @@ func execLoadData(ctx context.Context, tx *sql.Tx, d dialect, table string, colu
 // hexadecimal and converted by the server, which checks everything else it
 // reads as utf8mb4.
 //
-// Reading the types takes the right to SELECT, which a load does not. Without
-// it every column is sent as text.
+// See mysqlColumnTypes for a user who may not read the types: every column is
+// then sent as text.
 func mysqlLoadColumns(ctx context.Context, tx *sql.Tx, d dialect, table string, columns []string) (targets []string, conversions string, fields []fieldWriter) {
 	targets = make([]string, len(columns))
 	fields = make([]fieldWriter, len(columns))
@@ -308,28 +308,58 @@ func mysqlLoadColumns(ctx context.Context, tx *sql.Tx, d dialect, table string, 
 		targets[i] = d.quoteIdent(c)
 		fields[i] = appendMySQLLoadField
 	}
-	// #nosec G202 -- the names were validated by the caller and are quoted.
-	rows, err := tx.QueryContext(ctx, "SELECT "+strings.Join(targets, ", ")+" FROM "+d.quoteIdent(table)+" LIMIT 0")
-	if err != nil {
-		return targets, "", fields
-	}
-	defer rows.Close()
-	types, err := rows.ColumnTypes()
-	if err != nil {
-		return targets, "", fields
-	}
 	var sets []string
-	for i, t := range types {
-		if isBinaryType(t.DatabaseTypeName()) {
+	for i, name := range mysqlColumnTypes(ctx, tx, d, table, columns) {
+		switch {
+		case isBinaryType(name):
 			variable := fmt.Sprintf("@b%d", i)
 			sets = append(sets, targets[i]+" = UNHEX("+variable+")")
 			targets[i], fields[i] = variable, appendMySQLHexField
+		case name == mysqlBoolean:
+			fields[i] = func(dst []byte, v any) []byte { return appendMySQLLoadField(dst, textAsBool(v)) }
 		}
 	}
 	if len(sets) > 0 {
 		conversions = " SET " + strings.Join(sets, ", ")
 	}
 	return targets, conversions, fields
+}
+
+// mysqlBoolean is the type that MySQL makes of BOOLEAN.
+const mysqlBoolean = "TINYINT"
+
+// textAsBool returns the boolean that v spells as text, and v if it does not.
+// A file has only text, and MySQL does not read true or false in a number.
+func textAsBool(v any) any {
+	if s, ok := v.(string); ok {
+		switch {
+		case strings.EqualFold(s, "true"):
+			return true
+		case strings.EqualFold(s, "false"):
+			return false
+		}
+	}
+	return v
+}
+
+// mysqlColumnTypes returns the names of the columns' types. Reading them takes
+// the right to SELECT, which a write does not. Without it there are none.
+func mysqlColumnTypes(ctx context.Context, tx *sql.Tx, d dialect, table string, columns []string) []string {
+	// #nosec G202 -- the names were validated by the caller and are quoted.
+	rows, err := tx.QueryContext(ctx, "SELECT "+strings.Join(d.quoteIdents(columns), ", ")+" FROM "+d.quoteIdent(table)+" LIMIT 0")
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil
+	}
+	names := make([]string, len(types))
+	for i, t := range types {
+		names[i] = t.DatabaseTypeName()
+	}
+	return names
 }
 
 // firstMySQLWarning returns the first warning of the statement that ran
@@ -351,6 +381,10 @@ func firstMySQLWarning(ctx context.Context, tx *sql.Tx) (*mysql.MySQLError, erro
 // LOCAL: each batch becomes one multi-row INSERT inside the transaction.
 // Memory stays bounded by a batch; only the round trips multiply.
 func execInsertBatches(ctx context.Context, tx *sql.Tx, d dialect, table string, columns []string, next func() (*common.DataSet, error)) (int64, error) {
+	d.booleanColumns = make(map[string]bool)
+	for i, name := range mysqlColumnTypes(ctx, tx, d, table, columns) {
+		d.booleanColumns[columns[i]] = name == mysqlBoolean
+	}
 	var affected int64
 	for {
 		batch, err := next()

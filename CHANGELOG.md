@@ -36,6 +36,10 @@ reconstruct from git archaeology.
   retried, and a run that is resumed by hand starts the task again. #1337. _hc12r_
 - **A task in a mapped group finishes when workers are configured.** Its items waited for a result that
   could not arrive and failed after the task's timeout and two minutes. #1342. _hc12r_
+- **MySQL takes `true` and `false` from a file.** A sink with `create_table` makes a boolean column for text
+  that is always `true` or `false`, and MySQL then refused the text with error 1366. The text is now
+  written as a boolean in a `BOOLEAN` or `TINYINT` column. A column of text keeps it as it is. #1347.
+  _hc12r_
 - **A rename in a streamed transform changed what the other readers of its input got.** When a transform
   node read a large dataset batch by batch, its rules also changed the list of columns of the node before
   it. Another node that read the same output then looked for columns that were not there. It wrote rows
