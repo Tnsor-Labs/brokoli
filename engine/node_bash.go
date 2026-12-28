@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -19,23 +17,13 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/proctree"
 )
 
-// Output limits for one bash node. The command's output goes to the run
-// log, a row per line, so it is bounded: a command that prints a
-// generated file or loops forever must not fill the metadata store.
-// Beyond the limits the output is still read -- a command blocked on a
-// full pipe would never finish -- but no longer logged.
-const (
-	bashMaxLineBytes = 16 << 10
-	bashStderrTail   = 20
-)
+// bashStderrTail is how many lines of stderr a failure quotes.
+const bashStderrTail = 20
 
 // childGrace is how long a script or command has to end after SIGTERM, and how
 // long a process it leaves behind may keep its output open. A variable, so that
 // tests can lower it.
 var childGrace = 5 * time.Second
-
-// bashMaxLogLines is a variable so tests can lower it.
-var bashMaxLogLines = 10000
 
 // runBash executes a trusted worker command and preserves the input dataset.
 // This is intentionally a shell operator, not a sandbox: only trusted
@@ -88,10 +76,10 @@ func (r *Runner) runBash(ctx context.Context, node models.Node, input *common.Da
 	}
 	sort.Strings(keys)
 
-	logged := &bashLogBudget{remaining: bashMaxLogLines}
-	stdout := &bashLineWriter{emit: func(line string) { r.logBashLine(node.ID, models.LogLevelInfo, "bash", line, logged) }}
-	stderr := &bashLineWriter{tail: bashStderrTail, emit: func(line string) {
-		r.logBashLine(node.ID, models.LogLevelInfo, "bash stderr", line, logged)
+	logged := &logBudget{remaining: maxOutputLogLines}
+	stdout := &lineWriter{emit: func(line string) { r.logOutputLine(node.ID, models.LogLevelInfo, "bash", line, logged) }}
+	stderr := &lineWriter{tail: bashStderrTail, emit: func(line string) {
+		r.logOutputLine(node.ID, models.LogLevelInfo, "bash stderr", line, logged)
 	}}
 
 	memory := r.planBashMemory(node, limits.MemoryMB)
@@ -172,11 +160,7 @@ func (r *Runner) runBash(ctx context.Context, node models.Node, input *common.Da
 	waitErr := proctree.Wait(cmd)
 	stdout.flush()
 	stderr.flush()
-	if logged.dropped > 0 {
-		r.logBashLine(node.ID, models.LogLevelWarning, "bash", fmt.Sprintf(
-			"%d further output lines were not logged (the limit is %d lines per node)",
-			logged.dropped, bashMaxLogLines), &bashLogBudget{remaining: 1})
-	}
+	r.logDroppedLines(node.ID, logged)
 
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -203,100 +187,6 @@ func (r *Runner) runBash(ctx context.Context, node models.Node, input *common.Da
 		return nil, fmt.Errorf("bash command failed: %w", waitErr)
 	}
 	return input, nil
-}
-
-// logBashLine writes one output line to the run log, within the node's
-// budget.
-func (r *Runner) logBashLine(nodeID string, level models.LogLevel, prefix, line string, budget *bashLogBudget) {
-	if line == "" || r.store == nil || r.run == nil {
-		return
-	}
-	if !budget.take() {
-		return
-	}
-	r.log(nodeID, level, "[%s] %s", prefix, line)
-}
-
-type bashLogBudget struct {
-	mu        sync.Mutex
-	remaining int
-	dropped   int
-}
-
-func (b *bashLogBudget) take() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.remaining <= 0 {
-		b.dropped++
-		return false
-	}
-	b.remaining--
-	return true
-}
-
-// bashLineWriter splits a stream into lines for emit. It never refuses a
-// write: a writer that errors stops exec's copy, and a command writing
-// into a pipe nobody reads blocks until the node times out. A line longer
-// than bashMaxLineBytes is cut there and the rest of it discarded.
-type bashLineWriter struct {
-	emit      func(string)
-	tail      int
-	buf       []byte
-	truncated bool
-	last      []string
-}
-
-func (w *bashLineWriter) Write(p []byte) (int, error) {
-	n := len(p)
-	for len(p) > 0 {
-		i := bytes.IndexByte(p, '\n')
-		chunk := p
-		if i >= 0 {
-			chunk = p[:i]
-		}
-		if room := bashMaxLineBytes - len(w.buf); room > 0 {
-			if len(chunk) > room {
-				w.buf = append(w.buf, chunk[:room]...)
-				w.truncated = true
-			} else {
-				w.buf = append(w.buf, chunk...)
-			}
-		} else if len(chunk) > 0 {
-			w.truncated = true
-		}
-		if i < 0 {
-			break
-		}
-		w.line()
-		p = p[i+1:]
-	}
-	return n, nil
-}
-
-func (w *bashLineWriter) line() {
-	text := strings.TrimRight(string(w.buf), "\r")
-	if w.truncated {
-		text += " ... [line truncated]"
-	}
-	w.buf, w.truncated = w.buf[:0], false
-	if w.tail > 0 && text != "" {
-		w.last = append(w.last, text)
-		if len(w.last) > w.tail {
-			w.last = w.last[1:]
-		}
-	}
-	w.emit(text)
-}
-
-// flush emits a final line that had no newline.
-func (w *bashLineWriter) flush() {
-	if len(w.buf) > 0 || w.truncated {
-		w.line()
-	}
-}
-
-func (w *bashLineWriter) tailText() string {
-	return strings.Join(w.last, "\n")
 }
 
 func bashEnvironment(raw any) map[string]string {

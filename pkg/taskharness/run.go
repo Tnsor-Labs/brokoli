@@ -130,7 +130,7 @@ func Run(ctx context.Context, start StartFrame, opts Options, handlers Handlers)
 	if opts.TerminationGrace <= 0 {
 		opts.TerminationGrace = defaultTerminationGrace
 	}
-	h, err := launch(start, opts)
+	h, err := launch(start, opts, handlers.Stderr)
 	if err != nil {
 		return Result{}, fmt.Errorf("taskharness: %w", err)
 	}
@@ -160,8 +160,9 @@ type ending struct {
 	cutShort bool
 }
 
-// launch starts the harness and sends it the start frame.
-func launch(start StartFrame, opts Options) (*harness, error) {
+// launch starts the harness and sends it the start frame. What it writes to its
+// stderr goes to stderr too, if there is one.
+func launch(start StartFrame, opts Options, stderr io.Writer) (*harness, error) {
 	startBytes, err := encodeFrame(start)
 	if err != nil {
 		return nil, fmt.Errorf("encode start frame: %w", err)
@@ -181,6 +182,9 @@ func launch(start StartFrame, opts Options) (*harness, error) {
 
 	h := &harness{cmd: cmd, opts: opts, frames: make(chan frameEvent), over: make(chan struct{})}
 	cmd.Stderr = &h.stderr
+	if stderr != nil {
+		cmd.Stderr = io.MultiWriter(&h.stderr, stderr)
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("stdin pipe: %w", err)

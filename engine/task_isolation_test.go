@@ -112,11 +112,15 @@ func TestTaskCannotReachTheEnginesFileDescriptors(t *testing.T) {
 
 	e := newTaskEngine(t)
 	// Walk every descriptor a child could plausibly have inherited and
-	// report anything readable beyond the three standard streams.
-	digest := e.bundle(t, `import os
+	// report anything readable beyond the three standard streams, except the
+	// output that the harness moved its own frames to.
+	digest := e.bundle(t, `import os, sys
 def run():
+    frames = sys.modules["__main__"]._frames.fileno()
     leaked = []
     for fd in range(3, 64):
+        if fd == frames:
+            continue
         try:
             os.fstat(fd)
         except OSError:

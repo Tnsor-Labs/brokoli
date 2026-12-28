@@ -263,9 +263,13 @@ func TestStderrIsInTheMessageOfACrashOnly(t *testing.T) {
 		"ready|stderr:no such module|failed:user_code:boom|exit:3": "boom",
 	} {
 		cmd, env := fakeHarnessCommand(script)
-		res, err := Run(t.Context(), newStart(t), Options{Command: cmd, Env: env}, Handlers{})
+		var printed strings.Builder
+		res, err := Run(t.Context(), newStart(t), Options{Command: cmd, Env: env}, Handlers{Stderr: &printed})
 		if err != nil || res.Failure == nil || res.Failure.Message != want {
 			t.Errorf("%s: %+v, %v, want %q", script, res.Failure, err, want)
+		}
+		if printed.String() != "no such module\n" {
+			t.Errorf("%s: the reader of stderr got %q", script, &printed)
 		}
 	}
 }
