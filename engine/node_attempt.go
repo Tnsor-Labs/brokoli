@@ -306,8 +306,12 @@ func (a *nodeAttempt) runWithTimeout(in *nodeInputs, outputs *nodeOutputs, timeo
 	// waits until it has stopped.
 	grace := min(timeout, maxAttemptStopGrace)
 	select {
-	case <-done:
-		return nodeExecutionResult{}, fmt.Errorf("node timed out after %s", timeout)
+	case o := <-done:
+		err := fmt.Errorf("node timed out after %s", timeout)
+		if _, ok := errors.AsType[*startedOnceError](o.err); ok {
+			err = &startedOnceError{err}
+		}
+		return nodeExecutionResult{}, err
 	case <-time.After(grace):
 		return nodeExecutionResult{}, &stillRunningError{timeout, grace}
 	}
@@ -554,6 +558,10 @@ func (a *nodeAttempt) fail(cause error) error {
 // time, so a retry only delays the message.
 func (a *nodeAttempt) mayRetry(cause error) bool {
 	if _, ok := errors.AsType[*stillRunningError](cause); ok {
+		return false
+	}
+	if _, ok := errors.AsType[*startedOnceError](cause); ok {
+		a.log(models.LogLevelWarning, nil, "Not retrying: the task has started, and its bundle says that it must not run twice (effects: non_idempotent)")
 		return false
 	}
 	if isNonRetryableDBError(cause) {

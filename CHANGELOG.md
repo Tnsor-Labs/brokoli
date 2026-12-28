@@ -13,6 +13,10 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **A key for tasks that change another system.** A task whose bundle declares `idempotent_with_key` finds
+  one in `BROKOLI_EFFECT_IDEMPOTENCY_KEY`. It is the same in every attempt of the run, so a service that
+  takes an idempotency key does the work once. `brokoli bundle jvm --effects` declares what a task does.
+  #1337. _hc12r_
 - **Workers read the pages of a source that tells how many there are.** A `source_api` with
   `total_pages_path` or `end_flag` was read by the process that ran it, also where workers read the pages
   of other sources. Each page is now a job of its own, so a page that was being read by a worker that died
@@ -26,6 +30,12 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A task that must not run twice is started once per run.** A bundle can declare `non_idempotent`, and
+  Brokoli started such a task again when it failed and its step had retries, and when its worker died and
+  another one got the job. Now the run fails and says why. What failed before the task started is still
+  retried, and a run that is resumed by hand starts the task again. #1337. _hc12r_
+- **A task in a mapped group finishes when workers are configured.** Its items waited for a result that
+  could not arrive and failed after the task's timeout and two minutes. #1342. _hc12r_
 - **Workers read a paginated API to its end when it answers with plain lists.** Such an API ends with an
   empty list, `[]`. A worker took that for a bad response, so a run whose pages were read by workers failed
   on its last page. A server that reads its own pages did not. _hc12r_

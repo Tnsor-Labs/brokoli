@@ -209,7 +209,11 @@ const executionProfile = "trusted@1"
 // fresh resolution every time (the pre-phase-2d behavior) on a store
 // that has not adopted the optional ResolvedExecutionRecordStore
 // capability yet.
-func resolveExecutionRecord(s store.Store, runID, nodeID, digest string, manifest *taskbundlev2.Manifest) (*taskbundlev2.Payload, *taskruntime.ResolvedExecutionRecord, error) {
+//
+// key is what the record is kept under, see executionRecordKey. The record of
+// a non_idempotent payload is returned and not pinned: pinning it is what
+// starts the task (claimOnlyStart), and finding it pinned means it was.
+func resolveExecutionRecord(s store.Store, runID, key, digest string, manifest *taskbundlev2.Manifest) (*taskbundlev2.Payload, *taskruntime.ResolvedExecutionRecord, error) {
 	rs, ok := s.(store.ResolvedExecutionRecordStore)
 	if !ok {
 		announceFallbackOnce(fmt.Sprintf("resolved-execution-record:%T", s),
@@ -221,7 +225,7 @@ func resolveExecutionRecord(s store.Store, runID, nodeID, digest string, manifes
 		return payload, nil, nil
 	}
 
-	pinned, err := rs.GetResolvedExecutionRecord(runID, nodeID)
+	pinned, err := rs.GetResolvedExecutionRecord(runID, key)
 	if err == nil {
 		payload, found := taskbundlev2.FindPayload(manifest, pinned.PayloadID)
 		if !found {
@@ -231,6 +235,9 @@ func resolveExecutionRecord(s store.Store, runID, nodeID, digest string, manifes
 			// back to a fresh selection, which would be exactly the
 			// determinism violation this phase exists to prevent.
 			return nil, nil, fmt.Errorf("task bundle %s: resolved execution record pins payload %q, which is not in this bundle's manifest", digest, pinned.PayloadID)
+		}
+		if payload.Effects == taskbundlev2.EffectNonIdempotent {
+			return nil, nil, fmt.Errorf("task bundle %s: %w", digest, errTaskAlreadyStarted)
 		}
 		if !taskbundlev2.PlatformMatches(payload.OS, payload.Arch) {
 			return nil, nil, fmt.Errorf(
@@ -261,7 +268,10 @@ func resolveExecutionRecord(s store.Store, runID, nodeID, digest string, manifes
 		InterfaceDigest:            manifest.InterfaceDigest,
 		ExecutionProfile:           executionProfile,
 	}
-	if _, err := rs.PutResolvedExecutionRecord(runID, nodeID, record); err != nil {
+	if payload.Effects == taskbundlev2.EffectNonIdempotent {
+		return payload, record, nil
+	}
+	if _, err := rs.PutResolvedExecutionRecord(runID, key, record); err != nil {
 		if errors.Is(err, store.ErrResolvedExecutionRecordConflict) {
 			return nil, nil, fmt.Errorf("task bundle %s: a different execution environment is already pinned for this run's node -- refusing to run (this should be impossible for one serialized attempt lineage; investigate a concurrency bug rather than retrying)", digest)
 		}
@@ -390,14 +400,15 @@ func runtimeVersionString(binPath string) (string, error) {
 // (remote) — see this file's own doc comment. runID/nodeID identify the
 // execution lineage a resolved execution record (ADR-033 section 4) is
 // pinned against.
-func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store, orgID, runID, nodeID, digest string, config, nodeInterface map[string]any, runParams map[string]string, typedParams map[string]any, input *common.DataSet, timeoutSec int, handlers taskharness.Handlers) (*common.DataSet, error) {
+func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store, orgID, runID, nodeID, instanceKey, digest string, config, nodeInterface map[string]any, runParams map[string]string, typedParams map[string]any, input *common.DataSet, timeoutSec int, handlers taskharness.Handlers) (_ *common.DataSet, err error) {
 	manifest, bundleDir, err := materializeTaskBundleV2(s, orgID, digest)
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(bundleDir)
 
-	payload, _, err := resolveExecutionRecord(s, runID, nodeID, digest, manifest)
+	recordKey := executionRecordKey(manifest, nodeID, instanceKey)
+	payload, record, err := resolveExecutionRecord(s, runID, recordKey, digest, manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -481,6 +492,29 @@ func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store,
 	// because "what may user code see" should not differ by which
 	// execution path happened to run it.
 	env := append(codeexec.WorkerEnv(), limits.Env()...)
+
+	switch payload.Effects {
+	case taskbundlev2.EffectIdempotentWithKey:
+		env = append(env, effectKeyEnv+"="+effectKey(runID, nodeID, instanceKey))
+	case taskbundlev2.EffectNonIdempotent:
+		// Last, so that whatever failed before this may be tried again.
+		if err := runCtx.Err(); err != nil {
+			return nil, err
+		}
+		if err := claimOnlyStart(s, runID, recordKey, record); err != nil {
+			return nil, fmt.Errorf("task bundle %s: %w", digest, err)
+		}
+		defer func() {
+			// The result of a task that completes when the time of its attempt
+			// is over does not count, and its node must know that it ran.
+			if err == nil {
+				err = ctx.Err()
+			}
+			if err != nil {
+				err = &startedOnceError{err}
+			}
+		}()
+	}
 
 	start := taskharness.NewStartFrame(invocationPath, resultPath, outputStagingDir)
 	result, err := taskharness.Run(runCtx, start, taskharness.Options{
@@ -722,10 +756,13 @@ func (r *Runner) runTask(ctx context.Context, node models.Node, input *common.Da
 
 	timeoutSec := configTimeout(node, 30)
 
-	if _, ok := r.store.(store.ExecutionAttemptStore); ok && r.instanceJobQueue != nil {
+	// A step of a group runs where its item does. It has no attempt of its
+	// own, which is what a worker reports to.
+	scope := itemScope(ctx)
+	if _, ok := r.store.(store.ExecutionAttemptStore); ok && r.instanceJobQueue != nil && scope == "" {
 		return r.dispatchTaskInstanceRemotely(node, digest, input, timeoutSec, attempt, "", execFencingGen)
 	}
-	return r.runTaskLocally(ctx, node, digest, input, timeoutSec)
+	return r.runTaskLocally(ctx, node, digest, input, timeoutSec, scope)
 }
 
 // taskKwargs is a task's keyword parameters: typed when the pipeline
@@ -769,11 +806,11 @@ func (r *Runner) taskParameters() (map[string]string, map[string]any) {
 }
 
 // runTaskLocally runs a task node's bundle in this process.
-func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest string, input *common.DataSet, timeoutSec int) (*common.DataSet, error) {
+func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest string, input *common.DataSet, timeoutSec int, instanceKey string) (*common.DataSet, error) {
 	runParams, typedParams := r.taskParameters()
 	limits := codeexec.Resolve(node.Config)
 	r.log(node.ID, models.LogLevelInfo, "task exec: bundle=%s %s", digest, limits)
-	return executeTaskBundle(ctx, r.store, r.taskBlobStore(), r.orgID, r.run.ID, node.ID, digest, node.Config, node.Interface, runParams, typedParams, input, timeoutSec, taskharness.Handlers{
+	return executeTaskBundle(ctx, r.store, r.taskBlobStore(), r.orgID, r.run.ID, node.ID, instanceKey, digest, node.Config, node.Interface, runParams, typedParams, input, timeoutSec, taskharness.Handlers{
 		OnLog: func(l taskharness.Log) {
 			level := models.LogLevelInfo
 			switch l.Level {
@@ -897,7 +934,11 @@ func (r *Runner) dispatchTaskInstanceRemotely(node models.Node, digest string, i
 		TypedParams:        typedParams,
 		TimeoutSeconds:     timeoutSec,
 	}
-	return r.dispatchInstanceWorkOrderRemotely(node.ID, attempt, instanceKey, execFencingGen, workOrder, timeoutSec, r.taskJobCapabilities(digest))
+	output, err := r.dispatchInstanceWorkOrderRemotely(node.ID, attempt, instanceKey, execFencingGen, workOrder, timeoutSec, r.taskJobCapabilities(digest))
+	if err != nil && r.startedOnWorker(node.ID, instanceKey, digest) {
+		err = &startedOnceError{err}
+	}
+	return output, err
 }
 
 // taskJobCapabilities reads the bundle's manifest to learn which runtime
@@ -1005,7 +1046,7 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 		}
 		input = &common.DataSet{Columns: wo.InputColumns, Rows: rows}
 	}
-	return executeTaskBundle(ctx, s, taskOutputStore(artifacts, wo, runID, nodeID), wo.OrgID, runID, nodeID, digest, wo.Config, wo.NodeInterface, wo.RunParams, wo.TypedParams, input, wo.TimeoutSeconds, taskharness.Handlers{})
+	return executeTaskBundle(ctx, s, taskOutputStore(artifacts, wo, runID, nodeID), wo.OrgID, runID, nodeID, wo.CapabilityInstance, digest, wo.Config, wo.NodeInterface, wo.RunParams, wo.TypedParams, input, wo.TimeoutSeconds, taskharness.Handlers{})
 }
 
 // taskOutputPort is one entry of a task-result-v1 candidate's outputs,
