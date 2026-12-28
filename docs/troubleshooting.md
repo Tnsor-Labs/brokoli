@@ -1,17 +1,27 @@
 # Troubleshooting
 
-This page covers the problems people most often hit when installing Brokoli, connecting it to a database or running a pipeline. For the full feature list and commands, see the [README](../README.md).
+This page covers common problems when installing Brokoli, starting the server or running a pipeline. For the full feature list and commands, see the [README](../README.md).
 
 ## The `brokoli` command is not found
 
-Install from the repository, then check that the Go bin directory is on your `PATH`:
+Install with the script from the README, then check that the install directory is on your `PATH`:
 
 ```bash
-go install github.com/Tnsor-Labs/brokoli@latest
-brokoli --help
+curl -fsSL https://raw.githubusercontent.com/Tnsor-Labs/brokoli/main/install.sh | sh
+brokoli --version
 ```
 
-If you built from a checkout instead, run the binary from that checkout and note the commit. Confirm that `go version` works in the same terminal.
+If you built from a checkout instead, run the binary from that checkout and note the commit when you ask for help.
+
+## The server does not start or the page does not load
+
+Start the server and open the address it prints:
+
+```bash
+brokoli serve
+```
+
+By default the UI and API are at http://localhost:8080. If port 8080 is already in use, choose another port with `--port`, for example `brokoli serve --port 9090`, and open that address instead. If the database file cannot be opened, check the path given with `--db` and that the directory is writable. The default database is a local SQLite file, so no database server is needed for a first run.
 
 ## A connection test fails
 
@@ -22,16 +32,8 @@ If you built from a checkout instead, run the binary from that checkout and note
 
 ## A pipeline run fails part way through
 
-Note which node failed and whether earlier nodes completed. Try the smallest pipeline that still shows the problem, ideally one source and one destination, then add nodes back until it fails again. Include the pipeline shape, the node types and the exact error, with credentials and private table contents removed.
+Use the pipeline validate, dry-run and preview commands with sample data to narrow the problem down before a full run. Note which node failed and whether earlier nodes completed, and check the logs and per-node run stats for the failing node. Try the smallest pipeline that still shows the problem, then add nodes back until it fails again. Include the pipeline shape, the node types and the exact error, with credentials and private table contents removed.
 
 ## Data lands in the wrong shape
 
-Check the mapping and transformation nodes before blaming the destination. Note the source column types, the destination column types and one example row with private values replaced. If a quality check rejected the data, include the check name and the reason it printed.
-
-## The embedded UI does not load
-
-Brokoli ships as one binary with the UI embedded, so there is no separate frontend to start. Confirm that the binary is running, note the address it printed and try that address in a fresh browser window. Include your browser name and version and any browser console error, with private details removed.
-
-## Still stuck
-
-Open an issue with your operating system, Go version, Brokoli version or commit, the database type, what you expected, what happened instead and the steps that reproduce it. For security problems, follow [SECURITY.md](../SECURITY.md). To contribute, read [CONTRIBUTING.md](../CONTRIBUTING.md).
+Check the mapping and transformation nodes before blaming the destination. Note the source column types, the destination column types and one example row with private values replaced. If a quality check rejected the data, include the check name and the reason it reported.
