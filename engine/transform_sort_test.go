@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"math/rand"
+	"strings"
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -66,12 +67,12 @@ func TestSortIsStable(t *testing.T) {
 	if err := ApplyTransforms([]TransformRule{{Type: "sort", Columns: []string{"v"}, Ascending: true}}, ds); err != nil {
 		t.Fatal(err)
 	}
-	var ids string
+	var ids strings.Builder
 	for _, r := range ds.Rows {
-		ids += r["id"].(string)
+		ids.WriteString(r["id"].(string))
 	}
-	if ids != "cabd" {
-		t.Errorf("order = %s, want cabd: rows with equal keys must keep their order", ids)
+	if ids.String() != "cabd" {
+		t.Errorf("order = %s, want cabd: rows with equal keys must keep their order", ids.String())
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,12 +68,12 @@ func TestARunDoesNotWaitForAllOfAnotherTenant(t *testing.T) {
 		started = append(started, runs...)
 	}
 	slices.SortFunc(started, func(x, y models.Run) int { return x.StartedAt.Compare(*y.StartedAt) })
-	var order string
+	var order strings.Builder
 	for _, run := range started {
-		order += run.PipelineID
+		order.WriteString(run.PipelineID)
 	}
-	if order != "abaaa" {
-		t.Errorf("order %s, want b second", order)
+	if order.String() != "abaaa" {
+		t.Errorf("order %s, want b second", order.String())
 	}
 	if n := eng.slots.InUse(); n != 0 {
 		t.Errorf("%d slots are not given back", n)

@@ -326,7 +326,7 @@ func TestTaskNodeRemoteDispatch_NodePayloadSucceeds(t *testing.T) {
 // narrower, direct test of the executeInstanceJobContext routing itself
 // (bypassing the dispatcher side entirely) -- constructs a RunJob by
 // hand and confirms the shared-store worker loop reaches
-// ExecuteTaskWorkOrderContext, not ExecuteInstanceWorkOrderContext's
+// ExecuteTaskWorkOrderContext, not ExecuteInstanceWorkOrderResolving's
 // generic "unsupported node type" refusal.
 func TestExecuteInstanceJobContext_RoutesTaskNodesToTheTaskExecutor(t *testing.T) {
 	skipIfNoPython3(t)

@@ -205,14 +205,14 @@ func ParseRef(ref string) (Ref, error) {
 	}
 	body := strings.TrimPrefix(ref, Scheme+"://")
 	var r Ref
-	if i := strings.IndexByte(body, '#'); i >= 0 {
-		r.Field, body = body[i+1:], body[:i]
+	if before, after, ok := strings.Cut(body, "#"); ok {
+		r.Field, body = after, before
 		if r.Field == "" {
 			return Ref{}, fmt.Errorf("%s: an empty #field; remove the '#' or name the field", ref)
 		}
 	}
-	if i := strings.IndexByte(body, '?'); i >= 0 {
-		q, err := url.ParseQuery(body[i+1:])
+	if before, after, ok := strings.Cut(body, "?"); ok {
+		q, err := url.ParseQuery(after)
 		if err != nil {
 			return Ref{}, fmt.Errorf("%s: %v", ref, err)
 		}
@@ -221,7 +221,7 @@ func ParseRef(ref string) (Ref, error) {
 				return Ref{}, fmt.Errorf("%s: unknown option %q (only ?version= is supported)", ref, k)
 			}
 		}
-		r.Version, body = q.Get("version"), body[:i]
+		r.Version, body = q.Get("version"), before
 	}
 	store, path, ok := strings.Cut(body, "/")
 	if !ok || strings.Trim(path, "/") == "" {

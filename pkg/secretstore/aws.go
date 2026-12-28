@@ -246,7 +246,7 @@ func flatFields(obj map[string]any) (map[string][]byte, bool) {
 		case string:
 			fields[k] = []byte(t)
 		case float64, bool:
-			fields[k] = []byte(fmt.Sprint(t))
+			fields[k] = fmt.Append(nil, t)
 		default:
 			return nil, false
 		}

@@ -225,7 +225,7 @@ func TestATaskThatIsCancelledIsNotOutOfTime(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() {
 		defer cancel()
-		for i := 0; i < 1000; i++ {
+		for range 1000 {
 			if _, err := os.Stat(b.started); err == nil {
 				return
 			}

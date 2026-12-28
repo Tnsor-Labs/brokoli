@@ -70,13 +70,13 @@ func TestDedupPolicyOnEveryUpsert(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer rows.Close()
-				var got string
+				var got strings.Builder
 				for rows.Next() {
 					var v string
 					if err := rows.Scan(&v); err != nil {
 						t.Fatal(err)
 					}
-					got += v
+					got.WriteString(v)
 				}
 				expected := want + "nx"
 				switch {
@@ -85,8 +85,8 @@ func TestDedupPolicyOnEveryUpsert(t *testing.T) {
 				case c.create:
 					expected = want + "x"
 				}
-				if got != expected {
-					t.Errorf("the table has %q, want %q", got, expected)
+				if got.String() != expected {
+					t.Errorf("the table has %q, want %q", got.String(), expected)
 				}
 			})
 		}

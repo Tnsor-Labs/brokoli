@@ -36,7 +36,7 @@
 //     "collection" type in the engine; ordinary edge-resolved
 //     *common.DataSet rows ARE the items),
 //  2. executes the task script once per item (fanOut and runMappedItem), in
-//     the code node's subprocess bridge (ExecuteCodeNode,
+//     the code node's subprocess bridge (ExecuteCodeNodeContext,
 //     engine/codenode.go) or on a remote worker,
 //  3. combines the per-item results into that one output dataset via
 //     combineExpansionResults, which reuses UnionDatasets (#34) once

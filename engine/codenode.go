@@ -63,13 +63,9 @@ func parseCodeOutput(printed []byte) (*common.DataSet, error) {
 // a file.
 const fileModeThreshold = 10000
 
-// ExecuteCodeNode runs a script over the input and returns its output and what
-// it printed on stderr.
-func ExecuteCodeNode(script string, input *common.DataSet, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int) (*common.DataSet, string, error) {
-	return ExecuteCodeNodeContext(context.Background(), script, input, nodeConfig, runParams, taskParams, timeoutSec)
-}
-
-// ExecuteCodeNodeContext is ExecuteCodeNode with caller-controlled cancellation.
+// ExecuteCodeNodeContext runs a script over the input and returns its output and
+// what it printed on stderr.
+//
 // The context is combined with the node's own timeout so remote workers can
 // terminate an in-flight code WorkOrder when its run is cancelled.
 func ExecuteCodeNodeContext(parent context.Context, script string, input *common.DataSet, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int) (*common.DataSet, string, error) {

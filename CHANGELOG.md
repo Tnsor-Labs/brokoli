@@ -34,6 +34,7 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **An API token that was never used has no `last_used_at`.** Its JSON said that it was used in the year 1. _hc12r_
 - **A CSV with one column keeps its empty rows.** A row whose only value was null or empty text became a blank line, which readers
   skip: of four rows written, two could come back. It is written as `""` now. _hc12r_
 - **A plugin that leaves a process behind no longer holds up its step.** When a plugin had ended, but something that it had started

@@ -16,7 +16,7 @@ package engine
 // fields for local execution; ExecuteTaskWorkOrderContext supplies them
 // from an extensions.InstanceWorkOrder for remote execution — "how do I
 // actually run a task bundle" is answered once, not once per transport,
-// the same discipline ExecuteInstanceWorkOrderContext's own doc comment
+// the same discipline ExecuteInstanceWorkOrderResolving's own doc comment
 // states for code/source_api.
 //
 // Trusted isolation profile only, per this ADR's own OSS scoping
@@ -308,10 +308,10 @@ func computeExecutionEnvironmentDigest(payload *taskbundlev2.Payload, manifest *
 			}
 		}
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf(
+	sum := sha256.Sum256(fmt.Appendf(nil,
 		"adapter=%s;adapter_version=%s;runtime=%s;runtime_version=%s;os=%s;arch=%s;dependency_lock_sha256=%s",
 		rt.adapter, rt.adapterVersion, payload.Runtime, rt.fullVersion, runtime.GOOS, runtime.GOARCH, depLockDigest,
-	)))
+	))
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
@@ -1067,15 +1067,15 @@ func (r *Runner) taskJobCapabilities(digest string) []string {
 
 // ExecuteTaskWorkOrderContext runs a task-node WorkOrder's actual work --
 // the worker-side half of remote task-node dispatch. Unlike
-// ExecuteInstanceWorkOrderContext (code/source_api, which carry their
+// ExecuteInstanceWorkOrderResolving (code/source_api, which carry their
 // work inline and need no store), a task node's work is "go fetch this
 // bundle and run it," so this function takes an explicit store rather
-// than growing ExecuteInstanceWorkOrderContext's own signature -- doing
+// than growing ExecuteInstanceWorkOrderResolving's own signature -- doing
 // that would ripple to every existing caller of that function (the
 // enterprise WorkPool worker included) for a capability only the
 // shared-store worker path (engine/instance_worker.go's
 // executeInstanceJobContext) can support today. A caller without a
-// store-aware dispatch loop yet (calling ExecuteInstanceWorkOrderContext
+// store-aware dispatch loop yet (calling ExecuteInstanceWorkOrderResolving
 // directly) still gets today's "unsupported node type" refusal for task
 // nodes, exactly like task_bundle/1 code nodes already do on that same
 // path -- this function is the new, additional capability a dispatch

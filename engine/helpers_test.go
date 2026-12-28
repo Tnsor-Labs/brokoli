@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -60,4 +61,31 @@ func arrowIPCFromRows(columns []string, rows []common.DataRow) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// What follows calls the engine without a context, or with the defaults of a
+// setting that a test does not care about.
+
+func QueryDatabase(uri, query string, args ...any) (*common.DataSet, error) {
+	return QueryDatabaseContext(context.Background(), uri, query, args...)
+}
+
+func StreamQueryDatabase(ctx context.Context, uri, query string, batchSize int, emit func(*common.DataSet) error) ([]string, int64, error) {
+	return streamQueryDatabase(ctx, uri, query, nil, batchSize, emit)
+}
+
+func ExecuteSQL(uri, sqlStatements string) (int64, error) {
+	return ExecuteSQLContext(context.Background(), uri, sqlStatements)
+}
+
+func ExecuteCodeNode(script string, input *common.DataSet, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int) (*common.DataSet, string, error) {
+	return ExecuteCodeNodeContext(context.Background(), script, input, nodeConfig, runParams, taskParams, timeoutSec)
+}
+
+func ExecuteInstanceWorkOrder(wo *extensions.InstanceWorkOrder) (*common.DataSet, error) {
+	return ExecuteInstanceWorkOrderResolving(context.Background(), wo, nil)
+}
+
+func JoinDatasets(left, right *common.DataSet, leftKey, rightKey string, joinType JoinType) (*common.DataSet, error) {
+	return JoinDatasetsWithOptions(left, right, leftKey, rightKey, joinType, JoinOptions{CollisionPolicy: JoinCollisionPrefix})
 }

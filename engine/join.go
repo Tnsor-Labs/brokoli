@@ -118,16 +118,8 @@ func planJoinColumns(leftColumns, rightColumns []string, leftKey, rightKey strin
 	return outColumns, rightOutputNames, nil
 }
 
-// JoinDatasets merges two datasets on a key column.
-func JoinDatasets(left, right *common.DataSet, leftKey, rightKey string, joinType JoinType) (*common.DataSet, error) {
-	return JoinDatasetsWithOptions(left, right, leftKey, rightKey, joinType, JoinOptions{
-		CollisionPolicy: JoinCollisionPrefix,
-	})
-}
-
 // JoinDatasetsWithOptions merges two datasets and applies an explicit output
-// collision policy. JoinDatasets remains the legacy entry point and selects
-// prefix behavior so persisted pipelines keep their existing schema.
+// collision policy.
 func JoinDatasetsWithOptions(left, right *common.DataSet, leftKey, rightKey string, joinType JoinType, options JoinOptions) (*common.DataSet, error) {
 	if left == nil || right == nil {
 		return nil, fmt.Errorf("join requires two input datasets")
