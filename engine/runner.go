@@ -270,7 +270,7 @@ type nodeExecutionResult struct {
 	pushedAbsorbed []string
 	// inputRead is the input of a node that was offered a table reference
 	// and could not use it, once its rows had been read.
-	inputRead *common.DataSet
+	inputRead *nodeInputs
 	// outputSchema is what this node could say about its output columns'
 	// real types (#363). Nil is the normal answer -- most nodes cannot
 	// say, and a consumer that gets nothing infers, as it always did.

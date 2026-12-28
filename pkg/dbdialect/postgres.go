@@ -1,6 +1,7 @@
 package dbdialect
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -93,6 +94,24 @@ func (p postgres) ReadsCharsSQL(chars string) string {
 
 func (postgres) JoinTextSQL(parts []string) string {
 	return "(" + strings.Join(parts, " || ") + ")"
+}
+
+// OutOfRange matches numeric_value_out_of_range. PostgreSQL reports a result too
+// close to zero with it as well.
+func (postgres) OutOfRange(err error) bool {
+	failed, ok := errors.AsType[interface {
+		error
+		SQLState() string
+	}](err)
+	return ok && failed.SQLState() == "22003"
+}
+
+func (postgres) FiniteSQL(expr string) string {
+	return "ABS(" + expr + ") < CAST('Infinity' AS DOUBLE PRECISION)" // which NaN is above
+}
+
+func (postgres) NotNaNSQL(expr string) string {
+	return expr + " < CAST('NaN' AS DOUBLE PRECISION)"
 }
 
 func (postgres) TextLengthSQL(expr string) string { return "CHAR_LENGTH(" + expr + ")" }

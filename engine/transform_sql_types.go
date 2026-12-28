@@ -31,12 +31,15 @@ const (
 	// kindDecimal is a kindNumeric column declared with at most
 	// maxDecimalDigits digits, before the point and after it.
 	kindDecimal = kindDouble + 1
+
+	// kindLargeDecimal is any other NUMERIC or DECIMAL column.
+	kindLargeDecimal = kindDouble + 2
 )
 
 const maxDecimalDigits = 38
 
 func (k sqlColumnKind) numeric() bool {
-	return k == kindDecimal || dbdialect.ColumnKind(k).Numeric()
+	return k == kindDecimal || k == kindLargeDecimal || dbdialect.ColumnKind(k).Numeric()
 }
 
 // describeQueryColumns asks the server what a query's columns are without
@@ -50,9 +53,11 @@ func describeQueryColumns(ctx context.Context, uri, query string, d dbdialect.Di
 	out := make(map[string]sqlColumnKind, len(types))
 	for _, ct := range types {
 		kind := sqlColumnKind(d.ClassifyType(ct.DatabaseTypeName()))
-		if precision, scale, ok := ct.DecimalSize(); ok && kind == kindNumeric &&
-			precision <= maxDecimalDigits && scale >= 0 && scale <= maxDecimalDigits {
-			kind = kindDecimal
+		if isExactNumeric(ct.DatabaseTypeName()) {
+			kind = kindLargeDecimal
+			if precision, scale, ok := ct.DecimalSize(); ok && precision <= maxDecimalDigits && scale >= 0 && scale <= maxDecimalDigits {
+				kind = kindDecimal
+			}
 		}
 		out[ct.Name()] = kind
 	}

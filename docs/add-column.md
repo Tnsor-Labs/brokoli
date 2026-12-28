@@ -150,9 +150,8 @@ not have to leave it: the whole transform becomes part of one
 `INSERT ... SELECT`, and the run's log says "the engine moved no rows".
 
 An expression can be part of that when it uses only `+`, `-`, `*`, `/`, `abs`,
-`ceil`, `floor`, `coalesce`, `if` and parentheses, on numbers, on whole number
-columns, and on decimal columns declared with at most 38 digits, such as
-`numeric(12, 2)`. `%` can be part of it as well, on PostgreSQL only between
+`ceil`, `floor`, `coalesce`, `if` and parentheses, on numbers and on columns of
+whole numbers, `numeric` and `double precision`. Not on a `real` column. `%` can be part of it as well, on PostgreSQL only between
 whole numbers: `id % 10`, but not `price % 1`. The condition of an `if` can compare such numbers, ask
 whether one is null, and use `and`, `or` and `not`. On PostgreSQL 12 or newer,
 `round` can be part of it too, with a fixed number of places from 0 to 15. The
@@ -174,6 +173,12 @@ Text columns and quoted text can be part of it as well:
 
 A comparison with text that looks like a number stays in the engine, because
 `'10'` equals `'10.0'` there and not in a database.
+
+A database fails the statement when a result is larger than a `double precision`
+can hold, where the engine makes that one value null. Nothing is written then,
+and the engine does the work of all these nodes from the source. The run's log
+has a warning that says so. It can only happen with a `double precision` column
+or a `numeric` one without a declared size.
 
 A result that is true or false is not part of it, and neither is a filter on a
 column that `coalesce` or `if` took from a number column as it is. A transform

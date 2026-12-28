@@ -17,39 +17,46 @@ import (
 // operation on two of them has one correctly rounded result. What differs is
 // what they do beyond the range of a double: the engine makes the result
 // null, and PostgreSQL and MySQL fail the statement, PostgreSQL also for a
-// result too close to zero. So an expression is compiled only when no row can
-// take it there, which is known for whole numbers and for decimals of
-// declared precision, and not for a column of doubles.
+// result too close to zero. For whole numbers and decimals of declared
+// precision it is known before that no row can take an expression there, and
+// one that a row could take there is not compiled. For other columns it shows
+// when the statement runs, and the engine then does the work (refusedBy).
 type sqlNumber struct {
 	expr string
 	span numberSpan
+	any  bool // it can be of any size, and span says nothing
 	own  bool // it can be a column's own value, which the engine passes on in its own type
-	nan  bool // it can be NaN
+	wild bool // it can be NaN or infinite
 
 	// whole is the value as the database's own whole number, which is what the
 	// engine has. It is empty for a number that the engine has as a double.
 	whole string
 }
 
-// Every number that compiles is well inside these two.
-const aboveAll, belowAll = "1e305", "-1e305"
-
-// value is n as an operand of arithmetic. PostgreSQL's numeric can be NaN,
-// which it sorts above every number. The engine gives null for it.
-func (n sqlNumber) value() string {
-	if !n.nan {
+// value is n as an operand of arithmetic, which gives null for NaN and for an
+// infinity.
+func (n sqlNumber) value(s sqlScope) string {
+	if !n.wild {
 		return n.expr
 	}
-	return "CASE WHEN " + n.expr + " < " + aboveAll + " THEN " + n.expr + " END"
+	return "CASE WHEN " + s.doubles().FiniteSQL(n.expr) + " THEN " + n.expr + " END"
 }
 
-// ordered is n as one side of a comparison, where the engine has a NaN below
-// every number.
-func (n sqlNumber) ordered() string {
-	if !n.nan {
+// divisor is n as what is divided by. Dividing by an infinity gives 0.
+func (n sqlNumber) divisor(s sqlScope) string {
+	if !n.wild {
 		return n.expr
 	}
-	return "CASE WHEN " + n.expr + " < " + aboveAll + " THEN " + n.expr + " WHEN " + n.expr + " IS NOT NULL THEN " + belowAll + " END"
+	return "CASE WHEN " + s.doubles().NotNaNSQL(n.expr) + " THEN " + n.expr + " END"
+}
+
+// ordered is n as one side of a comparison where a side can be NaN. The engine
+// has that below every number and the database above them.
+func (n sqlNumber) ordered(s sqlScope) string {
+	if !n.wild {
+		return "(CASE WHEN " + n.expr + " IS NOT NULL THEN 1 END, " + n.expr + ")"
+	}
+	return "(CASE WHEN " + s.doubles().NotNaNSQL(n.expr) + " THEN 1 WHEN " + n.expr + " IS NOT NULL THEN 0 END, " + n.expr + ")"
 }
 
 // numberSpan bounds what an expression can be, in powers of two: its values
@@ -69,7 +76,7 @@ const doubleDigits = 53
 const maxCompiledExpression = 8 << 10
 
 // spanOf is what a column of a kind can hold. ok is false for one that can
-// hold any double.
+// hold a number of any size.
 func spanOf(kind sqlColumnKind) (numberSpan, bool) {
 	switch kind {
 	case kindInteger:
@@ -117,6 +124,16 @@ type sqlScope struct {
 	require func(query string)
 }
 
+// doubles is what the database does with doubles of any size, or nil when that
+// is not known.
+func (s sqlScope) doubles() dbdialect.Doubles {
+	d, _ := s.Dialect.(dbdialect.Doubles)
+	return d
+}
+
+// canBeNaN reports whether the database's doubles can be NaN or infinite.
+func (s sqlScope) canBeNaN() bool { return s.doubles() != nil && s.doubles().FiniteSQL("x") != "" }
+
 type sqlForm func(s sqlScope) (sqlNumber, bool)
 
 func (f sqlForm) render(s sqlScope) (sqlNumber, bool) {
@@ -134,15 +151,19 @@ func columnSQL(name string) sqlForm {
 			n.expr = ref.Ident
 			return n, true
 		}
-		span, ok := spanOf(ref.Kind)
-		if !ok {
-			return sqlNumber{}, false
-		}
-		n := sqlNumber{expr: s.CastToFloat(ref.Ident), span: span, own: true, nan: ref.Kind == kindDecimal}
-		if ref.Kind == kindInteger {
+		n := sqlNumber{expr: s.CastToFloat(ref.Ident), own: true}
+		switch ref.Kind {
+		case kindInteger:
 			n.whole = ref.Ident
+		case kindDecimal:
+			n.wild = s.canBeNaN()
+		case kindDouble, kindLargeDecimal:
+			n.any, n.wild, n.own = true, s.canBeNaN(), ref.Kind != kindDouble
+			return n, s.doubles() != nil
 		}
-		return n, true
+		var ok bool
+		n.span, ok = spanOf(ref.Kind)
+		return n, ok
 	}
 }
 
@@ -176,7 +197,7 @@ func arithmeticSQL(op string, left, right sqlForm) sqlForm {
 			return r, false
 		}
 		var span numberSpan
-		divisor := r.value()
+		divisor := r.value(s)
 		switch op {
 		case "%":
 			return remainderSQL(s, l, r)
@@ -184,13 +205,13 @@ func arithmeticSQL(op string, left, right sqlForm) sqlForm {
 			span = numberSpan{high: l.span.high + r.span.high, low: l.span.low + r.span.low}
 		case "/":
 			// The engine gives null for a division by zero, the database fails.
-			divisor = "NULLIF(" + divisor + ", 0)"
+			divisor = "NULLIF(" + r.divisor(s) + ", 0)"
 			span = numberSpan{high: l.span.high - r.span.low, low: l.span.low - r.span.high - doubleDigits}
 		default:
 			span = numberSpan{high: max(l.span.high, r.span.high) + 1, low: min(l.span.low, r.span.low)}
 		}
-		return sqlNumber{expr: "(" + l.value() + " " + op + " " + divisor + ")", span: span},
-			span.fits() && len(l.expr)+len(r.expr) <= maxCompiledExpression
+		n := sqlNumber{expr: "(" + l.value(s) + " " + op + " " + divisor + ")", span: span, any: l.any || r.any}
+		return n, (n.any || span.fits()) && len(l.expr)+len(r.expr) <= maxCompiledExpression
 	}
 }
 
@@ -200,12 +221,13 @@ func remainderSQL(s sqlScope, l, r sqlNumber) (sqlNumber, bool) {
 		return sqlNumber{}, false
 	}
 	span := numberSpan{high: min(l.span.high, r.span.high), low: min(l.span.low, r.span.low)}
+	unknown := l.any || r.any
 	wholeBits := 0
-	if span.low >= 0 {
+	if span.low >= 0 && !unknown {
 		wholeBits = max(l.span.high, r.span.high, 1)
 	}
-	expr, ok := divider.RemainderSQL(l.value(), r.value(), wholeBits)
-	return sqlNumber{expr: expr, span: span}, ok && len(expr) <= maxCompiledExpression
+	expr, ok := divider.RemainderSQL(l.value(s), r.value(s), wholeBits)
+	return sqlNumber{expr: expr, span: span, any: unknown}, ok && len(expr) <= maxCompiledExpression
 }
 
 // numberFunctionSQL is the SQL of ABS, CEIL and FLOOR. All three give a double
@@ -225,7 +247,7 @@ func numberFunctionSQL(name string) func(args []expressionNode) sqlForm {
 				// A whole number, and 1 or -1 for a value next to zero.
 				span = numberSpan{high: max(span.high, 0), low: max(span.low, 0)}
 			}
-			return sqlNumber{expr: name + "(" + n.value() + ")", span: span}, true
+			return sqlNumber{expr: name + "(" + n.value(s) + ")", span: span, any: n.any}, true
 		}
 	}
 }
@@ -259,11 +281,11 @@ func roundSQL(args []expressionNode) sqlForm {
 			return sqlNumber{}, false
 		}
 		n, ok := number(s)
-		if !ok || n.span.high+shift > maxSpan || len(n.expr) > maxCompiledExpression {
+		if !ok || !n.any && n.span.high+shift > maxSpan || len(n.expr) > maxCompiledExpression {
 			return n, false
 		}
 		s.require(decimals.KeepsDoublesSQL())
-		x := n.value()
+		x := n.value(s)
 		moved := x
 		if places > 0 {
 			moved = s.CastToFloat(fmt.Sprintf("%s * 1e%d", decimals.DoubleToDecimal(x), places))
@@ -273,6 +295,7 @@ func roundSQL(args []expressionNode) sqlForm {
 		return sqlNumber{
 			expr: "CASE WHEN ABS(" + x + ") >= " + whole + " THEN " + x + " ELSE " + rounded + " END",
 			span: numberSpan{high: max(n.span.high, 0) + 1, low: -shift - doubleDigits},
+			any:  n.any,
 		}, true
 	}
 }
@@ -331,7 +354,7 @@ func (c sqlChoice) number() sqlForm {
 		chosen.expr, ok = c.render(s, func(node expressionNode) (string, bool) {
 			n, ok := node.sql.render(s)
 			chosen.span = numberSpan{high: max(chosen.span.high, n.span.high), low: min(chosen.span.low, n.span.low)}
-			chosen.own, chosen.nan = chosen.own || n.own, chosen.nan || n.nan
+			chosen.any, chosen.own, chosen.wild = chosen.any || n.any, chosen.own || n.own, chosen.wild || n.wild
 			return n.expr, ok
 		})
 		return chosen, ok
@@ -401,7 +424,10 @@ func compareSQL(op string, left, right expressionNode) sqlCondition {
 		l, lok := left.sql.render(s)
 		r, rok := right.sql.render(s)
 		if lok && rok {
-			return "(" + l.ordered() + " " + op + " " + r.ordered() + ")", len(l.expr)+len(r.expr) <= maxCompiledExpression
+			if !l.wild && !r.wild {
+				return "(" + l.expr + " " + op + " " + r.expr + ")", len(l.expr)+len(r.expr) <= maxCompiledExpression
+			}
+			return "(" + l.ordered(s) + " " + op + " " + r.ordered(s) + ")", len(l.expr)+len(r.expr) <= maxCompiledExpression
 		}
 		return equalTextSQL(s, op, left, right)
 	}

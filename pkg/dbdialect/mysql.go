@@ -1,6 +1,7 @@
 package dbdialect
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -116,6 +117,16 @@ func (mysqld) CastToFloat(expr string) string {
 func (mysqld) ByteOrderedText(expr string) string {
 	return "CAST(CONVERT(" + expr + " USING utf8mb4) AS BINARY)"
 }
+
+// OutOfRange matches ER_DATA_OUT_OF_RANGE.
+func (mysqld) OutOfRange(err error) bool {
+	failed, ok := errors.AsType[*gomysql.MySQLError](err)
+	return ok && failed.Number == 1690
+}
+
+// A MySQL double cannot be NaN or infinite.
+func (mysqld) FiniteSQL(string) string { return "" }
+func (mysqld) NotNaNSQL(string) string { return "" }
 
 func (mysqld) TextLengthSQL(expr string) string { return "CHAR_LENGTH(" + expr + ")" }
 

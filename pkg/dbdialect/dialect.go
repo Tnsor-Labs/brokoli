@@ -159,6 +159,19 @@ type TextJoiner interface {
 	JoinTextSQL(parts []string) string
 }
 
+// Doubles is an optional capability: computing with doubles whose size is not
+// known. A result past the largest one fails the statement, where the engine
+// has null, so whoever runs one has to be ready to do the work in the engine.
+type Doubles interface {
+	// OutOfRange reports whether a statement failed for such a result.
+	OutOfRange(err error) bool
+
+	// FiniteSQL and NotNaNSQL are conditions on a double, and empty for a
+	// backend whose doubles are always numbers. FiniteSQL is not true for NaN.
+	FiniteSQL(expr string) string
+	NotNaNSQL(expr string) string
+}
+
 // TextMeasurer is an optional capability: the number of characters in a text,
 // which the engine counts as Unicode code points. A backend without it counts
 // in the engine.

@@ -254,8 +254,7 @@ var prefixDiffCorpus = []prefixDiffCase{
 	{
 		name:     "add_column on a decimal",
 		rules:    []TransformRule{{Type: "add_column", Name: "n", Expression: "amount * 2 + id"}},
-		compiled: map[string]bool{"default": true, "postgres": false},
-		why:      because("this numeric has no declared precision, so it can hold a number no double can, on which the cast fails"),
+		compiled: yes(),
 	},
 	{name: "add_column, renames, filters and a drop in turn", rules: []TransformRule{
 		{Type: "rename_columns", Mapping: map[string]string{"id": "n"}},

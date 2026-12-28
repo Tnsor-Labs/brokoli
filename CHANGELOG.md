@@ -11,6 +11,15 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Changed
+
+- **Calculations on `double precision` columns run in the database.** So do those on `numeric` columns
+  without a declared size. One of them in an `add_column` was enough to move every row through the engine,
+  also between two tables on the same PostgreSQL or MySQL server. When a result is larger than the
+  database can hold, the engine does the work, with a warning in the run's log. #331. _hc12r_
+- **Rows that a dbt node leaves in the database are read a batch at a time** by a node on another server
+  that can work that way. They were read into memory. #331. _hc12r_
+
 ## [0.35.1] - 2026-12-28
 
 ### Added
