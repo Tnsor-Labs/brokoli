@@ -36,6 +36,14 @@ reconstruct from git archaeology.
   retried, and a run that is resumed by hand starts the task again. #1337. _hc12r_
 - **A task in a mapped group finishes when workers are configured.** Its items waited for a result that
   could not arrive and failed after the task's timeout and two minutes. #1342. _hc12r_
+- **A rename in a streamed transform changed what the other readers of its input got.** When a transform
+  node read a large dataset batch by batch, its rules also changed the list of columns of the node before
+  it. Another node that read the same output then looked for columns that were not there. It wrote rows
+  without values, under the wrong names, and the run ended as a success. _hc12r_
+- **Renaming columns to each other's names lost one of them.** With `a` to `b` and `b` to `a` in one
+  `rename_columns` rule, or a chain such as `a` to `b` and `b` to `c`, a value was dropped, and which one
+  differed from row to row. A column that was renamed to its own name disappeared. All the names of a
+  rule now change at once. _hc12r_
 - **Workers read a paginated API to its end when it answers with plain lists.** Such an API ends with an
   empty list, `[]`. A worker took that for a bad response, so a run whose pages were read by workers failed
   on its last page. A server that reads its own pages did not. _hc12r_
