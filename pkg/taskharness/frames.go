@@ -13,6 +13,8 @@
 // process speaks at most one of the two protocols.
 package taskharness
 
+import "io"
+
 // Protocol is the only protocol name a v1 harness handshake accepts.
 const Protocol = "brokoli.task-runtime/v1"
 
@@ -139,4 +141,8 @@ type Handlers struct {
 	OnProgress func(Progress)
 	OnWarning  func(Warning)
 	OnMetric   func(Metric)
+	// Stderr receives what the harness writes to its standard error, which is
+	// also where a harness sends what its task prints. It is written to while
+	// the other handlers are called, and no more once Run has returned.
+	Stderr io.Writer
 }

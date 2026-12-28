@@ -132,7 +132,7 @@ func TestRunBashLongLinesDoNotHang(t *testing.T) {
 	logs := bashLogMessages(t, r)
 	var long, tail bool
 	for _, line := range logs {
-		if strings.HasSuffix(line, "[line truncated]") && len(line) < bashMaxLineBytes+100 {
+		if strings.HasSuffix(line, "[line truncated]") && len(line) < maxOutputLineBytes+100 {
 			long = true
 		}
 		if line == "[bash] tail" {
@@ -148,9 +148,9 @@ func TestRunBashLogIsBounded(t *testing.T) {
 	requireBash(t)
 	workDir := t.TempDir()
 	t.Setenv("BROKOLI_DATA_DIRS", workDir)
-	prev := bashMaxLogLines
-	bashMaxLogLines = 5
-	t.Cleanup(func() { bashMaxLogLines = prev })
+	prev := maxOutputLogLines
+	maxOutputLogLines = 5
+	t.Cleanup(func() { maxOutputLogLines = prev })
 	r := newUnitTestRunner(t)
 	if _, err := r.runBash(context.Background(), bashTestNode("seq 1 50", workDir), nil); err != nil {
 		t.Fatalf("runBash: %v", err)

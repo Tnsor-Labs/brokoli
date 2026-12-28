@@ -51,8 +51,14 @@ const PROTOCOL = "brokoli.task-runtime/v1";
 const ADAPTER = "brokoli-node-taskharness";
 const ADAPTER_VERSION = "0.1.0";
 
+// stdout is for the frames. What the task prints with console.log or writes to
+// process.stdout goes to stderr. Node has no way to do the same for a child
+// process that inherits stdout.
+const writeFrame = process.stdout.write.bind(process.stdout);
+process.stdout.write = process.stderr.write.bind(process.stderr);
+
 function emit(frame) {
-  process.stdout.write(JSON.stringify(frame) + "\n");
+  writeFrame(JSON.stringify(frame) + "\n");
 }
 
 function fail(category, code, message, retryable = false) {

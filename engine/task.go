@@ -810,6 +810,12 @@ func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest st
 	runParams, typedParams := r.taskParameters()
 	limits := codeexec.Resolve(node.Config)
 	r.log(node.ID, models.LogLevelInfo, "task exec: bundle=%s %s", digest, limits)
+	budget := &logBudget{remaining: maxOutputLogLines}
+	printed := &lineWriter{emit: func(line string) { r.logOutputLine(node.ID, models.LogLevelInfo, "task", line, budget) }}
+	defer func() {
+		printed.flush()
+		r.logDroppedLines(node.ID, budget)
+	}()
 	return executeTaskBundle(ctx, r.store, r.taskBlobStore(), r.orgID, r.run.ID, node.ID, instanceKey, digest, node.Config, node.Interface, runParams, typedParams, input, timeoutSec, taskharness.Handlers{
 		OnLog: func(l taskharness.Log) {
 			level := models.LogLevelInfo
@@ -824,6 +830,7 @@ func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest st
 		OnProgress: func(p taskharness.Progress) {
 			r.log(node.ID, models.LogLevelInfo, "progress: %v", p.Completed)
 		},
+		Stderr: printed,
 	})
 }
 

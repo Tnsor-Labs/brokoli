@@ -20,6 +20,13 @@ reconstruct from git archaeology.
 - **Rows that a dbt node leaves in the database are read a batch at a time** by a node on another server
   that can work that way. They were read into memory. #331. _hc12r_
 
+### Fixed
+
+- **A task may print.** A `task` step in Python, TypeScript or Java failed with "frame is not valid JSON" as soon as its code
+  printed a line, because the step's own messages go over the same output. What it prints is in the run's log now, up to 10,000
+  lines for a step, and so is what it writes to its standard error, which was only shown when the step crashed. On a remote worker
+  it is not logged yet. A child process that a TypeScript or Java task starts with its own output passed on still breaks the step. #1358. _hc12r_
+
 ## [0.35.1] - 2026-12-28
 
 ### Added

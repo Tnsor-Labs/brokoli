@@ -28,10 +28,14 @@ two, determined by which node kind it was launched to execute.
 
 ## stdout ownership
 
-Before loading user modules, a managed harness (Python/Node adapter)
-redirects user `stdout`/`stderr` to structured `log` events; the
-protocol's own frames travel on a private descriptor the user code never
-touches. A direct native/container task that speaks the protocol itself
+Before loading user modules, a managed harness (Python, Node or JVM
+adapter) keeps `stdout` for the protocol's own frames and points the user's
+at `stderr`. The worker reads `stderr` line by line and logs each as an
+`info` event of the attempt, which also holds for what a runtime writes
+there as it crashes. In Python this covers the processes a task starts,
+because the harness moves the frames to a private descriptor. Node and the
+JVM cannot do that: a child process that inherits `stdout` there still
+writes between the frames, so a task gives it another output. A direct native/container task that speaks the protocol itself
 must reserve stdout for protocol frames and use stderr or explicit `log`
 events for anything else — corrupting stdout with unstructured output is
 that task's own protocol failure, not something the worker recovers from.
