@@ -33,6 +33,8 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A CSV with one column keeps its empty rows.** A row whose only value was null or empty text became a blank line, which readers
+  skip: of four rows written, two could come back. It is written as `""` now. _hc12r_
 - **A task may print.** A `task` step in Python, TypeScript or Java failed with "frame is not valid JSON" as soon as its code
   printed a line, because the step's own messages go over the same output. What it prints is in the run's log now, up to 10,000
   lines for a step, and so is what it writes to its standard error, which was only shown when the step crashed. A child process that a TypeScript or Java task starts with its own output passed on still breaks the step. #1358. _hc12r_
