@@ -11,6 +11,13 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **Try a task bundle without a server.** `brokoli bundle run <bundle>` runs the task as a pipeline run does, with rows from
+  `--input` and parameters from `--param`, and writes what it returns. With `--pipeline` it checks the rows against the contract
+  of the task's step, and uses the step's timeout and limits. `brokoli bundle inspect <bundle>` shows what is in a bundle, and
+  which part of it this machine can run. #1339. _hc12r_
+
 ### Changed
 
 - **Calculations on `double precision` columns run in the database.** So do those on `numeric` columns
@@ -19,6 +26,8 @@ reconstruct from git archaeology.
   database can hold, the engine does the work, with a warning in the run's log. #331. _hc12r_
 - **Rows that a dbt node leaves in the database are read a batch at a time** by a node on another server
   that can work that way. They were read into memory. #331. _hc12r_
+- **A task that runs too long says so.** Its error is "did not finish within its timeout of 30s". It said that the harness did
+  not exit within a grace period. _hc12r_
 
 ### Fixed
 

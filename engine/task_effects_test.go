@@ -194,6 +194,45 @@ func TestATaskThatMustNotRunTwiceIsRefusedToASecondWorker(t *testing.T) {
 	}
 }
 
+// An attempt that is over before the task starts leaves the start to the next.
+func TestATaskThatIsOverBeforeItStartsMayStartAgain(t *testing.T) {
+	b := newEffectBench(t, taskbundlev2.EffectNonIdempotent, false)
+	node := b.task("task", "    return 7", map[string]any{})
+	order := &extensions.InstanceWorkOrder{NodeType: "task", OrgID: taskOrg, Config: node.Config, TimeoutSeconds: 60}
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := ExecuteTaskWorkOrderContext(over, b.s, "run", "task", order); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled attempt ended with %v", err)
+	}
+	if _, err := ExecuteTaskWorkOrderContext(t.Context(), b.s, "run", "task", order); err != nil {
+		t.Errorf("the next attempt: %v", err)
+	}
+	if items, _ := b.starts(); len(items) != 1 {
+		t.Errorf("%d starts, want 1", len(items))
+	}
+}
+
+// A task that somebody stops did not run out of time.
+func TestATaskThatIsCancelledIsNotOutOfTime(t *testing.T) {
+	b := newEffectBench(t, taskbundlev2.EffectPure, false)
+	node := b.task("task", "    import time; time.sleep(60)", map[string]any{})
+	order := &extensions.InstanceWorkOrder{NodeType: "task", OrgID: taskOrg, Config: node.Config, TimeoutSeconds: 60}
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		defer cancel()
+		for i := 0; i < 1000; i++ {
+			if _, err := os.Stat(b.started); err == nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	_, err := ExecuteTaskWorkOrderContext(ctx, b.s, "run", "task", order)
+	if err == nil || !strings.Contains(err.Error(), ": cancelled: ") {
+		t.Errorf("error %v, want one that says it was cancelled", err)
+	}
+}
+
 // Its platform does not matter to a worker that may not run the task at all.
 func TestARefusedStartIsSaidOnAnyPlatform(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("0", 64)
