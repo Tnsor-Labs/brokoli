@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-28
+
 ### Added
 
 - **A key for tasks that change another system.** A task whose bundle declares `idempotent_with_key` finds
