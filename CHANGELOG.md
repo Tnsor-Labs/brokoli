@@ -25,6 +25,11 @@ reconstruct from git archaeology.
 
 ### Changed
 
+- **A sink that creates its table no longer holds the dataset in memory.** With `create_table`, all rows
+  were read into memory to find the types of the columns, also when the source had given them. The types
+  that the source gave are now used as they are, the others are found by reading the stored rows one batch
+  at a time, and the write streams like that of a sink without the option. Loading a million rows from
+  PostgreSQL into a new table takes 70 MB instead of 1.1 GB. #330. _hc12r_
 - **Large CSV files go through a pipeline about twice as fast.** The server built a map for every row when
   it read a CSV file into a dataset and again when it wrote one to a CSV file. It now does both without
   one, and a transform uses the same maps again from batch to batch. A million rows of eight columns from

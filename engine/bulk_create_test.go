@@ -166,7 +166,7 @@ func TestAFailedBulkLoadRollsBackTheCreatedTable(t *testing.T) {
 	cfg, err := bulkCreateReady(SQLGenConfig{
 		Dialect: "postgres", Table: "rollback_dst", Mode: "append",
 		BatchSize: 100, CreateTable: true,
-	}, ds)
+	}, ds.Columns, typesFromRows(ds.Rows))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestBulkCreateReadyLeavesTheStatementPathAlone(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := bulkCreateReady(tc.cfg, ds)
+			got, err := bulkCreateReady(tc.cfg, ds.Columns, typesFromRows(ds.Rows))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,7 +217,7 @@ func TestBulkCreateReadyLeavesTheStatementPathAlone(t *testing.T) {
 
 	// Nothing to create is left completely alone.
 	plain := SQLGenConfig{Dialect: "postgres", Table: "t", Mode: "append"}
-	got, err := bulkCreateReady(plain, ds)
+	got, err := bulkCreateReady(plain, ds.Columns, typesFromRows(ds.Rows))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func BenchmarkCreateTableWrite(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			b.StopTimer()
 			db.Exec("DROP TABLE IF EXISTS bench_create_dst")
-			ready, err := bulkCreateReady(cfg, ds)
+			ready, err := bulkCreateReady(cfg, ds.Columns, typesFromRows(ds.Rows))
 			if err != nil {
 				b.Fatal(err)
 			}

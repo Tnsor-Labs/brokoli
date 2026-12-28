@@ -16,6 +16,10 @@ func bulkWriteRows(w bulkBatchWriter, uri string, cfg SQLGenConfig, ds *common.D
 	return bulkWriteRowsContext(context.Background(), w, uri, cfg, ds)
 }
 
+func bulkWriteRowsContext(ctx context.Context, w bulkBatchWriter, uri string, cfg SQLGenConfig, ds *common.DataSet) (int64, error) {
+	return w(ctx, uri, cfg, ds.Columns, (&wholeDataset{ds: ds}).Next)
+}
+
 // spilledCount reports how many outputs are currently held by reference.
 func (o *nodeOutputs) spilledCount() int {
 	o.mu.Lock()
