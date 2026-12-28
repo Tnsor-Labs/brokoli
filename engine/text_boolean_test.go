@@ -73,7 +73,7 @@ func TestMySQLInsertsBooleansThatAreText(t *testing.T) {
 			t.Fatal(err)
 		}
 		inTransaction(t, db, func(ctx context.Context, tx *sql.Tx) error {
-			_, err := execInsertBatches(ctx, tx, getDialect("mysql"), table, []string{"id", "flag"}, batchesOf(textFlags(), 3))
+			_, err := execInsertBatches(ctx, tx, getDialect("mysql"), table, []string{"id", "flag"}, batchesOf(textFlags(), 3).Next)
 			return err
 		})
 	}
