@@ -5,12 +5,15 @@ import (
 	"encoding/csv"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/loaders"
 )
 
 // encodingCSV is the file that encoding/csv writes for ds.
@@ -64,6 +67,41 @@ func TestArrowBecomesTheCSVOfItsRows(t *testing.T) {
 			sameLines(t, round, got.String(), string(want))
 		}
 	})
+}
+
+// A reader skips a blank line, so a row whose only field is empty needs
+// something on its line.
+func TestAOneColumnCSVKeepsItsEmptyRows(t *testing.T) {
+	ds := &common.DataSet{Columns: []string{"v"}, Rows: []common.DataRow{{"v": "a"}, {"v": nil}, {"v": ""}, {"v": "b"}, {"v": nil}}}
+	const want = "v\na\n\"\"\n\"\"\nb\n\"\"\n"
+	var stream bytes.Buffer
+	if err := EncodeArrowIPC(&stream, ds); err != nil {
+		t.Fatal(err)
+	}
+	columns, err := NewArrowBatchReader(&stream, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"whole": string(marshalCSV(ds))}
+	for name, batches := range map[string]DatasetBatchReader{"columns": columns, "rows": batchesOf(ds, 2)} {
+		var file bytes.Buffer
+		if _, err := encodeSinkFile(&file, "csv", ds.Columns, batches); err != nil {
+			t.Fatal(err)
+		}
+		files[name] = file.String()
+	}
+	for name, file := range files {
+		if file != want {
+			t.Errorf("%s: wrote %q, want %q", name, file, want)
+		}
+		path := filepath.Join(t.TempDir(), "v.csv")
+		if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := new(loaders.CSVLoader).Load(path); err != nil || len(got.Rows) != len(ds.Rows) {
+			t.Errorf("%s: read %+v, want %d rows: %v", name, got, len(ds.Rows), err)
+		}
+	}
 }
 
 func TestACSVThatCannotBeWrittenIsAnError(t *testing.T) {

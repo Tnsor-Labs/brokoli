@@ -45,7 +45,7 @@ func (b *ArrowBatchReader) WriteCSV(w *bufio.Writer, columns []string) (int64, e
 					return 0, fmt.Errorf("arrow batch decode: column %q: %w", columns[n], err)
 				}
 			}
-			if _, err := w.Write(append(line, '\n')); err != nil {
+			if _, err := w.Write(endCSVLine(line, 0, len(cells))); err != nil {
 				return 0, err
 			}
 		}
@@ -134,22 +134,33 @@ func marshalCSV(ds *common.DataSet) []byte {
 }
 
 func appendCSVHeader(line []byte, columns []string) []byte {
+	start := len(line)
 	for i, column := range columns {
 		if i > 0 {
 			line = append(line, ',')
 		}
 		line = appendCSVText(line, column)
 	}
-	return append(line, '\n')
+	return endCSVLine(line, start, len(columns))
 }
 
 // appendCSVRow appends a row as a line.
 func appendCSVRow(line []byte, row common.DataRow, columns []string) []byte {
+	start := len(line)
 	for i, column := range columns {
 		if i > 0 {
 			line = append(line, ',')
 		}
 		line = appendCSVValue(line, row[column])
+	}
+	return endCSVLine(line, start, len(columns))
+}
+
+// endCSVLine ends the line that begins at start. An empty field that is alone
+// on its line is quoted: a reader skips a blank line, and the row with it.
+func endCSVLine(line []byte, start, fields int) []byte {
+	if fields == 1 && len(line) == start {
+		line = append(line, `""`...)
 	}
 	return append(line, '\n')
 }
