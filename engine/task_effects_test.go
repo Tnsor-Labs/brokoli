@@ -33,18 +33,23 @@ func newEffectBench(t *testing.T, effects string, remote bool) *effectBench {
 	skipIfNoPython3(t)
 	b := &effectBench{newTaskEngine(t), t, effects, remote, filepath.Join(t.TempDir(), "started")}
 	if remote {
-		b.eng.InstanceJobQueue = &fakeInstanceJobQueue{
-			attempts: b.s, artifacts: b.eng.ArtifactStore, delay: time.Millisecond,
-			respond: func(job extensions.RunJob) ([]string, []common.DataRow, string) {
-				ds, err := ExecuteTaskWorkOrderContext(context.Background(), b.s, job.RunID, job.NodeID, job.WorkOrder)
-				if err != nil {
-					return nil, nil, err.Error()
-				}
-				return ds.Columns, ds.Rows, ""
-			},
-		}
+		b.useWorker()
 	}
 	return b
+}
+
+// useWorker gives the engine a worker, which runs its tasks.
+func (e *taskTestEngine) useWorker() {
+	e.eng.InstanceJobQueue = &fakeInstanceJobQueue{
+		attempts: e.s, artifacts: e.eng.ArtifactStore, delay: time.Millisecond,
+		respond: func(job extensions.RunJob) ([]string, []common.DataRow, string) {
+			ds, err := ExecuteTaskWorkOrderContext(context.Background(), e.s, job.RunID, job.NodeID, job.WorkOrder)
+			if err != nil {
+				return nil, nil, err.Error()
+			}
+			return ds.Columns, ds.Rows, ""
+		},
+	}
 }
 
 // task is a node that notes its start and then runs body.

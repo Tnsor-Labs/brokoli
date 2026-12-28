@@ -17,6 +17,8 @@ reconstruct from git archaeology.
   `--input` and parameters from `--param`, and writes what it returns. With `--pipeline` it checks the rows against the contract
   of the task's step, and uses the step's timeout and limits. `brokoli bundle inspect <bundle>` shows what is in a bundle, and
   which part of it this machine can run. #1339. _hc12r_
+- **The log of a task that runs on a worker.** What the task prints, its log messages and its progress are in the run's log, as when
+  the server runs it. They were thrown away. The output of a `code` step on a worker still is. _hc12r_
 
 ### Changed
 
@@ -33,8 +35,7 @@ reconstruct from git archaeology.
 
 - **A task may print.** A `task` step in Python, TypeScript or Java failed with "frame is not valid JSON" as soon as its code
   printed a line, because the step's own messages go over the same output. What it prints is in the run's log now, up to 10,000
-  lines for a step, and so is what it writes to its standard error, which was only shown when the step crashed. On a remote worker
-  it is not logged yet. A child process that a TypeScript or Java task starts with its own output passed on still breaks the step. #1358. _hc12r_
+  lines for a step, and so is what it writes to its standard error, which was only shown when the step crashed. A child process that a TypeScript or Java task starts with its own output passed on still breaks the step. #1358. _hc12r_
 
 ## [0.35.1] - 2026-12-28
 

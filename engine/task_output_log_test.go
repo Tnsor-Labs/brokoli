@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
 )
 
 // What a task prints is in the run's log, line by line, in every language.
@@ -30,14 +32,19 @@ func TestWhatATaskPrintsIsLogged(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newTaskEngine(t)
-			got, err := e.runPipeline(t, "prints-"+name, run(t, e), nil)
-			if err != nil || got.Status != models.RunStatusSuccess {
-				t.Fatalf("run %+v, %v", got, err)
-			}
-			if lines := e.taskLines(t, got.ID); !slices.Equal(lines, want) {
-				t.Errorf("logged %q, want %q", lines, want)
-			}
+			onBoth(t, func(t *testing.T, remote bool) {
+				e := newTaskEngine(t)
+				if remote {
+					e.useWorker()
+				}
+				got, err := e.runPipeline(t, "prints-"+name, run(t, e), nil)
+				if err != nil || got.Status != models.RunStatusSuccess {
+					t.Fatalf("run %+v, %v", got, err)
+				}
+				if lines := e.taskLines(t, got.ID); !slices.Equal(lines, want) {
+					t.Errorf("logged %q, want %q", lines, want)
+				}
+			})
 		})
 	}
 }
@@ -64,6 +71,26 @@ func TestTheLinesOfATaskAreLimited(t *testing.T) {
 	}
 }
 
+// A worker reports that a task has ended only when its lines are stored, so
+// whoever sees the end of a run sees its whole log.
+func TestTheLinesOfATaskOnAWorkerAreStoredWhenItEnds(t *testing.T) {
+	b := newEffectBench(t, taskbundlev2.EffectPure, false)
+	node := b.task("task", "    for i in range(3000): print(i)\n    return 1", map[string]any{})
+	order := &extensions.InstanceWorkOrder{NodeType: "task", OrgID: taskOrg, Config: node.Config, TimeoutSeconds: 60}
+	if err := b.s.CreatePipeline(&models.Pipeline{ID: "p", Name: "p", OrgID: taskOrg, Nodes: []models.Node{node}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.s.CreateRun(&models.Run{ID: "run", PipelineID: "p", OrgID: taskOrg, Status: models.RunStatusRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExecuteTaskWorkOrderContext(t.Context(), b.s, "run", "task", order); err != nil {
+		t.Fatal(err)
+	}
+	if lines := b.taskLines(t, "run"); len(lines) != 3000 {
+		t.Errorf("%d lines are stored, want 3000", len(lines))
+	}
+}
+
 // taskLines is what the task of a run printed.
 func (e *taskTestEngine) taskLines(t *testing.T, runID string) []string {
 	t.Helper()
@@ -73,7 +100,7 @@ func (e *taskTestEngine) taskLines(t *testing.T, runID string) []string {
 	}
 	var lines []string
 	for _, l := range logs {
-		if strings.HasPrefix(l.Message, "[task] ") {
+		if l.NodeID == "task" && strings.HasPrefix(l.Message, "[task] ") {
 			lines = append(lines, l.Message)
 		}
 	}

@@ -888,13 +888,17 @@ func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest st
 	runParams, typedParams := r.taskParameters()
 	limits := codeexec.Resolve(node.Config)
 	r.log(node.ID, models.LogLevelInfo, "task exec: bundle=%s %s", digest, limits)
+	handlers, done := r.taskHandlers(node.ID)
+	defer done()
+	return executeTaskBundle(ctx, r.store, r.taskBlobStore(), r.orgID, r.run.ID, node.ID, instanceKey, digest, node.Config, node.Interface, runParams, typedParams, input, timeoutSec, handlers)
+}
+
+// taskHandlers write what a task reports and prints to the run's log. done
+// writes what is left once the task has ended.
+func (r *Runner) taskHandlers(nodeID string) (handlers taskharness.Handlers, done func()) {
 	budget := &logBudget{remaining: maxOutputLogLines}
-	printed := &lineWriter{emit: func(line string) { r.logOutputLine(node.ID, models.LogLevelInfo, "task", line, budget) }}
-	defer func() {
-		printed.flush()
-		r.logDroppedLines(node.ID, budget)
-	}()
-	return executeTaskBundle(ctx, r.store, r.taskBlobStore(), r.orgID, r.run.ID, node.ID, instanceKey, digest, node.Config, node.Interface, runParams, typedParams, input, timeoutSec, taskharness.Handlers{
+	printed := &lineWriter{emit: func(line string) { r.logOutputLine(nodeID, models.LogLevelInfo, "task", line, budget) }}
+	handlers = taskharness.Handlers{
 		OnLog: func(l taskharness.Log) {
 			level := models.LogLevelInfo
 			switch l.Level {
@@ -903,13 +907,17 @@ func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest st
 			case "error":
 				level = models.LogLevelError
 			}
-			r.log(node.ID, level, "%s", l.Message)
+			r.log(nodeID, level, "%s", l.Message)
 		},
 		OnProgress: func(p taskharness.Progress) {
-			r.log(node.ID, models.LogLevelInfo, "progress: %v", p.Completed)
+			r.log(nodeID, models.LogLevelInfo, "progress: %v", p.Completed)
 		},
 		Stderr: printed,
-	})
+	}
+	return handlers, func() {
+		printed.flush()
+		r.logDroppedLines(nodeID, budget)
+	}
 }
 
 // maxInlineTaskInputRows bounds what dispatchTaskInstanceRemotely will
@@ -1110,9 +1118,6 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 	if err != nil {
 		return nil, fmt.Errorf("execute task instance work order: %w", err)
 	}
-	// No log/progress handlers: this function has no Runner (and so no
-	// run-scoped log sink) to attribute them to, matching
-	// executeCodeWorkOrder's own documented choice to drop stderr here.
 	var input *common.DataSet
 	if wo.InputRef != "" {
 		// The order carries a reference instead of rows. Fetch it through
@@ -1131,7 +1136,15 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 		}
 		input = &common.DataSet{Columns: wo.InputColumns, Rows: rows}
 	}
-	return executeTaskBundle(ctx, s, taskOutputStore(artifacts, wo, runID, nodeID), wo.OrgID, runID, nodeID, wo.CapabilityInstance, digest, wo.Config, wo.NodeInterface, wo.RunParams, wo.TypedParams, input, wo.TimeoutSeconds, taskharness.Handlers{})
+	// A runner of its own, for the log only. It has no secrets of the run to
+	// mask, and the task was given none.
+	r := &Runner{store: s, orgID: wo.OrgID, run: &models.Run{ID: runID}}
+	handlers, done := r.taskHandlers(nodeID)
+	defer func() {
+		done()
+		r.flushLogs() // before the run learns that the task has ended
+	}()
+	return executeTaskBundle(ctx, s, taskOutputStore(artifacts, wo, runID, nodeID), wo.OrgID, runID, nodeID, wo.CapabilityInstance, digest, wo.Config, wo.NodeInterface, wo.RunParams, wo.TypedParams, input, wo.TimeoutSeconds, handlers)
 }
 
 // taskOutputPort is one entry of a task-result-v1 candidate's outputs,
