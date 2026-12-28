@@ -45,10 +45,11 @@ func ExecuteInstanceWorkOrderContext(ctx context.Context, wo *extensions.Instanc
 // worker resolves it here, with cr, in the work order's workspace. A page
 // that names a connection fails on a worker with no resolver, rather than
 // fetching without the credentials.
-func ExecuteInstanceWorkOrderResolving(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (*common.DataSet, error) {
+func ExecuteInstanceWorkOrderResolving(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (_ *common.DataSet, err error) {
 	if wo == nil {
 		return nil, fmt.Errorf("execute instance work order: nil work order")
 	}
+	defer func() { err = orderSecrets(wo).maskError(err) }()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

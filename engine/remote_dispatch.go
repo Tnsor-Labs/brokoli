@@ -82,6 +82,10 @@ func (r *Runner) dispatchWorkOrder(queue extensions.JobQueue, nodeID string, nod
 		return nil, fmt.Errorf("%s", reason)
 	}
 
+	var err error
+	if workOrder.Secrets, err = r.secretsIn(workOrder); err != nil {
+		return nil, fmt.Errorf("prepare the work order for %s: %w", instanceKey, err)
+	}
 	idempotencyKey := fmt.Sprintf("%s:%s:%s:%d", r.run.ID, nodeID, instanceKey, nodeAttempt)
 	job := extensions.RunJob{
 		ID: common.NewID(), PipelineID: r.pipe.ID, RunID: r.run.ID, OrgID: r.pipe.OrgID, Tenant: tenantOf(r.pipe),

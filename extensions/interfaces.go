@@ -775,6 +775,10 @@ type InstanceWorkOrder struct {
 	// remote claimant's own lease duration should be derived from (see
 	// that function's claim-duration comment).
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+	// Secrets are the credentials that the run put into this order, such as
+	// one that the script names as ${secret.token}. The worker masks them in
+	// what it reports. A value that is nowhere else in the order is not here.
+	Secrets []string `json:"secrets,omitempty"`
 
 	// SourceURL/SourceType/PageURL/PageParams describe one source_api page.
 	// They are populated only when NodeType is "source_api"; code expansion
