@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
@@ -114,6 +116,61 @@ func TestPipeline_SourceAPIPaginationRemoteDispatch(t *testing.T) {
 		if attempt.Status != models.AttemptStatusCompleted {
 			t.Errorf("attempt %s status = %s, want completed", key, attempt.Status)
 		}
+	}
+}
+
+// A worker reads the same pages as the server does. An API that answers with
+// plain lists ends with an empty one, which a worker took for a bad response.
+func TestPipeline_SourceAPIPagesReadByWorkersMatchLocalOnes(t *testing.T) {
+	for name, pages := range map[string]map[string]string{
+		"plain lists, empty at the end": {"1": `[{"id":1},{"id":2}]`, "2": `[{"id":3}]`, "3": " [] \n"},
+		"no page has rows":              {"1": `[]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, ok := pages[r.URL.Query().Get("page")]
+				if !ok {
+					http.Error(w, "no such page", http.StatusNotFound)
+					return
+				}
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+
+			read := func(byWorkers bool) *common.DataSet {
+				t.Helper()
+				eng, s := newResumeTestEngine(t)
+				if byWorkers {
+					queue := newChannelJobQueue()
+					eng.InstanceJobQueue = queue
+					go runFakeInstanceWorkerLoop(t, queue, s, eng.ArtifactStore)
+					t.Cleanup(func() { _ = queue.Close() })
+				}
+				pipeline := &models.Pipeline{
+					ID: "pages", Name: "Pages", Enabled: true, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+					Nodes: []models.Node{{ID: "source", Type: models.NodeTypeSourceAPI, Name: "Source", Config: map[string]any{
+						"url": server.URL, "max_retries": float64(0), "pagination": map[string]any{"strategy": "numbered"},
+					}}},
+				}
+				if err := s.CreatePipeline(pipeline); err != nil {
+					t.Fatalf("CreatePipeline: %v", err)
+				}
+				run, err := eng.RunPipeline(pipeline.ID)
+				if err != nil {
+					t.Fatalf("by workers %v: RunPipeline: %v", byWorkers, err)
+				}
+				rows, err := eng.ArtifactStore.ReadArtifact(run.ID, "source", "")
+				if err != nil {
+					t.Fatalf("by workers %v: ReadArtifact: %v", byWorkers, err)
+				}
+				return rows
+			}
+
+			local, remote := read(false), read(true)
+			if len(local.Rows) != len(remote.Rows) || fmt.Sprint(local) != fmt.Sprint(remote) {
+				t.Errorf("workers read %v, the server %v", remote, local)
+			}
+		})
 	}
 }
 
