@@ -2,7 +2,7 @@
 
 ## What is Brokoli?
 
-Brokoli is an open-source, self-hosted ETL and ELT platform. You define pipelines as YAML or Python, run them on your own infrastructure and keep control of your data and credentials. There is also a hosted service, Brokoli Cloud, next to the server that anybody can run.
+Brokoli is an open-source, self-hosted ETL and ELT platform. You define pipelines in the visual editor, as YAML or as Python, run them on your own infrastructure and keep control of your data and credentials. There is also a hosted service, Brokoli Cloud, next to the server that anybody can run.
 
 ## Where do I start?
 
@@ -10,7 +10,7 @@ Install with the script in the [README](../README.md), run `brokoli serve` and o
 
 ## Do I need a database server?
 
-No. Brokoli uses a local SQLite file by default, so a first run needs no database server. PostgreSQL is used only when you give a `postgres://` DSN. Use `--db` to choose a different database file path.
+No. Brokoli uses a local SQLite file by default, so a first run needs no database server. PostgreSQL is used only when you give a `postgres://` DSN. `--db` takes a SQLite file path or a `postgres://` DSN.
 
 ## Which port does Brokoli use?
 
@@ -18,11 +18,11 @@ Port 8080 by default, for both the UI and the API. If that port is taken, start 
 
 ## Do I need Python?
 
-Not to run Brokoli itself. Python is only needed if you author pipelines with the Python SDK, which compiles to the same YAML the platform runs.
+Not to run Brokoli itself. Python is only needed if you author pipelines with the Python SDK, which compiles to the same YAML the platform runs, or if a pipeline has a Python code step.
 
 ## Where should secrets be stored?
 
-Do not commit secrets to pipeline definitions or to this repository. A password belongs in a connection on the server, named with `conn_id`. Other secrets go into a variable of type secret, written as `${var.api_key}`. There is no `${ENV_VAR}` placeholder, so such a text would be left as it is and the server would use it as the password. Start with [secret-references.md](secret-references.md) and [secret-stores.md](secret-stores.md) and follow the guide for your provider.
+Do not commit secrets to pipeline definitions or to this repository. A password belongs in a connection on the server, named with `conn_id`. Other secrets go into a variable of type secret, written as `${var.api_key}`. There is no `${ENV_VAR}` placeholder, so such a text would be left as it is and the server would use it as the password. Connection passwords are encrypted at rest, and `env://NAME` reads an environment variable of the server. Start with [secret-references.md](secret-references.md) and [secret-stores.md](secret-stores.md) and follow the guide for your provider.
 
 ## How do I connect to a data source or destination?
 
