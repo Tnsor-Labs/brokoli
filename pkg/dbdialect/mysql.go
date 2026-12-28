@@ -117,6 +117,14 @@ func (mysqld) ByteOrderedText(expr string) string {
 	return "CAST(CONVERT(" + expr + " USING utf8mb4) AS BINARY)"
 }
 
+func (mysqld) TextLengthSQL(expr string) string { return "CHAR_LENGTH(" + expr + ")" }
+
+// RemainderSQL adds 0 to make 0 of a -0. An INSERT fails on a division by
+// zero, where a SELECT gives null.
+func (mysqld) RemainderSQL(dividend, divisor string, _ int) (string, bool) {
+	return "(" + dividend + " % NULLIF(" + divisor + ", 0) + 0)", true
+}
+
 // SameServer reports whether two resolved mysql:// URIs address the same
 // database on the same server, with the same strictness as the Postgres
 // rule and for the same reason: getting this wrong does not degrade

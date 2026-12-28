@@ -25,6 +25,10 @@ type sqlNumber struct {
 	span numberSpan
 	own  bool // it can be a column's own value, which the engine passes on in its own type
 	nan  bool // it can be NaN
+
+	// whole is the value as the database's own whole number, which is what the
+	// engine has. It is empty for a number that the engine has as a double.
+	whole string
 }
 
 // Every number that compiles is well inside these two.
@@ -93,6 +97,9 @@ func compileTextExpression(expr string, names []string, s sqlScope) (sqlColumnRe
 	if len(n.expr) > maxCompiledExpression {
 		return sqlColumnRef{}, false
 	}
+	if n.whole != "" {
+		return sqlColumnRef{Ident: n.whole, Kind: kindInteger}, true
+	}
 	ref := sqlColumnRef{Ident: n.expr, Kind: kindDouble, Computed: &n}
 	if n.own {
 		// The engine has the value in the column's own type here, which a
@@ -131,7 +138,11 @@ func columnSQL(name string) sqlForm {
 		if !ok {
 			return sqlNumber{}, false
 		}
-		return sqlNumber{expr: s.CastToFloat(ref.Ident), span: span, own: true, nan: ref.Kind == kindDecimal}, true
+		n := sqlNumber{expr: s.CastToFloat(ref.Ident), span: span, own: true, nan: ref.Kind == kindDecimal}
+		if ref.Kind == kindInteger {
+			n.whole = ref.Ident
+		}
+		return n, true
 	}
 }
 
@@ -143,13 +154,16 @@ func literalSQL(v any) sqlForm {
 	return func(s sqlScope) (sqlNumber, bool) {
 		_, exponent := math.Frexp(f)
 		span := numberSpan{high: exponent, low: exponent - doubleDigits}
+		if f == math.Trunc(f) {
+			span.low = max(span.low, 0)
+		}
 		return sqlNumber{expr: s.CastToFloat(strconv.FormatFloat(f, 'g', -1, 64)), span: span}, span.fits()
 	}
 }
 
 // arithmeticSQL is the SQL of one operator, or nil for one that has none.
 func arithmeticSQL(op string, left, right sqlForm) sqlForm {
-	if left == nil || right == nil || op == "%" {
+	if left == nil || right == nil {
 		return nil
 	}
 	return func(s sqlScope) (sqlNumber, bool) {
@@ -164,6 +178,8 @@ func arithmeticSQL(op string, left, right sqlForm) sqlForm {
 		var span numberSpan
 		divisor := r.value()
 		switch op {
+		case "%":
+			return remainderSQL(s, l, r)
 		case "*":
 			span = numberSpan{high: l.span.high + r.span.high, low: l.span.low + r.span.low}
 		case "/":
@@ -176,6 +192,20 @@ func arithmeticSQL(op string, left, right sqlForm) sqlForm {
 		return sqlNumber{expr: "(" + l.value() + " " + op + " " + divisor + ")", span: span},
 			span.fits() && len(l.expr)+len(r.expr) <= maxCompiledExpression
 	}
+}
+
+func remainderSQL(s sqlScope, l, r sqlNumber) (sqlNumber, bool) {
+	divider, ok := s.Dialect.(dbdialect.Remainders)
+	if !ok {
+		return sqlNumber{}, false
+	}
+	span := numberSpan{high: min(l.span.high, r.span.high), low: min(l.span.low, r.span.low)}
+	wholeBits := 0
+	if span.low >= 0 {
+		wholeBits = max(l.span.high, r.span.high, 1)
+	}
+	expr, ok := divider.RemainderSQL(l.value(), r.value(), wholeBits)
+	return sqlNumber{expr: expr, span: span}, ok && len(expr) <= maxCompiledExpression
 }
 
 // numberFunctionSQL is the SQL of ABS, CEIL and FLOOR. All three give a double
@@ -507,5 +537,29 @@ func trimTextSQL(args []expressionNode) sqlTextForm {
 		t, ok := args[0].str.render(s)
 		s.require(trimmer.ReadsCharsSQL(trimmedSpace()))
 		return sqlText{expr: trimmer.TrimText(t.expr, trimmedSpace())}, ok
+	}
+}
+
+// lengthSQL is the number of characters in a text, or in a number as it is
+// written.
+func lengthSQL(args []expressionNode) sqlForm {
+	return func(s sqlScope) (sqlNumber, bool) {
+		measurer, ok := s.Dialect.(dbdialect.TextMeasurer)
+		if !ok || len(args) != 1 {
+			return sqlNumber{}, false
+		}
+		t, ok := args[0].str.render(s)
+		// A database that does not know its encoding counts bytes.
+		s.require("SELECT " + measurer.TextLengthSQL(s.QuoteLiteral("é")) + " = 1")
+		length := measurer.TextLengthSQL(t.expr)
+		return sqlNumber{expr: s.CastToFloat(length), whole: length, own: true, span: numberSpan{high: 63}}, ok
+	}
+}
+
+func lengthTextSQL(args []expressionNode) sqlTextForm {
+	number := lengthSQL(args)
+	return func(s sqlScope) (sqlText, bool) {
+		n, ok := number(s)
+		return sqlText{expr: s.CastToText(n.whole), number: true}, ok
 	}
 }

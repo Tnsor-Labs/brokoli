@@ -394,7 +394,7 @@ func arithmetic(op string, left, right expressionNode) (expressionNode, error) {
 	case "/":
 		apply = func(a, b float64) float64 { return a / b }
 	default:
-		apply = math.Mod
+		apply = func(a, b float64) float64 { return math.Mod(a, b) + 0 } // and not -0, for -4 % 2
 	}
 	l, r := left.eval, right.eval
 	return expressionNode{constant: left.constant && right.constant, sql: arithmeticSQL(op, left.sql, right.sql), eval: func(row common.DataRow) any {
@@ -503,6 +503,12 @@ var trimFunction = func() expressionFunction {
 	return fn
 }()
 
+var lengthFunction = func() expressionFunction {
+	fn := ofText(false, func(s string) any { return utf8.RuneCountInString(s) })
+	fn.sql, fn.str = lengthSQL, lengthTextSQL
+	return fn
+}()
+
 var expressionFunctions = map[string]expressionFunction{
 	"abs":    ofNumber(math.Abs, "ABS"),
 	"ceil":   ofNumber(math.Ceil, "CEIL"),
@@ -510,7 +516,7 @@ var expressionFunctions = map[string]expressionFunction{
 	"upper":  ofText(true, func(s string) any { return strings.ToUpper(s) }),
 	"lower":  ofText(true, func(s string) any { return strings.ToLower(s) }),
 	"trim":   trimFunction,
-	"length": ofText(false, func(s string) any { return utf8.RuneCountInString(s) }),
+	"length": lengthFunction,
 	"round": {least: 1, most: 2, sql: roundSQL, build: func(args []func(common.DataRow) any) func(common.DataRow) any {
 		return func(row common.DataRow) any {
 			x, ok := toFloat(args[0](row))

@@ -90,7 +90,7 @@ func runAddColumnDifferential(t *testing.T, db *sql.DB, uri, dialect, decimal, e
 		case 1:
 			return "coalesce(" + expression(depth-1) + ", " + expression(depth-1) + oneOf("", ", null", ", 0") + ")"
 		}
-		op := []string{" + ", " - ", " * ", " / "}[random.IntN(4)]
+		op := oneOf(" + ", " - ", " * ", " / ", " % ")
 		e := expression(depth-1) + op + expression(depth-1)
 		return []string{"", "", "-", "abs", "ceil", "floor"}[random.IntN(6)] + "(" + e + ")"
 	}
@@ -107,6 +107,13 @@ func runAddColumnDifferential(t *testing.T, db *sql.DB, uri, dialect, decimal, e
 		{Type: "add_column", Name: "own", Expression: "coalesce(tiny, i)"},
 		{Type: "add_column", Name: "own_product", Expression: "own * 3"},
 		{Type: "add_column", Name: "own_order", Expression: "if(own < 0.2, 1, 2)"},
+		// Whole numbers past what a double and a 64-bit integer hold.
+		{Type: "add_column", Name: "rest", Expression: "i % 10"},
+		{Type: "add_column", Name: "rest_of_it", Expression: "-i % (s - 32767)"},
+		{Type: "add_column", Name: "rest_by_large", Expression: "(i * 3 + s) % 9007199254740993"},
+		{Type: "add_column", Name: "rest_of_small", Expression: "s % (i * 4096)"},
+		{Type: "add_column", Name: "rest_of_floor", Expression: "floor(s / 3) % 2"},
+		{Type: "add_column", Name: "rest_of_rest", Expression: "i % 1e17 % 7"},
 	}
 	if dialect == "postgres" {
 		// Halves, what is just below one, and the digits past a double's.
@@ -194,7 +201,13 @@ func TestCompileTextExpressionRefuses(t *testing.T) {
 		"n * 2":                              false,
 		"t * 2":                              false,
 		"b * 2":                              false,
-		"i % 2":                              false,
+		"i % 2":                              true,
+		"i * i % 2":                          false, // past what PostgreSQL divides exactly
+		"i % 2.5":                            false,
+		"d % 2":                              false,
+		"f % 2":                              false,
+		"i % (2 % i)":                        true,
+		"1e290 * (i % 1e290)":                false, // past the largest double
 		"i * null":                           false,
 		"i":                                  true, // a word, not the column
 		"(i + 1)":                            true,
@@ -203,7 +216,7 @@ func TestCompileTextExpressionRefuses(t *testing.T) {
 		"i / floor(d)":                       true,
 		"floor(f)":                           false,
 		"abs(t)":                             false,
-		"abs(i % 2)":                         false,
+		"abs(i % 2)":                         true,
 		"round(d)":                           true,
 		"round(i / 3, 2)":                    true,
 		"round(d, 3 - 1)":                    true,
@@ -274,7 +287,16 @@ func TestCompileTextExpressionRefuses(t *testing.T) {
 		"trim(t) + 'x'":                                                        true,
 		"trim(i)":                                                              true,
 		"upper(t)":                                                             false,
-		"length(t)":                                                            false,
+		"length(t)":                                                            true,
+		"length(trim(t)) * 2":                                                  true,
+		"length(i)":                                                            true,
+		"length(f)":                                                            false,
+		"length(b)":                                                            false,
+		"length(upper(t))":                                                     false,
+		"length(null)":                                                         true, // a text: it has no column
+		"length(null + t)":                                                     false,
+		"concat(t, length(t))":                                                 true,
+		"coalesce(length(t), 'none')":                                          false,
 		"concat(t, 'a\\b')":                                                    false,
 		"concat(t" + strings.Repeat(", t", 600) + ")": false, // too long
 		"if(not t, 1)":                    false,
@@ -297,7 +319,7 @@ func TestTextWithOtherLettersAsksTheConnection(t *testing.T) {
 	d, _ := dbdialect.For("postgres")
 	cols := map[string]sqlColumnRef{"t": {Ident: `"t"`, Kind: kindText}}
 	for expr, want := range map[string]string{
-		"trim(t)": trimmedSpace(), "concat(t, 'é')": "é", "if(t = 'é', 1)": "é", "t + é": "é", "concat(t, 'e')": "",
+		"trim(t)": trimmedSpace(), "concat(t, 'é')": "é", "if(t = 'é', 1)": "é", "t + é": "é", "concat(t, 'e')": "", "length(t)": "é",
 	} {
 		var asked []string
 		_, ok := compileTextExpression(expr, []string{"t"}, sqlScope{Dialect: d, cols: cols, require: func(q string) { asked = append(asked, q) }})
@@ -310,11 +332,11 @@ func TestTextWithOtherLettersAsksTheConnection(t *testing.T) {
 // The engine has a value that an expression only passes on in the column's own
 // type, "2.50" and not 2.5, so a filter on it stays with the engine.
 func TestAFilterOnAPassedOnValueIsNotCompiled(t *testing.T) {
-	kinds := map[string]sqlColumnKind{"d": kindDecimal}
-	for expr, want := range map[string]bool{"(d)": false, "coalesce(d, 0)": false, "if(d > 1, d, 0)": false, "d * 1": true} {
+	kinds := map[string]sqlColumnKind{"d": kindDecimal, "i": kindInteger, "t": kindText}
+	for expr, want := range map[string]bool{"(d)": false, "coalesce(d, 0)": false, "if(d > 1, d, 0)": false, "d * 1": true, "coalesce(i, 0)": false, "(i)": true, "coalesce(length(t), 0)": false, "length(t)": true} {
 		_, got := compilePrefixToSQLTyped([]TransformRule{
 			{Type: "add_column", Name: "x", Expression: expr}, {Type: "filter_rows", Condition: "x > 2"},
-		}, "SELECT d FROM t", []string{"d"}, "postgres", kinds)
+		}, "SELECT d, i, t FROM t", []string{"d", "i", "t"}, "postgres", kinds)
 		if got != want {
 			t.Errorf("%s: compiled is %v, want %v", expr, got, want)
 		}
