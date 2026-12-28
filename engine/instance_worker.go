@@ -73,16 +73,31 @@ func executeInstanceWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOr
 	}
 }
 
-func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (*common.DataSet, error) {
+// connectionScope is where a work order resolves its connections. It does that
+// outside any run's runner, and its error is settled into the store from here
+// (#782). So it gets a redaction set of its own, keyed by this call rather than
+// the run, of which several orders can be in flight on this worker. done masks
+// the error and forgets what was resolved.
+func connectionScope(wo *extensions.InstanceWorkOrder) (scope secrets.Scope, done func(err *error)) {
+	scope = secrets.Scope{WorkspaceID: wo.WorkspaceID, RunID: "workorder:" + common.NewID()}
+	return scope, func(err *error) {
+		*err = redactionsOf(scope.RunID).maskError(*err)
+		dropRunSecretState(scope.RunID)
+	}
+}
+
+func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (_ *common.DataSet, err error) {
 	if wo.Migrate == nil {
 		return nil, fmt.Errorf("execute migrate work order: migrate payload is required")
 	}
+	scope, done := connectionScope(wo)
+	defer func() { done(&err) }()
 	m := wo.Migrate
-	sourceURI, err := resolveMigrateWorkOrderURI(cr, wo.WorkspaceID, wo.RunID, m.SourceConnID, models.NodeTypeSourceDB)
+	sourceURI, err := resolveMigrateWorkOrderURI(cr, scope, m.SourceConnID, models.NodeTypeSourceDB)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
-	destURI, err := resolveMigrateWorkOrderURI(cr, wo.WorkspaceID, wo.RunID, m.DestConnID, models.NodeTypeSinkDB)
+	destURI, err := resolveMigrateWorkOrderURI(cr, scope, m.DestConnID, models.NodeTypeSinkDB)
 	if err != nil {
 		return nil, fmt.Errorf("destination: %w", err)
 	}
@@ -120,14 +135,14 @@ func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrd
 	return runner.runMigrateSingle(ctx, models.Node{ID: wo.NodeType, Type: models.NodeTypeMigrate, Config: config}, 0)
 }
 
-func resolveMigrateWorkOrderURI(cr *ConnectionResolver, workspaceID, runID, connID string, nodeType models.NodeType) (string, error) {
+func resolveMigrateWorkOrderURI(cr *ConnectionResolver, scope secrets.Scope, connID string, nodeType models.NodeType) (string, error) {
 	if connID == "" {
 		return "", fmt.Errorf("connection reference is required")
 	}
 	if cr == nil {
 		return "", fmt.Errorf("connection resolver is required for %q", connID)
 	}
-	config, warnings, err := cr.ResolveWithWarningsScoped(map[string]any{"conn_id": connID}, nodeType, secrets.Scope{WorkspaceID: workspaceID, RunID: "workorder:" + runID})
+	config, warnings, err := cr.ResolveWithWarningsScoped(map[string]any{"conn_id": connID}, nodeType, scope)
 	if err != nil {
 		return "", err
 	}
@@ -157,20 +172,8 @@ func executeCodeWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder,
 }
 
 func executeSourceAPIPageWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (ds *common.DataSet, err error) {
-	// The page resolves its connection here, outside any run's runner, and
-	// its error is settled into the store from here (#782). So it gets a
-	// redaction set of its own, keyed by this call rather than the run --
-	// several pages of one run can be in flight on this worker -- and
-	// masks its error before returning it.
-	scope := secrets.Scope{WorkspaceID: wo.WorkspaceID, RunID: "workorder:" + common.NewID()}
-	defer dropRunSecretState(scope.RunID)
-	defer func() {
-		if err != nil {
-			if masked := redactRun(scope.RunID, err.Error()); masked != err.Error() {
-				err = errors.New(masked)
-			}
-		}
-	}()
+	scope, done := connectionScope(wo)
+	defer func() { done(&err) }()
 	source, config := wo.SourceURL, wo.Config
 	if connID, _ := config["conn_id"].(string); connID != "" {
 		if cr == nil {

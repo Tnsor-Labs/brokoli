@@ -54,6 +54,9 @@ reconstruct from git archaeology.
 - **More queries start the pipelines that read them.** A pipeline that runs when its input changes, and the lineage graph, read
   the table's name out of the query of a `source_db`. They did not find it when `FROM` ended a line, in a subquery, or after a
   column such as `valid_from`. _hc12r_
+- **A worker forgets the credentials of a migration's partition.** A worker that copied a partition of a `migrate` node kept the
+  credentials of its connections in memory until it was restarted, and did not mask them in the partition's error. A partition
+  that is tried again reads them again now, so it finds a secret that was changed in the meantime. _hc12r_
 - **A task may print.** A `task` step in Python, TypeScript or Java failed with "frame is not valid JSON" as soon as its code
   printed a line, because the step's own messages go over the same output. What it prints is in the run's log now, up to 10,000
   lines for a step, and so is what it writes to its standard error, which was only shown when the step crashed. A child process that a TypeScript or Java task starts with its own output passed on still breaks the step. #1358. _hc12r_
