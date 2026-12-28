@@ -32,6 +32,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -56,6 +57,7 @@ type arrowStreamEncoder struct {
 	columns []string
 	pending int
 	rows    int64
+	text    []byte // of the last time
 }
 
 func newArrowStreamEncoder(w io.Writer, schema *arrow.Schema) *arrowStreamEncoder {
@@ -169,11 +171,19 @@ func (e *arrowStreamEncoder) appendValue(i int, col string, row common.DataRow) 
 		}
 		fb.AppendString(string(n))
 	case *array.StringBuilder:
-		n, ok := v.(string)
-		if !ok {
+		switch n := v.(type) {
+		case string:
+			fb.Append(n)
+		case time.Time:
+			text, err := n.AppendText(e.text[:0])
+			if err != nil {
+				return fmt.Errorf("arrow stream: column %q at row %d: %w", col, e.rows, err)
+			}
+			fb.BinaryBuilder.Append(text)
+			e.text = text
+		default:
 			return e.driftError(col, "string", v)
 		}
-		fb.Append(n)
 	case *array.Float64Builder:
 		// An integer in a Float64 column is the widened case
 		// arrowEncodableSchema allows: numericValue hands back int64 for

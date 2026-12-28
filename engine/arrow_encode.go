@@ -26,6 +26,7 @@ package engine
 import (
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 
@@ -73,8 +74,8 @@ func arrowSchemaFor(ds *common.DataSet) (*arrow.Schema, string) {
 			switch n := v.(type) {
 			case bool:
 				this = arrow.FixedWidthTypes.Boolean
-			case string:
-				this = arrow.BinaryTypes.String
+			case string, time.Time:
+				this = arrow.BinaryTypes.String // a time is text in JSON as well
 			case common.Binary:
 				this = arrow.BinaryTypes.Binary
 			case float64:
