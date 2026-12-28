@@ -249,6 +249,69 @@ func TestRunner_Cancel_ReturnsDespiteAnOrphanThatStays(t *testing.T) {
 	}
 }
 
+// A plugin that ends well may leave a process behind that holds its output
+// open. What the plugin wrote is its answer, and nobody waits for that process.
+func TestRunner_ReturnsWhenThePluginEndsAndLeavesAChild(t *testing.T) {
+	for name, start := range map[string]string{"in the group": "sleep 30", "out of the group": "setsid sleep 30"} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := exec.LookPath("setsid"); err != nil {
+				t.Skip("no setsid on this machine")
+			}
+			pidfile := filepath.Join(t.TempDir(), "child.pid")
+			runner := NewRunner(scriptPlugin(t, "#!/bin/sh\n"+start+" & echo $! > "+pidfile+"\n"+
+				`for i in 1 2 3; do echo '{"type":"record","data":{"n":1}}'; done; echo a line >&2`), 20*time.Second)
+			runner.terminationGrace = 300 * time.Millisecond
+			var logged []string
+			runner.LogHandler = func(_ LogLevel, msg string) { logged = append(logged, msg) }
+
+			began := time.Now()
+			result, err := runner.Read(t.Context(), Config{}, "s", nil)
+			if err != nil || len(result.Records) != 3 || len(logged) != 1 {
+				t.Errorf("result %+v, log %q, %v", result, logged, err)
+			}
+			if took := time.Since(began); took > 5*time.Second {
+				t.Errorf("the call took %s", took)
+			}
+			if name == "out of the group" { // out of the host's reach
+				_ = syscall.Kill(readPIDFile(t, pidfile), syscall.SIGKILL)
+			}
+			requireChildGone(t, pidfile)
+		})
+	}
+}
+
+// A process that does not hold the output is none of the call's business.
+func TestRunner_LeavesAChildThatHoldsNoOutput(t *testing.T) {
+	pidfile := filepath.Join(t.TempDir(), "child.pid")
+	runner := NewRunner(scriptPlugin(t, "#!/bin/sh\nsleep 30 >/dev/null 2>&1 & echo $! > "+pidfile+"\n"), 20*time.Second)
+	began := time.Now()
+	if _, err := runner.Read(t.Context(), Config{}, "s", nil); err != nil {
+		t.Error(err)
+	}
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("the call took %s", took)
+	}
+	time.Sleep(300 * time.Millisecond) // a killed process can be signalled until the system has reaped it
+	if err := syscall.Kill(readPIDFile(t, pidfile), syscall.SIGKILL); err != nil {
+		t.Errorf("the child is gone: %v", err)
+	}
+}
+
+// The rest of an answer that cannot be understood is not read, and the plugin
+// must not wait for ever to write it.
+func TestRunner_EndsAPluginWhoseAnswerIsNoGood(t *testing.T) {
+	runner := NewRunner(scriptPlugin(t, "#!/bin/sh\n"+
+		`echo '{"type":"record","data":{"b":{"$brokoli:bytes":"?"}}}'; yes '{"type":"record","data":{"n":1}}'`), 20*time.Second)
+	runner.terminationGrace = 300 * time.Millisecond
+	began := time.Now()
+	if _, err := runner.Read(t.Context(), Config{}, "s", nil); err == nil || !strings.Contains(err.Error(), "decode stdout") {
+		t.Errorf("error: %v, want one about the answer", err)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("the call took %s", took)
+	}
+}
+
 // TestRunner_Cancel_ReportsCancellationNotDecodeFailure locks in that
 // the host's own shutdown is not reported as plugin misbehavior. The
 // runner closes the plugin's pipes on cancel, which surfaces as a read
@@ -341,38 +404,4 @@ func TestManager_AttemptOwnsTheDeadline(t *testing.T) {
 	if err := run(cancelled); !errors.Is(err, context.Canceled) {
 		t.Errorf("attempt already cancelled: error %v, want context.Canceled", err)
 	}
-}
-
-// TestRunner_SweepsOrphanWhenPluginExitsFirst covers the second way a
-// survivor can be stranded, raised in review on Tnsor-Labs/brokoli#100:
-// the plugin's own process exits while a child it spawned still holds
-// stdout, with nothing cancelling the run.
-//
-// WaitDelay does not apply on this path, which is what the review
-// expected it to do. Its "process exited, pipes still open" branch runs
-// inside Wait, and Run reads stdout to EOF before calling Wait — it has
-// to, since StdoutPipe's contract is that Wait closes the pipe. So the
-// read stays blocked until the runner's own timeout fires, at which
-// point the group SIGTERM sweeps the child, stdout reaches EOF, and the
-// read returns as a timeout. Before the process group, the same
-// situation blocked for as long as the orphan lived.
-func TestRunner_SweepsOrphanWhenPluginExitsFirst(t *testing.T) {
-	// Short timeout: on this path it is what eventually unblocks the read.
-	runner := NewRunner(slowPlugin(t), 1*time.Second)
-	runner.terminationGrace = 300 * time.Millisecond
-
-	pidfile := filepath.Join(t.TempDir(), "child.pid")
-
-	start := time.Now()
-	_, err := runner.Read(context.Background(), Config{"pidfile": pidfile}, "detach", nil)
-	elapsed := time.Since(start)
-
-	if err == nil || !strings.Contains(err.Error(), "timed out") {
-		t.Fatalf("want a timeout error, got %v", err)
-	}
-	if elapsed > 3*time.Second {
-		t.Errorf("Run took %s, want roughly the 1s timeout", elapsed)
-	}
-
-	requireChildGone(t, pidfile)
 }
