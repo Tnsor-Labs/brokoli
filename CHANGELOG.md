@@ -43,6 +43,12 @@ reconstruct from git archaeology.
 - **A worker masks the secrets of its work.** When an item of a mapped node failed on a worker, the database kept the error as the
   worker reported it, with any `${secret...}` that the script had printed. The log and the errors of the run were masked. An order
   names the secrets that it carries now, and the worker masks them in what it reports. _hc12r_
+- **The lineage graph keeps what was seen of a shared file or table.** With two pipelines that use the same one, the schema and
+  row count of the first were lost when the second had none, or replaced by older ones. The page also failed for a pipeline
+  whose API address was only `http://`, and the graph came in another order every time. _hc12r_
+- **More queries start the pipelines that read them.** A pipeline that runs when its input changes, and the lineage graph, read
+  the table's name out of the query of a `source_db`. They did not find it when `FROM` ended a line, in a subquery, or after a
+  column such as `valid_from`. _hc12r_
 - **A task may print.** A `task` step in Python, TypeScript or Java failed with "frame is not valid JSON" as soon as its code
   printed a line, because the step's own messages go over the same output. What it prints is in the run's log now, up to 10,000
   lines for a step, and so is what it writes to its standard error, which was only shown when the step crashed. A child process that a TypeScript or Java task starts with its own output passed on still breaks the step. #1358. _hc12r_
