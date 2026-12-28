@@ -5,7 +5,6 @@ package engine
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1164,7 +1163,7 @@ func (r *Runner) runSinkFile(ctx context.Context, node models.Node, input *commo
 
 	switch format {
 	case "csv":
-		content, err = r.marshalCSV(input)
+		content = marshalCSV(input)
 	case "sql":
 		// A sql_generate node hands its rendered script down in a single
 		// cell; write that through untouched.
@@ -1238,26 +1237,6 @@ func (r *Runner) runSinkFile(ctx context.Context, node models.Node, input *commo
 			host)
 	}
 	return nil, nil
-}
-
-func (r *Runner) marshalCSV(ds *common.DataSet) ([]byte, error) {
-	var buf strings.Builder
-	w := csv.NewWriter(&buf)
-
-	// Header
-	if err := w.Write(ds.Columns); err != nil {
-		return nil, err
-	}
-
-	// Rows
-	for _, row := range ds.Rows {
-		if err := w.Write(csvRecordFor(row, ds.Columns)); err != nil {
-			return nil, err
-		}
-	}
-
-	w.Flush()
-	return []byte(buf.String()), w.Error()
 }
 
 // runSinkDB writes under ctx, the attempt's context: when the attempt

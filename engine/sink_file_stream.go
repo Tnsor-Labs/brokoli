@@ -1,12 +1,11 @@
 package engine
 
 import (
-	"encoding/csv"
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
@@ -20,32 +19,10 @@ import (
 // stream, and the file sink pulled the entire thing back into memory to
 // serialise it.
 //
-// The output here is byte-identical to marshalCSV and to
+// The output here is byte-identical to encoding/csv and to
 // json.MarshalIndent(rows, "", "  ") — asserted by test against the
 // existing implementations, because a sink whose format shifts when the
 // planner picks a different path is worse than a slow one.
-
-// csvRecordFor renders one row in marshalCSV's exact terms. Shared with
-// marshalCSV so the streamed and buffered encoders cannot drift.
-func csvRecordFor(row common.DataRow, columns []string) []string {
-	record := make([]string, len(columns))
-	for i, col := range columns {
-		if v, ok := row[col]; ok && v != nil {
-			switch val := v.(type) {
-			case float64:
-				// Remove floating point noise
-				if val == float64(int64(val)) {
-					record[i] = fmt.Sprintf("%d", int64(val))
-				} else {
-					record[i] = strconv.FormatFloat(val, 'f', -1, 64)
-				}
-			default:
-				record[i] = valueText(v)
-			}
-		}
-	}
-	return record
-}
 
 // sinkFileFormatStreams reports whether a format can be written
 // incrementally. "sql" cannot: it reads a single sql_output cell from the
@@ -58,45 +35,46 @@ func sinkFileFormatStreams(format string) bool {
 // encodeSinkFile writes rows pulled from next to w in format, holding one
 // batch at a time, and returns the rows written. Where w leads, a local
 // file or a delivery in progress, is writeFileOutput's business.
-func encodeSinkFile(w io.Writer, format string, columns []string, next func() (*common.DataSet, error)) (int64, error) {
+func encodeSinkFile(w io.Writer, format string, columns []string, batches DatasetBatchReader) (int64, error) {
 	switch format {
 	case "csv":
-		return streamCSV(w, columns, next)
+		return streamCSV(w, columns, batches)
 	case "json":
-		return streamJSONArray(w, next)
+		return streamJSONArray(w, batches.Next)
 	}
 	return 0, fmt.Errorf("format %q cannot be streamed", format)
 }
 
-func streamCSV(w io.Writer, columns []string, next func() (*common.DataSet, error)) (int64, error) {
-	cw := csv.NewWriter(w)
-	if err := cw.Write(columns); err != nil {
+func streamCSV(w io.Writer, columns []string, batches DatasetBatchReader) (int64, error) {
+	out := bufio.NewWriterSize(w, encodeBufferSize)
+	line := appendCSVHeader(nil, columns)
+	if _, err := out.Write(line); err != nil {
 		return 0, err
+	}
+	if typed, ok := batches.(*ArrowBatchReader); ok {
+		rows, err := typed.WriteCSV(out, columns)
+		if err != nil {
+			return 0, err
+		}
+		return rows, out.Flush()
 	}
 	rows := int64(0)
 	for {
-		batch, err := next()
+		batch, err := batches.Next()
 		if err == io.EOF {
-			break
+			return rows, out.Flush()
 		}
 		if err != nil {
 			return 0, err
 		}
 		for _, row := range batch.Rows {
-			if err := cw.Write(csvRecordFor(row, columns)); err != nil {
+			line = appendCSVRow(line[:0], row, columns)
+			if _, err := out.Write(line); err != nil {
 				return 0, err
 			}
-			rows++
 		}
-		// Per batch rather than per row: the underlying writer is already
-		// buffered, and flushing per row would defeat it.
-		cw.Flush()
-		if err := cw.Error(); err != nil {
-			return 0, err
-		}
+		rows += int64(len(batch.Rows))
 	}
-	cw.Flush()
-	return rows, cw.Error()
 }
 
 // streamJSONArray reproduces json.MarshalIndent(rows, "", "  ") exactly:

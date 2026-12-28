@@ -147,6 +147,9 @@ func streamTransformToRef(outputs *nodeOutputs, inputRef *artifact.DatasetRef, p
 	}
 	defer closer.Close()
 
+	if typed, ok := batches.(*ArrowBatchReader); ok {
+		typed.ReuseRows() // a batch is written, or added to its groups, before the next
+	}
 	return streamOut(outputs, func(write func(*common.DataSet) error) ([]string, error) {
 		var outCols []string
 		for {
@@ -690,25 +693,7 @@ func (r *Runner) runSourceFileStreamed(ctx context.Context, node models.Node, ou
 	}
 	defer cleanup()
 
-	var columns []string
-	var sample common.DataRow
-	ref, err := outputs.PutStream(
-		func(emit func(*common.DataSet) error) error {
-			cols, _, lerr := loaders.StreamBatches(ctx, file.local, 0, func(b *common.DataSet) error {
-				// One row kept for the sample log the materialising path
-				// prints. Holding a single row costs nothing and losing it
-				// would make the streamed path harder to eyeball than the
-				// path it replaces.
-				if sample == nil && len(b.Rows) > 0 {
-					sample = b.Rows[0]
-				}
-				return emit(b)
-			})
-			columns = cols
-			return lerr
-		},
-		func() []string { return columns },
-	)
+	ref, sample, err := outputs.PutCSV(ctx, file.local)
 	if err != nil {
 		return nodeExecutionResult{}, file.loadError(err)
 	}
@@ -884,7 +869,7 @@ func (r *Runner) runSinkFileStreamed(ctx context.Context, node models.Node, inpu
 	var rows int64
 	out, err := r.writeFileOutput(ctx, node, path, func(w io.Writer) error {
 		var encErr error
-		rows, encErr = encodeSinkFile(w, format, inputRef.Columns, batches.Next)
+		rows, encErr = encodeSinkFile(w, format, inputRef.Columns, batches)
 		return encErr
 	})
 	if err != nil {
