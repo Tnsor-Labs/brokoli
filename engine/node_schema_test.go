@@ -358,7 +358,7 @@ func TestAColumnWithoutACarriedTypeIsInferred(t *testing.T) {
 	}
 	want := "CREATE TABLE IF NOT EXISTS \"t\" (\n  \"id\" INTEGER,\n  \"city\" TEXT,\n  \"amount\" DOUBLE PRECISION\n);"
 	for _, types := range []columnSchema{nil, {"elsewhere": {Class: dbdialect.TypeInt, Bits: 64}}} {
-		got, err := createTableDDL(getDialect("postgres"), SQLGenConfig{Dialect: "postgres", Table: "t", ColumnTypes: types}, ds)
+		got, err := createTableDDL(getDialect("postgres"), SQLGenConfig{Dialect: "postgres", Table: "t", ColumnTypes: types}, ds.Columns, typesFromRows(ds.Rows))
 		if err != nil || got != want {
 			t.Errorf("with %v the DDL is %q, %v, want %q", types, got, err, want)
 		}
@@ -375,7 +375,7 @@ func TestCarriedAndInferredTypesMixInOneTable(t *testing.T) {
 	got, err := createTableDDL(getDialect("postgres"), SQLGenConfig{
 		Dialect: "postgres", Table: "t",
 		ColumnTypes: columnSchema{"id": {Class: dbdialect.TypeInt, Bits: 64, Nullable: false}},
-	}, ds)
+	}, ds.Columns, typesFromRows(ds.Rows))
 	if err != nil {
 		t.Fatal(err)
 	}

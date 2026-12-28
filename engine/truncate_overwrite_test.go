@@ -73,13 +73,12 @@ func TestGenerateSQLHonoursTruncate(t *testing.T) {
 	}
 }
 
-func TestSinkStreamConfigCarriesTruncate(t *testing.T) {
+func TestSinkWriteConfigCarriesTruncate(t *testing.T) {
 	node := models.Node{Type: models.NodeTypeSinkDB, Config: map[string]any{
 		"uri": "postgres://u:p@h/db", "table": "t", "mode": "overwrite", "truncate": true,
 	}}
-	_, cfg, ok := sinkStreamConfig(node)
-	if !ok || !cfg.Truncate {
-		t.Fatalf("truncate should reach the streamed sink: ok=%v cfg=%+v", ok, cfg)
+	if _, cfg := sinkWriteConfig(node); !cfg.Truncate || !sinkCanStream(node) {
+		t.Fatalf("truncate should reach the streamed sink: %+v", cfg)
 	}
 }
 

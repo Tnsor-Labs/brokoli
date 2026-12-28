@@ -239,7 +239,7 @@ func (m *migration) prepareTable(ctx context.Context, rows *common.DataSet) erro
 		"%s is created with column types inferred from the values: the source's own types cannot be carried to %s, "+
 			"so widths and precision may not match", m.write.Table, m.write.Dialect)
 	if len(rows.Rows) > 0 { // only rows tell what types to infer
-		m.write, err = bulkCreateReady(m.write, rows)
+		m.write, err = bulkCreateReady(m.write, rows.Columns, typesFromRows(rows.Rows))
 	}
 	return err
 }
@@ -295,7 +295,7 @@ func (m *migration) loadInBulk(ctx context.Context, w bulkBatchWriter, rows *com
 // does not.
 func (m *migration) createNow(ctx context.Context, rows *common.DataSet) error {
 	if m.write.CreateTable && len(rows.Rows) > 0 {
-		ddl, err := createTableDDL(getDialect(m.write.Dialect), m.write, rows)
+		ddl, err := createTableDDL(getDialect(m.write.Dialect), m.write, rows.Columns, typesFromRows(rows.Rows))
 		if err != nil {
 			return err
 		}

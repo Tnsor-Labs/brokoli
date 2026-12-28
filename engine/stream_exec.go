@@ -147,9 +147,7 @@ func streamTransformToRef(outputs *nodeOutputs, inputRef *artifact.DatasetRef, p
 	}
 	defer closer.Close()
 
-	if typed, ok := batches.(*ArrowBatchReader); ok {
-		typed.ReuseRows() // a batch is written, or added to its groups, before the next
-	}
+	reuseRows(batches) // a batch is written, or added to its groups, before the next
 	return streamOut(outputs, func(write func(*common.DataSet) error) ([]string, error) {
 		var outCols []string
 		for {
@@ -525,7 +523,7 @@ func (r *Runner) runNodeStreamed(ctx context.Context, node models.Node, inputRef
 	case models.NodeTypeSinkFile:
 		return r.runSinkFileStreamed(ctx, node, inputRef, outputs)
 	case models.NodeTypeSinkDB:
-		return r.runSinkDBStreamed(ctx, node, inputRef, outputs, attempt)
+		return r.runSinkDBStreamed(ctx, node, inputRef, inputSchema, outputs, attempt)
 	case models.NodeTypeCode:
 		return r.runCodeStreamed(ctx, node, inputRef, outputs)
 	case models.NodeTypeContractGate:
@@ -628,42 +626,11 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 	return nodeExecutionResult{output: ds, outputSchema: schema}, nil
 }
 
-// sinkStreamConfig builds the same SQLGenConfig runSinkDB builds, and
-// reports whether this sink can be written by streaming.
-//
-// It deliberately mirrors runSinkDB rather than sharing a helper with it:
-// the two must agree, and a test asserts they do, but runSinkDB also has
-// to handle the sql_generate hand-off path that has no config to inspect.
-// Requiring a table here is what excludes that path — a sql_generate
-// upstream produces one row, which is inline rather than a ref, so it
-// never reaches this decision anyway.
-func sinkStreamConfig(node models.Node) (string, SQLGenConfig, bool) {
-	uri, _ := node.Config["uri"].(string)
-	table, _ := node.Config["table"].(string)
-	if uri == "" || table == "" {
-		return "", SQLGenConfig{}, false
-	}
-	mode, _ := node.Config["mode"].(string)
-	tableEngine, _ := node.Config["table_engine"].(string)
-	cfg := SQLGenConfig{
-		Dialect:     dialectForURI(uri),
-		Table:       table,
-		Mode:        mode,
-		KeyColumns:  configStringSlice(node.Config["key_columns"]),
-		DedupPolicy: getStr(node.Config, "dedup_policy"),
-		CreateTable: boolConfig(node.Config["create_table"]),
-		Truncate:    boolConfig(node.Config["truncate"]),
-		TableEngine: tableEngine,
-	}
-	_, ok := bulkWriterFor(cfg)
-	return uri, cfg, ok
-}
-
 // sinkCanStream reports whether a sink_db node's write path can consume
 // batches rather than a materialized dataset.
 func sinkCanStream(node models.Node) bool {
-	_, _, ok := sinkStreamConfig(node)
-	return ok
+	uri, cfg := sinkWriteConfig(node)
+	return uri != "" && cfg.Table != "" && canBulkWrite(cfg)
 }
 
 // runSourceDBStreamed reads a query straight into the blob store, batch by
@@ -793,45 +760,41 @@ func (r *Runner) runSourceDBStreamed(ctx context.Context, node models.Node, outp
 // runSinkDBStreamed writes a referenced input with the dialect's bulk
 // path, pulling batches off the blob store instead of decoding the whole
 // thing first.
-func (r *Runner) runSinkDBStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, outputs *nodeOutputs, attempt int) (nodeExecutionResult, error) {
-	uri, cfg, ok := sinkStreamConfig(node)
-	if !ok {
-		return nodeExecutionResult{}, fmt.Errorf("sink_db node is not streamable (dispatch bug: eligibility should have caught this)")
+func (r *Runner) runSinkDBStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, inputSchema columnSchema, outputs *nodeOutputs, attempt int) (nodeExecutionResult, error) {
+	if inputRef == nil {
+		return nodeExecutionResult{}, fmt.Errorf("sink_db streamed path requires a referenced input (dispatch bug)")
 	}
+	if inputRef.RowCount == 1 && slices.Contains(inputRef.Columns, "sql_output") {
+		// The script of a sql_generate node, which is to be run.
+		input, err := ReadDataset(ctx, outputs.blobs, inputRef)
+		if err != nil {
+			return nodeExecutionResult{}, fmt.Errorf("read the generated SQL: %w", err)
+		}
+		_, err = r.runSinkDB(ctx, node, input, inputSchema, attempt)
+		return nodeExecutionResult{}, err
+	}
+	uri, cfg := sinkWriteConfig(node)
 	if err := refuseNativeDatabase(uri, "streaming writes"); err != nil {
 		return nodeExecutionResult{}, fmt.Errorf("sink_db: %w", err)
 	}
 	if err := RefuseUnearnedWrite(uri, cfg.Mode); err != nil {
 		return nodeExecutionResult{}, fmt.Errorf("sink_db: %w", err)
 	}
-	w, ok := bulkWriterFor(cfg)
-	if !ok {
-		return nodeExecutionResult{}, fmt.Errorf("no bulk writer for %q (dispatch bug: eligibility should have caught this)", cfg.Dialect)
-	}
-	if inputRef == nil {
-		return nodeExecutionResult{}, fmt.Errorf("sink_db streamed path requires a referenced input (dispatch bug)")
-	}
-
 	if inputRef.RowCount == 0 {
 		if err := r.writeNoRows(ctx, node.ID, uri, cfg); err != nil {
 			return nodeExecutionResult{}, fmt.Errorf("sink_db: %w", err)
 		}
 		return nodeExecutionResult{}, nil
 	}
-
-	batches, closer, err := outputs.OpenBatches(inputRef)
+	r.warnOfRepeatedAppend(node.ID, uri)
+	written, err := r.bulkSink(ctx, node.ID, uri, cfg, inputRef.Columns, inputSchema, attempt, func() (DatasetBatchReader, io.Closer, error) {
+		return outputs.OpenBatches(inputRef)
+	})
 	if err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("open streamed input: %w", err)
-	}
-	defer closer.Close()
-
-	r.recordBulkWrite(node.ID, attempt, cfg.Dialect, cfg.Table)
-	affected, err := w(ctx, uri, cfg, inputRef.Columns, batches.Next)
-	if err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("bulk write to %s: %w", cfg.Table, err)
+		return nodeExecutionResult{}, err
 	}
 	r.log(node.ID, models.LogLevelInfo,
-		"Streamed %d rows into %s by reference (never materialized)", affected, cfg.Table)
+		"Streamed %d rows into %s by reference (never materialized)", written, cfg.Table)
 	return nodeExecutionResult{}, nil
 }
 

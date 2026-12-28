@@ -72,6 +72,13 @@ func NewArrowBatchReader(r io.Reader, columns []string) (*ArrowBatchReader, erro
 // that keeps none of them.
 func (b *ArrowBatchReader) ReuseRows() { b.reuseRows = true }
 
+// reuseRows is ReuseRows for a reader of any format.
+func reuseRows(batches DatasetBatchReader) {
+	if typed, ok := batches.(*ArrowBatchReader); ok {
+		typed.ReuseRows()
+	}
+}
+
 // Next returns the next record batch as rows, or io.EOF when the stream
 // ends.
 func (b *ArrowBatchReader) Next() (*common.DataSet, error) {

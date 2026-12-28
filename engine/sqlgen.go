@@ -195,7 +195,7 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 	var sb strings.Builder
 
 	if cfg.CreateTable {
-		columns, err := createdColumns(d, cfg, ds)
+		columns, err := createdColumns(d, cfg, ds.Columns, typesFromRows(ds.Rows))
 		if err != nil {
 			return "", err
 		}
@@ -267,6 +267,14 @@ func (cfg SQLGenConfig) validateIdentifiers(columns []string) error {
 
 // --- Type inference ---
 
+// A typeSource gives the types of columns that nothing but their values can
+// tell.
+type typeSource func(columns []string) (map[string]string, error)
+
+func typesFromRows(rows []common.DataRow) typeSource {
+	return func(columns []string) (map[string]string, error) { return inferTypes(columns, rows), nil }
+}
+
 func inferTypes(columns []string, rows []common.DataRow) map[string]string {
 	types := make(map[string]string, len(columns))
 	for _, col := range columns {
@@ -275,55 +283,65 @@ func inferTypes(columns []string, rows []common.DataRow) map[string]string {
 	return types
 }
 
-// inferColumnType returns a type that holds every value of the column in rows.
-// A type that only fits most of them creates a table which refuses the rest.
 func inferColumnType(col string, rows []common.DataRow) string {
-	var intCount, floatCount, boolCount, dateCount, bytesCount, total int
+	var seen seenValues
+	for _, row := range rows {
+		seen.add(row[col])
+	}
+	return seen.columnType()
+}
+
+// seenValues counts the kinds of values in a column.
+type seenValues struct {
+	ints, floats, bools, dates, bytes, total int
 	// wide records that at least one integer does not fit in 32 bits.
 	// Without it the column was declared INTEGER, which every dialect
 	// renders as a 32-bit type, so a table created from a bigint column
 	// could not hold its own rows: the script generated cleanly and
 	// failed on load with "integer out of range" (#547).
-	var wide bool
+	wide bool
+}
 
-	for _, row := range rows {
-		val, ok := row[col]
-		if !ok || val == nil {
-			continue
-		}
-		total++
-		switch kind, n := inferKind(val); kind {
-		case kindInt:
-			intCount++
-			if n > math.MaxInt32 || n < math.MinInt32 {
-				wide = true
-			}
-		case kindFloat:
-			floatCount++
-		case kindBool:
-			boolCount++
-		case kindDate:
-			dateCount++
-		case kindBytes:
-			bytesCount++
-		}
+func (s *seenValues) add(val any) {
+	if val == nil {
+		return
 	}
+	s.total++
+	switch kind, n := inferKind(val); kind {
+	case kindInt:
+		s.ints++
+		if n > math.MaxInt32 || n < math.MinInt32 {
+			s.wide = true
+		}
+	case kindFloat:
+		s.floats++
+	case kindBool:
+		s.bools++
+	case kindDate:
+		s.dates++
+	case kindBytes:
+		s.bytes++
+	}
+}
 
-	switch total {
+// columnType returns a type that holds every value. A type that only fits most
+// of them creates a table which refuses the rest.
+func (s *seenValues) columnType() string {
+	switch s.total {
 	case 0:
 		return "TEXT"
-	case intCount:
-		if wide {
+	case s.ints:
+		if s.wide {
 			return "BIGINT"
 		}
 		return "INTEGER"
-	case intCount + floatCount:
+	case s.ints + s.floats:
 		return "FLOAT"
-	case boolCount:
+	case s.bools:
 		return "BOOLEAN"
-	case dateCount:
+	case s.dates:
 		return "TIMESTAMP"
-	case bytesCount:
+	case s.bytes:
 		return "BINARY"
 	}
 	return "TEXT"

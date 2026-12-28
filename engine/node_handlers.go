@@ -1286,18 +1286,7 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 	if err := refuseNativeDatabase(uri, "writes"); err != nil {
 		return nil, fmt.Errorf("sink_db: %w", err)
 	}
-	// ADR-027's resume carve-out, surfaced in the run at risk rather than
-	// only in the ADR. ClickHouse has no transactions, so the failed
-	// attempt this run resumes from may have durably committed some of its
-	// batches -- re-running the append writes them again. The operator
-	// reading this run's log is exactly the person who needs to know.
-	if dialectForURI(uri) == "clickhouse" && r.run != nil && r.run.ResumedFromRunID != "" {
-		r.log(node.ID, models.LogLevelWarning,
-			"This resumed run re-runs a ClickHouse write. Batches the failed attempt already committed "+
-				"are still in the table (ClickHouse has no transaction to roll them back), so an append can "+
-				"duplicate rows. Use overwrite for idempotent re-runs, or deduplicate downstream "+
-				"(e.g. a ReplacingMergeTree table)")
-	}
+	r.warnOfRepeatedAppend(node.ID, uri)
 
 	// Path 1 (kept for back-compat): an upstream sql_generate node already
 	// produced ready-to-run SQL in a single sql_output row.
@@ -1316,21 +1305,9 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 	// Path 2: generate INSERT/UPSERT/overwrite SQL from table + mode + the
 	// input rows, so sink_db writes a dataset on its own — no sql_generate
 	// node required (brokoli-sdk#12).
-	table, _ := node.Config["table"].(string)
-	if table == "" {
+	_, cfg := sinkWriteConfig(node)
+	if cfg.Table == "" {
 		return nil, fmt.Errorf("sink_db requires a 'table' (or input from a sql_generate node providing sql_output)")
-	}
-	mode, _ := node.Config["mode"].(string)
-	tableEngine, _ := node.Config["table_engine"].(string)
-	cfg := SQLGenConfig{
-		Dialect:     dialectForURI(uri),
-		Table:       table,
-		Mode:        mode,
-		KeyColumns:  configStringSlice(node.Config["key_columns"]),
-		DedupPolicy: getStr(node.Config, "dedup_policy"),
-		CreateTable: boolConfig(node.Config["create_table"]),
-		Truncate:    boolConfig(node.Config["truncate"]),
-		TableEngine: tableEngine,
 	}
 	if len(input.Rows) == 0 {
 		if err := r.writeNoRows(ctx, node.ID, uri, cfg); err != nil {
@@ -1338,45 +1315,24 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 		}
 		return nil, nil
 	}
-	// #363: create the table from the columns' real types where an upstream
-	// could report them, rather than from a sample of the values. Per
-	// column -- anything the schema does not describe still falls back to
-	// inference, which is what every sink did before.
-	if cfg.CreateTable && inputSchema.anyKnown(input.Columns) {
-		cfg.ColumnTypes = inputSchema
-		r.log(node.ID, models.LogLevelInfo,
-			"Creating %s from %d of %d column types carried from upstream; the rest are inferred from values",
-			table, inputSchema.countKnown(input.Columns), len(input.Columns))
-	} else if cfg.CreateTable {
-		r.log(node.ID, models.LogLevelWarning,
-			"No column types reached this sink, so %s will be created from sampled values -- "+
-				"widths and precision may not match the source", table)
+	if canBulkWrite(cfg) {
+		// Appends and overwrites go through the dialect's bulk path where one
+		// exists -- Postgres COPY (measured at 3.3x on 25k rows, see
+		// copy_postgres.go), MySQL LOAD DATA LOCAL INFILE (see bulk_mysql.go)
+		// -- which carries the rows as data instead of rendering them into
+		// megabytes of SQL text for the server to parse back.
+		affected, err := r.bulkSink(ctx, node.ID, uri, cfg, input.Columns, inputSchema, attempt, func() (DatasetBatchReader, io.Closer, error) {
+			return &wholeDataset{ds: input}, io.NopCloser(nil), nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		r.log(node.ID, models.LogLevelInfo, "Bulk-loaded %d rows into %s", affected, cfg.Table)
+		return nil, nil
 	}
+	cfg = r.createWithCarriedTypes(node.ID, cfg, input.Columns, inputSchema)
 	if err := r.checkMySQLUpsertKey(ctx, node.ID, uri, cfg); err != nil {
 		return nil, fmt.Errorf("sink_db: %w", err)
-	}
-	// #376: a table that has to be created no longer costs the fast path.
-	// The DDL moves into the writer's own transaction instead of being
-	// rendered into the same SQL string as the rows, which used to pin the
-	// whole write to the statement path over one statement.
-	cfg, err := bulkCreateReady(cfg, input)
-	if err != nil {
-		return nil, fmt.Errorf("sink_db: %w", err)
-	}
-
-	// Appends and overwrites go through the dialect's bulk path where one
-	// exists -- Postgres COPY (measured at 3.3x on 25k rows, see
-	// copy_postgres.go), MySQL LOAD DATA LOCAL INFILE (see bulk_mysql.go)
-	// -- which carries the rows as data instead of rendering them into
-	// megabytes of SQL text for the server to parse back.
-	if w, ok := bulkWriterFor(cfg); ok {
-		r.recordBulkWrite(node.ID, attempt, cfg.Dialect, cfg.Table)
-		affected, err := bulkWriteRowsContext(ctx, w, uri, cfg, input)
-		if err != nil {
-			return nil, fmt.Errorf("bulk write to %s: %w", table, err)
-		}
-		r.log(node.ID, models.LogLevelInfo, "Bulk-loaded %d rows into %s", affected, table)
-		return nil, nil
 	}
 
 	cfg.BinaryColumns = binaryColumnsOf(ctx, uri, cfg, input)

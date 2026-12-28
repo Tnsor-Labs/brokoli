@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
 
@@ -153,15 +152,15 @@ func rendersColumnTypes(destDialect string) bool {
 // a type the destination genuinely cannot hold.
 //
 // With no carried types at all this is byte-for-byte the old path.
-func createTableDDL(d dialect, cfg SQLGenConfig, ds *common.DataSet) (string, error) {
+func createTableDDL(d dialect, cfg SQLGenConfig, columns []string, infer typeSource) (string, error) {
 	if cfg.TableEngine != "" && d.createTableSuffix != "" {
 		d.createTableSuffix = " ENGINE = " + cfg.TableEngine
 	}
-	columns, err := createdColumns(d, cfg, ds)
+	defs, err := createdColumns(d, cfg, columns, infer)
 	if err != nil {
 		return "", err
 	}
-	return d.createTableFrom(d.createTableHead(cfg.Table), columns, cfg.createdKey()), nil
+	return d.createTableFrom(d.createTableHead(cfg.Table), defs, cfg.createdKey()), nil
 }
 
 // createdKey is the PRIMARY KEY of a table that the write creates: an upsert
@@ -173,17 +172,30 @@ func (cfg SQLGenConfig) createdKey() []string {
 	return nil
 }
 
-// createdColumns are the columns that createTableDDL gives the table.
-func createdColumns(d dialect, cfg SQLGenConfig, ds *common.DataSet) ([]columnDef, error) {
+// createdColumns are the columns that createTableDDL gives the table. It asks
+// infer only for the types that were not carried.
+func createdColumns(d dialect, cfg SQLGenConfig, columns []string, infer typeSource) ([]columnDef, error) {
 	// Rendering carried types needs the dialect that owns them. Without one
 	// they are inferred rather than refused.
 	var renderer dbdialect.TypeRenderer
 	if dd, ok := dbdialect.For(cfg.Dialect); ok {
 		renderer, _ = dd.(dbdialect.TypeRenderer)
 	}
-	inferred := inferTypes(ds.Columns, ds.Rows)
-	defs := make([]columnDef, len(ds.Columns))
-	for i, col := range ds.Columns {
+	var unknown []string
+	for _, col := range columns {
+		if _, known := cfg.ColumnTypes.known(col); !known || renderer == nil {
+			unknown = append(unknown, col)
+		}
+	}
+	var inferred map[string]string
+	if len(unknown) > 0 {
+		var err error
+		if inferred, err = infer(unknown); err != nil {
+			return nil, err
+		}
+	}
+	defs := make([]columnDef, len(columns))
+	for i, col := range columns {
 		ct, known := cfg.ColumnTypes.known(col)
 		if !known || renderer == nil {
 			defs[i] = d.inferredColumn(col, inferred)

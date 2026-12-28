@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"io"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -95,9 +94,8 @@ func bulkOnly(dialect string) bool { return dialect == "oracle" }
 //
 // Returns cfg untouched when there is nothing to create, or when no writer
 // would take this write anyway -- the statement path then emits the DDL
-// exactly as it always did. ds is needed because a column the caller could
-// not describe has its type inferred from the values.
-func bulkCreateReady(cfg SQLGenConfig, ds *common.DataSet) (SQLGenConfig, error) {
+// exactly as it always did.
+func bulkCreateReady(cfg SQLGenConfig, columns []string, infer typeSource) (SQLGenConfig, error) {
 	if !cfg.CreateTable {
 		return cfg, nil
 	}
@@ -106,24 +104,10 @@ func bulkCreateReady(cfg SQLGenConfig, ds *common.DataSet) (SQLGenConfig, error)
 	if _, ok := bulkWriterFor(moved); !ok {
 		return cfg, nil
 	}
-	ddl, err := createTableDDL(getDialect(cfg.Dialect), cfg, ds)
+	ddl, err := createTableDDL(getDialect(cfg.Dialect), cfg, columns, infer)
 	if err != nil {
 		return cfg, err
 	}
 	moved.CreateDDL = ddl
 	return moved, nil
-}
-
-// bulkWriteRowsContext writes one materialized dataset through the bulk writer
-// that the streaming path uses, bounded by ctx, so a node's
-// write stops when its attempt times out or its run is cancelled.
-func bulkWriteRowsContext(ctx context.Context, w bulkBatchWriter, uri string, cfg SQLGenConfig, ds *common.DataSet) (int64, error) {
-	sent := false
-	return w(ctx, uri, cfg, ds.Columns, func() (*common.DataSet, error) {
-		if sent {
-			return nil, io.EOF
-		}
-		sent = true
-		return ds, nil
-	})
 }
