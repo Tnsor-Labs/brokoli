@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -370,11 +371,12 @@ func TestPipeline_ExpandRemoteDispatch_InstancesDispatchConcurrently(t *testing.
 
 	dir := t.TempDir()
 	const itemCount = 8
-	csv := "path\n"
+	var csv strings.Builder
+	csv.WriteString("path\n")
 	for i := range itemCount {
-		csv += fmt.Sprintf("f%d.csv\n", i)
+		csv.WriteString(fmt.Sprintf("f%d.csv\n", i))
 	}
-	filesCSV := writeCSV(t, dir, "files.csv", csv)
+	filesCSV := writeCSV(t, dir, "files.csv", csv.String())
 	pipeline := remoteDispatchTestPipeline("expand-remote-concurrent-pipeline")
 	pipeline.Nodes[0].Config["path"] = filesCSV
 	if err := real.CreatePipeline(pipeline); err != nil {

@@ -125,7 +125,7 @@ type SQLGenConfig struct {
 }
 
 // GenerateSQL produces SQL statements from a DataSet. The statements are
-// meant to run as one transaction (ExecuteSQL splits on ";"), so overwrite's
+// meant to run as one transaction (ExecuteSQLContext splits on ";"), so overwrite's
 // clear-then-insert is atomic.
 func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 	if len(ds.Columns) == 0 {
@@ -637,7 +637,7 @@ func (d dialect) createdName(name string) string {
 // out of quoteIdent's wrapping into the surrounding SQL text: every
 // dialect's own quote character (so this list is dialect-independent --
 // an identifier destined for one dialect can't smuggle another dialect's
-// quote char through either), plus the statement terminator ExecuteSQL
+// quote char through either), plus the statement terminator ExecuteSQLContext
 // splits generated SQL text on (engine/database.go), which a naive split
 // doesn't understand quoting well enough to skip over even inside an
 // otherwise-safely-quoted identifier.

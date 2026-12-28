@@ -23,7 +23,7 @@ import (
 //
 // This engine defines a forward-compatible extension of that shape:
 // config.function.script (+ optional config.function.language, reserved
-// for future use — today only Python via ExecuteCodeNode is supported)
+// for future use — today only Python via ExecuteCodeNodeContext is supported)
 // may carry real source, using the exact same contract as a "code" node's
 // script (see engine/codenode.go: rows/columns/config/params in, sets
 // output_data). When script is present, ExecutePartitionTransform below
@@ -54,7 +54,7 @@ func functionRefScript(cfg map[string]any, kind string) (name, script string, er
 
 // ExecutePartitionTransform runs a dataset_map/dataset_filter node's
 // referenced function against the WHOLE upstream dataset, once, via the
-// exact same subprocess bridge "code" nodes use (ExecuteCodeNode,
+// exact same subprocess bridge "code" nodes use (ExecuteCodeNodeContext,
 // engine/codenode.go). See functionRefScript's doc comment for the exact
 // config shape and the current brokoli-sdk gap this works around.
 //
@@ -69,7 +69,7 @@ func functionRefScript(cfg map[string]any, kind string) (name, script string, er
 //
 // It is a free function (not a Runner method) so it can be unit tested
 // directly without a full Runner/store, matching this package's existing
-// convention for node logic (JoinDatasets, ExecuteCodeNodeContext).
+// convention for node logic (JoinDatasetsWithOptions, ExecuteCodeNodeContext).
 func ExecutePartitionTransform(ctx context.Context, cfg map[string]any, input *common.DataSet, runParams map[string]string, taskParams map[string]any, kind string) (result *common.DataSet, fnName string, stderr string, err error) {
 	fnName, script, err := functionRefScript(cfg, kind)
 	if err != nil {

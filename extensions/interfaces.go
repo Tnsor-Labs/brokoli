@@ -79,7 +79,7 @@ type AuditFilter struct {
 	Action     string    `json:"action,omitempty"`
 	Resource   string    `json:"resource,omitempty"`
 	ResourceID string    `json:"resource_id,omitempty"`
-	Since      time.Time `json:"since,omitempty"`
+	Since      time.Time `json:"since,omitzero"`
 	Limit      int       `json:"limit,omitempty"`
 }
 

@@ -645,7 +645,7 @@ func sinkCanStream(node models.Node) bool {
 // batch, and hands downstream a reference rather than a dataset.
 //
 // ctx is the attempt's context, so the node's configured timeout and a
-// cancelled run both stop the scan where it is. QueryDatabase cannot do
+// cancelled run both stop the scan where it is. QueryDatabaseContext cannot do
 // that — it uses a context of its own — so a cancelled run there reads to
 // the end of the result set before noticing.
 //

@@ -52,7 +52,7 @@ type APIToken struct {
 	Role        string    `json:"role"` // role this token acts as
 	ExpiresAt   time.Time `json:"expires_at"`
 	CreatedAt   time.Time `json:"created_at"`
-	LastUsedAt  time.Time `json:"last_used_at,omitempty"`
+	LastUsedAt  time.Time `json:"last_used_at,omitzero"`
 }
 
 // OIDCGroupMapping maps OIDC group claims to workspace roles.

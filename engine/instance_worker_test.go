@@ -78,17 +78,17 @@ func TestExecuteInstanceWorkOrder_RefusesTaskNodeType(t *testing.T) {
 	}
 }
 
-func TestExecuteInstanceWorkOrderContext_CancelsCodeProcess(t *testing.T) {
+func TestExecuteInstanceWorkOrder_CancelsCodeProcess(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := ExecuteInstanceWorkOrderContext(ctx, &extensions.InstanceWorkOrder{
+		_, err := ExecuteInstanceWorkOrderResolving(ctx, &extensions.InstanceWorkOrder{
 			NodeType:       "code",
 			Script:         "import time; time.sleep(30)",
 			TimeoutSeconds: 60,
-		})
+		}, nil)
 		done <- err
 	}()
 
@@ -104,7 +104,7 @@ func TestExecuteInstanceWorkOrderContext_CancelsCodeProcess(t *testing.T) {
 	}
 }
 
-func TestExecuteInstanceWorkOrderContext_CancelsSourcePageRequest(t *testing.T) {
+func TestExecuteInstanceWorkOrder_CancelsSourcePageRequest(t *testing.T) {
 	started := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
@@ -115,11 +115,11 @@ func TestExecuteInstanceWorkOrderContext_CancelsSourcePageRequest(t *testing.T) 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := ExecuteInstanceWorkOrderContext(ctx, &extensions.InstanceWorkOrder{
+		_, err := ExecuteInstanceWorkOrderResolving(ctx, &extensions.InstanceWorkOrder{
 			NodeType:   "source_api",
 			SourceURL:  server.URL,
 			SourceType: "rest",
-		})
+		}, nil)
 		done <- err
 	}()
 

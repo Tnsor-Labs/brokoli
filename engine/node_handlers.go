@@ -48,7 +48,7 @@ func validateFilePath(path string) error {
 // plaintext password -- Redacted() is Go's own answer to exactly this
 // (net/url's doc comment: "for cases such as logging"). Uses of this
 // value are never for anything but display: the real, unredacted uri is
-// what QueryDatabase/GenerateSQL/ExecuteSQL actually connect with.
+// what QueryDatabaseContext/GenerateSQL/ExecuteSQLContext actually connect with.
 //
 // A uri that doesn't parse as a URL (SQLite's BuildURI returns a bare
 // file path, not a URL) has no userinfo component for Redacted() to

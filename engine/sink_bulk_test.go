@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -95,9 +96,7 @@ func TestASinkThatCreatesItsTableStreams(t *testing.T) {
 					kind = models.NodeTypeSourceFile
 				}
 				sink := map[string]any{"uri": uri, "table": table, "create_table": true}
-				for k, v := range mode {
-					sink[k] = v
-				}
+				maps.Copy(sink, mode)
 				p := &models.Pipeline{ID: "create-" + table, Name: table, Enabled: true, Nodes: []models.Node{
 					{ID: "in", Name: "in", Type: kind, Config: source},
 					// Keeps the write from being pushed down into the database.

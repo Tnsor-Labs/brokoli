@@ -152,15 +152,9 @@ func refuseNativeDatabase(uri, operation string) error {
 	return fmt.Errorf("%s does not support %s in this build", name, operation)
 }
 
-// QueryDatabase opens a connection, runs a query, and returns a DataSet.
-// QueryDatabase runs a query and reads its whole result. args are bound to
-// the query's placeholders (see bindSQLParams).
-func QueryDatabase(uri, query string, args ...any) (*common.DataSet, error) {
-	return QueryDatabaseContext(context.Background(), uri, query, args...)
-}
-
-// QueryDatabaseContext is QueryDatabase bounded by ctx as well as its own
-// five-minute ceiling, so a node's read stops when its attempt does.
+// QueryDatabaseContext runs a query and reads its whole result. args are bound
+// to the query's placeholders (see bindSQLParams). It is bounded by ctx as well
+// as its own five-minute ceiling, so a node's read stops when its attempt does.
 func QueryDatabaseContext(ctx context.Context, uri, query string, args ...any) (*common.DataSet, error) {
 	if err := refuseNativeDatabase(uri, "query"); err != nil {
 		return nil, err
@@ -247,13 +241,8 @@ func QueryDatabaseContext(ctx context.Context, uri, query string, args ...any) (
 	}, nil
 }
 
-// ExecuteSQL opens a connection and executes SQL statements (for sink_db).
-func ExecuteSQL(uri, sqlStatements string) (int64, error) {
-	return ExecuteSQLContext(context.Background(), uri, sqlStatements)
-}
-
-// ExecuteSQLContext is ExecuteSQL bounded by ctx as well as its own
-// ten-minute ceiling. A node's write passes its attempt's context, so a
+// ExecuteSQLContext opens a connection and executes SQL statements (for
+// sink_db). It is bounded by ctx as well as its own ten-minute ceiling. A node's write passes its attempt's context, so a
 // timed-out or cancelled attempt stops writing; it used to run on a
 // background context and carry on after its attempt had given up.
 func ExecuteSQLContext(ctx context.Context, uri, sqlStatements string) (int64, error) {
@@ -749,11 +738,11 @@ func (s *rowScanner) next(rows *sql.Rows) (common.DataRow, error) {
 	return row, nil
 }
 
-// StreamQueryDatabase runs a query and hands the rows to emit in batches,
+// streamQueryDatabase runs a query and hands the rows to emit in batches,
 // never holding more than one batch.
 //
-// This is the counterpart of QueryDatabase for results that do not fit in
-// memory. QueryDatabase has to guess a ceiling and refuse anything above it
+// This is the counterpart of QueryDatabaseContext for results that do not fit in
+// memory. QueryDatabaseContext has to guess a ceiling and refuse anything above it
 // (see datasetMemoryBudget) because the whole result becomes one slice;
 // here there is no ceiling to enforce, since the resident set is one batch
 // regardless of how many rows the query returns. That is the point:
@@ -762,12 +751,8 @@ func (s *rowScanner) next(rows *sql.Rows) (common.DataRow, error) {
 // emit must not retain the batch after returning — the rows behind it are
 // reused. ctx governs the whole scan, so a cancelled run stops mid-result
 // instead of reading to the end of a large table first.
-func StreamQueryDatabase(ctx context.Context, uri, query string, batchSize int, emit func(*common.DataSet) error) ([]string, int64, error) {
-	return streamQueryDatabase(ctx, uri, query, nil, batchSize, emit)
-}
-
-// streamQueryDatabase is StreamQueryDatabase with args bound to the query's
-// placeholders (see bindSQLParams).
+//
+// args are bound to the query's placeholders (see bindSQLParams).
 func streamQueryDatabase(ctx context.Context, uri, query string, args []any, batchSize int, emit func(*common.DataSet) error) ([]string, int64, error) {
 	if err := refuseNativeDatabase(uri, "streaming query"); err != nil {
 		return nil, 0, err

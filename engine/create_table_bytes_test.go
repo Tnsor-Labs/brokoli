@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -36,9 +37,7 @@ func runCreate(t *testing.T, kind, from, query, to, table string, extra map[stri
 		p.Nodes = append(p.Nodes, models.Node{ID: "read", Name: "Read", Type: models.NodeTypeSourceDB, Config: map[string]any{"uri": from, "query": query}})
 		p.Edges = append(p.Edges, models.Edge{From: "read", To: "write"})
 	}
-	for k, v := range extra {
-		config[k] = v
-	}
+	maps.Copy(config, extra)
 	p.Nodes = append(p.Nodes, models.Node{ID: "write", Name: "Write", Type: models.NodeType(kind), Config: config})
 	eng, st := newExecCtxTestEngine(t)
 	if err := st.CreatePipeline(p); err != nil {
@@ -66,7 +65,7 @@ func TestCreatedTableHoldsBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, v := range values {
-		if _, err := src.Exec("INSERT INTO src VALUES (?, ?, ?)", i, []byte(fmt.Sprintf("\xff%d", i)), []byte(v)); err != nil {
+		if _, err := src.Exec("INSERT INTO src VALUES (?, ?, ?)", i, fmt.Appendf(nil, "\xff%d", i), []byte(v)); err != nil {
 			t.Fatal(err)
 		}
 		want[int64(i)] = v

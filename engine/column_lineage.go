@@ -564,7 +564,7 @@ func resolveExpressionColumns(expr string, origin map[string][]ColumnRef) []Colu
 
 // joinColumns declares the join's output from its keys.
 //
-// JoinDatasets builds the output according to its explicit collision policy.
+// JoinDatasetsWithOptions builds the output according to its explicit collision policy.
 // This declarer delegates output naming to the same planner used by execution;
 // TestJoinColumnLineageMatchesTheJoin also compares the resulting schema to a
 // real join for the legacy policy.
@@ -615,7 +615,7 @@ func joinColumns(req ColumnLineageRequest) ColumnLineage {
 	}
 	for _, c := range right.Columns {
 		if c == rightKey && leftKey == rightKey {
-			continue // JoinDatasets drops the duplicate key column
+			continue // JoinDatasetsWithOptions drops the duplicate key column
 		}
 		out = append(out, ColumnDerivation{
 			Output: rightOutputNames[c], From: []ColumnRef{{Node: right.Node, Column: c}},

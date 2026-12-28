@@ -117,14 +117,14 @@ func TestStrictProfileRefusesOnlySettingsWithoutAnEffect(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var warnings string
+			var warnings strings.Builder
 			for _, l := range logs {
 				if l.Level == models.LogLevelWarning && strings.Contains(l.Message, "max_concurrency") {
-					warnings += l.Message
+					warnings.WriteString(l.Message)
 				}
 			}
-			if (warnings != "") != (c.warned != "") || !strings.Contains(warnings, c.warned) {
-				t.Errorf("the run warns %q, want %q", warnings, c.warned)
+			if (warnings.String() != "") != (c.warned != "") || !strings.Contains(warnings.String(), c.warned) {
+				t.Errorf("the run warns %q, want %q", warnings.String(), c.warned)
 			}
 		})
 	}

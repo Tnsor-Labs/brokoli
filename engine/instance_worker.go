@@ -15,36 +15,15 @@ import (
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
-// ExecuteInstanceWorkOrder runs a WorkOrder's actual work — the worker-side
-// half of ADR-017's remote-instance dispatch. The dispatcher side is
-// dispatchWorkOrder; this is the shared primitive every dispatch-surface consumer of a WorkOrder-bearing
-// job calls to actually do the work, so "how do I run one of these" is
-// answered once, not once per transport. ExecuteInstanceJob below and the
-// Enterprise WorkPool worker both reach this same function rather than
-// re-implementing execution per transport.
+// ExecuteInstanceWorkOrderResolving does the work of a work order, until it is
+// done or ctx ends: the worker's half of ADR-017's remote dispatch, of which
+// dispatchWorkOrder is the server's. Every transport that brings a worker such
+// a job calls it. An order for a node type that is not dispatched is an error.
 //
-// Code expansion items and source_api pagination pages are dispatched
-// remotely today. Anything else is a named, explicit failure rather than a
-// silent mishandling, so a future WorkOrder producer that starts dispatching a
-// different node type finds out immediately rather than getting a wrong
-// result.
-func ExecuteInstanceWorkOrder(wo *extensions.InstanceWorkOrder) (*common.DataSet, error) {
-	return ExecuteInstanceWorkOrderContext(context.Background(), wo)
-}
-
-// ExecuteInstanceWorkOrderContext runs a WorkOrder until it completes or the
-// caller cancels it. Code nodes propagate the context to their subprocess;
-// other node types still observe cancellation before and after their fetch.
-func ExecuteInstanceWorkOrderContext(ctx context.Context, wo *extensions.InstanceWorkOrder) (*common.DataSet, error) {
-	return ExecuteInstanceWorkOrderResolving(ctx, wo, nil)
-}
-
-// ExecuteInstanceWorkOrderResolving is ExecuteInstanceWorkOrderContext on a
-// worker that can resolve connections. A source_api page names its
-// connection by conn_id and carries none of its credentials (#753), so the
-// worker resolves it here, with cr, in the work order's workspace. A page
-// that names a connection fails on a worker with no resolver, rather than
-// fetching without the credentials.
+// A source_api page names its connection by conn_id and carries none of its
+// credentials (#753), so the worker resolves it here, with cr, in the work
+// order's workspace. A page that names a connection fails on a worker with no
+// resolver, rather than fetching without the credentials.
 //
 // What a script prints is lost. ExecuteInstanceWorkOrderLogging keeps it.
 func ExecuteInstanceWorkOrderResolving(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (*common.DataSet, error) {

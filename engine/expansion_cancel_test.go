@@ -3,6 +3,7 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,12 +75,13 @@ func TestCodeExpansionInstanceStopsWhenTheRunIsCancelled(t *testing.T) {
 }
 
 func pyQuote(s string) string {
-	out := "'"
+	var out strings.Builder
+	out.WriteString("'")
 	for _, r := range s {
 		if r == '\'' || r == '\\' {
-			out += "\\"
+			out.WriteString("\\")
 		}
-		out += string(r)
+		out.WriteString(string(r))
 	}
-	return out + "'"
+	return out.String() + "'"
 }
