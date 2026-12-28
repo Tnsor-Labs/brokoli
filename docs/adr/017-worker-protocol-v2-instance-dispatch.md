@@ -659,3 +659,35 @@ What it does not:
   script does outside. Such a script has to be safe to repeat.
 - The process that dispatches the items stays up. Losing that one is startup
   recovery's case, in `engine/crash_harness_test.go`.
+
+## Update - 2026-12-28: pages that tell where the pages end
+
+Offset and numbered pages have been instances since #238, but a source whose
+responses say where the pages end (`end_flag`, `total_pages_path`) was still read
+by one process. A result was rows and nothing else, so the runner could not see
+those values (#143).
+
+A page now has its count with it. The work order gives the page its number, and
+the worker adds the count to the result as the name of a last column with no
+values, `brokoli.page_count=<n>`, which the runner takes off
+(`engine/page_count.go`). The rejected alternative is a field of its own. It would
+be a change to the result endpoint, to every queue's worker and to the schema of
+the attempts, all for one number per page, and columns already go through all of
+them.
+
+- **Older workers.** A worker from before this adds no count. The runner sees
+  that, says so in the run's log and reads the source itself. It does not read on
+  until an empty page, because that is not what the source is configured to do.
+- **No page past the last.** Once a page has told the count, no batch goes past
+  it, here and when a server reads its own pages.
+- **The proof.** `TestAKilledWorkersPageIsReadByAnother` in
+  `cmd/killed_worker_test.go` kills a worker process while it reads page 2 of 4.
+  Another process reads page 2 again, and the other pages are read once.
+
+Three kinds of source are still read by one process, on purpose:
+
+- `cursor`, `next_link` and `link_header`. The request for a page is in the
+  response of the one before, so there is only ever one page to hand out. A
+  worker for each would add the queue's delay to every page and save nothing.
+- `requests_per_second`, because the limit is for all the pages together.
+- `checkpoint_every`, which keeps its own record of the pages that were read.

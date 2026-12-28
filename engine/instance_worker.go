@@ -203,10 +203,14 @@ func executeSourceAPIPageWorkOrder(ctx context.Context, wo *extensions.InstanceW
 	if !ok {
 		return nil, fmt.Errorf("execute source_api page work order: source type %q does not support page execution", sourceType)
 	}
-	if cancellable, ok := pageFetcher.(fetchers.ContextPageFetcher); ok {
-		return cancellable.FetchPageContext(ctx, source, config, wo.PageURL, wo.PageParams)
+	page, err := pageFetcher.FetchPage(ctx, source, config, fetchers.PageRequest{URL: wo.PageURL, Params: wo.PageParams, Number: wo.PageNumber})
+	if err != nil {
+		return nil, err
 	}
-	return pageFetcher.FetchPage(source, config, wo.PageURL, wo.PageParams)
+	if wo.PageNumber > 0 { // a runner that does not send it cannot take the count off
+		addPageCount(page.Data, page.Count)
+	}
+	return page.Data, nil
 }
 
 // ExecuteInstanceJob is the full worker-side handling of a WorkOrder-
