@@ -232,6 +232,9 @@ func columnUseOf(plan transformStreamPlan, columns []string) *columnUse {
 	if plan.sort != nil { // the rows it holds have every cell that goes on
 		read(slices.Collect(maps.Keys(now))...)
 	}
+	if plan.agg != nil || plan.sort != nil {
+		clear(use.unchanged) // what comes out is not the rows of a batch
+	}
 	return use
 }
 

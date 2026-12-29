@@ -75,10 +75,7 @@ func streamTransformToRef(ctx context.Context, outputs *nodeOutputs, inputRef *a
 
 	return streamRowsOut(outputs, func(write func(rowBatch) error) ([]string, error) {
 		stage, err := newTransformStage(plan, func(ds *common.DataSet) error {
-			if plan.agg == nil && plan.sort == nil {
-				return write(input.output(ds))
-			}
-			return write(rowBatch{DataSet: ds})
+			return write(input.output(ds))
 		})
 		if err != nil {
 			return nil, err

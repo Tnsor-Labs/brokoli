@@ -344,3 +344,23 @@ func TestTooManyKeysToDeduplicate(t *testing.T) {
 		t.Errorf("error %v", err)
 	}
 }
+
+// The result of an aggregate can have the name of a column that no rule reads.
+func TestAnAggregateNamedAfterAColumnNoRuleReads(t *testing.T) {
+	outputs := streamOutputs(t)
+	input := storeRows(t, outputs, "", typedBatch(0, 1).Columns, []*common.DataSet{typedBatch(0, 4)})
+	_, rows, err := transformed(t, outputs, input, []TransformRule{
+		{Type: "aggregate", GroupBy: []string{"active"}, AggFields: []AggField{{Column: "id", Function: "count", Alias: "name"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if _, text := row["name"].(string); text || row["name"] == nil {
+			t.Errorf("the count is %#v, want a number", row["name"])
+		}
+	}
+	if len(rows) == 0 {
+		t.Error("no groups")
+	}
+}

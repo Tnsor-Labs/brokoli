@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -250,13 +251,13 @@ func TestColumnUse(t *testing.T) {
 			}}},
 			[]string{"c", "d"}, map[string]string{"b": "a"},
 		},
-		"a sort needs what goes on": {
+		"a sort needs what goes on, and nothing is carried past it": {
 			[]TransformRule{{Type: "drop", Columns: []string{"b", "c"}}, {Type: "sort", Columns: []string{"a"}}},
-			[]string{"a", "d"}, map[string]string{"a": "a", "d": "d"},
+			[]string{"a", "d"}, nil,
 		},
 		"an aggregate": {
 			[]TransformRule{{Type: "aggregate", GroupBy: []string{"a"}, Aggregations: []AggField{{Column: "c", Function: "sum"}}}},
-			[]string{"a", "c"}, map[string]string{"a": "a", "b": "b", "c": "c", "d": "d"},
+			[]string{"a", "c"}, nil,
 		},
 	} {
 		plan, _ := planTransformRules(c.rules)
@@ -271,7 +272,7 @@ func TestColumnUse(t *testing.T) {
 				read = append(read, column)
 			}
 		}
-		if !slices.Equal(read, c.read) || !reflect.DeepEqual(use.unchanged, c.unchanged) {
+		if !slices.Equal(read, c.read) || !maps.Equal(use.unchanged, c.unchanged) {
 			t.Errorf("%s: reads %q and leaves %v, want %q and %v", name, read, use.unchanged, c.read, c.unchanged)
 		}
 	}
