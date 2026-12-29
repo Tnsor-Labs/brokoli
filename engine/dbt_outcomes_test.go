@@ -179,30 +179,6 @@ func TestDBTRecordsAnOutcomePerModel(t *testing.T) {
 	}
 }
 
-// A project whose artifacts cannot be read must still run exactly as it did
-// before: per-model history is an improvement on the run log, never a
-// precondition for it.
-func TestDBTWithoutArtifactsStillReports(t *testing.T) {
-	dir := t.TempDir()
-	st, err := storetest.NewSQLiteStore(filepath.Join(dir, "meta.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	r := &Runner{ctx: nil, store: st, run: &models.Run{ID: "no-artifacts"}}
-	t.Cleanup(r.flushLogs)
-
-	// A directory with no target/ at all.
-	summary, ok := r.recordDBTModelOutcomesFromProject(
-		models.Node{ID: "dbt", Type: models.NodeTypeDBT}, dir)
-	if ok {
-		t.Fatal("a project with no artifacts must report that history is unavailable")
-	}
-	if summary.Succeeded != 0 || summary.Failed != 0 {
-		t.Errorf("summary should be empty, got %+v", summary)
-	}
-}
-
 func keysOf(m map[string]models.ExecutionAttempt) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

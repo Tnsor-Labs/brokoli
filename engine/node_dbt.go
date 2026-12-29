@@ -2,8 +2,10 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -150,6 +152,7 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionRes
 	}
 	scratch.prepare(cmd)
 
+	earlier := readDBTRunResults(projectDir)
 	start := time.Now()
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
@@ -166,15 +169,25 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionRes
 
 	// run_results.json is written even when the command fails, and it names
 	// which models failed -- strictly better than an exit code, so it is
-	// read on both paths.
-	results, resultsErr := readDbtRunResults(projectDir)
+	// read on both paths. Not by every command, though: ls writes none, nor
+	// does one that fails before it reaches a model, and the file is then
+	// still that of an earlier command.
+	resultsFile := readDBTRunResults(projectDir)
+	if bytes.Equal(resultsFile, earlier) {
+		resultsFile = nil
+	}
+	artifacts := parseDBTArtifacts(projectDir, resultsFile)
 
 	// #353: one invocation, an outcome per model. The manifest supplies the
 	// dependency graph, which is what lets a skip say WHICH failure caused
 	// it -- dbt records the status and nothing linking it to the cause.
 	// Best-effort: a project whose artifacts cannot be read still reports
 	// exactly what it reported before.
-	if summary, ok := r.recordDBTModelOutcomesFromProject(node, projectDir); ok {
+	if artifacts.err != nil {
+		r.log(node.ID, models.LogLevelInfo,
+			"per-model history unavailable (%v); the run log is dbt's own output", artifacts.err)
+	} else {
+		summary := r.recordDBTModelOutcomes(node, 0, artifacts.project, artifacts.results)
 		r.log(node.ID, models.LogLevelInfo,
 			"dbt %s: %d succeeded, %d failed, %d skipped, %d warned",
 			command, summary.Succeeded, summary.Failed, summary.Skipped, summary.Warned)
@@ -185,11 +198,7 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionRes
 		// the models built and the data is wrong; a compile error means
 		// nothing ran at all. Those call for different actions, and the
 		// artifacts already distinguish them.
-		var parsed *dbtmanifest.RunResults
-		if p, perr := dbtmanifest.ParseRunResultsForProject(projectDir); perr == nil {
-			parsed = p
-		}
-		failure := classifyDBTFailure(command, err, contextErrOf(ctx), parsed)
+		failure := classifyDBTFailure(command, err, contextErrOf(ctx), artifacts.results)
 		r.log(node.ID, models.LogLevelError, "dbt %s failed after %.1fs (%s)",
 			command, duration.Seconds(), failure.Kind)
 		return nodeExecutionResult{}, failure
@@ -202,8 +211,8 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionRes
 	// lets a sink on the same connection compose through the pushdown
 	// compiler that already exists, without the engine learning what dbt
 	// is. Only when the node asks for it by naming an output_model.
-	if project, presults, ok := r.dbtArtifacts(projectDir); ok {
-		ref, refErr := r.dbtOutputTableRef(ctx, node, projectDir, project, presults)
+	if artifacts.err == nil {
+		ref, refErr := r.dbtOutputTableRef(ctx, node, projectDir, artifacts.project, artifacts.results)
 		if refErr != nil {
 			return nodeExecutionResult{}, fmt.Errorf("dbt: %w", refErr)
 		}
@@ -215,10 +224,11 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionRes
 		}
 	} else if wanted, _ := node.Config["output_model"].(string); wanted != "" {
 		return nodeExecutionResult{}, fmt.Errorf(
-			"dbt: output_model %q was requested but dbt's artifacts could not be read", wanted)
+			"dbt: output_model %q was requested but dbt's artifacts could not be read: %w", wanted, artifacts.err)
 	}
 
-	if resultsErr == nil && len(results.Results) > 0 {
+	var results dbtRunResults
+	if json.Unmarshal(resultsFile, &results) == nil && len(results.Results) > 0 {
 		return nodeExecutionResult{output: dbtResultsDataSet(results)}, nil
 	}
 	// ls and compile write no run_results.json; neither does a command that
@@ -230,18 +240,25 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionRes
 	}}, nil
 }
 
-// dbtArtifacts reads a project's manifest and results together, since every
-// caller needs both or neither.
-func (r *Runner) dbtArtifacts(projectDir string) (*dbtmanifest.Project, *dbtmanifest.RunResults, bool) {
+// dbtArtifacts is what dbt wrote about a command.
+type dbtArtifacts struct {
+	project *dbtmanifest.Project
+	results *dbtmanifest.RunResults // nil if the command wrote none that this build reads
+	err     error                   // why project and results are not both there
+}
+
+// parseDBTArtifacts reads the project's manifest, and the content of the
+// run_results.json that the command wrote.
+func parseDBTArtifacts(projectDir string, resultsFile []byte) dbtArtifacts {
+	var a dbtArtifacts
+	if resultsFile == nil {
+		a.err = errors.New("the command wrote no run results")
+	} else {
+		a.results, a.err = dbtmanifest.ParseRunResults(bytes.NewReader(resultsFile))
+	}
 	project, err := dbtmanifest.ParseProject(projectDir)
-	if err != nil {
-		return nil, nil, false
-	}
-	results, err := dbtmanifest.ParseRunResultsForProject(projectDir)
-	if err != nil {
-		return nil, nil, false
-	}
-	return project, results, true
+	a.project, a.err = project, cmp.Or(err, a.err)
+	return a
 }
 
 // dbtRunResults is the subset of dbt's run_results.json this node reads. The
@@ -258,29 +275,20 @@ type dbtRunResults struct {
 	} `json:"results"`
 }
 
-// readDbtRunResults reads the project's run_results.json.
-//
-// The path is resolved against the project directory. Reading it relative to
-// the engine's working directory -- as this did until #348 -- resolved to the
-// wrong path for every project that is not the process cwd, which is every
-// real deployment.
-func readDbtRunResults(projectDir string) (dbtRunResults, error) {
-	var out dbtRunResults
+// readDBTRunResults is the project's run_results.json, nil if there is none.
+func readDBTRunResults(projectDir string) []byte {
 	// Not followed out of the project: dbt may have run as the tenant's
 	// own user, whose project it is to write (runas.OpenIn).
 	f, err := runas.OpenIn(projectDir, filepath.Join("target", "run_results.json"))
 	if err != nil {
-		return out, err
+		return nil
 	}
+	defer f.Close()
 	data, err := io.ReadAll(f)
-	_ = f.Close()
 	if err != nil {
-		return out, err
+		return nil
 	}
-	if err := json.Unmarshal(data, &out); err != nil {
-		return out, err
-	}
-	return out, nil
+	return data
 }
 
 func dbtResultsDataSet(res dbtRunResults) *common.DataSet {
