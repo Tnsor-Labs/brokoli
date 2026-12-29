@@ -118,7 +118,8 @@ func (e *arrowStreamEncoder) writeRows(b rowBatch) error {
 		end := min(len(b.Rows), start+arrowRecordRows-e.pending)
 		written, err := e.appendRows(inRows, b.Rows[start:end])
 		for _, i := range carried {
-			appendCarried(e.b.Field(i), b.carried[e.columns[i]], b.at[start:start+written])
+			cells := b.carried[e.columns[i]]
+			appendCarried(e.b.Field(i), cells.Array, cells.at[start:start+written])
 			if err != nil {
 				e.b.Field(i).AppendNull() // of the row that appendRows completed
 			}

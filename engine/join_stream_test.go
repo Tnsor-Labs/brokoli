@@ -24,10 +24,31 @@ func joinTestOutputs(t testing.TB) *nodeOutputs {
 	return newNodeOutputs(artifact.NewLocalDiskStore(t.TempDir()), "join-test", 1)
 }
 
+// putCounter counts what is stored.
+type putCounter struct {
+	artifact.Store
+	puts int
+}
+
+func (c *putCounter) Put(ctx context.Context, namespace string, r io.Reader, opts artifact.PutOptions) (*artifact.ArtifactRef, error) {
+	c.puts++
+	return c.Store.Put(ctx, namespace, r, opts)
+}
+
 // storedSide puts a dataset in the store, as a large upstream output is.
 func storedSide(t testing.TB, outputs *nodeOutputs, ds *common.DataSet) joinSide {
 	t.Helper()
 	ref, err := outputs.spill(ds, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return joinSide{ref: ref}
+}
+
+// streamedSide is storedSide for an output that is written batch by batch.
+func streamedSide(t testing.TB, outputs *nodeOutputs, ds *common.DataSet) joinSide {
+	t.Helper()
+	ref, err := outputs.PutStream(emitBatches(ds), func() []string { return ds.Columns })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +88,15 @@ func TestStreamJoinMatchesTheJoinInMemory(t *testing.T) {
 	rng := rand.New(rand.NewPCG(328, 1))
 	left, right := joinTestSide(rng, "l", 700), joinTestSide(rng, "r", 900)
 	outputs := joinTestOutputs(t)
+	counter := &putCounter{Store: outputs.blobs}
+	outputs.blobs = counter
 	stored := [2]joinSide{storedSide(t, outputs, left), storedSide(t, outputs, right)}
+	t.Setenv("BROKOLI_STREAM_CODEC", "ndjson")
+	asText := [2]joinSide{streamedSide(t, outputs, left), streamedSide(t, outputs, right)}
+	t.Setenv("BROKOLI_STREAM_CODEC", "")
+	if stored[1].ref.Format != artifact.FormatArrowIPC || asText[1].ref.Format != artifact.FormatNDJSON {
+		t.Fatalf("stored as %s and %s", stored[1].ref.Format, asText[1].ref.Format)
+	}
 
 	for _, joinType := range []JoinType{JoinInner, JoinLeft, JoinRight, JoinFull} {
 		for _, options := range []JoinOptions{{}, {CollisionPolicy: JoinCollisionAlias, RightAlias: "x"}} {
@@ -82,20 +111,33 @@ func TestStreamJoinMatchesTheJoinInMemory(t *testing.T) {
 					left, right joinSide
 					memory      int64
 					onDisk      bool
+					onColumns   bool
 				}{
-					"in memory":         {stored[0], stored[1], 1 << 30, false},
-					"on disk":           {stored[0], stored[1], 20 << 10, true},
-					"one side inline":   {joinSide{data: left}, stored[1], 20 << 10, true},
-					"other side inline": {stored[0], joinSide{data: right}, 1 << 30, false},
+					"on columns":        {stored[0], stored[1], 1 << 30, false, true},
+					"in memory":         {asText[0], asText[1], 1 << 30, false, false},
+					"left is text":      {asText[0], stored[1], 1 << 30, false, false},
+					"on disk":           {stored[0], stored[1], 20 << 10, true, false},
+					"text on disk":      {asText[0], asText[1], 20 << 10, true, false},
+					"one side inline":   {joinSide{data: left}, stored[1], 1 << 30, false, true},
+					"inline on disk":    {joinSide{data: left}, stored[1], 20 << 10, true, false},
+					"other side inline": {stored[0], joinSide{data: right}, 1 << 30, false, true},
+					"other on disk":     {stored[0], joinSide{data: right}, 20 << 10, true, false},
 				} {
 					t.Run(fmt.Sprintf("%s/%s/%s/%s", joinType, options.CollisionPolicy, rightKey, name), func(t *testing.T) {
 						plan, err := newJoinPlan(left.Columns, right.Columns, "id", rightKey, joinType, options)
 						if err != nil {
 							t.Fatal(err)
 						}
+						if ref, err := joinOnColumns(t.Context(), outputs, c.left, c.right, plan, c.memory); err != nil || (ref != nil) != c.onColumns {
+							t.Fatalf("on columns: %v, %v", ref != nil, err)
+						}
+						counter.puts = 0
 						ref, partitions, err := streamJoin(t.Context(), outputs, c.left, c.right, plan, c.memory)
 						if err != nil {
 							t.Fatal(err)
+						}
+						if counter.puts != 1 {
+							t.Errorf("joined %d times", counter.puts)
 						}
 						if (partitions > 1) != c.onDisk {
 							t.Fatalf("split into %d partitions", partitions)

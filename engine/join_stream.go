@@ -18,11 +18,12 @@ import (
 // A join of large inputs, in bounded memory (#328). The output is the same,
 // row for row, as JoinDatasetsWithOptions gives.
 //
-// The right side is held in memory if it fits, and the left side streams
-// past it. If it does not fit, both sides are split by key into partitions
-// on disk, so that rows that can match are in the same one, and the
-// partitions are joined one at a time. Splitting loses the order of the
-// rows, so every row carries its position and the results are merged by it.
+// The right side is held in memory if it fits, and the left side streams past
+// it, as columns if both can be (see join_columns.go). If it does not fit,
+// both sides are split by key into partitions on disk, so that rows that can
+// match are in the same one, and the partitions are joined one at a time.
+// Splitting loses the order of the rows, so every row carries its position and
+// the results are merged by it.
 
 const (
 	// workMemoryBytes is how much of its rows a node holds in memory, as
@@ -102,6 +103,9 @@ func (s joinSide) each(ctx context.Context, outputs *nodeOutputs, key string, f 
 // streamJoin joins two inputs into a stored dataset. partitions is how many
 // the join was split into, 0 when the right side fit in memory.
 func streamJoin(ctx context.Context, outputs *nodeOutputs, left, right joinSide, plan *joinPlan, memory int64) (ref *artifact.DatasetRef, partitions int, err error) {
+	if ref, err = joinOnColumns(ctx, outputs, left, right, plan, memory); ref != nil || err != nil {
+		return ref, 0, err
+	}
 	var spill *joinSpill
 	defer func() {
 		if spill != nil {
