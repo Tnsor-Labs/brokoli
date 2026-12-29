@@ -1762,6 +1762,9 @@ and the predicate, and nothing used them. They are removed (issue #1341).
 - **What a worker does not say is not held against it.** One from before this
   change gets jobs as it did, and the check of the payload on the worker itself
   stays (`taskbundlev2.SelectPayload`), with the reason in the error.
+- **A queue that knows its workers may refuse a job that none of them can run**,
+  and the step fails at once with that reason. The engine does not ask for the
+  workers itself: only the queue knows whether one may still connect.
 
 Isolation, I/O modes, adapter versions and resources are not matched. No bundle
 can ask for them today, and a tag can be added for each when one does.
