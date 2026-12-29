@@ -826,6 +826,16 @@ export interface LineageColumn {
   max_val?: string
 }
 
+/** A dbt model that built a table, and the last run that it did so in. */
+export interface LineageBuild {
+  /** dbt's unique id, as "model.shop.orders". */
+  model: string
+  pipeline_id: string
+  pipeline: string
+  run_id: string
+  built_at: string
+}
+
 export interface LineageNode {
   /** file:<path>, api:<url>, table:<name> or proc:<pipeline>:<node>. */
   id: string
@@ -843,6 +853,8 @@ export interface LineageNode {
     columns?: LineageColumn[] | null
     observed_at?: string
   }
+  /** What built this table, the newest first. Only for tables that a dbt step built. */
+  builds?: LineageBuild[] | null
   /** This step cannot say which output column came from which input, so no column edges are drawn through it (core ADR-039). */
   columns_opaque?: boolean
   /** Why the step is opaque, in terms a reader can act on. */

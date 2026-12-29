@@ -3,6 +3,7 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -159,6 +160,10 @@ func TestDBTModelComposesWithASinkOnTheSameConnection(t *testing.T) {
 	}
 	if n := strings.Count(string(file), "\n"); n != 4 || !strings.Contains(string(file), "carol") {
 		t.Errorf("the file after the same model holds %q, want a header and three rows", file)
+	}
+
+	if want := []models.BuiltRelation{{Name: schema + ".customers", Model: "model.refproj.customers"}}; !reflect.DeepEqual(builtBy(t, st, run.ID, "dbt"), want) {
+		t.Errorf("recorded as built: %+v, want %+v", builtBy(t, st, run.ID, "dbt"), want)
 	}
 
 	// And the engine never carried them. This is the assertion that

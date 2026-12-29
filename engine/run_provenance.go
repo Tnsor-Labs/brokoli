@@ -34,39 +34,48 @@ import (
 // failed node is deliberately not recorded: its output either does not
 // exist or is the partial result of an attempt nothing downstream
 // consumed, and a record of it would be an attestation of bytes that
-// never became anybody's input.
-func (r *Runner) recordNodeProvenance(node models.Node, outputs *nodeOutputs, edgeStates []edgeResolution,
-	output *common.DataSet, outputRef *artifact.DatasetRef) {
-	if r.dryRun || r.run == nil || r.run.ID == "" {
+// never became anybody's input. A dbt step is the exception, for the
+// relations that it built before it failed (runDBT): those are
+// in the database for anybody to read.
+func (r *Runner) recordNodeProvenance(node models.Node, outputs *nodeOutputs, edgeStates []edgeResolution, result nodeExecutionResult) {
+	if !r.recordsProvenance() {
 		return
 	}
-	provStore, ok := r.store.(interface {
-		SaveNodeProvenance(*models.NodeProvenance) error
-	})
-	if !ok {
-		return
-	}
-
 	// A node that returned rows in memory has no ref of its own; if the
 	// engine spilled them, the stored ref is in outputs, and its digest is
 	// the one the consumer of this dataset will record.
+	outputRef := result.outputRef
 	if outputRef == nil {
 		if ref, ok := outputs.GetRef(node.ID); ok {
 			outputRef = ref
 		}
 	}
-	record := &models.NodeProvenance{
-		RunID:      r.run.ID,
-		NodeID:     node.ID,
-		Inputs:     r.inputFacts(node, outputs, edgeStates),
-		Output:     datasetFact("", output, outputRef),
-		RecordedAt: time.Now().UTC(),
+	r.saveProvenance(&models.NodeProvenance{
+		NodeID:    node.ID,
+		Inputs:    r.inputFacts(node, outputs, edgeStates),
+		Output:    datasetFact("", result.output, outputRef),
+		Relations: result.relations,
+	})
+}
+
+func (r *Runner) recordsProvenance() bool {
+	return !r.dryRun && r.run != nil && r.run.ID != ""
+}
+
+// saveProvenance stores a record of a node of this run.
+func (r *Runner) saveProvenance(record *models.NodeProvenance) {
+	provStore, ok := r.store.(interface {
+		SaveNodeProvenance(*models.NodeProvenance) error
+	})
+	if !ok || !r.recordsProvenance() {
+		return
 	}
+	record.RunID, record.RecordedAt = r.run.ID, time.Now().UTC()
 	if err := provStore.SaveNodeProvenance(record); err != nil {
 		// Was a log.Printf, which went to the process log and was never
 		// associated with the run -- unreachable from the run even with
 		// debug logging on.
-		r.noteLineageGap(lineageProvenance, node.ID, err)
+		r.noteLineageGap(lineageProvenance, record.NodeID, err)
 	}
 }
 

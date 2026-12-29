@@ -363,6 +363,11 @@
   font-size: var(--bk-text-sm);
   line-height: var(--bk-leading-snug);
 }
+.ob-detail p a {
+  color: var(--bk-color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .ob-detail code,
 .ob-id {
   padding: 1px 5px;

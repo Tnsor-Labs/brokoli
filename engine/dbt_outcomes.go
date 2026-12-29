@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -29,7 +31,7 @@ import (
 // "the dbt node failed".
 
 // recordDBTModelOutcomes writes one durable attempt record and one log line
-// per model, and returns a summary.
+// per model, and returns the outcomes.
 //
 // Best-effort on the durable records: a failure to write history must not
 // fail a run whose dbt work actually succeeded. The log lines are the
@@ -39,9 +41,8 @@ func (r *Runner) recordDBTModelOutcomes(
 	nodeAttempt int,
 	project *dbtmanifest.Project,
 	results *dbtmanifest.RunResults,
-) dbtmanifest.Summary {
+) []dbtmanifest.Outcome {
 	outcomes := dbtmanifest.Reconcile(project, results)
-	summary := dbtmanifest.Summarize(outcomes)
 
 	attemptStore, canRecord := r.store.(store.ExecutionAttemptStore)
 	canRecord = canRecord && !r.dryRun
@@ -97,7 +98,57 @@ func (r *Runner) recordDBTModelOutcomes(
 		}
 	}
 
-	return summary
+	return outcomes
+}
+
+// builtRelations are the tables and views that a command built. dbt compile and
+// dbt test name relations as well, and build none.
+func builtRelations(command string, outcomes []dbtmanifest.Outcome) []models.BuiltRelation {
+	switch command {
+	case "run", "build", "seed", "snapshot":
+	default:
+		return nil
+	}
+	var built []models.BuiltRelation
+	for _, o := range outcomes {
+		if o.Status != dbtmanifest.OutcomeSucceeded && o.Status != dbtmanifest.OutcomeWarned {
+			continue
+		}
+		relation := cmp.Or(o.Result.RelationName, o.Node.RelationName)
+		if o.Node.Type == dbtmanifest.ResourceTest || relation == "" {
+			continue
+		}
+		built = append(built, models.BuiltRelation{Name: plainRelationName(relation), Model: o.Node.UniqueID})
+	}
+	return built
+}
+
+// plainRelationName turns the name that dbt gives a relation, such as
+// "db"."schema"."table" in the quotes of its database, into the schema.table
+// that a query names it by.
+func plainRelationName(relation string) string {
+	var parts []string
+	var part strings.Builder
+	quote := rune(0)
+	for _, c := range relation {
+		switch {
+		case c == quote:
+			quote = 0
+		case quote != 0:
+			part.WriteRune(c)
+		case c == '"' || c == '`':
+			quote = c
+		case c == '[':
+			quote = ']'
+		case c == '.':
+			parts = append(parts, part.String())
+			part.Reset()
+		default:
+			part.WriteRune(c)
+		}
+	}
+	parts = append(parts, part.String())
+	return strings.Join(parts[max(0, len(parts)-2):], ".")
 }
 
 // writeDBTAttempt records one model's outcome as an execution attempt.

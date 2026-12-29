@@ -48,6 +48,14 @@ type DatasetFact struct {
 	Columns []string `json:"columns,omitempty"`
 }
 
+// BuiltRelation is a table or view that a step built in its database.
+type BuiltRelation struct {
+	// Name is "schema.table", without quotes.
+	Name string `json:"name"`
+	// Model is dbt's unique id of what built it, as "model.shop.orders".
+	Model string `json:"model"`
+}
+
 // NodeProvenance is one node's execution record within one run.
 type NodeProvenance struct {
 	RunID  string `json:"run_id"`
@@ -62,6 +70,10 @@ type NodeProvenance struct {
 	// Output is what this node produced, or nil for a node that produces
 	// no dataset -- a sink, a notify.
 	Output *DatasetFact `json:"output,omitempty"`
+
+	// Relations are the tables and views that a dbt step built, also when
+	// the step failed after that.
+	Relations []BuiltRelation `json:"relations,omitempty"`
 
 	RecordedAt time.Time `json:"recorded_at"`
 }

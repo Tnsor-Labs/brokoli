@@ -179,11 +179,14 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node, attempt int) (nod
 	// it -- dbt records the status and nothing linking it to the cause.
 	// Best-effort: a project whose artifacts cannot be read still reports
 	// exactly what it reported before.
+	var relations []models.BuiltRelation
 	if artifacts.err != nil {
 		r.log(node.ID, models.LogLevelInfo,
 			"per-model history unavailable (%v); the run log is dbt's own output", artifacts.err)
 	} else {
-		summary := r.recordDBTModelOutcomes(node, attempt, artifacts.project, artifacts.results)
+		outcomes := r.recordDBTModelOutcomes(node, attempt, artifacts.project, artifacts.results)
+		relations = builtRelations(command, outcomes)
+		summary := dbtmanifest.Summarize(outcomes)
 		r.log(node.ID, models.LogLevelInfo,
 			"dbt %s: %d succeeded, %d failed, %d skipped, %d warned",
 			command, summary.Succeeded, summary.Failed, summary.Skipped, summary.Warned)
@@ -195,6 +198,9 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node, attempt int) (nod
 		// nothing ran at all. Those call for different actions, and the
 		// artifacts already distinguish them.
 		failure := classifyDBTFailure(command, err, contextErrOf(ctx), artifacts.results)
+		if len(relations) > 0 { // built all the same, and there for anybody to read
+			r.saveProvenance(&models.NodeProvenance{NodeID: node.ID, Relations: relations})
+		}
 		r.log(node.ID, models.LogLevelError, "dbt %s failed after %.1fs (%s)",
 			command, duration.Seconds(), failure.Kind)
 		return nodeExecutionResult{}, failure
@@ -216,7 +222,7 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node, attempt int) (nod
 			r.log(node.ID, models.LogLevelInfo,
 				"handing %s downstream as a reference; its rows stay in the database",
 				strings.TrimPrefix(ref.Query, "SELECT * FROM "))
-			return nodeExecutionResult{outputTable: ref}, nil
+			return nodeExecutionResult{outputTable: ref, relations: relations}, nil
 		}
 	} else if wanted, _ := node.Config["output_model"].(string); wanted != "" {
 		return nodeExecutionResult{}, fmt.Errorf(
@@ -225,7 +231,7 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node, attempt int) (nod
 
 	var results dbtRunResults
 	if json.Unmarshal(resultsFile, &results) == nil && len(results.Results) > 0 {
-		return nodeExecutionResult{output: dbtResultsDataSet(results)}, nil
+		return nodeExecutionResult{output: dbtResultsDataSet(results), relations: relations}, nil
 	}
 	// ls and compile write no run_results.json; neither does a command that
 	// selected nothing. The output stays available rather than being

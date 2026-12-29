@@ -150,6 +150,17 @@ function Detail({ model, id, onSelect, onClose }: { model: LineageModel; id: str
           </div>
         )}
       </section>
+      {!!node.builds?.length && (
+        <section>
+          <h3>Built by</h3>
+          {node.builds.map((b) => (
+            <p key={`${b.pipeline_id}|${b.model}`}>
+              <code>{b.model}</code>, in <Link to={paths.runs(b.pipeline_id, b.run_id)}>a run of {b.pipeline}</Link>{' '}
+              <time title={formatDateTime(b.built_at)}>{formatRelative(b.built_at)}</time>.
+            </p>
+          ))}
+        </section>
+      )}
       <section>
         <h3>Observed data</h3>
         {meta ? (

@@ -773,6 +773,43 @@ func (h *NotificationSettingsHandler) Delete(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]string{"status": "cleared"})
 }
 
+// recentBuilds is how many of the last runs of a dbt step the lineage graph looks
+// through for what the step builds. More than one, because a run may stop or
+// fail before it reaches every model.
+const recentBuilds = 20
+
+// addRecentBuilds gives the dbt steps their last records.
+func addRecentBuilds(s store.Store, pipelines []models.Pipeline, profiles map[string]engine.LineageProfile) {
+	records, ok := s.(interface {
+		GetRecentNodeProvenance(pipelineID string, nodeIDs []string, limit int) ([]models.NodeProvenance, error)
+	})
+	if !ok {
+		return
+	}
+	for _, p := range pipelines {
+		var steps []string
+		for _, n := range p.Nodes {
+			if n.Type == models.NodeTypeDBT {
+				steps = append(steps, n.ID)
+			}
+		}
+		if len(steps) == 0 {
+			continue
+		}
+		recent, err := records.GetRecentNodeProvenance(p.ID, steps, recentBuilds)
+		if err != nil {
+			log.Printf("lineage: read what the dbt steps of pipeline %s built: %v", p.ID, err)
+			continue
+		}
+		for _, record := range recent {
+			key := engine.ProfileKey(p.ID, record.NodeID)
+			profile := profiles[key]
+			profile.Recent = append(profile.Recent, record)
+			profiles[key] = profile
+		}
+	}
+}
+
 // lineageHandler handles GET /lineage — returns pipeline lineage graph.
 func lineageHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -845,6 +882,7 @@ func lineageHandler(s store.Store) http.HandlerFunc {
 				}
 			}
 		}
+		addRecentBuilds(s, pipelines, profiles)
 		graph := engine.BuildLineageGraphWithProfiles(pipelines, profiles)
 		writeJSON(w, http.StatusOK, graph)
 	}
