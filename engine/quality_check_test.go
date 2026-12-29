@@ -23,7 +23,7 @@ func TestAQualityCheckIsTheSameStreamed(t *testing.T) {
 	var large strings.Builder
 	large.WriteString("id,name\n")
 	for i := range 3000 {
-		fmt.Fprintf(&large, "%d,%s\n", i%2990, strings.Repeat("é", i%60))
+		fmt.Fprintf(&large, "%d,%s\n", i%2990, strings.Repeat("é", 59-i%60))
 	}
 	check := func(rule, column string, more ...any) map[string]any {
 		c := map[string]any{"rule": rule, "column": column}
@@ -37,15 +37,19 @@ func TestAQualityCheckIsTheSameStreamed(t *testing.T) {
 		config map[string]any
 		says   string // in the log, or in the error of a run that fails
 		fails  bool
+		not    string // in the log
 	}{
 		"warnings": {small, map[string]any{"rules": []any{check("not_null", "name"), check("unique", "id"), check("not_null", "gone")}},
-			`Check 3/3 FAIL: not_null(gone) [warn]: column "gone": 2 null values found`, false},
-		"no rows": {"id,name\n", map[string]any{"rules": []any{check("unique", "id")}}, "Quality summary: 1 passed, 0 failed out of 1 checks on 0 rows", false},
-		"many rows": {large.String(), map[string]any{"checks": []any{check("unique", "id"), check("row_count", "", "params", map[string]any{"min": 3000})}},
-			`Check 1/2 FAIL: unique(id) [warn]: column "id": 10 duplicate values found`, false},
+			`Check 3/3 FAIL: not_null(gone) [warn]: column "gone": 2 null values found
+  Column "gone" not found in data. Available columns: [id, name]`, false, "Sample row"},
+		"no rows": {"id,name\n", map[string]any{"rules": []any{check("unique", "id")}}, "Quality summary: 1 passed, 0 failed out of 1 checks on 0 rows", false, "Sample row"},
+		"many rows": {large.String(), map[string]any{"checks": []any{check("unique", "id"), check("row_count", "", "params", map[string]any{"min": 3001})}},
+			`  Sample row: {id=0, name=` + strings.Repeat("é", 40) + `...}
+Check 1/2 FAIL: unique(id) [warn]: column "id": 10 duplicate values found
+Check 2/2 FAIL: row_count() [warn]: row count 3000 below minimum 3001`, false, "not found in data"},
 		"a check that blocks": {large.String(), map[string]any{"on_failure": "block", "rules": []any{check("max", "id", "params", map[string]any{"max": 2900}), check("not_null", "name", "on_failure", "warn")}},
-			"quality check failed: 1/2 checks failed on 3000 rows\n  FAIL: max(id): column \"id\": 89 values above max 2900.00", true},
-		"checks that cannot be read": {small, map[string]any{"rules": "not_null"}, "parse checks config", true},
+			"quality check failed: 1/2 checks failed on 3000 rows\n  FAIL: max(id): column \"id\": 89 values above max 2900.00", true, "keys: ["},
+		"checks that cannot be read": {small, map[string]any{"rules": "not_null"}, "parse checks config", true, "Check 1/"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var logs, results [2]string
@@ -80,6 +84,9 @@ func TestAQualityCheckIsTheSameStreamed(t *testing.T) {
 				}
 				if !strings.Contains(logs[i]+run.Error, c.says) {
 					t.Errorf("threshold %d: the log is\n%s\nand the error %q; want %q", threshold, logs[i], run.Error, c.says)
+				}
+				if strings.Contains(logs[i], c.not) {
+					t.Errorf("threshold %d: %q is in the log:\n%s", threshold, c.not, logs[i])
 				}
 				written, err := os.ReadFile(out)
 				if (err != nil) != c.fails {
@@ -134,6 +141,13 @@ func TestAQualityCheckPassesItsInputOn(t *testing.T) {
 		t.Errorf("types %v of an input with %v", result.outputSchema, in.schema)
 	}
 
+	// Rows that are in memory already are not stored for this.
+	if err := newMemoryInput(outputs, typedBatch(0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if in, err := r.resolveInputs(node, outputs, []edgeResolution{edgeActive}); err != nil || in.streamed {
+		t.Errorf("an input in memory: streamed %v, error %v", in.streamed, err)
+	}
 	inMemory, err := r.runQualityCheck(node, typedBatch(0, 3), in.schema)
 	if err != nil || !reflect.DeepEqual(inMemory.outputSchema, in.schema) || len(inMemory.output.Rows) != 3 {
 		t.Errorf("in memory: %+v, error %v", inMemory, err)

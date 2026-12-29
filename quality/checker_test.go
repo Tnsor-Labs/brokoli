@@ -174,6 +174,26 @@ func TestCheckerCountsOverBatches(t *testing.T) {
 	}
 }
 
+func TestRowCountBounds(t *testing.T) {
+	for _, c := range []struct {
+		params map[string]any
+		passes bool
+		says   string
+	}{
+		{nil, true, "row count: 4"},
+		{map[string]any{"min": 4}, true, "row count: 4"},
+		{map[string]any{"min": 5}, false, "row count 4 below minimum 5"},
+		{map[string]any{"max": 4}, true, "row count: 4"},
+		{map[string]any{"max": 3}, false, "row count 4 exceeds maximum 3"},
+		{map[string]any{"min": 5, "max": 3}, false, "row count 4 exceeds maximum 3"},
+	} {
+		result := runCheck(Check{Rule: RuleRowCount, Params: c.params}, testDataset())
+		if result.Passed != c.passes || result.Message != c.says || result.Value != 4 {
+			t.Errorf("%v: %+v, want passed=%v and %q", c.params, result, c.passes, c.says)
+		}
+	}
+}
+
 func TestCheckerReads(t *testing.T) {
 	checker := NewChecker([]Check{{Column: "id", Rule: RuleUnique}, {Column: "name", Rule: RuleRowCount}, {Column: "email", Rule: RuleRegex}}, 0)
 	for column, want := range map[string]bool{"id": true, "name": false, "email": false, "amount": false} {
