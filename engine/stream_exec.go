@@ -57,6 +57,13 @@ const DefaultStreamThresholdBytes int64 = 8 << 20 // 8 MiB
 // Either side can fail first, and the other then fails on the pipe between
 // them. The error is of the one that was the cause.
 func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) error) ([]string, error)) (*artifact.DatasetRef, error) {
+	return streamRowsOut(outputs, func(write func(rowBatch) error) ([]string, error) {
+		return produce(func(ds *common.DataSet) error { return write(rowBatch{DataSet: ds}) })
+	})
+}
+
+// streamRowsOut is streamOut for rows whose other cells are in columns.
+func streamRowsOut(outputs *nodeOutputs, produce func(write func(rowBatch) error) ([]string, error)) (*artifact.DatasetRef, error) {
 	pr, pw := io.Pipe()
 	type putResult struct {
 		ref *artifact.ArtifactRef
@@ -65,9 +72,9 @@ func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) er
 	putDone := make(chan putResult, 1)
 	writer := newDatasetStreamWriter(pw, streamCodecFromEnv())
 	started := false
-	startPut := func(first *common.DataSet) error {
+	startPut := func(first rowBatch) error {
 		started = true
-		mediaType, err := writer.Decide(first)
+		mediaType, err := writer.decideFor(first)
 		if err != nil {
 			_ = pr.CloseWithError(err)
 			putDone <- putResult{} // there is none to wait for
@@ -82,23 +89,26 @@ func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) er
 	}
 
 	rowCount := int64(0)
-	write := func(ds *common.DataSet) error {
+	write := func(b rowBatch) error {
+		if b.DataSet == nil || len(b.Rows) == 0 {
+			return nil // and the codec is not chosen from no rows
+		}
 		if !started {
-			if err := startPut(ds); err != nil {
+			if err := startPut(b); err != nil {
 				return err
 			}
 		}
-		if err := writer.WriteBatch(ds); err != nil {
+		if err := writer.writeRows(b); err != nil {
 			return err
 		}
-		rowCount += int64(len(ds.Rows))
+		rowCount += int64(len(b.Rows))
 		return nil
 	}
 
 	outCols, streamErr := produce(write)
 
 	if !started {
-		if err := startPut(nil); err != nil && streamErr == nil {
+		if err := startPut(rowBatch{}); err != nil && streamErr == nil {
 			streamErr = err
 		}
 	}
@@ -148,10 +158,11 @@ func streamTransformToRef(outputs *nodeOutputs, inputRef *artifact.DatasetRef, p
 	defer closer.Close()
 
 	reuseRows(batches) // a batch is written, or added to its groups, before the next
-	return streamOut(outputs, func(write func(*common.DataSet) error) ([]string, error) {
+	input := newCarriedInput(batches, plan)
+	return streamRowsOut(outputs, func(write func(rowBatch) error) ([]string, error) {
 		var outCols []string
 		for {
-			batch, err := batches.Next()
+			batch, err := input.Next()
 			if err == io.EOF {
 				break
 			}
@@ -173,7 +184,7 @@ func streamTransformToRef(outputs *nodeOutputs, inputRef *artifact.DatasetRef, p
 			if outCols == nil && len(batch.Columns) > 0 {
 				outCols = batch.Columns
 			}
-			if err := write(batch); err != nil {
+			if err := write(input.output(batch)); err != nil {
 				return outCols, fmt.Errorf("encode streamed output: %w", err)
 			}
 		}
@@ -186,7 +197,7 @@ func streamTransformToRef(outputs *nodeOutputs, inputRef *artifact.DatasetRef, p
 				return outCols, err
 			}
 			outCols = final.Columns
-			if err := write(final); err != nil {
+			if err := write(rowBatch{DataSet: final}); err != nil {
 				return outCols, fmt.Errorf("encode aggregated output: %w", err)
 			}
 		}

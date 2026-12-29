@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -46,6 +47,7 @@ type ArrowBatchReader struct {
 	reuseRows bool
 	rows      []common.DataRow // the ones to use again
 	first     int              // see FirstRows, 0 for all
+	cells     []bool           // see PickCells, nil for all
 }
 
 // NewArrowBatchReader wraps r, which must contain an Arrow IPC stream.
@@ -91,6 +93,14 @@ func firstRows(batches DatasetBatchReader, n int) {
 	}
 }
 
+// PickCells implements columnarReader.
+func (b *ArrowBatchReader) PickCells(pick func(*arrow.Schema) []bool) {
+	b.cells = pick(b.rdr.Schema())
+}
+
+// Record implements columnarReader.
+func (b *ArrowBatchReader) Record() arrow.RecordBatch { return b.rdr.RecordBatch() }
+
 // Next returns the next record batch as rows, or io.EOF when the stream
 // ends.
 func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
@@ -125,6 +135,9 @@ func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
 	for i := range wanted {
 		row := b.newRow(i, int(rec.NumCols()))
 		for c, col := range rec.Columns() {
+			if b.cells != nil && !b.cells[c] {
+				continue
+			}
 			v, err := arrowValue(col, i)
 			if err != nil {
 				b.err = fmt.Errorf("arrow batch decode: column %q: %w", schemaNames[c], err)

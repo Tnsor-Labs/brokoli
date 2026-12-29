@@ -33,6 +33,9 @@ reconstruct from git archaeology.
   It decodes 50 now. A run of 8 steps with 1,000 rows each needs 15% less processor time. _hc12r_
 - **Rows that a dbt node leaves in the database are read a batch at a time** by a node on another server
   that can work that way. They were read into memory. #331. _hc12r_
+- **Transforms take half the time.** The engine made a row of all columns for every rule, and read it again to write the result.
+  It takes only the columns that the rules read now, and copies the others as they are. With 200,000 rows of eight columns a
+  rename and a filter take half as long, a calculation 40% less and an aggregate a third less. #330. _hc12r_
 - **A task that runs too long says so.** Its error is "did not finish within its timeout of 30s". It said that the harness did
   not exit within a grace period. _hc12r_
 - **A busy server needs far less memory and time to keep the pages live.** For each step of a run it reserved room for a thousand
@@ -46,6 +49,10 @@ reconstruct from git archaeology.
   organization, by two and a half minutes, and so did one mapped group with ten such items. They are asked beside the others now,
   up to 64 runs at a time and 8 items of each, and stopping the server does not wait for their answers. _hc12r_
 - **An API token that was never used has no `last_used_at`.** Its JSON said that it was used in the year 1. _hc12r_
+- **A filter that drops the first thousand rows no longer makes the rest slow.** The format of a step's output was chosen from
+  its first batch, also when no row was left in it, and all rows after it were stored as JSON instead of Arrow. _hc12r_
+- **The column lineage of a native projection finds every column.** It missed those inside `case_when`, `not` and
+  `is_null`. _hc12r_
 - **A CSV with one column keeps its empty rows.** A row whose only value was null or empty text became a blank line, which readers
   skip: of four rows written, two could come back. It is written as `""` now. _hc12r_
 - **A receiver that does not answer no longer holds up other agents' triggers.** The server posted deliveries one after another,
