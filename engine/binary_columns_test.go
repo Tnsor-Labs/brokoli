@@ -75,7 +75,7 @@ func TestBinaryColumnsAreCopied(t *testing.T) {
 							}
 							values, column, read := textBytes, to.text, to.hex
 							if target == "bytes" {
-								values, column = append(values[:len(values):len(values)], binaryBytes...), to.bytes
+								values, column = append(slices.Clip(values), binaryBytes...), to.bytes
 							}
 							if to.name == "postgres" {
 								value := "v"

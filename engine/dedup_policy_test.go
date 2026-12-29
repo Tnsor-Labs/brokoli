@@ -78,6 +78,9 @@ func TestDedupPolicyOnEveryUpsert(t *testing.T) {
 					}
 					got.WriteString(v)
 				}
+				if err := rows.Err(); err != nil {
+					t.Fatal(err)
+				}
 				expected := want + "nx"
 				switch {
 				case len(want) > 1:

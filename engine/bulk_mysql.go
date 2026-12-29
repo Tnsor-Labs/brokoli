@@ -120,30 +120,8 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 	}
 
 	if upsert {
-		for _, k := range cfg.KeyColumns {
-			if err := validateIdentifier(k); err != nil {
-				return 0, fmt.Errorf("invalid key column %q: %w", k, err)
-			}
-		}
-		// The same assertion the statement path makes, in the one place
-		// every caller passes through -- the streamed sink reaches this
-		// writer without going through runSinkDB's check.
-		if others, err := validateMySQLUpsertKey(ctx, uri, cfg.Table, cfg.KeyColumns); err != nil {
+		if err := createMySQLStage(ctx, conn, uri, cfg); err != nil {
 			return 0, err
-		} else if len(others) > 0 {
-			// The warning the handlers log; here there is no node logger,
-			// and the behaviour it warns about is unchanged.
-			_ = others
-		}
-		// The stage is created OUTSIDE the transaction, deliberately.
-		// CREATE TEMPORARY TABLE inside a transaction is forbidden under
-		// some binlog configurations, and being inside buys nothing on
-		// MySQL -- DDL commits implicitly, and a temp table dies with
-		// this pinned session (conn.Close below) regardless.
-		for _, ddl := range d.upsertStageDDL(cfg.Table) {
-			if _, err := conn.ExecContext(ctx, ddl); err != nil {
-				return 0, fmt.Errorf("create upsert stage for %s: %w", cfg.Table, err)
-			}
 		}
 	}
 
@@ -151,12 +129,7 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 	if err != nil {
 		return 0, fmt.Errorf("begin: %w", err)
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			tx.Rollback() //nolint:errcheck // best-effort on the error path
-		}
-	}()
+	defer tx.Rollback() //nolint:errcheck // no-op once committed
 
 	if mode == ModeOverwrite || mode == "replace" {
 		// Serialize concurrent overwrites of the same table, as the
@@ -200,43 +173,75 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 	}
 
 	if upsert {
-		if policy == dedupFail {
-			var rows int64
-			if err := tx.QueryRowContext(ctx, upsertDuplicateCountSQL(d.quoteIdent(upsertStageName), d.quoteIdents(cfg.KeyColumns))).Scan(&rows); err != nil {
-				return 0, fmt.Errorf("check for duplicate keys in %s: %w", cfg.Table, err)
-			}
-			if rows > 0 {
-				return 0, duplicateKeysError(rows, cfg.Table)
-			}
-		}
-		// One ordered merge moves the staged rows on. ORDER BY the
-		// staging sequence is what carries last-write-wins: rows merge
-		// in dataset order, so a later duplicate updates the earlier
-		// row -- the same behaviour the statement path's VALUES form
-		// always had, now guaranteed rather than left to select order.
-		merge, err := d.upsertMergeSQL(cfg.Table, columns, cfg.KeyColumns, policy)
-		if err != nil {
+		if affected, err = mergeMySQLStage(ctx, tx, cfg, columns, policy); err != nil {
 			return 0, err
-		}
-		affected = 0
-		for _, stmt := range merge {
-			res, err := tx.ExecContext(ctx, stmt)
-			if err != nil {
-				return 0, fmt.Errorf("merge upsert stage into %s: %w", cfg.Table, err)
-			}
-			// MySQL counts 1 for an inserted row and 2 for an updated
-			// one, exactly as the statement path's ON DUPLICATE KEY
-			// always reported. Kept, not corrected: the number means
-			// the same thing on both paths.
-			n, _ := res.RowsAffected()
-			affected += n
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit: %w", err)
 	}
-	committed = true
+	return affected, nil
+}
+
+// createMySQLStage makes the temporary table that an upsert loads.
+//
+// It is created OUTSIDE the transaction, deliberately. CREATE TEMPORARY TABLE
+// inside a transaction is forbidden under some binlog configurations, and
+// being inside buys nothing on MySQL -- DDL commits implicitly, and a temp
+// table dies with conn regardless.
+func createMySQLStage(ctx context.Context, conn *sql.Conn, uri string, cfg SQLGenConfig) error {
+	for _, k := range cfg.KeyColumns {
+		if err := validateIdentifier(k); err != nil {
+			return fmt.Errorf("invalid key column %q: %w", k, err)
+		}
+	}
+	// Every upsert passes here, so the key is checked here too. The callers
+	// that write for a node have warned of the table's other unique keys.
+	if _, err := validateMySQLUpsertKey(ctx, uri, cfg.Table, cfg.KeyColumns); err != nil {
+		return err
+	}
+	for _, ddl := range getDialect("mysql").upsertStageDDL(cfg.Table) {
+		if _, err := conn.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("create upsert stage for %s: %w", cfg.Table, err)
+		}
+	}
+	return nil
+}
+
+// mergeMySQLStage moves the staged rows on in one ordered merge. ORDER BY the
+// staging sequence is what carries last-write-wins: rows merge in dataset
+// order, so a later duplicate updates the earlier row -- the same behaviour
+// the statement path's VALUES form always had, now guaranteed rather than
+// left to select order.
+//
+// MySQL counts 1 for an inserted row and 2 for an updated one, exactly as the
+// statement path's ON DUPLICATE KEY always reported. Kept, not corrected: the
+// number means the same thing on both paths.
+func mergeMySQLStage(ctx context.Context, tx *sql.Tx, cfg SQLGenConfig, columns []string, policy string) (int64, error) {
+	d := getDialect("mysql")
+	if policy == dedupFail {
+		var rows int64
+		if err := tx.QueryRowContext(ctx, upsertDuplicateCountSQL(d.quoteIdent(upsertStageName), d.quoteIdents(cfg.KeyColumns))).Scan(&rows); err != nil {
+			return 0, fmt.Errorf("check for duplicate keys in %s: %w", cfg.Table, err)
+		}
+		if rows > 0 {
+			return 0, duplicateKeysError(rows, cfg.Table)
+		}
+	}
+	merge, err := d.upsertMergeSQL(cfg.Table, columns, cfg.KeyColumns, policy)
+	if err != nil {
+		return 0, err
+	}
+	var affected int64
+	for _, stmt := range merge {
+		res, err := tx.ExecContext(ctx, stmt)
+		if err != nil {
+			return 0, fmt.Errorf("merge upsert stage into %s: %w", cfg.Table, err)
+		}
+		n, _ := res.RowsAffected()
+		affected += n
+	}
 	return affected, nil
 }
 

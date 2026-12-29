@@ -121,7 +121,7 @@ func (q queue) wait(got <-chan claimed) extensions.RunJob {
 func (q queue) claims(want string) {
 	q.t.Helper()
 	var got []string
-	for range strings.Fields(want) {
+	for range strings.FieldsSeq(want) {
 		got = append(got, q.wait(q.claim()).ID)
 	}
 	if s := strings.Join(got, " "); s != want {
