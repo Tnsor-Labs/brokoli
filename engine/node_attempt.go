@@ -355,7 +355,7 @@ func (a *nodeAttempt) runOn(ctx context.Context, in *nodeInputs, outputs *nodeOu
 	case in.join != nil:
 		return r.runJoinStreamed(ctx, node, in.join, outputs)
 	case in.streamed:
-		return r.runNodeStreamed(ctx, node, in.ref, in.schema, outputs, a.number)
+		return r.runNodeStreamed(ctx, node, in.ref, in.schema, outputs, nodeTry{a.number, a.key, a.fence})
 	default:
 		return r.runNodeLogic(ctx, node, in, nodeTry{a.number, a.key, a.fence})
 	}

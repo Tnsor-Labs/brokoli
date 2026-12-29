@@ -28,8 +28,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"iter"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
@@ -163,47 +163,62 @@ func readTaskDatasetOutput(stagingDir, rel, codec string, wantSize int64, wantCh
 	return &common.DataSet{Columns: columns, Rows: rows}, nil
 }
 
-// decodeNDJSONRows reads newline-delimited JSON objects. Blank lines are
-// skipped (a trailing newline is normal); anything that is not a JSON
-// object is refused by line number, since "row 40000 is a string" is the
-// only form of that error a task author can act on.
+// decodeNDJSONRows reads the rows that readNDJSONRows does, of which a task may
+// return a limited number.
 func decodeNDJSONRows(r io.Reader) ([]common.DataRow, error) {
 	var rows []common.DataRow
-	var parser rowParser
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), maxTaskDatasetBytes)
-	line := 0
-	for sc.Scan() {
-		line++
-		raw := bytes.TrimSpace(sc.Bytes())
-		if len(raw) == 0 {
-			continue
+	for row, err := range readNDJSONRows(r) {
+		if err != nil {
+			return nil, err
 		}
 		if len(rows) >= maxTaskDatasetRows {
 			return nil, fmt.Errorf("more than %d rows, over this server's cap", maxTaskDatasetRows)
 		}
-		// decodeRow, not json.Unmarshal: plain unmarshalling turns every
-		// number into a float64, which cannot hold an integer above
-		// 2^53 -- a 64-bit id of 9007199254740993 came back as
-		// ...992, altered and unflagged. The spilled-dataset path has
-		// always used this decoder; the two disagreeing meant the same
-		// bytes decoded differently depending on which path read them.
-		row, ok := parser.parse(raw)
-		if !ok {
-			row = nil
-			if err := decodeRow(json.NewDecoder(bytes.NewReader(raw)), &row); err != nil {
-				return nil, fmt.Errorf("line %d is not a JSON object: %w", line, err)
-			}
-		}
-		if err := common.UntagBytes(row); err != nil {
-			return nil, fmt.Errorf("line %d: %w", line, err)
-		}
 		rows = append(rows, row)
 	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read: %w", err)
-	}
 	return rows, nil
+}
+
+// readNDJSONRows reads newline-delimited JSON objects. Blank lines are
+// skipped (a trailing newline is normal); anything that is not a JSON
+// object is refused by line number, since "row 40000 is a string" is the
+// only form of that error a task author can act on.
+func readNDJSONRows(r io.Reader) iter.Seq2[common.DataRow, error] {
+	return func(yield func(common.DataRow, error) bool) {
+		var parser rowParser
+		sc := bufio.NewScanner(r)
+		sc.Buffer(make([]byte, 0, 64*1024), maxTaskDatasetBytes)
+		for line := 1; sc.Scan(); line++ {
+			raw := bytes.TrimSpace(sc.Bytes())
+			if len(raw) == 0 {
+				continue
+			}
+			// decodeRow, not json.Unmarshal: plain unmarshalling turns every
+			// number into a float64, which cannot hold an integer above
+			// 2^53 -- a 64-bit id of 9007199254740993 came back as
+			// ...992, altered and unflagged. The spilled-dataset path has
+			// always used this decoder; the two disagreeing meant the same
+			// bytes decoded differently depending on which path read them.
+			row, ok := parser.parse(raw)
+			if !ok {
+				row = nil
+				if err := decodeRow(json.NewDecoder(bytes.NewReader(raw)), &row); err != nil {
+					yield(nil, fmt.Errorf("line %d is not a JSON object: %w", line, err))
+					return
+				}
+			}
+			if err := common.UntagBytes(row); err != nil {
+				yield(nil, fmt.Errorf("line %d: %w", line, err))
+				return
+			}
+			if !yield(row, nil) {
+				return
+			}
+		}
+		if err := sc.Err(); err != nil {
+			yield(nil, fmt.Errorf("read: %w", err))
+		}
+	}
 }
 
 // datasetColumns derives a stable column list from the rows' union of
@@ -228,57 +243,6 @@ func datasetColumns(rows []common.DataRow) []string {
 	return cols
 }
 
-// inputDatasetFilename is where executeTaskBundle stages a task's input
-// rows for the harness to read. Written by the trusted worker into the
-// attempt directory (not the output staging dir, which is the sandbox's
-// to write), so the harness only ever reads it.
-const inputDatasetFilename = "input.ndjson"
-
-// writeTaskInputDataset serializes a task's input rows to NDJSON in dir
-// and returns the file's path, or "" when there is nothing to write.
-//
-// The same codec the output side reads (ADR-033 section 8's baseline),
-// deliberately: one wire format in both directions means a task's output
-// feeding another task's input is the same bytes decoded the same way,
-// which is exactly what the cross-language gate exercises.
-//
-// Column order is not encoded -- NDJSON rows are self-describing
-// objects, and a task reading them gets the row's own keys. A column
-// present on some rows and absent on others stays absent rather than
-// being filled with a null the producer never emitted.
-func writeTaskInputDataset(dir string, input *common.DataSet) (string, error) {
-	if input == nil || len(input.Rows) == 0 {
-		return "", nil
-	}
-	path := filepath.Join(dir, inputDatasetFilename)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- dir is this attempt's own worker-created scratch directory and the filename is a constant; O_EXCL additionally refuses a pre-existing path rather than writing through one
-	if err != nil {
-		return "", fmt.Errorf("stage task input dataset: %w", err)
-	}
-	defer f.Close()
-	if err := encodeTaskRows(f, input); err != nil {
-		return "", fmt.Errorf("stage task input dataset: %w", err)
-	}
-	return path, nil
-}
-
-// encodeTaskRows writes the rows of a task's input. A cell of bytes has the
-// form a task's contract gives it, {"$bptd":"bytes",...} (ADR-032 section 4),
-// and a NaN or an infinity is its text, as in every other place.
-// encodeNDJSON would mark an empty dataset in a way that no harness knows.
-func encodeTaskRows(w io.Writer, input *common.DataSet) error {
-	buf := bufio.NewWriterSize(w, encodeBufferSize)
-	enc := json.NewEncoder(buf)
-	enc.SetEscapeHTML(false)
-	for i, row := range input.Rows {
-		row, _ = common.TagBytes(row)
-		if err := common.WriteJSON(row, enc.Encode); err != nil { // Encode writes its own newline
-			return fmt.Errorf("row %d: %w", i, err)
-		}
-	}
-	return buf.Flush()
-}
-
 // maxFullValidationRows is where input validation switches from
 // checking every row to checking a deterministic sample (ADR-032
 // section 10's `full` vs `sample` modes). Section 10 makes `sample` the
@@ -298,65 +262,66 @@ const maxFullValidationRows = 1000
 // validate the same rows").
 const sampleValidationRate = 10
 
-// validateTaskInputDataset checks rows crossing INTO a task against the
-// row type its input port declares.
-//
-// Skipped entirely when the port declares no row shape -- ADR-032
-// section 6's "absence is honest": a dataset port with no declared row
-// accepts any row, and inventing a constraint the contract never stated
-// would reject data the author meant to allow.
+// rowContract is the type that a port declares for the rows of a dataset. Nil
+// accepts every row: it is what a port has that declares none (ADR-032 section
+// 6's "absence is honest").
+type rowContract struct {
+	row       taskinterface.Type
+	mode      taskinterface.ValidationMode
+	stride    int64
+	direction taskinterface.Direction
+	port      string
+	violation error // the sentinel of a row that does not conform
+	checked   int
+}
+
+// newRowContract is for a dataset of count rows, or -1 for one of unknown size.
+func newRowContract(port taskinterface.PortValue, count int64, direction taskinterface.Direction, name string, violation error) *rowContract {
+	if port.Kind != taskinterface.ValueDataset || port.Row == nil {
+		return nil
+	}
+	c := &rowContract{row: *port.Row, mode: taskinterface.ModeFull, stride: 1, direction: direction, port: name, violation: violation}
+	if count < 0 || count > maxFullValidationRows {
+		c.mode, c.stride = taskinterface.ModeSample, sampleValidationRate
+	}
+	return c
+}
+
+// check checks row i, if it is one of those that are.
 //
 // The report never claims more than was checked (section 10: "Sampling
 // never permits the system to claim ... that an entire dataset was
 // valid"), which is why CheckedRows and Mode are carried on the failure
 // rather than implied.
-func validateTaskInputDataset(port taskinterface.PortValue, input *common.DataSet) error {
-	return validateDatasetRows(port, input, taskinterface.DirectionInput, "input", ErrTaskInputContractViolation)
+func (c *rowContract) check(i int64, row common.DataRow) error {
+	if c == nil || i%c.stride != 0 {
+		return nil
+	}
+	c.checked++
+	path := fmt.Sprintf("$[%d]", i)
+	err := taskinterface.ValidateValue(map[string]any(row), c.row, path)
+	if err == nil {
+		return nil
+	}
+	failure := taskinterface.NewValidationFailure(c.direction, c.port, c.row, map[string]any(row), err, path, false)
+	failure.CheckedRows, failure.Mode = c.checked, c.mode
+	// Both verbs are %w on purpose: callers match the sentinel with errors.Is
+	// to classify the fault, and reach the ValidationFailure with errors.As to
+	// read what section 10 requires a report to carry (mode, checked row
+	// count, contract path).
+	return fmt.Errorf("%w: %w", c.violation, failure)
 }
 
-// validateTaskDatasetOutput is the output boundary's half of the same
-// rule (section 10: "output validation occurs before the trusted worker
-// commits it"). Same sampling, same honesty about what was checked --
-// only the direction, port name and sentinel differ, because an output
-// violation is the task's own contract error while an input violation
-// is the upstream's.
+// validateTaskDatasetOutput checks what a task returns, before the trusted
+// worker commits it (section 10).
 func validateTaskDatasetOutput(port taskinterface.PortValue, out *common.DataSet) error {
-	return validateDatasetRows(port, out, taskinterface.DirectionOutput, "result", ErrTaskOutputContractViolation)
-}
-
-func validateDatasetRows(port taskinterface.PortValue, ds *common.DataSet, direction taskinterface.Direction, portName string, sentinel error) error {
-	if ds == nil || len(ds.Rows) == 0 {
+	if out == nil {
 		return nil
 	}
-	if port.Kind != taskinterface.ValueDataset || port.Row == nil {
-		return nil
-	}
-
-	mode := taskinterface.ModeFull
-	stride := 1
-	if len(ds.Rows) > maxFullValidationRows {
-		mode = taskinterface.ModeSample
-		stride = sampleValidationRate
-	}
-
-	checked := 0
-	for i := 0; i < len(ds.Rows); i += stride {
-		checked++
-		if err := taskinterface.ValidateValue(map[string]any(ds.Rows[i]), *port.Row, fmt.Sprintf("$[%d]", i)); err != nil {
-			failure := taskinterface.NewValidationFailure(
-				direction, portName, *port.Row,
-				map[string]any(ds.Rows[i]), err, fmt.Sprintf("$[%d]", i), false,
-			)
-			failure.CheckedRows = checked
-			failure.Mode = mode
-			// Both verbs are %w on purpose: callers match the sentinel
-			// with errors.Is to classify the fault, and reach the
-			// structured ValidationFailure with errors.As to read what
-			// section 10 requires a report to carry (mode, checked row
-			// count, contract path). A %v here would render those fields
-			// into a string and put them out of reach, which defeats
-			// having built them.
-			return fmt.Errorf("%w: %w", sentinel, failure)
+	contract := newRowContract(port, int64(len(out.Rows)), taskinterface.DirectionOutput, "result", ErrTaskOutputContractViolation)
+	for i, row := range out.Rows {
+		if err := contract.check(int64(i), row); err != nil {
+			return err
 		}
 	}
 	return nil

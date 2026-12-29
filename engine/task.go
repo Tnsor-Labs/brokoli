@@ -415,7 +415,7 @@ func runtimeVersionString(binPath string) (string, error) {
 // (remote) — see this file's own doc comment. runID/nodeID identify the
 // execution lineage a resolved execution record (ADR-033 section 4) is
 // pinned against.
-func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store, orgID, runID, nodeID, instanceKey, digest string, config, nodeInterface map[string]any, runParams map[string]string, typedParams map[string]any, input *common.DataSet, timeoutSec int, handlers taskharness.Handlers) (*common.DataSet, error) {
+func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store, orgID, runID, nodeID, instanceKey, digest string, config, nodeInterface map[string]any, runParams map[string]string, typedParams map[string]any, input *taskInput, timeoutSec int, handlers taskharness.Handlers) (*common.DataSet, error) {
 	manifest, bundleDir, err := materializeTaskBundleV2(s, orgID, digest)
 	if err != nil {
 		return nil, err
@@ -486,7 +486,7 @@ type taskAttempt struct {
 	config        map[string]any // the node's, for its limits
 	nodeInterface map[string]any
 	kwargs        map[string]any
-	input         *common.DataSet
+	input         *taskInput
 	timeoutSec    int // 0 is 30 seconds
 
 	effectKey string // for a task that is idempotent_with_key
@@ -528,15 +528,12 @@ func (a *taskAttempt) run(ctx context.Context) (*common.DataSet, error) {
 	var inputPath string
 	if inPort, declaresInput := portValueFromInterface(a.nodeInterface, "inputs", "input"); declaresInput {
 		// ADR-032 section 10: "Input validation occurs before user code
-		// observes a value." Checked here, before the rows are staged --
+		// observes a value." Checked here, as the rows are staged --
 		// a task that would receive data its own declared contract
 		// rejects should never be started at all, so the failure names
 		// the contract rather than surfacing later as a confusing error
 		// inside the task.
-		if err := validateTaskInputDataset(inPort, a.input); err != nil {
-			return nil, err
-		}
-		if inputPath, err = writeTaskInputDataset(dir.path, a.input); err != nil {
+		if inputPath, err = a.input.stage(ctx, dir.path, inPort); err != nil {
 			return nil, err
 		}
 	}
@@ -826,7 +823,7 @@ func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Ma
 // execution attempt (see runNodeLogic's own doc comment) -- meaningless
 // when there is no execution-attempt store, which is exactly when they
 // go unused below.
-func (r *Runner) runTask(ctx context.Context, node models.Node, input *common.DataSet, attempt int, execFencingGen int64) (*common.DataSet, error) {
+func (r *Runner) runTask(ctx context.Context, node models.Node, input *taskInput, attempt int, execFencingGen int64) (*common.DataSet, error) {
 	digest, err := taskBundleV2Reference(node.Config)
 	if err != nil {
 		return nil, err
@@ -838,7 +835,7 @@ func (r *Runner) runTask(ctx context.Context, node models.Node, input *common.Da
 	// own, which is what a worker reports to.
 	scope := itemScope(ctx)
 	if _, ok := r.store.(store.ExecutionAttemptStore); ok && r.instanceJobQueue != nil && scope == "" {
-		return r.dispatchTaskInstanceRemotely(node, digest, input, timeoutSec, attempt, "", execFencingGen)
+		return r.dispatchTaskInstanceRemotely(ctx, node, digest, input, timeoutSec, attempt, "", execFencingGen)
 	}
 	return r.runTaskLocally(ctx, node, digest, input, timeoutSec, scope)
 }
@@ -884,7 +881,7 @@ func (r *Runner) taskParameters() (map[string]string, map[string]any) {
 }
 
 // runTaskLocally runs a task node's bundle in this process.
-func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest string, input *common.DataSet, timeoutSec int, instanceKey string) (*common.DataSet, error) {
+func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest string, input *taskInput, timeoutSec int, instanceKey string) (*common.DataSet, error) {
 	runParams, typedParams := r.taskParameters()
 	limits := codeexec.Resolve(node.Config)
 	r.log(node.ID, models.LogLevelInfo, "task exec: bundle=%s %s", digest, limits)
@@ -934,24 +931,28 @@ const maxInlineTaskInputRows = 10000
 // or nothing at all when the node declares no input port (a task that
 // consumes nothing must not have rows attached just because an edge
 // happens to feed it).
-func taskWorkOrderInput(node models.Node, input *common.DataSet) ([]string, []common.WireRow, error) {
+func taskWorkOrderInput(ctx context.Context, node models.Node, input *taskInput) ([]string, []common.WireRow, error) {
 	if _, declaresInput := portValueFromInterface(effectiveNodeInterface(node), "inputs", "input"); !declaresInput {
 		return nil, nil, nil
 	}
-	if input == nil || len(input.Rows) == 0 {
+	if input == nil {
 		return nil, nil, nil
 	}
-	if len(input.Rows) > maxInlineTaskInputRows {
+	if input.count > maxInlineTaskInputRows {
 		// Not an error any more: the caller spills it to the blob store
 		// and sends a reference. Reporting "too big to inline" separately
 		// from "broken" is what lets that happen.
 		return nil, nil, errTaskInputTooLargeToInline
 	}
-	rows := make([]common.WireRow, len(input.Rows))
-	for i, r := range input.Rows {
+	ds, err := input.collect(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows := make([]common.WireRow, len(ds.Rows))
+	for i, r := range ds.Rows {
 		rows[i] = common.WireRow(r)
 	}
-	return input.Columns, rows, nil
+	return input.columns, rows, nil
 }
 
 // dispatchTaskInstanceRemotely enqueues this task node as a single
@@ -977,9 +978,9 @@ func taskWorkOrderInput(node models.Node, input *common.DataSet) ([]string, []co
 //
 // instanceKey is "" for the whole node, or one item's key when the node is
 // mapped; execFencingGen is the generation of that instance's attempt.
-func (r *Runner) dispatchTaskInstanceRemotely(node models.Node, digest string, input *common.DataSet, timeoutSec, attempt int, instanceKey string, execFencingGen int64) (*common.DataSet, error) {
+func (r *Runner) dispatchTaskInstanceRemotely(ctx context.Context, node models.Node, digest string, input *taskInput, timeoutSec, attempt int, instanceKey string, execFencingGen int64) (*common.DataSet, error) {
 	runParams, typedParams := r.taskParameters()
-	inputColumns, inputRows, err := taskWorkOrderInput(node, input)
+	inputColumns, inputRows, err := taskWorkOrderInput(ctx, node, input)
 	var inputRef, inputCapability, planeURL string
 	if errors.Is(err, errTaskInputTooLargeToInline) {
 		// Too large to ride in the order, so it goes to the blob store
@@ -989,11 +990,11 @@ func (r *Runner) dispatchTaskInstanceRemotely(node models.Node, digest string, i
 		// minted -- either way the honest answer is the same named
 		// refusal this replaced, not a silent fallback to a truncated
 		// input.
-		inputRef, inputCapability, planeURL, err = r.stageTaskInputByReference(node, input, attempt, execFencingGen)
+		inputRef, inputCapability, planeURL, err = r.stageTaskInputByReference(ctx, node, input, attempt, execFencingGen)
 		if err != nil {
 			return nil, err
 		}
-		inputColumns = input.Columns
+		inputColumns = input.columns
 	} else if err != nil {
 		return nil, err
 	}
@@ -1118,23 +1119,21 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 	if err != nil {
 		return nil, fmt.Errorf("execute task instance work order: %w", err)
 	}
-	var input *common.DataSet
+	var input *taskInput
 	if wo.InputRef != "" {
 		// The order carries a reference instead of rows. Fetch it through
 		// the capability, which is the only thing that makes the digest
 		// usable -- a claimant holding the digest alone can do nothing
 		// with it.
-		fetched, ferr := fetchTaskInputByReference(ctx, wo, runID, nodeID)
-		if ferr != nil {
-			return nil, fmt.Errorf("execute task instance work order: %w", ferr)
+		if input, err = inputByReference(wo, runID, nodeID); err != nil {
+			return nil, fmt.Errorf("execute task instance work order: %w", err)
 		}
-		input = fetched
 	} else if len(wo.InputRows) > 0 {
 		rows := make([]common.DataRow, len(wo.InputRows))
 		for i, r := range wo.InputRows {
 			rows[i] = common.DataRow(r)
 		}
-		input = &common.DataSet{Columns: wo.InputColumns, Rows: rows}
+		input = inputInMemory(&common.DataSet{Columns: wo.InputColumns, Rows: rows})
 	}
 	r := logRunner(s, runID, wo)
 	handlers, done := r.taskHandlers(nodeID)

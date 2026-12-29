@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"time"
 
@@ -54,15 +55,15 @@ func controlPlaneURL() string {
 	return "http://127.0.0.1:" + port
 }
 
-// spillTaskInput writes rows to the blob store as NDJSON and returns
-// their content digest.
-//
-// NDJSON, matching what the harness already reads for a staged input
-// (ADR-033 section 8's baseline codec), so the claimant stages the
-// fetched bytes directly rather than transcoding a second format.
-func spillTaskInput(ctx context.Context, blobs artifact.Store, runID string, input *common.DataSet) (string, error) {
+// spillTaskInput stores a task's input in the form that a harness reads, and
+// returns the digest of its content. The worker checks the rows against the
+// task's contract.
+func spillTaskInput(ctx context.Context, blobs artifact.Store, runID string, input *taskInput) (string, error) {
 	pr, pw := io.Pipe()
-	go func() { _ = pw.CloseWithError(encodeTaskRows(pw, input)) }()
+	go func() {
+		_, err := input.encode(ctx, pw, nil)
+		_ = pw.CloseWithError(err)
+	}()
 	ref, err := blobs.Put(ctx, runID, pr, artifact.PutOptions{
 		MediaType: "application/x-ndjson",
 	})
@@ -106,7 +107,7 @@ var errTaskInputTooLargeToInline = errors.New("task input is too large to inline
 // a truncated input, or to no input at all -- would turn a clear failure
 // into a wrong answer, which is strictly worse than the refusal it
 // replaced.
-func (r *Runner) stageTaskInputByReference(node models.Node, input *common.DataSet, attempt int, fencingGeneration int64) (ref, capability, planeURL string, err error) {
+func (r *Runner) stageTaskInputByReference(ctx context.Context, node models.Node, input *taskInput, attempt int, fencingGeneration int64) (ref, capability, planeURL string, err error) {
 	// The SHARED store, not taskBlobStore(). These bytes are read by a
 	// different pod, and the per-pod store answers writes happily and
 	// then 404s the reader three hops later, after a capability has been
@@ -117,16 +118,16 @@ func (r *Runner) stageTaskInputByReference(node models.Node, input *common.DataS
 			"task node %q has %d input rows, over the %d-row inline cap, so it must be staged where the worker "+
 				"can fetch it, and this deployment has no shared blob store configured "+
 				"(set BROKOLI_BLOB_S3_BUCKET and its credentials, or keep inputs under the cap)",
-			node.ID, len(input.Rows), maxInlineTaskInputRows)
+			node.ID, input.count, maxInlineTaskInputRows)
 	}
 	issuer := r.dataCapIssuer
 	if issuer == nil {
 		return "", "", "", fmt.Errorf(
 			"task node %q needs reference-based input (%d rows, over the %d-row cap) but this server issues no data capabilities",
-			node.ID, len(input.Rows), maxInlineTaskInputRows)
+			node.ID, input.count, maxInlineTaskInputRows)
 	}
 
-	digest, err := spillTaskInput(context.Background(), blobs, r.run.ID, input)
+	digest, err := spillTaskInput(ctx, blobs, r.run.ID, input)
 	if err != nil {
 		return "", "", "", fmt.Errorf("task node %q: %w", node.ID, err)
 	}
@@ -137,15 +138,12 @@ func (r *Runner) stageTaskInputByReference(node models.Node, input *common.DataS
 	return digest, token, controlPlaneURL(), nil
 }
 
-// fetchTaskInputByReference retrieves an input the dispatcher staged in
-// the blob store, using the capability that accompanied it.
+// inputByReference is the input that the dispatcher stored for a worker. The
+// worker reads it with the capability that came with it.
 //
-// The CapabilityStore verifies the content against the digest, so a
-// truncated or substituted response is an error here rather than a task
-// running on altered rows. Decoded with decodeRow for the same reason
-// every other task path does: a plain json.Unmarshal turns every number
-// into a float64, and a float64 cannot hold a 64-bit id (#479, #496).
-func fetchTaskInputByReference(ctx context.Context, wo *extensions.InstanceWorkOrder, runID, nodeID string) (*common.DataSet, error) {
+// The CapabilityStore verifies the content against the digest, so a truncated
+// or substituted response is an error at its end, before the task has started.
+func inputByReference(wo *extensions.InstanceWorkOrder, runID, nodeID string) (*taskInput, error) {
 	if wo.InputCapability == "" || wo.ControlPlaneURL == "" {
 		return nil, fmt.Errorf(
 			"work order names input %s by reference but carries no %s to fetch it with",
@@ -159,15 +157,22 @@ func fetchTaskInputByReference(ctx context.Context, wo *extensions.InstanceWorkO
 		Attempt:      wo.CapabilityAttempt,
 		Capabilities: map[string]string{wo.InputRef: wo.InputCapability},
 	}
-	rc, err := store.Open(ctx, &artifact.ArtifactRef{Checksum: wo.InputRef})
-	if err != nil {
-		return nil, fmt.Errorf("fetch task input %s: %w", wo.InputRef, err)
-	}
-	defer func() { _ = rc.Close() }()
-
-	rows, err := decodeNDJSONRows(rc)
-	if err != nil {
-		return nil, fmt.Errorf("decode task input %s: %w", wo.InputRef, err)
-	}
-	return &common.DataSet{Columns: wo.InputColumns, Rows: rows}, nil
+	return &taskInput{wo.InputColumns, -1, func(ctx context.Context) iter.Seq2[common.DataRow, error] {
+		return func(yield func(common.DataRow, error) bool) {
+			rc, err := store.Open(ctx, &artifact.ArtifactRef{Checksum: wo.InputRef})
+			if err != nil {
+				yield(nil, fmt.Errorf("fetch %s: %w", wo.InputRef, err))
+				return
+			}
+			defer rc.Close()
+			for row, err := range readNDJSONRows(rc) {
+				if err != nil {
+					err = fmt.Errorf("decode %s: %w", wo.InputRef, err)
+				}
+				if !yield(row, err) {
+					return
+				}
+			}
+		}
+	}}, nil
 }

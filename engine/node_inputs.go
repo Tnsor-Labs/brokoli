@@ -138,7 +138,7 @@ func (in *nodeInputs) withRows(ctx context.Context, r *Runner, node models.Node,
 // code node also streams without any input, since its output may be large.
 func (in *nodeInputs) canStream(t models.NodeType) bool {
 	switch t {
-	case models.NodeTypeTransform, models.NodeTypeFilter, models.NodeTypeProject, models.NodeTypeAggregate, models.NodeTypeQualityCheck, models.NodeTypeContractGate,
+	case models.NodeTypeTransform, models.NodeTypeFilter, models.NodeTypeProject, models.NodeTypeAggregate, models.NodeTypeQualityCheck, models.NodeTypeContractGate, models.NodeTypeTask,
 		models.NodeTypeSinkFile, models.NodeTypeSinkAPI, models.NodeTypeSinkDB:
 		return in.ref != nil
 	case models.NodeTypeCode:
