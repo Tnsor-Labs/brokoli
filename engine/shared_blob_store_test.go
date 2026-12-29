@@ -74,7 +74,7 @@ func TestStagingRefusesWithoutASharedStore(t *testing.T) {
 		input.Rows = append(input.Rows, common.DataRow{"id": int64(i)})
 	}
 
-	_, _, _, err := r.stageTaskInputByReference(
+	_, err := r.stageTaskInputByReference(
 		t.Context(), models.Node{ID: "t_py"}, inputInMemory(input), 0, 1)
 	if err == nil {
 		t.Fatal("staged an input with no shared store; the worker would get a 404")

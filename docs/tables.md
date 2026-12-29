@@ -137,6 +137,15 @@ address space.
 The server has to advertise the `task-tables-v1` execution feature. An SDK does
 not deploy such a step to a server without it.
 
+## On a worker
+
+A step on a table only goes to a worker that has tables, so during an upgrade it
+waits for a new one. A `task` step with more than 10,000 rows is sent its table
+as Arrow. For the 200,000 rows above that is 16 MB instead of 31 MB, and a tenth
+of a second of work instead of one, on the server and the worker together.
+`BenchmarkTableForAWorker` measures it. When a row holds a value without an Arrow
+type, such as a list, the rows are sent as text and the worker makes the table.
+
 ## Types
 
 A column has the same type wherever its rows come from. It does not depend on

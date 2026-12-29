@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +23,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -201,6 +205,115 @@ func TestATableFromRows(t *testing.T) {
 			t.Errorf("a list in row %d: %d of %d rows, %v", at, len(got), len(rows), err)
 		}
 		rows[at]["late"] = nil
+	}
+}
+
+// A worker gets the table that a task on this server would. It is copied there,
+// and what the store has is copied here.
+func TestATableForAWorker(t *testing.T) {
+	outputs := newNodeOutputs(newSQLArtifactTestStore(t).Blobs(), "run", 1)
+	plain, copied := storedArrow(t, outputs, oneRecord(t, arrow.PrimitiveTypes.Int32, func(b array.Builder) { b.(*array.Int32Builder).Append(7) }))
+	times, _ := storedArrow(t, outputs, oneRecord(t, &arrow.TimestampType{Unit: arrow.Second}, func(b array.Builder) { b.(*array.TimestampBuilder).Append(0) }))
+	rows := func(values ...any) *taskInput {
+		ds := &common.DataSet{Columns: []string{"c", "a"}}
+		for _, v := range values {
+			ds.Rows = append(ds.Rows, common.DataRow{"c": v, "a": "x"})
+		}
+		return inputInMemory(ds)
+	}
+	wider := rows(append(slices.Repeat([]any{int64(1)}, streamBatchRows), 0.5)...)
+	noNulls := datasetPortWithRow(t, `{"kind":"record","fields":[{"name":"c","type":{"kind":"unknown"},"required":true}],"additional_fields":true}`)
+	// fetched is what a worker has of an input, and stored what it fetches.
+	fetched := func(t *testing.T, blobs artifact.Store, digest, format string, columns []string) (input *taskInput, stored *[]byte, fetches *int) {
+		t.Helper()
+		stored, fetches = new([]byte), new(int)
+		plane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			*fetches++
+			rc, err := blobs.Open(r.Context(), mustResolve(t, blobs, "run", digest))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer rc.Close()
+			if *stored, err = io.ReadAll(rc); err != nil {
+				t.Error(err)
+			}
+			_, _ = w.Write(*stored)
+		}))
+		t.Cleanup(plane.Close)
+		input, err := inputByReference(&extensions.InstanceWorkOrder{InputRef: digest, InputFormat: format, InputCapability: "c",
+			ControlPlaneURL: plane.URL, InputColumns: columns}, "run", "task")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return input, stored, fetches
+	}
+	for name, c := range map[string]struct {
+		input  *taskInput
+		format string
+	}{
+		"copied":         {plain, artifact.FormatArrowIPC},
+		"with a time":    {times, artifact.FormatArrowIPC},
+		"in memory":      {rows(int64(1), int64(2)), artifact.FormatArrowIPC},
+		"wider later on": {wider, artifact.FormatArrowParts},
+		"with a list":    {rows([]any{int64(1)}), ""},
+		"without rows":   {rows(), artifact.FormatArrowIPC},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			blobs := artifact.NewLocalDiskStore(t.TempDir())
+			counter := &putCounter{Store: blobs}
+			digest, format, err := spillTaskInput(t.Context(), counter, "run", c.input, inputAsTable)
+			if err != nil || format != c.format {
+				t.Fatalf("stored as %q, %v, want %q", format, err, c.format)
+			}
+			if left, _ := os.ReadDir(tmp); len(left) > 0 || counter.puts != 1 {
+				t.Errorf("%v is left behind, and %d files are in the store", left, counter.puts)
+			}
+			there, stored, fetches := fetched(t, blobs, digest, format, c.input.columns)
+			if format == "" {
+				return // NDJSON, which the harness makes a table of
+			}
+			for _, port := range []taskinterface.PortValue{{}, noNulls} {
+				*fetches = 0
+				var files [2][]byte
+				for i, input := range []*taskInput{c.input, there} {
+					staged, err := input.stageAs(t.Context(), inputAsTable, t.TempDir(), port)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if files[i], err = os.ReadFile(staged.path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if *fetches != 1 {
+					t.Errorf("the worker fetched it %d times", *fetches)
+				}
+				if !bytes.Equal(files[0], files[1]) || !bytes.Equal(files[0], *stored) {
+					t.Errorf("the table is %d bytes here, %d in the store and %d on the worker, or has other values", len(files[0]), len(*stored), len(files[1]))
+				}
+			}
+			if name == "copied" && !bytes.Equal(*stored, copied) {
+				t.Error("what the store has was not copied")
+			}
+		})
+	}
+
+	// The rows after a column has become wider are checked too.
+	blobs := artifact.NewLocalDiskStore(t.TempDir())
+	bad := rows(slices.Concat(slices.Repeat([]any{int64(1)}, streamBatchRows), []any{0.5}, slices.Repeat([]any{nil}, 100))...)
+	digest, format, err := spillTaskInput(t.Context(), blobs, "run", bad, inputAsTable)
+	if err != nil || format != artifact.FormatArrowParts {
+		t.Fatalf("stored as %q, %v", format, err)
+	}
+	there, _, _ := fetched(t, blobs, digest, format, bad.columns)
+	if _, err := there.stageAs(t.Context(), inputAsTable, t.TempDir(), noNulls); !errors.Is(err, ErrTaskInputContractViolation) {
+		t.Errorf("a null that the contract refuses: %v", err)
+	}
+
+	if _, _, err := spillTaskInput(t.Context(), fullStore{}, "run", rows(int64(1)), inputAsTable); !errors.Is(err, errFullDisk) {
+		t.Errorf("the store refused, and the error is %v", err)
 	}
 }
 

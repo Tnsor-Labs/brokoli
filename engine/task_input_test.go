@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -92,6 +93,16 @@ def run(input):
 				respond: func(job extensions.RunJob) ([]string, []common.DataRow, string) {
 					if job.WorkOrder.InputRef == "" || len(job.WorkOrder.InputRows) > 0 {
 						t.Errorf("the order holds %d rows, reference %q", len(job.WorkOrder.InputRows), job.WorkOrder.InputRef)
+					}
+					want, needs := "", as == inputAsTable
+					if needs {
+						want = artifact.FormatArrowIPC
+					}
+					if job.WorkOrder.InputFormat != want {
+						t.Errorf("the input is stored as %q, want %q", job.WorkOrder.InputFormat, want)
+					}
+					if slices.Contains(job.RequiredCapabilities, models.FeatureTaskTables) != needs {
+						t.Errorf("the job needs %q", job.RequiredCapabilities)
 					}
 					if job.WorkOrder.CapabilityAttempt != job.Attempt {
 						t.Errorf("attempt %d may read the input as attempt %d", job.Attempt, job.WorkOrder.CapabilityAttempt)
@@ -251,7 +262,7 @@ func TestAnInputThatTheStoreRefuses(t *testing.T) {
 			}
 		}
 	}}
-	if _, err := spillTaskInput(t.Context(), fullStore{}, "run", input); !errors.Is(err, errFullDisk) {
+	if _, _, err := spillTaskInput(t.Context(), fullStore{}, "run", input, inputAsRows); !errors.Is(err, errFullDisk) {
 		t.Errorf("the store refused, and the error is %v", err)
 	}
 	select {

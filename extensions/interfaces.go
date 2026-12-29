@@ -761,6 +761,10 @@ type InstanceWorkOrder struct {
 	// locations" means in practice.
 	InputRef        string `json:"input_ref,omitempty"`
 	InputCapability string `json:"input_capability,omitempty"`
+	// InputFormat is the artifact.DatasetRef format of what InputRef names.
+	// Empty is a task's NDJSON, the only form before workers had
+	// models.FeatureTaskTables: only a job that requires it may name another.
+	InputFormat string `json:"input_format,omitempty"`
 	// ControlPlaneURL is where the claimant presents its capabilities.
 	// Set only when a capability accompanies this order.
 	ControlPlaneURL string `json:"control_plane_url,omitempty"`

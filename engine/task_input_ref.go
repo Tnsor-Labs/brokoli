@@ -58,7 +58,16 @@ func controlPlaneURL() string {
 // spillTaskInput stores a task's input in the form that a harness reads, and
 // returns the digest of its content. The worker checks the rows against the
 // task's contract.
-func spillTaskInput(ctx context.Context, blobs artifact.Store, runID string, input *taskInput) (string, error) {
+//
+// A task that takes a table gets the file that a task on this server would,
+// and format names it. It is "" for NDJSON.
+func spillTaskInput(ctx context.Context, blobs artifact.Store, runID string, input *taskInput, as string) (digest, format string, err error) {
+	if as == inputAsTable {
+		digest, format, err = spillTaskTable(ctx, blobs, runID, input)
+		if err != nil || format != "" {
+			return digest, format, err
+		}
+	}
 	pr, pw := io.Pipe()
 	go func() {
 		_, err := input.encode(ctx, pw, nil)
@@ -69,9 +78,34 @@ func spillTaskInput(ctx context.Context, blobs artifact.Store, runID string, inp
 	})
 	_ = pr.Close() // ends the encoder if the store stopped early
 	if err != nil {
-		return "", fmt.Errorf("store task input: %w", err)
+		return "", "", fmt.Errorf("store task input: %w", err)
 	}
-	return ref.Checksum, nil
+	return ref.Checksum, "", nil
+}
+
+// spillTaskTable is spillTaskInput for a table. It stores nothing, and returns
+// no format, when some rows have no Arrow type.
+func spillTaskTable(ctx context.Context, blobs artifact.Store, runID string, input *taskInput) (digest, format string, err error) {
+	f, err := os.CreateTemp("", "brokoli_in_*.arrow")
+	if err != nil {
+		return "", "", fmt.Errorf("store task input: %w", err)
+	}
+	defer func() {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+	}()
+	format, err = input.writeTable(ctx, f, func() *rowContract { return nil })
+	if err != nil || format == "" {
+		return "", "", err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", "", fmt.Errorf("store task input: %w", err)
+	}
+	ref, err := blobs.Put(ctx, runID, f, artifact.PutOptions{MediaType: artifact.MediaTypeArrowIPC})
+	if err != nil {
+		return "", "", fmt.Errorf("store task input: %w", err)
+	}
+	return ref.Checksum, format, nil
 }
 
 // issueInputCapability mints the read grant for one staged input.
@@ -99,6 +133,11 @@ func issueInputCapability(issuer *datacap.Issuer, orgID, runID, nodeID string, a
 // can act on it instead of only reporting it.
 var errTaskInputTooLargeToInline = errors.New("task input is too large to inline")
 
+// inputReference is what a work order says of an input that is stored for it.
+type inputReference struct {
+	digest, format, capability, planeURL string
+}
+
 // stageTaskInputByReference spills a task's input and mints the read
 // capability for it.
 //
@@ -107,14 +146,14 @@ var errTaskInputTooLargeToInline = errors.New("task input is too large to inline
 // a truncated input, or to no input at all -- would turn a clear failure
 // into a wrong answer, which is strictly worse than the refusal it
 // replaced.
-func (r *Runner) stageTaskInputByReference(ctx context.Context, node models.Node, input *taskInput, attempt int, fencingGeneration int64) (ref, capability, planeURL string, err error) {
+func (r *Runner) stageTaskInputByReference(ctx context.Context, node models.Node, input *taskInput, attempt int, fencingGeneration int64) (*inputReference, error) {
 	// The SHARED store, not taskBlobStore(). These bytes are read by a
 	// different pod, and the per-pod store answers writes happily and
 	// then 404s the reader three hops later, after a capability has been
 	// minted and a work order dispatched (#572, ADR-038).
 	blobs := r.taskSharedBlobStore()
 	if blobs == nil {
-		return "", "", "", fmt.Errorf(
+		return nil, fmt.Errorf(
 			"task node %q has %d input rows, over the %d-row inline cap, so it must be staged where the worker "+
 				"can fetch it, and this deployment has no shared blob store configured "+
 				"(set BROKOLI_BLOB_S3_BUCKET and its credentials, or keep inputs under the cap)",
@@ -122,20 +161,24 @@ func (r *Runner) stageTaskInputByReference(ctx context.Context, node models.Node
 	}
 	issuer := r.dataCapIssuer
 	if issuer == nil {
-		return "", "", "", fmt.Errorf(
+		return nil, fmt.Errorf(
 			"task node %q needs reference-based input (%d rows, over the %d-row cap) but this server issues no data capabilities",
 			node.ID, input.count, maxInlineTaskInputRows)
 	}
 
-	digest, err := spillTaskInput(ctx, blobs, r.run.ID, input)
+	as, err := taskInputAs(node.Config)
 	if err != nil {
-		return "", "", "", fmt.Errorf("task node %q: %w", node.ID, err)
+		return nil, fmt.Errorf("task node %q: %w", node.ID, err)
+	}
+	digest, format, err := spillTaskInput(ctx, blobs, r.run.ID, input, as)
+	if err != nil {
+		return nil, fmt.Errorf("task node %q: %w", node.ID, err)
 	}
 	token, err := issueInputCapability(issuer, r.orgID, r.run.ID, node.ID, attempt, fencingGeneration, digest)
 	if err != nil {
-		return "", "", "", fmt.Errorf("task node %q: issue input capability: %w", node.ID, err)
+		return nil, fmt.Errorf("task node %q: issue input capability: %w", node.ID, err)
 	}
-	return digest, token, controlPlaneURL(), nil
+	return &inputReference{digest: digest, format: format, capability: token, planeURL: controlPlaneURL()}, nil
 }
 
 // inputByReference is the input that the dispatcher stored for a worker. The
@@ -156,6 +199,12 @@ func inputByReference(wo *extensions.InstanceWorkOrder, runID, nodeID string) (*
 		NodeID:       nodeID,
 		Attempt:      wo.CapabilityAttempt,
 		Capabilities: map[string]string{wo.InputRef: wo.InputCapability},
+	}
+	if wo.InputFormat != "" {
+		return inputInStore(&nodeOutputs{blobs: store}, &artifact.DatasetRef{
+			ArtifactRef: artifact.ArtifactRef{Checksum: wo.InputRef},
+			Format:      wo.InputFormat, Columns: wo.InputColumns, RowCount: maxInlineTaskInputRows + 1,
+		}), nil
 	}
 	return &taskInput{columns: wo.InputColumns, count: maxInlineTaskInputRows + 1, rows: func(ctx context.Context) iter.Seq2[common.DataRow, error] {
 		return func(yield func(common.DataRow, error) bool) {

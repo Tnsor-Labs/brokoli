@@ -76,12 +76,13 @@ func stageCodeInput(ctx context.Context, config map[string]any, in *taskInput, n
 			return codeInput{}, fmt.Errorf("stage code input: %w", err)
 		}
 		staged.path = f.Name()
-		staged.arrow, err = in.writeTable(ctx, f, func() *rowContract { return nil })
+		format, err := in.writeTable(ctx, f, func() *rowContract { return nil })
 		if err = errors.Join(err, f.Close()); err != nil {
 			staged.remove()
 			return codeInput{}, fmt.Errorf("stage code input: %w", err)
 		}
-		if staged.arrow {
+		if format != "" {
+			staged.arrow = true
 			return staged, nil
 		}
 		staged.remove()

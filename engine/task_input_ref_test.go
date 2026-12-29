@@ -54,7 +54,7 @@ func TestTaskInputOverTheCapIsStagedByReference(t *testing.T) {
 	blobs := artifact.NewLocalDiskStore(t.TempDir())
 	input := bigInput(maxInlineTaskInputRows + 1)
 
-	digest, err := spillTaskInput(context.Background(), blobs, "run-1", inputInMemory(input))
+	digest, _, err := spillTaskInput(context.Background(), blobs, "run-1", inputInMemory(input), inputAsRows)
 	if err != nil {
 		t.Fatalf("spillTaskInput: %v", err)
 	}
@@ -155,24 +155,24 @@ func TestStagingRefusesByNameWithoutItsPrerequisites(t *testing.T) {
 	r := &Runner{run: &models.Run{ID: "run-1"}, orgID: "org-1"}
 	node := models.Node{ID: "task"}
 
-	_, _, _, err := r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
+	_, err := r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
 	if err == nil || !strings.Contains(err.Error(), "blob store") {
 		t.Fatalf("err = %v, want a named refusal about the missing blob store", err)
 	}
 
 	r.artifactStore = NewLocalDiskArtifactStore(t.TempDir())
-	_, _, _, err = r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
+	_, err = r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
 	if err == nil || !strings.Contains(err.Error(), "capabilities") {
 		t.Fatalf("err = %v, want a named refusal about the missing issuer", err)
 	}
 
 	r.dataCapIssuer = testIssuer(t)
-	ref, tok, plane, err := r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
+	ref, err := r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
 	if err != nil {
 		t.Fatalf("staging failed with both prerequisites present: %v", err)
 	}
-	if ref == "" || tok == "" || plane == "" {
-		t.Fatalf("staging returned an incomplete reference: ref=%q tok=%q plane=%q", ref, tok, plane)
+	if ref.digest == "" || ref.capability == "" || ref.planeURL == "" {
+		t.Fatalf("staging returned an incomplete reference: %+v", ref)
 	}
 	_ = time.Now
 }
@@ -251,7 +251,7 @@ func TestFetchTaskInputDetectsAlteredContent(t *testing.T) {
 func TestStagingATaskInputReportsARowItCannotWrite(t *testing.T) {
 	input := bigInput(3)
 	input.Rows[2]["id"] = func() {}
-	digest, err := spillTaskInput(t.Context(), artifact.NewLocalDiskStore(t.TempDir()), "run", inputInMemory(input))
+	digest, _, err := spillTaskInput(t.Context(), artifact.NewLocalDiskStore(t.TempDir()), "run", inputInMemory(input), inputAsRows)
 	if err == nil || !strings.Contains(err.Error(), "row 2") {
 		t.Errorf("digest %q, error %v", digest, err)
 	}
