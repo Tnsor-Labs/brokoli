@@ -596,18 +596,7 @@ func (e *Engine) CancelRun(runID string) error {
 				return fmt.Errorf("cancel pending run %s: %w", runID, cErr)
 			}
 			if cancelled {
-				e.appendEvent(&models.RunEvent{
-					RunID:     runID,
-					EventType: models.RunEventCancelled,
-					Payload: models.RunEventPayload{
-						Status:     models.RunStatusCancelled,
-						FinishedAt: &now,
-						Error:      "cancelled by user",
-					},
-				})
-				e.emitCancelledEvent(runID, run.PipelineID, "")
-				run.Status = models.RunStatusCancelled
-				e.endedWithoutRunner(run)
+				e.cancelledWithoutRunner(run, now)
 				return nil
 			}
 		}
@@ -630,18 +619,7 @@ func (e *Engine) CancelRun(runID string) error {
 			}
 			if cancelled {
 				_, _ = e.store.DeleteParkedWait(runID) // the park is moot; a stale row is ignored by the watcher anyway
-				e.appendEvent(&models.RunEvent{
-					RunID:     runID,
-					EventType: models.RunEventCancelled,
-					Payload: models.RunEventPayload{
-						Status:     models.RunStatusCancelled,
-						FinishedAt: &now,
-						Error:      "cancelled by user",
-					},
-				})
-				e.emitCancelledEvent(runID, run.PipelineID, "")
-				run.Status = models.RunStatusCancelled
-				e.endedWithoutRunner(run)
+				e.cancelledWithoutRunner(run, now)
 				return nil
 			}
 			// It woke: record the intent now that it is running, so its
@@ -675,6 +653,23 @@ func (e *Engine) CancelRun(runID string) error {
 		return nil
 	}
 	return fmt.Errorf("run %s not found or already completed", runID)
+}
+
+// cancelledWithoutRunner tells of a run that was cancelled while no Runner had
+// it, and does what its Runner would have done at the end.
+func (e *Engine) cancelledWithoutRunner(run *models.Run, at time.Time) {
+	e.appendEvent(&models.RunEvent{
+		RunID:     run.ID,
+		EventType: models.RunEventCancelled,
+		Payload: models.RunEventPayload{
+			Status:     models.RunStatusCancelled,
+			FinishedAt: &at,
+			Error:      "cancelled by user",
+		},
+	})
+	e.emitCancelledEvent(run.ID, run.PipelineID, "")
+	run.Status = models.RunStatusCancelled
+	e.endedWithoutRunner(run)
 }
 
 // CancelRelayedRun delivers a broadcast cancellation request (see
