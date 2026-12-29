@@ -39,6 +39,8 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/runas"
 )
 
 // SupportedSchemaVersions are the manifest schema versions this reader is
@@ -241,9 +243,21 @@ func ParseFile(path string) (*Project, error) {
 	return p, nil
 }
 
-// ParseProject reads the manifest from a dbt project's target directory.
+// ParseProject reads the manifest from a dbt project's target directory. A
+// project dbt ran in as its tenant's own user is that user's to write, so the
+// file is opened without following a link out of the project (runas.OpenIn).
 func ParseProject(projectDir string) (*Project, error) {
-	return parseInProject(projectDir, filepath.Join("target", "manifest.json"), "open dbt manifest", Parse)
+	const rel = "target/manifest.json"
+	f, err := runas.OpenIn(projectDir, filepath.FromSlash(rel))
+	if err != nil {
+		return nil, fmt.Errorf("open dbt manifest: %w", err)
+	}
+	defer f.Close()
+	project, err := Parse(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(projectDir, rel), err)
+	}
+	return project, nil
 }
 
 // Parse reads a manifest.

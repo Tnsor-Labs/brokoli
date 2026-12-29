@@ -209,6 +209,12 @@ func TestDBTListStillUsesOutputJSON(t *testing.T) {
 	t.Parallel()
 	projectDir, profilesDir := dbtFixtureProject(t)
 	r := dbtRunner(t)
+	// ls writes no results, so those that seed leaves are not its own.
+	if _, err := r.runDBT(r.ctx, dbtNode(map[string]any{
+		"command": "seed", "project_dir": projectDir, "profiles_dir": profilesDir,
+	})); err != nil {
+		t.Fatalf("dbt seed: %v", err)
+	}
 	res, err := r.runDBT(r.ctx, dbtNode(map[string]any{
 		"command": "ls", "project_dir": projectDir, "profiles_dir": profilesDir,
 	}))
