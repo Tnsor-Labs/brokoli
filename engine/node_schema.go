@@ -3,9 +3,11 @@ package engine
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
 
@@ -420,6 +422,36 @@ func applyRulesToSchema(rules []TransformRule, in columnSchema) columnSchema {
 			return nil
 		}
 		out = applyRuleToSchema(rule, out)
+	}
+	return out
+}
+
+// unionSchema is the types of the columns that a union of the inputs has: those
+// on which every input with the column agrees. A column can hold nulls when it
+// can in one of them, or when one does not have it.
+func unionSchema(columns []string, inputs []*common.DataSet, schemas []columnSchema) columnSchema {
+	out := columnSchema{}
+	for _, column := range columns {
+		var agreed dbdialect.ColumnType
+		found, agree, nullable := false, true, false
+		for i, input := range inputs {
+			if input == nil {
+				continue
+			}
+			if !slices.Contains(input.Columns, column) {
+				nullable = true
+				continue
+			}
+			typ, known := schemas[i].known(column)
+			nullable = nullable || typ.Nullable
+			typ.Nullable = false
+			agree = agree && known && (!found || typ == agreed)
+			agreed, found = typ, true
+		}
+		if agree {
+			agreed.Nullable = nullable
+			out[column] = agreed
+		}
 	}
 	return out
 }

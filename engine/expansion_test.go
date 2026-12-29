@@ -829,19 +829,19 @@ func TestRunUnion_SingleInput_IdentityPassThrough(t *testing.T) {
 	ds := &common.DataSet{Columns: []string{"id"}, Rows: []common.DataRow{{"id": "1"}, {"id": "2"}}}
 	node := models.Node{ID: "u1", Name: "Collected", Type: models.NodeTypeUnion}
 
-	result, err := r.runUnion(node, []*common.DataSet{ds})
+	result, err := r.runUnion(node, []*common.DataSet{ds}, []columnSchema{nil})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(result.Rows) != 2 {
-		t.Errorf("expected identity pass-through of 2 rows, got %d", len(result.Rows))
+	if len(result.output.Rows) != 2 {
+		t.Errorf("expected identity pass-through of 2 rows, got %d", len(result.output.Rows))
 	}
 }
 
 func TestRunUnion_StillRequiresTwoForOrdinaryMultiInput(t *testing.T) {
 	r := newUnitTestRunner(t)
 	node := models.Node{ID: "u1", Name: "U", Type: models.NodeTypeUnion}
-	if _, err := r.runUnion(node, nil); err == nil {
+	if _, err := r.runUnion(node, nil, nil); err == nil {
 		t.Fatal("expected an error for zero inputs")
 	}
 }

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"maps"
 	"math"
@@ -88,7 +87,7 @@ func applyRule(r TransformRule, ds *common.DataSet) error {
 	case "sort":
 		return sortRows(r, ds)
 	case "deduplicate", "dedup":
-		return newDeduplicator(r).apply(ds)
+		return newDeduplicator(r, 0).apply(ds)
 	case "aggregate", "agg":
 		return aggregate(r, ds)
 	case "filter_native":
@@ -721,20 +720,14 @@ func compareSortKeys(a, b sortKey) int {
 // deduplicator keeps the first row of each key, over any number of batches.
 type deduplicator struct {
 	columns []string
-	seen    map[[keyDigestBytes]byte]struct{}
+	seen    *common.KeySet
 	key     []any
-	budget  int64 // for seen, 0 for no limit
 }
 
-// keyDigestBytes of a SHA-256 stand for a key, which can be long. Two of the
-// keys that a machine can hold do not share them.
-const keyDigestBytes = 16
-
-// seenKeyBytes is about what a key takes in a map that has room to grow.
-const seenKeyBytes = 40
-
-func newDeduplicator(r TransformRule) *deduplicator {
-	return &deduplicator{columns: r.Columns, seen: map[[keyDigestBytes]byte]struct{}{}, key: make([]any, len(r.Columns))}
+// newDeduplicator is for one input. keyMemory is how many bytes its keys may
+// take, and 0 is no limit.
+func newDeduplicator(r TransformRule, keyMemory int64) *deduplicator {
+	return &deduplicator{columns: r.Columns, seen: common.NewKeySet(keyMemory), key: make([]any, len(r.Columns))}
 }
 
 // applyRule is the function applyRule for the rule of the deduplicator.
@@ -751,18 +744,15 @@ func (d *deduplicator) apply(ds *common.DataSet) error {
 		for i, column := range d.columns {
 			d.key[i] = row[column]
 		}
-		sum := sha256.Sum256([]byte(valuesKey(d.key)))
-		digest := [keyDigestBytes]byte(sum[:])
-		if _, twice := d.seen[digest]; twice {
-			continue
+		added, err := d.seen.Add(valuesKey(d.key))
+		if err != nil {
+			return keyMemoryError(err)
 		}
-		d.seen[digest] = struct{}{}
-		kept = append(kept, row)
+		if added {
+			kept = append(kept, row)
+		}
 	}
 	ds.Rows = kept
-	if n := int64(len(d.seen)); d.budget > 0 && n*seenKeyBytes > d.budget {
-		return fmt.Errorf("more than %d different keys do not fit in memory (budget %s, BROKOLI_DATASET_MEMORY_BUDGET overrides it)", n, humanBytes(d.budget))
-	}
 	return nil
 }
 

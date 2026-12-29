@@ -417,6 +417,8 @@ func (r *Runner) streamEligible(node models.Node, outputs *nodeOutputs) bool {
 		}
 		_, ok := planTransformRules(rules)
 		return ok
+	case models.NodeTypeQualityCheck:
+		return true
 	case models.NodeTypeContractGate:
 		// A gate decides each record on its own and the contract engine
 		// checks with a stream checker, so nothing has to be held to
@@ -472,8 +474,10 @@ func (r *Runner) runNodeStreamed(ctx context.Context, node models.Node, inputRef
 		return r.runSinkDBStreamed(ctx, node, inputRef, inputSchema, outputs, attempt)
 	case models.NodeTypeCode:
 		return r.runCodeStreamed(ctx, node, inputRef, outputs)
+	case models.NodeTypeQualityCheck:
+		return r.runQualityCheckStreamed(ctx, node, inputRef, inputSchema, outputs)
 	case models.NodeTypeContractGate:
-		return r.runContractGateStreamed(ctx, node, inputRef, outputs)
+		return r.runContractGateStreamed(ctx, node, inputRef, inputSchema, outputs)
 	}
 	return nodeExecutionResult{}, fmt.Errorf("node type %q is not stream-capable", node.Type)
 }
@@ -903,14 +907,10 @@ func datasetRefFormatName(ref *artifact.DatasetRef) string {
 // quarantined records are excluded, and a breach or halt fails the node
 // after its evidence has been emitted. A halt stops the stream at the
 // record that caused it rather than reading the rest.
-func (r *Runner) runContractGateStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, outputs *nodeOutputs) (nodeExecutionResult, error) {
-	raw, ok := node.Config["contract"]
-	if !ok {
-		return nodeExecutionResult{}, fmt.Errorf("contract_gate node requires contract config")
-	}
-	c, err := contractgate.DecodeContract(raw)
+func (r *Runner) runContractGateStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, schema columnSchema, outputs *nodeOutputs) (nodeExecutionResult, error) {
+	c, err := contractOf(node)
 	if err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("decode contract_gate contract: %w", err)
+		return nodeExecutionResult{}, err
 	}
 
 	batches, closer, err := outputs.OpenBatches(inputRef)
@@ -944,5 +944,5 @@ func (r *Runner) runContractGateStreamed(ctx context.Context, node models.Node, 
 	r.log(node.ID, models.LogLevelInfo,
 		"Streamed contract gate over %d row(s): %d cleared by reference as %s (never materialized)",
 		summary.Total, ref.RowCount, datasetRefFormatName(ref))
-	return nodeExecutionResult{outputRef: ref}, nil
+	return nodeExecutionResult{outputRef: ref, outputSchema: schema}, nil
 }

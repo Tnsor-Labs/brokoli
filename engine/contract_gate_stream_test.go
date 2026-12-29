@@ -155,9 +155,9 @@ func TestContractGateIsStreamEligible(t *testing.T) {
 	// The control: eligibility is a per-type decision, not a blanket
 	// yes. A type the engine has no streamed path for must still be
 	// ineligible, or the assertion above proves nothing.
-	notStreamed := models.Node{ID: "q", Type: models.NodeTypeQualityCheck}
+	notStreamed := models.Node{ID: "q", Type: models.NodeTypeSQLGenerate}
 	if r.streamEligible(notStreamed, outputs) {
-		t.Error("quality_check reported stream-eligible; streamEligible is answering yes to everything")
+		t.Error("sql_generate reported stream-eligible; streamEligible is answering yes to everything")
 	}
 }
 
