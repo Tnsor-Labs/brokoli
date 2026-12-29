@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +39,7 @@ func TestReadTaskDatasetOutput_DecodesRowsAndUnionsColumns(t *testing.T) {
 	content := `{"b":2,"a":1}` + "\n" + `{"a":3,"c":4}` + "\n"
 	dir, size, checksum := stageNDJSON(t, "result.ndjson", content)
 
-	ds, err := readTaskDatasetOutput(dir, "result.ndjson", CodecNDJSON, size, checksum)
+	ds, err := (&stagedDataset{dir, "result.ndjson", CodecNDJSON, size, checksum}).inMemory()
 	if err != nil {
 		t.Fatalf("readTaskDatasetOutput: %v", err)
 	}
@@ -58,7 +59,7 @@ func TestReadTaskDatasetOutput_DecodesRowsAndUnionsColumns(t *testing.T) {
 func TestReadTaskDatasetOutput_BlankLinesAreSkipped(t *testing.T) {
 	content := `{"a":1}` + "\n\n" + `{"a":2}` + "\n"
 	dir, size, checksum := stageNDJSON(t, "result.ndjson", content)
-	ds, err := readTaskDatasetOutput(dir, "result.ndjson", CodecNDJSON, size, checksum)
+	ds, err := (&stagedDataset{dir, "result.ndjson", CodecNDJSON, size, checksum}).inMemory()
 	if err != nil {
 		t.Fatalf("readTaskDatasetOutput: %v", err)
 	}
@@ -73,7 +74,7 @@ func TestReadTaskDatasetOutput_BlankLinesAreSkipped(t *testing.T) {
 func TestReadTaskDatasetOutput_ChecksumMismatchIsRefused(t *testing.T) {
 	dir, size, _ := stageNDJSON(t, "result.ndjson", `{"a":1}`+"\n")
 	wrong := "sha256:" + strings.Repeat("0", 64)
-	_, err := readTaskDatasetOutput(dir, "result.ndjson", CodecNDJSON, size, wrong)
+	_, err := (&stagedDataset{dir, "result.ndjson", CodecNDJSON, size, wrong}).inMemory()
 	if err == nil || !strings.Contains(err.Error(), "integrity") {
 		t.Fatalf("err = %v, want an integrity failure", err)
 	}
@@ -81,7 +82,7 @@ func TestReadTaskDatasetOutput_ChecksumMismatchIsRefused(t *testing.T) {
 
 func TestReadTaskDatasetOutput_SizeMismatchIsRefused(t *testing.T) {
 	dir, size, checksum := stageNDJSON(t, "result.ndjson", `{"a":1}`+"\n")
-	_, err := readTaskDatasetOutput(dir, "result.ndjson", CodecNDJSON, size+1, checksum)
+	_, err := (&stagedDataset{dir, "result.ndjson", CodecNDJSON, size + 1, checksum}).inMemory()
 	if err == nil || !strings.Contains(err.Error(), "declares") {
 		t.Fatalf("err = %v, want a size mismatch failure", err)
 	}
@@ -96,7 +97,7 @@ func TestReadTaskDatasetOutput_PathTraversalIsRefused(t *testing.T) {
 	if err := os.WriteFile(outside, []byte(`{"a":1}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readTaskDatasetOutput(dir, "../outside.ndjson", CodecNDJSON, size, checksum); err == nil {
+	if _, err := (&stagedDataset{dir, "../outside.ndjson", CodecNDJSON, size, checksum}).inMemory(); err == nil {
 		t.Fatal("a path escaping the staging dir was accepted")
 	}
 }
@@ -113,7 +114,7 @@ func TestReadTaskDatasetOutput_SymlinkEscapeIsRefused(t *testing.T) {
 	if err := os.Symlink(secret, filepath.Join(dir, "result.ndjson")); err != nil {
 		t.Skipf("symlinks unavailable here: %v", err)
 	}
-	if _, err := readTaskDatasetOutput(dir, "result.ndjson", CodecNDJSON, size, checksum); err == nil {
+	if _, err := (&stagedDataset{dir, "result.ndjson", CodecNDJSON, size, checksum}).inMemory(); err == nil {
 		t.Fatal("a symlink out of the staging dir was followed")
 	}
 }
@@ -123,7 +124,7 @@ func TestReadTaskDatasetOutput_NonRegularFileIsRefused(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "result.ndjson"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	_, err := readTaskDatasetOutput(dir, "result.ndjson", CodecNDJSON, 0, "sha256:"+strings.Repeat("0", 64))
+	_, err := (&stagedDataset{dir, "result.ndjson", CodecNDJSON, 0, "sha256:" + strings.Repeat("0", 64)}).inMemory()
 	if err == nil || !strings.Contains(err.Error(), "regular file") {
 		t.Fatalf("err = %v, want a not-a-regular-file failure", err)
 	}
@@ -136,7 +137,7 @@ func TestReadTaskDatasetOutput_NonRegularFileIsRefused(t *testing.T) {
 // TestUnknownCodecNamesWhatIsSupported (task_dataset_arrow_test.go).
 func TestReadTaskDatasetOutput_UnknownCodecIsRefusedByName(t *testing.T) {
 	dir, size, checksum := stageNDJSON(t, "result.ndjson", `{"a":1}`+"\n")
-	_, err := readTaskDatasetOutput(dir, "result.ndjson", "parquet/v1", size, checksum)
+	_, err := (&stagedDataset{dir, "result.ndjson", "parquet/v1", size, checksum}).inMemory()
 	if err == nil || !strings.Contains(err.Error(), "parquet/v1") {
 		t.Fatalf("err = %v, want the unsupported codec named", err)
 	}
@@ -145,7 +146,7 @@ func TestReadTaskDatasetOutput_UnknownCodecIsRefusedByName(t *testing.T) {
 func TestReadTaskDatasetOutput_NonObjectLineNamesTheLine(t *testing.T) {
 	content := `{"a":1}` + "\n" + `"just a string"` + "\n"
 	dir, size, checksum := stageNDJSON(t, "result.ndjson", content)
-	_, err := readTaskDatasetOutput(dir, "result.ndjson", CodecNDJSON, size, checksum)
+	_, err := (&stagedDataset{dir, "result.ndjson", CodecNDJSON, size, checksum}).inMemory()
 	if err == nil || !strings.Contains(err.Error(), "line 2") {
 		t.Fatalf("err = %v, want the offending line number named", err)
 	}
@@ -165,6 +166,24 @@ func datasetPortWithRow(t *testing.T, rowJSON string) taskinterface.PortValue {
 		t.Fatal(err)
 	}
 	return pv
+}
+
+// decodeNDJSONRows reads the rows that a task wrote as NDJSON.
+func decodeNDJSONRows(r io.Reader) ([]common.DataRow, error) {
+	ds, err := decodeTaskRows(r, CodecNDJSON)
+	return ds.Rows, err
+}
+
+// decodeArrowIPCRows reads the rows that a task wrote as Arrow.
+func decodeArrowIPCRows(r io.Reader) ([]common.DataRow, []string, error) {
+	ds, err := decodeTaskRows(r, CodecArrowIPC)
+	return ds.Rows, ds.Columns, err
+}
+
+func decodeTaskRows(r io.Reader, codec string) (*common.DataSet, error) {
+	ds := &common.DataSet{}
+	err := taskDatasetCodecs[codec](r, func(batch *common.DataSet) error { return appendTaskRows(ds, batch) })
+	return ds, err
 }
 
 // stageTaskRows writes rows for a task with such a port.
@@ -279,7 +298,7 @@ func TestReadTaskDatasetOutput_LargeIntegersSurviveExactly(t *testing.T) {
 	const id = 9007199254740993 // 2^53 + 1: unrepresentable as float64
 	dir, size, checksum := stageNDJSON(t, "result.ndjson", `{"id":9007199254740993}`+"\n")
 
-	ds, err := readTaskDatasetOutput(dir, "result.ndjson", CodecNDJSON, size, checksum)
+	ds, err := (&stagedDataset{dir, "result.ndjson", CodecNDJSON, size, checksum}).inMemory()
 	if err != nil {
 		t.Fatalf("readTaskDatasetOutput: %v", err)
 	}

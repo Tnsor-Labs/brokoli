@@ -62,7 +62,9 @@ func (r *Runner) runMappedTask(ctx context.Context, node models.Node, edgeInputs
 			if item.remote {
 				ds, err = r.dispatchTaskInstanceRemotely(ctx, itemNode, digest, input, timeoutSec, item.attempt, item.key, fencing)
 			} else {
-				ds, err = r.runTaskLocally(ctx, itemNode, digest, input, timeoutSec, item.key)
+				var result nodeExecutionResult
+				result, err = r.runTaskLocally(ctx, itemNode, digest, input, nil, timeoutSec, item.key)
+				ds = result.output
 			}
 			if err == nil && storesOutput {
 				ds = withMapKey(ds, item.key)

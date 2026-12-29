@@ -432,11 +432,11 @@ func (r *Runner) streamEligible(node models.Node, outputs *nodeOutputs) bool {
 }
 
 // runNodeStreamed is the ADR-019 Milestone 1 counterpart of runNodeLogic
-// for the two stream-capable node types. executeNode only dispatches here
-// after streamEligible plus the input-form checks passed, so the
-// preconditions (transform: inputRef non-nil; code: inputRef or no input)
-// hold by construction.
-func (r *Runner) runNodeStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, inputSchema columnSchema, outputs *nodeOutputs, try nodeTry) (nodeExecutionResult, error) {
+// for the stream-capable node types. runOn only dispatches here after
+// streamEligible plus the input-form checks passed, so the preconditions
+// (transform: in.ref non-nil; code: in.ref or no input) hold by construction.
+func (r *Runner) runNodeStreamed(ctx context.Context, node models.Node, in *nodeInputs, outputs *nodeOutputs, try nodeTry) (nodeExecutionResult, error) {
+	inputRef, inputSchema := in.ref, in.schema
 	switch node.Type {
 	case models.NodeTypeTransform, models.NodeTypeFilter, models.NodeTypeProject, models.NodeTypeAggregate:
 		rules, err := nodeTransformRules(node)
@@ -475,7 +475,7 @@ func (r *Runner) runNodeStreamed(ctx context.Context, node models.Node, inputRef
 	case models.NodeTypeCode:
 		return r.runCodeStreamed(ctx, node, inputRef, outputs)
 	case models.NodeTypeTask:
-		return outputExecutionResult(r.runTask(ctx, node, inputInStore(outputs, inputRef), try.number, try.fence))
+		return r.runTask(ctx, node, in.forTask(outputs), outputs, try.number, try.fence)
 	case models.NodeTypeQualityCheck:
 		return r.runQualityCheckStreamed(ctx, node, inputRef, inputSchema, outputs)
 	case models.NodeTypeContractGate:

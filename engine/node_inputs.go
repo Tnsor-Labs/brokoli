@@ -135,10 +135,11 @@ func (in *nodeInputs) withRows(ctx context.Context, r *Runner, node models.Node,
 
 // canStream reports whether a node that may stream has something to stream
 // from. An input in memory already fits, and the batch path is faster. A
-// code node also streams without any input, since its output may be large.
+// code node also streams without any input, since its output may be large, and
+// a task always does: its input goes to a file from wherever it is.
 func (in *nodeInputs) canStream(t models.NodeType) bool {
 	switch t {
-	case models.NodeTypeTransform, models.NodeTypeFilter, models.NodeTypeProject, models.NodeTypeAggregate, models.NodeTypeQualityCheck, models.NodeTypeContractGate, models.NodeTypeTask,
+	case models.NodeTypeTransform, models.NodeTypeFilter, models.NodeTypeProject, models.NodeTypeAggregate, models.NodeTypeQualityCheck, models.NodeTypeContractGate,
 		models.NodeTypeSinkFile, models.NodeTypeSinkAPI, models.NodeTypeSinkDB:
 		return in.ref != nil
 	case models.NodeTypeCode:
@@ -148,6 +149,13 @@ func (in *nodeInputs) canStream(t models.NodeType) bool {
 	default:
 		return true
 	}
+}
+
+func (in *nodeInputs) forTask(outputs *nodeOutputs) *taskInput {
+	if in.ref != nil {
+		return inputInStore(outputs, in.ref)
+	}
+	return inputInMemory(in.data)
 }
 
 func isSource(t models.NodeType) bool {

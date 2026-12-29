@@ -153,7 +153,7 @@ func BenchmarkTaskDatasetCodec(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				ds, err := readTaskDatasetOutput(dir, "d.ndjson", CodecNDJSON, size, sum)
+				ds, err := (&stagedDataset{dir, "d.ndjson", CodecNDJSON, size, sum}).inMemory()
 				if err != nil || len(ds.Rows) != n {
 					b.Fatalf("read: %v", err)
 				}
@@ -167,7 +167,7 @@ func BenchmarkTaskDatasetCodec(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				ds, err := readTaskDatasetOutput(dir, "d.arrow", CodecArrowIPC, size, sum)
+				ds, err := (&stagedDataset{dir, "d.arrow", CodecArrowIPC, size, sum}).inMemory()
 				if err != nil || len(ds.Rows) != n {
 					b.Fatalf("read: %v", err)
 				}
@@ -230,11 +230,11 @@ func TestBenchFixturesAgreeAcrossCodecs(t *testing.T) {
 	ndSize, ndSum := stageForBench(t, dir, "d.ndjson", benchNDJSON(t, rows))
 	arSize, arSum := stageForBench(t, dir, "d.arrow", benchArrowTyped(t, rows))
 
-	viaND, err := readTaskDatasetOutput(dir, "d.ndjson", CodecNDJSON, ndSize, ndSum)
+	viaND, err := (&stagedDataset{dir, "d.ndjson", CodecNDJSON, ndSize, ndSum}).inMemory()
 	if err != nil {
 		t.Fatal(err)
 	}
-	viaAR, err := readTaskDatasetOutput(dir, "d.arrow", CodecArrowIPC, arSize, arSum)
+	viaAR, err := (&stagedDataset{dir, "d.arrow", CodecArrowIPC, arSize, arSum}).inMemory()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,8 @@ import (
 // input.
 type taskInput struct {
 	columns []string
-	// count is how many rows there are, or -1 if that is not known.
+	// count is how many rows there are. A worker that fetches them only knows
+	// that they are too many for its work order.
 	count int64
 	// rows reads them from the first one. A row is only good until the next.
 	rows func(ctx context.Context) iter.Seq2[common.DataRow, error]

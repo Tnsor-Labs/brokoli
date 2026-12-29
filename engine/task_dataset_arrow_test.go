@@ -44,7 +44,7 @@ func TestArrowAndNDJSONProduceIdenticalDataSets(t *testing.T) {
 		t.Fatalf("encode arrow: %v", err)
 	}
 	aDir, aSize, aSum := stageBytes(t, "result.arrow", arrowBytes)
-	viaArrow, err := readTaskDatasetOutput(aDir, "result.arrow", CodecArrowIPC, aSize, aSum)
+	viaArrow, err := (&stagedDataset{aDir, "result.arrow", CodecArrowIPC, aSize, aSum}).inMemory()
 	if err != nil {
 		t.Fatalf("read arrow: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestArrowAndNDJSONProduceIdenticalDataSets(t *testing.T) {
 		nd.WriteString(fmt.Sprintf(`{"id":%q,"name":%q}`+"\n", r["id"], r["name"]))
 	}
 	nDir, nSize, nSum := stageBytes(t, "result.ndjson", nd.Bytes())
-	viaNDJSON, err := readTaskDatasetOutput(nDir, "result.ndjson", CodecNDJSON, nSize, nSum)
+	viaNDJSON, err := (&stagedDataset{nDir, "result.ndjson", CodecNDJSON, nSize, nSum}).inMemory()
 	if err != nil {
 		t.Fatalf("read ndjson: %v", err)
 	}
@@ -94,15 +94,15 @@ func TestArrowChecksumCoversTrailingBytes(t *testing.T) {
 	if sum == "sha256:"+hex.EncodeToString(honest[:]) {
 		t.Fatal("setup: tampered file hashes the same as the clean one")
 	}
-	if _, err := readTaskDatasetOutput(dir, "result.arrow", CodecArrowIPC, size, sum); err != nil {
+	if _, err := (&stagedDataset{dir, "result.arrow", CodecArrowIPC, size, sum}).inMemory(); err != nil {
 		t.Fatalf("a self-consistent file was rejected: %v", err)
 	}
 
 	// And the reverse: a file whose declared checksum covers only the
 	// arrow stream, with bytes appended after, must be refused.
 	dir2, _, _ := stageBytes(t, "result.arrow", tampered)
-	_, err = readTaskDatasetOutput(dir2, "result.arrow", CodecArrowIPC,
-		int64(len(tampered)), "sha256:"+hex.EncodeToString(honest[:]))
+	_, err = (&stagedDataset{dir2, "result.arrow", CodecArrowIPC,
+		int64(len(tampered)), "sha256:" + hex.EncodeToString(honest[:])}).inMemory()
 	if err == nil || !strings.Contains(err.Error(), "integrity") {
 		t.Fatalf("err = %v, want an integrity failure when the checksum covers only the parsed prefix", err)
 	}
@@ -110,7 +110,7 @@ func TestArrowChecksumCoversTrailingBytes(t *testing.T) {
 
 func TestArrowMalformedStreamIsRefused(t *testing.T) {
 	dir, size, sum := stageBytes(t, "result.arrow", []byte("this is definitely not arrow ipc"))
-	_, err := readTaskDatasetOutput(dir, "result.arrow", CodecArrowIPC, size, sum)
+	_, err := (&stagedDataset{dir, "result.arrow", CodecArrowIPC, size, sum}).inMemory()
 	if err == nil || !strings.Contains(err.Error(), "arrow") {
 		t.Fatalf("err = %v, want a named arrow decode failure", err)
 	}
@@ -120,7 +120,7 @@ func TestArrowMalformedStreamIsRefused(t *testing.T) {
 // message names both that this server does support.
 func TestUnknownCodecNamesWhatIsSupported(t *testing.T) {
 	dir, size, sum := stageBytes(t, "result.parquet", []byte("PAR1"))
-	_, err := readTaskDatasetOutput(dir, "result.parquet", "parquet/v1", size, sum)
+	_, err := (&stagedDataset{dir, "result.parquet", "parquet/v1", size, sum}).inMemory()
 	if err == nil {
 		t.Fatal("an unsupported codec was accepted")
 	}

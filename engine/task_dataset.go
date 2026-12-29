@@ -29,11 +29,13 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"math"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"syscall"
 
+	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 )
@@ -113,70 +115,144 @@ func openStagedOutput(stagingDir, rel string, maxBytes int64, wantSize int64) (*
 	return f, info, nil
 }
 
-// readTaskDatasetOutput reads and verifies one dataset-kind output port,
-// returning it as the row-shaped DataSet every other node type produces.
+// stagedDataset is a dataset that a task left in a file, and what the task's
+// result says about it.
+type stagedDataset struct {
+	dir      string // the attempt's own staging folder; path is strictly beneath it
+	path     string
+	codec    string
+	size     int64
+	checksum string
+}
+
+// read gives use the rows a batch at a time. Each batch has the columns seen so
+// far, and there is always one, if only for its columns.
 //
-// stagingDir is the attempt's own output staging directory; rel is the
-// path the task declared, interpreted strictly beneath it. wantSize and
-// wantChecksum are the manifest's own claims, both verified against the
-// bytes actually read -- a task that misreports either is a contract
-// violation, not something to accept because the file happened to open.
-func readTaskDatasetOutput(stagingDir, rel, codec string, wantSize int64, wantChecksum string) (*common.DataSet, error) {
-	if codec != CodecNDJSON && codec != CodecArrowIPC {
-		return nil, fmt.Errorf("task dataset output declares codec %q, which this server cannot read (supported: %s, %s)", codec, CodecNDJSON, CodecArrowIPC)
+// The size and the checksum are the task's own claims, and a file that is
+// different is an error. That may be known only after the last batch, so
+// nothing that use did counts until read has returned.
+func (d *stagedDataset) read(maxBytes int64, use func(*common.DataSet) error) error {
+	batches, ok := taskDatasetCodecs[d.codec]
+	if !ok {
+		return fmt.Errorf("task dataset output declares codec %q, which this server cannot read (supported: %s, %s)", d.codec, CodecNDJSON, CodecArrowIPC)
 	}
-	f, _, err := openStagedOutput(stagingDir, rel, maxTaskDatasetBytes, wantSize)
+	f, _, err := openStagedOutput(d.dir, d.path, maxBytes, d.size)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
 
-	// Hash and decode in one pass over the same handle: TeeReader feeds
-	// every byte the decoder consumes into the digest, so the checksum
-	// covers exactly what was parsed.
+	// The checksum is of what was parsed, and no more than the file had when
+	// its size was checked is read.
 	sum := sha256.New()
-	src := io.TeeReader(io.LimitReader(f, maxTaskDatasetBytes), sum)
-	var (
-		rows    []common.DataRow
-		columns []string
-	)
-	if codec == CodecArrowIPC {
-		rows, columns, err = decodeArrowIPCRows(src)
-	} else {
-		rows, err = decodeNDJSONRows(src)
-		columns = datasetColumns(rows)
+	if err := batches(io.TeeReader(io.LimitReader(f, d.size), sum), use); err != nil {
+		return fmt.Errorf("task dataset output %q: %w", d.path, err)
 	}
-	if err != nil {
-		return nil, fmt.Errorf("task dataset output %q: %w", rel, err)
+	if got := "sha256:" + hex.EncodeToString(sum.Sum(nil)); !strings.EqualFold(got, d.checksum) {
+		return fmt.Errorf("task dataset output %q failed integrity verification: manifest declares %s, content hashes to %s", d.path, d.checksum, got)
 	}
-	// The checksum must still cover the WHOLE file: a decoder that stops
-	// early (Arrow's reader stops at the end-of-stream marker, not at
-	// EOF) would otherwise hash only the part it read and accept a file
-	// with extra bytes appended after it.
-	if _, err := io.Copy(io.Discard, src); err != nil {
-		return nil, fmt.Errorf("task dataset output %q: read to end: %w", rel, err)
-	}
-	if got := "sha256:" + hex.EncodeToString(sum.Sum(nil)); !strings.EqualFold(got, wantChecksum) {
-		return nil, fmt.Errorf("task dataset output %q failed integrity verification: manifest declares %s, content hashes to %s", rel, wantChecksum, got)
-	}
-
-	return &common.DataSet{Columns: columns, Rows: rows}, nil
+	return nil
 }
 
-// decodeNDJSONRows reads the rows that readNDJSONRows does, of which a task may
-// return a limited number.
-func decodeNDJSONRows(r io.Reader) ([]common.DataRow, error) {
-	var rows []common.DataRow
+// inMemory returns the dataset, whose size is limited because of it.
+func (d *stagedDataset) inMemory() (*common.DataSet, error) {
+	ds := &common.DataSet{}
+	if err := d.read(maxTaskDatasetBytes, func(batch *common.DataSet) error {
+		return appendTaskRows(ds, batch)
+	}); err != nil {
+		return nil, err
+	}
+	return ds, nil
+}
+
+func appendTaskRows(ds, batch *common.DataSet) error {
+	if len(ds.Rows)+len(batch.Rows) > maxTaskDatasetRows {
+		return fmt.Errorf("more than %d rows, over this server's cap", maxTaskDatasetRows)
+	}
+	ds.Columns, ds.Rows = batch.Columns, append(ds.Rows, batch.Rows...)
+	return nil
+}
+
+// store puts the dataset into outputs without holding it. Only the disk limits
+// its size.
+func (d *stagedDataset) store(outputs *nodeOutputs, contract *rowContract) (*artifact.DatasetRef, error) {
+	var columns []string
+	var n int64
+	return outputs.PutStream(func(emit func(*common.DataSet) error) error {
+		return d.read(math.MaxInt64, func(batch *common.DataSet) error {
+			for _, row := range batch.Rows {
+				if err := contract.check(n, row); err != nil {
+					return err
+				}
+				n++
+			}
+			columns = batch.Columns
+			return emit(batch)
+		})
+	}, func() []string { return columns })
+}
+
+// taskDatasetCodecs read the files that a task may write its rows to, up to
+// their last byte, since the checksum is of what they read. The codec does not
+// change what the rows are (ADR-033 section 8).
+var taskDatasetCodecs = map[string]func(io.Reader, func(*common.DataSet) error) error{
+	CodecNDJSON:   ndjsonTaskBatches,
+	CodecArrowIPC: arrowTaskBatches,
+}
+
+func ndjsonTaskBatches(r io.Reader, use func(*common.DataSet) error) error {
+	columns := []string{}
+	seen := map[string]bool{}
+	batch := make([]common.DataRow, 0, streamBatchRows)
+	flush := func() error {
+		// Sorted, since a map has no order and the columns must be the same
+		// each time. All of them and not those of the first row: a later row
+		// may have a key that it lacks.
+		slices.Sort(columns)
+		return use(&common.DataSet{Columns: slices.Clone(columns), Rows: batch})
+	}
 	for row, err := range readNDJSONRows(r) {
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if len(rows) >= maxTaskDatasetRows {
-			return nil, fmt.Errorf("more than %d rows, over this server's cap", maxTaskDatasetRows)
+		if len(batch) == streamBatchRows {
+			if err := flush(); err != nil {
+				return err
+			}
+			batch = batch[:0]
 		}
-		rows = append(rows, row)
+		for key := range row {
+			if !seen[key] {
+				seen[key] = true
+				columns = append(columns, key)
+			}
+		}
+		batch = append(batch, row)
 	}
-	return rows, nil
+	return flush()
+}
+
+func arrowTaskBatches(r io.Reader, use func(*common.DataSet) error) error {
+	batches, err := NewArrowBatchReader(r, nil)
+	if err != nil {
+		return err
+	}
+	defer batches.Release()
+	if err := use(&common.DataSet{Columns: batches.Columns()}); err != nil {
+		return err
+	}
+	for {
+		batch, err := batches.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err == nil {
+			err = use(batch)
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // readNDJSONRows reads newline-delimited JSON objects. Blank lines are
@@ -221,29 +297,7 @@ func readNDJSONRows(r io.Reader) iter.Seq2[common.DataRow, error] {
 	}
 }
 
-// datasetColumns derives a stable column list from the rows' union of
-// keys. Sorted for the same reason columnsOf (engine/expansion.go) sorts
-// -- map iteration order is not stable, and a column list that reorders
-// between runs of the same task would make artifacts differ for no
-// semantic reason. The union, not the first row's keys, because NDJSON
-// rows are independent objects and a later row may carry a key an
-// earlier one omitted.
-func datasetColumns(rows []common.DataRow) []string {
-	seen := map[string]bool{}
-	for _, row := range rows {
-		for k := range row {
-			seen[k] = true
-		}
-	}
-	cols := make([]string, 0, len(seen))
-	for k := range seen {
-		cols = append(cols, k)
-	}
-	sort.Strings(cols)
-	return cols
-}
-
-// maxFullValidationRows is where input validation switches from
+// maxFullValidationRows is where validation switches from
 // checking every row to checking a deterministic sample (ADR-032
 // section 10's `full` vs `sample` modes). Section 10 makes `sample` the
 // default for datasets precisely because validating every row of a
@@ -256,7 +310,7 @@ func datasetColumns(rows []common.DataRow) []string {
 const maxFullValidationRows = 1000
 
 // sampleValidationRate is how many rows the sample mode checks out of
-// every N once a dataset is over maxFullValidationRows: every 10th row,
+// every N after the first maxFullValidationRows: every 10th row,
 // deterministically by index rather than randomly, so a retry validates
 // exactly the same rows as the attempt before it (section 10: "retries
 // validate the same rows").
@@ -268,23 +322,26 @@ const sampleValidationRate = 10
 type rowContract struct {
 	row       taskinterface.Type
 	mode      taskinterface.ValidationMode
-	stride    int64
 	direction taskinterface.Direction
 	port      string
 	violation error // the sentinel of a row that does not conform
 	checked   int
 }
 
-// newRowContract is for a dataset of count rows, or -1 for one of unknown size.
+// newRowContract is for a dataset of count rows, or -1 if that is not known.
+//
+// The count only decides what a report says was checked. The rows are the same
+// ones wherever the dataset is: the first maxFullValidationRows and a sample of
+// the others.
 func newRowContract(port taskinterface.PortValue, count int64, direction taskinterface.Direction, name string, violation error) *rowContract {
 	if port.Kind != taskinterface.ValueDataset || port.Row == nil {
 		return nil
 	}
-	c := &rowContract{row: *port.Row, mode: taskinterface.ModeFull, stride: 1, direction: direction, port: name, violation: violation}
+	mode := taskinterface.ModeFull
 	if count < 0 || count > maxFullValidationRows {
-		c.mode, c.stride = taskinterface.ModeSample, sampleValidationRate
+		mode = taskinterface.ModeSample
 	}
-	return c
+	return &rowContract{row: *port.Row, mode: mode, direction: direction, port: name, violation: violation}
 }
 
 // check checks row i, if it is one of those that are.
@@ -294,7 +351,7 @@ func newRowContract(port taskinterface.PortValue, count int64, direction taskint
 // valid"), which is why CheckedRows and Mode are carried on the failure
 // rather than implied.
 func (c *rowContract) check(i int64, row common.DataRow) error {
-	if c == nil || i%c.stride != 0 {
+	if c == nil || i >= maxFullValidationRows && i%sampleValidationRate != 0 {
 		return nil
 	}
 	c.checked++
@@ -312,15 +369,10 @@ func (c *rowContract) check(i int64, row common.DataRow) error {
 	return fmt.Errorf("%w: %w", c.violation, failure)
 }
 
-// validateTaskDatasetOutput checks what a task returns, before the trusted
-// worker commits it (section 10).
-func validateTaskDatasetOutput(port taskinterface.PortValue, out *common.DataSet) error {
-	if out == nil {
-		return nil
-	}
-	contract := newRowContract(port, int64(len(out.Rows)), taskinterface.DirectionOutput, "result", ErrTaskOutputContractViolation)
-	for i, row := range out.Rows {
-		if err := contract.check(int64(i), row); err != nil {
+// checkAll checks the rows of a dataset in memory.
+func (c *rowContract) checkAll(rows []common.DataRow) error {
+	for i, row := range rows {
+		if err := c.check(int64(i), row); err != nil {
 			return err
 		}
 	}

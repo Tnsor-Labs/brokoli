@@ -26,14 +26,11 @@ package engine
 
 import (
 	"fmt"
-	"io"
 	"math"
 	"math/big"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
-	"github.com/apache/arrow-go/v18/arrow/ipc"
-	"github.com/apache/arrow-go/v18/arrow/memory"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
@@ -44,50 +41,6 @@ import (
 // the adapters' invocation descriptors). NDJSON stays the baseline that
 // always works.
 const CodecArrowIPC = "arrow-ipc/v1"
-
-// decodeArrowIPCRows reads an Arrow IPC stream into the same row shape
-// decodeNDJSONRows produces.
-//
-// The row cap is enforced across record batches, not per batch: a
-// producer could otherwise split an unbounded dataset into many small
-// batches and slip past a per-batch check.
-func decodeArrowIPCRows(r io.Reader) ([]common.DataRow, []string, error) {
-	rdr, err := ipc.NewReader(r, ipc.WithAllocator(memory.DefaultAllocator))
-	if err != nil {
-		return nil, nil, fmt.Errorf("not a readable arrow ipc stream: %w", err)
-	}
-	defer rdr.Release()
-
-	var (
-		rows    []common.DataRow
-		columns []string
-	)
-	for _, f := range rdr.Schema().Fields() {
-		columns = append(columns, f.Name)
-	}
-
-	for rdr.Next() {
-		rec := rdr.RecordBatch()
-		if int64(len(rows))+rec.NumRows() > int64(maxTaskDatasetRows) {
-			return nil, nil, fmt.Errorf("more than %d rows, over this server's cap", maxTaskDatasetRows)
-		}
-		for i := int64(0); i < rec.NumRows(); i++ {
-			row := make(common.DataRow, rec.NumCols())
-			for c, col := range rec.Columns() {
-				v, err := arrowValue(col, int(i))
-				if err != nil {
-					return nil, nil, fmt.Errorf("column %q row %d: %w", columns[c], len(rows), err)
-				}
-				row[columns[c]] = v
-			}
-			rows = append(rows, row)
-		}
-	}
-	if err := arrowStreamEnd(rdr, r); err != nil {
-		return nil, nil, fmt.Errorf("read arrow ipc stream: %w", err)
-	}
-	return rows, columns, nil
-}
 
 // arrowValue narrows one Arrow cell into the JSON value space, so the
 // result matches what the NDJSON path yields for the same data.

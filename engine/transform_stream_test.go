@@ -194,7 +194,7 @@ func TestNodesWithRulesTakeAnInputLargerThanTheMemory(t *testing.T) {
 			if !in.streamed {
 				t.Fatal("the node reads its whole input into memory")
 			}
-			result, err := r.runNodeStreamed(t.Context(), c.node, in.ref, nil, outputs, nodeTry{})
+			result, err := r.runNodeStreamed(t.Context(), c.node, in, outputs, nodeTry{})
 			if err != nil {
 				t.Fatal(err)
 			}

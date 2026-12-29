@@ -265,7 +265,7 @@ func TestTaskNodeRemoteDispatch_OutputContractViolationFailsTheRun(t *testing.T)
 // ADR-033 phase 4a on the remote path: adapter selection happens
 // worker-side, inside ExecuteTaskWorkOrderContext, so a node payload has
 // to work through remote dispatch too -- and that is worth proving
-// rather than inferring from "both paths call executeTaskBundle." The
+// rather than inferring from "both paths run the same taskStep." The
 // WorkOrder carries only the bundle digest, with no hint of the runtime
 // class anywhere in it, which is exactly why the dispatcher cannot tag
 // the job by runtime today (the deferred per-runtime capability work).
