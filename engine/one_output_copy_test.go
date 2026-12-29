@@ -133,8 +133,8 @@ func TestAStoreWithScratchBlobsGetsTheRowsAndNotAReference(t *testing.T) {
 	}
 	pipe := &models.Pipeline{ID: "p-scratch", Name: "Scratch", Enabled: true, Nodes: []models.Node{
 		{ID: "src", Name: "src", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": in, "format": "csv"}},
-		{ID: "sorted", Name: "sorted", Type: models.NodeTypeTransform, Config: map[string]any{"rules": []any{map[string]any{"type": "sort", "columns": []any{"a"}}}}},
-	}, Edges: []models.Edge{{From: "src", To: "sorted"}}}
+		{ID: "union", Name: "union", Type: models.NodeTypeUnion, Config: map[string]any{}},
+	}, Edges: []models.Edge{{From: "src", To: "union"}}}
 	if err := s.CreatePipeline(pipe); err != nil {
 		t.Fatal(err)
 	}
@@ -142,9 +142,9 @@ func TestAStoreWithScratchBlobsGetsTheRowsAndNotAReference(t *testing.T) {
 	if err != nil || run.Status != models.RunStatusSuccess {
 		t.Fatalf("run %+v: %v", run, err)
 	}
-	ds, err := artifacts.ReadArtifact(run.ID, "sorted", "")
+	ds, err := artifacts.ReadArtifact(run.ID, "union", "")
 	if err != nil || len(ds.Rows) != 2 {
-		t.Fatalf("artifact of the sort: %+v, %v", ds, err)
+		t.Fatalf("artifact of the union: %+v, %v", ds, err)
 	}
 	// The source streams, so its rows exist only as a blob.
 	if artifacts.refs != 1 {
