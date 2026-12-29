@@ -726,7 +726,7 @@ func TestATrimTheDatabaseWouldMisreadRunsInTheEngine(t *testing.T) {
 			Nodes: []models.Node{transform, {ID: "save", Type: models.NodeTypeSinkDB}},
 			Edges: []models.Edge{{From: "clean", To: "save"}},
 		}}
-		_, ok := r.composeTransformOntoTableRef(transform, &TableRef{
+		_, ok := r.composeOntoTableRef(transform, &TableRef{
 			ConnURI: uri, Query: `SELECT 'x'::text AS v`, Columns: []string{"v"}, Dialect: "postgres",
 		})
 		return ok

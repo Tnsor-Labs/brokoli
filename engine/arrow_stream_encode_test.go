@@ -324,7 +324,7 @@ func TestStreamTransformChoosesArrowForTypedColumns(t *testing.T) {
 	plan := transformStreamPlan{prefix: []TransformRule{
 		{Type: "filter_rows", Condition: "id >= 100"},
 	}}
-	ref, err := streamTransformToRef(outputs, inputRef, plan)
+	ref, err := streamTransformToRef(t.Context(), outputs, inputRef, plan)
 	if err != nil {
 		t.Fatalf("streamTransformToRef: %v", err)
 	}
@@ -358,7 +358,7 @@ func TestStreamTransformEmptyResultStaysNDJSON(t *testing.T) {
 	plan := transformStreamPlan{prefix: []TransformRule{
 		{Type: "filter_rows", Condition: "id > 1000"},
 	}}
-	ref, err := streamTransformToRef(outputs, inputRef, plan)
+	ref, err := streamTransformToRef(t.Context(), outputs, inputRef, plan)
 	if err != nil {
 		t.Fatalf("streamTransformToRef: %v", err)
 	}
@@ -393,7 +393,7 @@ func TestStreamTransformAggregatedOutputChoosesACodec(t *testing.T) {
 		Aggregations: []AggField{{Column: "amount", Function: "sum"}},
 	}
 	plan := transformStreamPlan{agg: &agg}
-	ref, err := streamTransformToRef(outputs, inputRef, plan)
+	ref, err := streamTransformToRef(t.Context(), outputs, inputRef, plan)
 	if err != nil {
 		t.Fatalf("streamTransformToRef: %v", err)
 	}

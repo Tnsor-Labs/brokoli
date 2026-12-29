@@ -308,7 +308,7 @@ var trimmedSpace = sync.OnceValue(func() string {
 // compilePlanToSQL compiles a whole transform plan -- the row-wise prefix and
 // the aggregate that may follow it -- into one statement.
 //
-// A plan with rules after the aggregate is refused. Those run against grouped
+// A plan with a sort, or with rules after the aggregate, is refused. Those run against grouped
 // output, which is a different set of columns from anything the prefix
 // compiler has typed, so pushing the front half down would leave the engine
 // holding the aggregated result anyway.
@@ -317,11 +317,11 @@ func compilePlanToSQL(plan transformStreamPlan, srcQuery string, srcColumns []st
 	if !ok {
 		return prefixSQL{}, false
 	}
+	if plan.sort != nil || plan.next != nil {
+		return prefixSQL{}, false
+	}
 	if plan.agg == nil {
 		return base, true
-	}
-	if len(plan.suffix) > 0 {
-		return prefixSQL{}, false
 	}
 
 	// After the prefix, a column is named by its output name and reachable in

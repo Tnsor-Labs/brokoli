@@ -54,7 +54,7 @@ func BenchmarkStreamTransform(b *testing.B) {
 				b.Fatal("not a rule that streams")
 			}
 			for b.Loop() {
-				if _, err := streamTransformToRef(outputs, input, plan); err != nil {
+				if _, err := streamTransformToRef(b.Context(), outputs, input, plan); err != nil {
 					b.Fatal(err)
 				}
 			}

@@ -140,7 +140,7 @@ func (r *Runner) runBuiltInNode(ctx context.Context, node models.Node, in *nodeI
 	case models.NodeTypeTransform:
 		return r.runTransform(node, in.data, in.schema)
 	case models.NodeTypeProject, models.NodeTypeAggregate, models.NodeTypeFilter:
-		return r.runNativeOperator(node, in.data, in.schema, string(node.Type))
+		return r.runNativeOperator(node, in.data, in.schema)
 	case models.NodeTypeQualityCheck:
 		return outputExecutionResult(r.runQualityCheck(node, in.data))
 	case models.NodeTypeContractGate:

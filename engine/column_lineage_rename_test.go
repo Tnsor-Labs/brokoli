@@ -64,3 +64,36 @@ func TestLineageOfARenameIsWhatItDoes(t *testing.T) {
 		t.Errorf("with a column that nobody has seen: %+v", got)
 	}
 }
+
+// The nodes that are one rule have the lineage of that rule. A filter had that
+// of an aggregate without columns, which is none.
+func TestLineageOfTheNodesThatAreOneRule(t *testing.T) {
+	column := func(name string) map[string]any { return map[string]any{"op": "column", "path": []any{name}} }
+	for _, c := range []struct {
+		kind   models.NodeType
+		config map[string]any
+		want   string
+	}{
+		{models.NodeTypeFilter, map[string]any{"expression_version": 1, "predicate": map[string]any{"op": "is_null", "arg": column("a")}}, "a<a b<b"},
+		{models.NodeTypeProject, map[string]any{"expression_version": 1, "projections": []any{
+			map[string]any{"name": "x", "expr": map[string]any{"op": "case_when", "branches": []any{map[string]any{"when": map[string]any{"op": "is_null", "arg": column("a")}, "then": column("b")}}}},
+		}}, "x<a,b"},
+		{models.NodeTypeAggregate, map[string]any{"group_by": []any{"a"}, "agg_fields": []any{map[string]any{"column": "b", "function": "sum", "alias": "s"}}}, "a<a s<b"},
+	} {
+		lineage := ColumnLineageFor(ColumnLineageRequest{
+			Node:   models.Node{ID: "n", Type: c.kind, Config: c.config},
+			Inputs: []NodeInput{{Node: "up", Columns: []string{"a", "b"}}},
+		})
+		var got []string
+		for _, d := range lineage.Derivations {
+			var from []string
+			for _, ref := range d.From {
+				from = append(from, ref.Column)
+			}
+			got = append(got, d.Output+"<"+strings.Join(from, ","))
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("%s: %q (%s), want %q", c.kind, strings.Join(got, " "), lineage.Reason, c.want)
+		}
+	}
+}

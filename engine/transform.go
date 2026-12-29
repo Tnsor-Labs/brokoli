@@ -1,12 +1,12 @@
 package engine
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"math"
 	"math/big"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -50,10 +50,15 @@ type AggField struct {
 func ApplyTransforms(rules []TransformRule, ds *common.DataSet) error {
 	for i, rule := range rules {
 		if err := applyRule(rule, ds); err != nil {
-			return fmt.Errorf("transform #%d (%s): %w", i+1, rule.Type, err)
+			return ruleError(i, rule, err)
 		}
 	}
 	return nil
+}
+
+// ruleError is an error of the rule at index i of its list.
+func ruleError(i int, rule TransformRule, err error) error {
+	return fmt.Errorf("transform #%d (%s): %w", i+1, rule.Type, err)
 }
 
 func applyRule(r TransformRule, ds *common.DataSet) error {
@@ -83,7 +88,7 @@ func applyRule(r TransformRule, ds *common.DataSet) error {
 	case "sort":
 		return sortRows(r, ds)
 	case "deduplicate", "dedup":
-		return deduplicate(r, ds)
+		return newDeduplicator(r).apply(ds)
 	case "aggregate", "agg":
 		return aggregate(r, ds)
 	case "filter_native":
@@ -108,8 +113,9 @@ func filterNative(r TransformRule, ds *common.DataSet) error {
 	return nil
 }
 
+// project gives the rows other cells. The rows stay the same ones: see
+// carriedInput.
 func project(r TransformRule, ds *common.DataSet) error {
-	out := make([]common.DataRow, 0, len(ds.Rows))
 	columns := make([]string, 0, len(r.Projections))
 	seenColumns := make(map[string]struct{}, len(r.Projections))
 	for _, projection := range r.Projections {
@@ -122,19 +128,20 @@ func project(r TransformRule, ds *common.DataSet) error {
 		seenColumns[projection.Name] = struct{}{}
 		columns = append(columns, projection.Name)
 	}
+	values := make([]any, len(columns))
 	for _, row := range ds.Rows {
-		outRow := make(common.DataRow, len(columns))
-		for _, projection := range r.Projections {
-			value, err := evalExpression(projection.Expr, row)
-			if err != nil {
+		for i, projection := range r.Projections {
+			var err error
+			if values[i], err = evalExpression(projection.Expr, row); err != nil {
 				return fmt.Errorf("project column %q: %w", projection.Name, err)
 			}
-			outRow[projection.Name] = value
 		}
-		out = append(out, outRow)
+		clear(row)
+		for i, column := range columns {
+			row[column] = values[i]
+		}
 	}
 	ds.Columns = columns
-	ds.Rows = out
 	return nil
 }
 
@@ -492,11 +499,7 @@ func sortRows(r TransformRule, ds *common.DataSet) error {
 	keys := make([][]sortKey, len(ds.Rows))
 	flat := make([]sortKey, len(ds.Rows)*len(r.Columns))
 	for i, row := range ds.Rows {
-		k := flat[i*len(r.Columns) : (i+1)*len(r.Columns) : (i+1)*len(r.Columns)]
-		for c, col := range r.Columns {
-			k[c] = sortKeyOf(row[col])
-		}
-		keys[i] = k
+		keys[i] = sortKeysOf(row, r.Columns, flat[i*len(r.Columns):i*len(r.Columns)])
 	}
 	for c := range r.Columns {
 		exactWhereNeeded(keys, c)
@@ -505,24 +508,34 @@ func sortRows(r TransformRule, ds *common.DataSet) error {
 	for i := range order {
 		order[i] = i
 	}
-	sort.SliceStable(order, func(a, b int) bool {
-		ka, kb := keys[order[a]], keys[order[b]]
-		for c := range r.Columns {
-			if cmp := compareSortKeys(ka[c], kb[c]); cmp != 0 {
-				if r.Ascending {
-					return cmp < 0
-				}
-				return cmp > 0
-			}
-		}
-		return false
-	})
+	slices.SortStableFunc(order, func(a, b int) int { return r.compareKeys(keys[a], keys[b]) })
 	sorted := make([]common.DataRow, len(ds.Rows))
 	for i, j := range order {
 		sorted[i] = ds.Rows[j]
 	}
 	ds.Rows = sorted
 	return nil
+}
+
+// sortKeysOf appends the keys of a row's columns to keys.
+func sortKeysOf(row common.DataRow, columns []string, keys []sortKey) []sortKey {
+	for _, column := range columns {
+		keys = append(keys, sortKeyOf(row[column]))
+	}
+	return keys
+}
+
+// compareKeys orders two rows by the keys that a sort rule gives them.
+func (r TransformRule) compareKeys(a, b []sortKey) int {
+	for c := range a {
+		if order := compareSortKeys(a[c], b[c]); order != 0 {
+			if r.Ascending {
+				return order
+			}
+			return -order
+		}
+	}
+	return 0
 }
 
 // The classes a sort key falls into, in ascending order.
@@ -705,21 +718,51 @@ func compareSortKeys(a, b sortKey) int {
 	return 0
 }
 
-func deduplicate(r TransformRule, ds *common.DataSet) error {
-	seen := make(map[string]bool)
+// deduplicator keeps the first row of each key, over any number of batches.
+type deduplicator struct {
+	columns []string
+	seen    map[[keyDigestBytes]byte]struct{}
+	key     []any
+	budget  int64 // for seen, 0 for no limit
+}
+
+// keyDigestBytes of a SHA-256 stand for a key, which can be long. Two of the
+// keys that a machine can hold do not share them.
+const keyDigestBytes = 16
+
+// seenKeyBytes is about what a key takes in a map that has room to grow.
+const seenKeyBytes = 40
+
+func newDeduplicator(r TransformRule) *deduplicator {
+	return &deduplicator{columns: r.Columns, seen: map[[keyDigestBytes]byte]struct{}{}, key: make([]any, len(r.Columns))}
+}
+
+// applyRule is the function applyRule for the rule of the deduplicator.
+func (d *deduplicator) applyRule(r TransformRule, ds *common.DataSet) error {
+	if err := transformRuleError(r); err != nil {
+		return err
+	}
+	return d.apply(ds)
+}
+
+func (d *deduplicator) apply(ds *common.DataSet) error {
 	var kept []common.DataRow
-	parts := make([]any, len(r.Columns))
 	for _, row := range ds.Rows {
-		for i, col := range r.Columns {
-			parts[i] = row[col]
+		for i, column := range d.columns {
+			d.key[i] = row[column]
 		}
-		key := valuesKey(parts)
-		if !seen[key] {
-			seen[key] = true
-			kept = append(kept, row)
+		sum := sha256.Sum256([]byte(valuesKey(d.key)))
+		digest := [keyDigestBytes]byte(sum[:])
+		if _, twice := d.seen[digest]; twice {
+			continue
 		}
+		d.seen[digest] = struct{}{}
+		kept = append(kept, row)
 	}
 	ds.Rows = kept
+	if n := int64(len(d.seen)); d.budget > 0 && n*seenKeyBytes > d.budget {
+		return fmt.Errorf("more than %d different keys do not fit in memory (budget %s, BROKOLI_DATASET_MEMORY_BUDGET overrides it)", n, humanBytes(d.budget))
+	}
 	return nil
 }
 

@@ -219,15 +219,9 @@ var columnLineageByType = map[models.NodeType]ColumnLineageFunc{
 
 func dedicatedOperatorColumns(req ColumnLineageRequest) ColumnLineage {
 	synthetic := req.Node
-	originalType := req.Node.Type
-	synthetic.Type = models.NodeTypeTransform
-	synthetic.Config = map[string]any{"rules": []any{synthetic.Config}}
-	// The original node type selects the rule shape; preserve it before
-	// replacing the type for the shared lineage walker.
-	if originalType == models.NodeTypeProject {
-		synthetic.Config["rules"] = []any{map[string]any{"type": "project", "expression_version": req.Node.Config["expression_version"], "projections": req.Node.Config["projections"]}}
-	} else {
-		synthetic.Config["rules"] = []any{map[string]any{"type": "aggregate", "group_by": req.Node.Config["group_by"], "agg_fields": req.Node.Config["agg_fields"]}}
+	if rules, err := nodeTransformRules(req.Node); err == nil {
+		synthetic.Type = models.NodeTypeTransform
+		synthetic.Config = map[string]any{"rules": rules}
 	}
 	return transformColumns(ColumnLineageRequest{Node: synthetic, Inputs: req.Inputs})
 }

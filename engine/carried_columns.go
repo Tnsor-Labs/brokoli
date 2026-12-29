@@ -196,6 +196,24 @@ func columnUseOf(plan transformStreamPlan, columns []string) *columnUse {
 		case "apply_function", "function", "replace_values", "replace":
 			read(rule.Column)
 			delete(use.unchanged, rule.Column)
+		case "deduplicate", "dedup":
+			read(rule.Columns...)
+		case "project", "projection":
+			projected := make(map[string]bool, len(rule.Projections))
+			unchanged := make(map[string]string, len(rule.Projections))
+			for _, projection := range rule.Projections {
+				projected[projection.Name] = true
+				reads := nativeExpressionReads(projection.Expr)
+				path, _ := projection.Expr["path"].([]any)
+				if projection.Expr["op"] == "column" && len(path) == 1 && len(reads) == 1 {
+					if was, ok := use.unchanged[reads[0]]; ok {
+						unchanged[projection.Name] = was
+						continue
+					}
+				}
+				read(reads...)
+			}
+			now, use.unchanged = projected, unchanged
 		case "drop_columns", "drop":
 			for _, column := range rule.Columns {
 				delete(now, column)
@@ -210,6 +228,12 @@ func columnUseOf(plan transformStreamPlan, columns []string) *columnUse {
 		for _, field := range aggFieldsOf(*plan.agg) {
 			read(field.Column)
 		}
+	}
+	if plan.sort != nil { // the rows it holds have every cell that goes on
+		read(slices.Collect(maps.Keys(now))...)
+	}
+	if plan.agg != nil || plan.sort != nil {
+		clear(use.unchanged) // what comes out is not the rows of a batch
 	}
 	return use
 }
