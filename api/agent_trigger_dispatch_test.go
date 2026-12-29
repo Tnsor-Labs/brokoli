@@ -411,6 +411,48 @@ func TestADisabledTriggerSendsNothing(t *testing.T) {
 	}
 }
 
+// Receivers that take their time hold up nobody: here they answer only once the
+// last delivery has arrived, which is for another trigger.
+func TestASlowReceiverHoldsUpNoOther(t *testing.T) {
+	b := newDispatchBed(t)
+	arrived := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-arrived:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(slow.Close)
+	quick := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { close(arrived) }))
+	t.Cleanup(quick.Close)
+	b.pipelineWithNodes("orders", models.DefaultWorkspaceID)
+	b.pipelineWithNodes("customers", models.DefaultWorkspaceID)
+	first, _ := b.trigger(`{"events":["run.failed"],"url":"` + slow.URL + `","pipeline_id":"orders","cooldown_seconds":0}`)
+	last, _ := b.trigger(`{"events":["run.failed"],"url":"` + quick.URL + `","pipeline_id":"customers"}`)
+
+	for range 3 {
+		b.runEvent("orders", models.RunEventTerminal, models.RunStatusFailed, "x")
+	}
+	if err := b.d.match(); err != nil {
+		t.Fatal(err)
+	}
+	b.clock = b.clock.Add(time.Second) // so that the other one comes after them
+	b.runEvent("customers", models.RunEventTerminal, models.RunStatusFailed, "x")
+	b.pass()
+	for id, want := range map[string]int{first: 3, last: 1} {
+		got := b.deliveries(id)
+		if len(got) != want {
+			t.Errorf("%d deliveries, want %d", len(got), want)
+		}
+		for _, d := range got {
+			if d.Status != DeliveryDelivered || d.Attempts != 1 {
+				t.Errorf("delivery %s after %d attempts: %s", d.Status, d.Attempts, d.LastError)
+			}
+		}
+	}
+}
+
 func TestBothSecretsSignDuringARotation(t *testing.T) {
 	b := newDispatchBed(t)
 	rc := newReceiver(t)
