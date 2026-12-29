@@ -31,6 +31,9 @@ reconstruct from git archaeology.
   that can work that way. They were read into memory. #331. _hc12r_
 - **A task that runs too long says so.** Its error is "did not finish within its timeout of 30s". It said that the harness did
   not exit within a grace period. _hc12r_
+- **A busy server needs far less memory and time to keep the pages live.** For each step of a run it reserved room for a thousand
+  changes, 587 KB for a run of ten steps, which now takes 12 KB. And at the start and end of every step it went through all the
+  recent runs of all organizations to compute the same dashboard again; now it does that when a run starts or ends. _hc12r_
 
 ### Fixed
 
