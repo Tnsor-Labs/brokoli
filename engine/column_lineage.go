@@ -492,33 +492,43 @@ func normaliseTransformType(t string) string {
 
 func resolveNativeExpressionColumns(expr map[string]any, origin map[string][]ColumnRef) []ColumnRef {
 	var refs []ColumnRef
+	for _, name := range nativeExpressionReads(expr) {
+		refs = append(refs, origin[name]...)
+	}
+	return refs
+}
+
+// nativeExpressionReads returns the columns that a native expression or
+// predicate reads, each once and in the order of their names. It looks at every
+// part that is not a literal, so that it cannot miss one of a new operator.
+func nativeExpressionReads(expr map[string]any) []string {
 	seen := map[string]bool{}
-	var visit func(map[string]any)
-	visit = func(node map[string]any) {
-		if node["op"] == "column" {
-			path, _ := node["path"].([]any)
-			if len(path) > 0 {
-				if name, ok := path[0].(string); ok && !seen[name] {
-					seen[name] = true
-					refs = append(refs, origin[name]...)
-				}
-			}
-		}
-		for _, key := range []string{"left", "right"} {
-			if child, ok := node[key].(map[string]any); ok {
+	var visit func(any)
+	visit = func(node any) {
+		switch node := node.(type) {
+		case []any:
+			for _, child := range node {
 				visit(child)
 			}
-		}
-		if args, ok := node["args"].([]any); ok {
-			for _, raw := range args {
-				if child, ok := raw.(map[string]any); ok {
-					visit(child)
+		case map[string]any:
+			switch node["op"] {
+			case "literal":
+				return
+			case "column":
+				if path, _ := node["path"].([]any); len(path) > 0 {
+					if name, ok := path[0].(string); ok {
+						seen[name] = true
+					}
 				}
+				return
+			}
+			for _, child := range node {
+				visit(child)
 			}
 		}
 	}
 	visit(expr)
-	return refs
+	return slices.Sorted(maps.Keys(seen))
 }
 
 // aggFieldsOf returns the aggregation list under either of its names.

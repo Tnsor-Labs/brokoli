@@ -89,40 +89,81 @@ func newArrowStreamEncoder(w io.Writer, schema *arrow.Schema) *arrowStreamEncode
 // different matter and is refused below: a value with nowhere to go
 // would otherwise vanish silently.
 func (e *arrowStreamEncoder) WriteBatch(ds *common.DataSet) error {
-	if ds == nil || len(ds.Rows) == 0 {
+	return e.writeRows(rowBatch{DataSet: ds})
+}
+
+// writeRows is WriteBatch for rows whose other cells are in columns.
+func (e *arrowStreamEncoder) writeRows(b rowBatch) error {
+	if b.DataSet == nil || len(b.Rows) == 0 {
 		return nil
 	}
-	if err := e.checkColumns(ds.Columns); err != nil {
+	if err := e.checkColumns(b.Columns); err != nil {
 		return err
 	}
-	for _, row := range ds.Rows {
-		for i, col := range e.columns {
-			if err := e.appendValue(i, col, row); err != nil {
-				e.dropRow(i)
+	var inRows, carried []int // columns of the stream
+	for i, column := range e.columns {
+		cells, ok := b.carried[column]
+		if ok && cells.DataType().ID() == e.schema.Field(i).Type.ID() {
+			carried = append(carried, i)
+			continue
+		}
+		if ok {
+			if err := b.fill(column); err != nil {
 				return err
 			}
 		}
-		if err := e.rowDone(); err != nil {
+		inRows = append(inRows, i)
+	}
+	for start := 0; start < len(b.Rows); {
+		end := min(len(b.Rows), start+arrowRecordRows-e.pending)
+		written, err := e.appendRows(inRows, b.Rows[start:end])
+		for _, i := range carried {
+			appendCarried(e.b.Field(i), b.carried[e.columns[i]], b.at[start:start+written])
+			if err != nil {
+				e.b.Field(i).AppendNull() // of the row that appendRows completed
+			}
+		}
+		if err != nil {
 			return err
 		}
+		if err := e.flushFull(); err != nil {
+			return err
+		}
+		start = end
 	}
 	return nil
 }
 
-// dropRow leaves out the row whose cell in column i could not be written. A
-// builder cannot take back the cells before it, so the row is completed, and
-// cut off when the batch is written. Nothing can be added after it.
-func (e *arrowStreamEncoder) dropRow(i int) {
-	for ; i < len(e.columns); i++ {
-		e.b.Field(i).AppendNull()
+// appendRows appends the cells of the given columns, and counts the rows. It
+// stops at a row with a cell that could not be written. A builder cannot take
+// back the cells before it, so that row is completed, and cut off when the
+// batch is written. Nothing can be added after it.
+func (e *arrowStreamEncoder) appendRows(columns []int, rows []common.DataRow) (int, error) {
+	for n, row := range rows {
+		for c, i := range columns {
+			if err := e.appendValue(i, e.columns[i], row); err != nil {
+				for _, i := range columns[c:] {
+					e.b.Field(i).AppendNull()
+				}
+				e.halfRow = true
+				return n, err
+			}
+		}
+		e.rows++
+		e.pending++
 	}
-	e.halfRow = true
+	return len(rows), nil
 }
 
 // rowDone counts a row whose cells have all been appended.
 func (e *arrowStreamEncoder) rowDone() error {
 	e.rows++
 	e.pending++
+	return e.flushFull()
+}
+
+// flushFull writes a record batch if there are rows enough for one.
+func (e *arrowStreamEncoder) flushFull() error {
 	if e.pending < arrowRecordRows {
 		return nil
 	}
@@ -383,12 +424,16 @@ func newDatasetStreamWriter(w io.Writer, codec streamCodec) *datasetStreamWriter
 // first is a programming error, not a fallback: it would write bytes
 // under a label nobody has chosen yet.
 func (d *datasetStreamWriter) Decide(first *common.DataSet) (mediaType string, err error) {
+	return d.decideFor(rowBatch{DataSet: first})
+}
+
+func (d *datasetStreamWriter) decideFor(first rowBatch) (mediaType string, err error) {
 	if d.decided {
 		return "", fmt.Errorf("dataset stream: codec already decided")
 	}
 	d.decided = true
 
-	types, reason := arrowTypesOf(first)
+	types, reason := first.arrowTypes()
 	encodable := types != nil
 	switch {
 	case d.codec == streamCodecNDJSON:
@@ -433,25 +478,33 @@ func (d *datasetStreamWriter) Format() string {
 }
 
 func (d *datasetStreamWriter) WriteBatch(ds *common.DataSet) error {
+	return d.writeRows(rowBatch{DataSet: ds})
+}
+
+func (d *datasetStreamWriter) writeRows(b rowBatch) error {
 	if !d.decided {
 		return fmt.Errorf("dataset stream: WriteBatch before Decide")
 	}
-	if ds == nil || len(ds.Rows) == 0 {
+	if b.DataSet == nil || len(b.Rows) == 0 {
 		return nil
 	}
 	if d.arrow != nil {
 		before := d.arrow.Rows()
-		err := d.arrow.WriteBatch(ds)
+		err := d.arrow.writeRows(b)
 		fitted := d.arrow.Rows() - before
 		d.rows += fitted
 		if _, ok := errors.AsType[misfitError](err); !ok || d.codec == streamCodecArrow {
 			return err
 		}
-		rest := &common.DataSet{Columns: ds.Columns, Rows: ds.Rows[fitted:]}
+		rest := b.from(int(fitted))
 		if err := d.newPart(rest); err != nil {
 			return err
 		}
-		return d.WriteBatch(rest)
+		return d.writeRows(rest)
+	}
+	ds, err := b.whole()
+	if err != nil {
+		return err
 	}
 	n, err := d.ndjson.WriteBatch(ds)
 	d.rows += n
@@ -459,7 +512,7 @@ func (d *datasetStreamWriter) WriteBatch(ds *common.DataSet) error {
 }
 
 // newPart ends the Arrow stream and starts what holds the rows of rest.
-func (d *datasetStreamWriter) newPart(rest *common.DataSet) error {
+func (d *datasetStreamWriter) newPart(rest rowBatch) error {
 	if len(rest.Columns) == 0 {
 		rest.Columns = d.arrow.columns
 	}
@@ -480,8 +533,8 @@ func (d *datasetStreamWriter) newPart(rest *common.DataSet) error {
 // widerArrowTypes returns types for the rows of rest that hold what the types
 // before held as well. It returns none, and the reason, when there are none, or
 // none that are wider than before: a part that is no wider would end at once.
-func widerArrowTypes(columns []string, before []arrow.DataType, rest *common.DataSet) ([]arrow.DataType, string) {
-	types, reason := arrowTypesOf(rest)
+func widerArrowTypes(columns []string, before []arrow.DataType, rest rowBatch) ([]arrow.DataType, string) {
+	types, reason := rest.arrowTypes()
 	if types == nil {
 		return nil, reason
 	}

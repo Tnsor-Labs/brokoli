@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/apache/arrow-go/v18/arrow"
+
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
@@ -18,6 +20,7 @@ type arrowPartsReader struct {
 	keptBytes bool
 	reuseRows bool
 	first     int
+	pick      func(*arrow.Schema) []bool
 
 	arrow *ArrowBatchReader // the part being read, or
 	rest  *NDJSONBatchReader
@@ -38,6 +41,17 @@ func (p *arrowPartsReader) ReuseRows() { p.reuseRows = true }
 
 // FirstRows is ArrowBatchReader.FirstRows.
 func (p *arrowPartsReader) FirstRows(n int) { p.first = n }
+
+// PickCells implements columnarReader.
+func (p *arrowPartsReader) PickCells(pick func(*arrow.Schema) []bool) { p.pick = pick }
+
+// Record implements columnarReader.
+func (p *arrowPartsReader) Record() arrow.RecordBatch {
+	if p.arrow == nil {
+		return nil
+	}
+	return p.arrow.Record()
+}
 
 // Next implements DatasetBatchReader.
 func (p *arrowPartsReader) Next() (*common.DataSet, error) {
@@ -72,13 +86,16 @@ func (p *arrowPartsReader) nextPart() error {
 		}
 		return nil
 	}
-	arrow, err := NewArrowBatchReader(p.src, p.columns)
+	part, err := NewArrowBatchReader(p.src, p.columns)
 	if err != nil {
 		return err
 	}
-	arrow.src = nil
-	arrow.reuseRows, arrow.first = p.reuseRows, p.first
-	p.arrow = arrow
+	part.src = nil
+	part.reuseRows, part.first = p.reuseRows, p.first
+	if p.pick != nil {
+		part.PickCells(p.pick)
+	}
+	p.arrow = part
 	return nil
 }
 
