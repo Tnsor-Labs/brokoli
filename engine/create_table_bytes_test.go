@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,7 +60,7 @@ func TestCreatedTableHoldsBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The first are text too, so that a table made for them alone would not do.
-	values := append(textBytes[:len(textBytes):len(textBytes)], binaryBytes...)
+	values := append(slices.Clip(textBytes), binaryBytes...)
 	want := map[int64]any{-1: nil}
 	if _, err := src.Exec("INSERT INTO src VALUES (-1, x'6b', NULL)"); err != nil {
 		t.Fatal(err)

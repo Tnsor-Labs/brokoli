@@ -539,8 +539,7 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 			return result.condition, nil
 		}
 
-		var parked *WaitParkError
-		if errors.As(cause, &parked) {
+		if parked, ok := errors.AsType[*WaitParkError](cause); ok {
 			if err := attempt.park(parked); err != nil {
 				return nil, err
 			}

@@ -55,7 +55,7 @@ func readsOnlyUnfinishedRuns(t *testing.T, query string) {
 		defer tx.Rollback() //nolint:errcheck // read only
 		// An empty table is cheapest to read whole; the question is
 		// whether the index can answer.
-		if _, err := tx.Exec(`SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off; DROP INDEX idx_runs_pipeline_status; ALTER TABLE runs DROP CONSTRAINT runs_pkey CASCADE`); err != nil {
+		if _, err := tx.Exec(`SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off; DROP INDEX idx_runs_pipeline_status, idx_runs_pipeline; ALTER TABLE runs DROP CONSTRAINT runs_pkey CASCADE`); err != nil {
 			t.Fatal(err)
 		}
 		rows, err := tx.Query("EXPLAIN " + query)

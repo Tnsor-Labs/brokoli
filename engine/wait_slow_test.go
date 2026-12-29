@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -274,7 +275,7 @@ func TestOneOfSeveralWaits(t *testing.T) {
 	srv.set(true, false)
 	answer := make(chan error)
 	go func() {
-		met, err := waitConditionMet(t.Context(), st, run, waitCondition{Type: waitsForAny, Any: append(many[:len(many):len(many)], bad)})
+		met, err := waitConditionMet(t.Context(), st, run, waitCondition{Type: waitsForAny, Any: append(slices.Clip(many), bad)})
 		if met {
 			err = fmt.Errorf("met, though nothing is ready")
 		}

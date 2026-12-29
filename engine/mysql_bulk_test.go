@@ -316,6 +316,35 @@ func TestMySQLBulkOverwriteAtomic(t *testing.T) {
 	}
 }
 
+// An upsert reports what MySQL counts: 1 for a new row and 2 for a changed one.
+func TestMySQLBulkUpsertCount(t *testing.T) {
+	uri := mysqlTestURI(t)
+	db := openMySQLForTest(t, uri)
+	t.Cleanup(func() { db.Exec("DROP TABLE IF EXISTS bulk_count") })
+	for _, statement := range []string{
+		"DROP TABLE IF EXISTS bulk_count",
+		"CREATE TABLE bulk_count (id INT PRIMARY KEY, v VARCHAR(10))",
+		"INSERT INTO bulk_count VALUES (1, 'old')",
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := &wholeDataset{ds: &common.DataSet{Columns: []string{"id", "v"}, Rows: []common.DataRow{{"id": 1, "v": "new"}, {"id": 2, "v": "new"}}}}
+	cfg := SQLGenConfig{Dialect: "mysql", Table: "bulk_count", Mode: ModeUpsert, KeyColumns: []string{"id"}}
+	affected, err := loadBatchesToMySQL(t.Context(), uri, cfg, []string{"id", "v"}, rows.Next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changed int
+	if err := db.QueryRow("SELECT COUNT(*) FROM bulk_count WHERE v = 'new'").Scan(&changed); err != nil {
+		t.Fatal(err)
+	}
+	if affected != 3 || changed != 2 {
+		t.Errorf("reported %d and %d rows are new, want 3 and 2", affected, changed)
+	}
+}
+
 // A server with local_infile off gets the per-batch INSERT fallback: same
 // transaction shape, same contents, no LOAD DATA -- proven by the server's
 // own counter standing still. Needs root to toggle the global, so it skips
