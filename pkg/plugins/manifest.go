@@ -189,6 +189,10 @@ type NodeTypeDecl struct {
 	// KindSource; Validate rejects it set on a sink or transform.
 	SupportsPlan bool `json:"supports_plan,omitempty"`
 
+	// Validates declares that the plugin has the `validate` command for nodes
+	// of this type.
+	Validates bool `json:"validates,omitempty"`
+
 	// Connections asks for the saved connections that a node of this type
 	// names in its config: see ConnectionIDs. A plugin that does not ask
 	// gets none.

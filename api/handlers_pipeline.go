@@ -33,6 +33,9 @@ type PipelineHandler struct {
 	// generators keeps who saved each generator and what it made. Nil
 	// where the store is not SQL.
 	generators *GeneratorStore
+	// mayChange reports whether the caller may create or edit pipelines.
+	// Without it, nobody may.
+	mayChange func(*http.Request) bool
 }
 
 // releaseCaptures drops the change captures of before that after no longer
@@ -1049,44 +1052,6 @@ func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 	h.releaseCaptures(r, existing, &p)
 
 	writeJSON(w, http.StatusOK, p)
-}
-
-func (h *PipelineHandler) Validate(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	p, ok := pipelineToRead(w, r, h.store, id)
-	if !ok {
-		return
-	}
-
-	ve := engine.ValidatePipeline(p, h.executors...)
-	if ve.HasErrors() {
-		writeJSON(w, http.StatusOK, map[string]any{"valid": false, "errors": ve.Errors})
-	} else {
-		writeJSON(w, http.StatusOK, map[string]any{"valid": true, "errors": []string{}})
-	}
-}
-
-// ValidateDocument is the stateless validator (issue #109 M2): full
-// structural + executable validation of a request-body IR document,
-// persisting nothing. Until now the only way to learn whether a pipeline
-// was valid was to persist it first.
-func (h *PipelineHandler) ValidateDocument(w http.ResponseWriter, r *http.Request) {
-	p, err := models.DecodePipelineStrict(io.LimitReader(r.Body, 1<<20))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	errs := []string{}
-	if err := p.Validate(); err != nil {
-		errs = append(errs, err.Error())
-	}
-	if ve := engine.ValidatePipeline(p, h.executors...); ve.HasErrors() {
-		errs = append(errs, ve.Errors...)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"valid":  len(errs) == 0,
-		"errors": errs,
-	})
 }
 
 // Plan returns the physical execution plan for a stored pipeline —

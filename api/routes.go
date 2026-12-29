@@ -134,6 +134,8 @@ func (a *apiRoutes) registerTemplates(r chi.Router) {
 func (a *apiRoutes) registerPipelines(r chi.Router) {
 	ph := NewPipelineHandler(a.store, a.sched, a.engine.Executors...)
 	ph.connections = a.engine.ConnResolver
+	mayCreate, mayEdit := a.requirePerm(models.PermPipelinesCreate), a.requirePerm(models.PermPipelinesEdit)
+	ph.mayChange = func(r *http.Request) bool { return permitted(mayEdit, r) || permitted(mayCreate, r) }
 	r.Get("/pipelines", ph.List)
 	r.With(a.requirePerm(models.PermPipelinesCreate)).Post("/pipelines", ph.Create)
 	r.Get("/pipelines/{id}", ph.Get)
@@ -147,7 +149,8 @@ func (a *apiRoutes) registerPipelines(r chi.Router) {
 	r.Get("/pipelines/{id}/validate", ph.Validate)
 	// Stateless: validates a request-body IR document without
 	// persisting anything (#109 M2). Auth-only, like its by-id
-	// sibling — validation reads no tenant data.
+	// sibling: validation reads no tenant data. Plugins are asked only
+	// for a caller that ph.mayChange allows.
 	r.Post("/pipelines/validate", ph.ValidateDocument)
 	// What a schedule input means, before anything is saved. Read-only
 	// and gated like any other authenticated route (#552).
