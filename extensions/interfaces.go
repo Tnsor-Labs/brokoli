@@ -503,6 +503,11 @@ type EventMessage struct {
 type JobQueue interface {
 	// Enqueue adds a pipeline run job to the queue. It is idempotent by job ID;
 	// re-enqueuing an identical job must not create another pending delivery.
+	//
+	// A queue that knows its workers may refuse a job that none of them can
+	// run (taskruntime.Missing). What the job was for then fails at once with
+	// that error, which should name what is missing. Without a refusal the job
+	// waits for such a worker until its time is up.
 	Enqueue(job RunJob) error
 
 	// Dequeue atomically claims a job and blocks until one is available.
