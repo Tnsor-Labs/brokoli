@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"fmt"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite"
@@ -88,8 +89,8 @@ type sqliteDriverConn interface {
 }
 
 // queuedConn takes its turn for a statement, or for a whole transaction. A
-// write through Query, such as one with RETURNING, or through a statement
-// prepared outside a transaction does not wait in line; the store has none.
+// write through a statement prepared outside a transaction does not wait in
+// line; the store has none.
 type queuedConn struct {
 	sqliteDriverConn
 	queue *writerQueue
@@ -105,6 +106,36 @@ func (c *queuedConn) ExecContext(ctx context.Context, query string, args []drive
 		defer release()
 	}
 	return c.sqliteDriverConn.ExecContext(ctx, query, args)
+}
+
+// QueryContext takes its turn for a write that returns rows. SQLite has it hold
+// the lock until they are closed.
+func (c *queuedConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if c.inTx || !strings.Contains(strings.ToUpper(query), "RETURNING") {
+		return c.sqliteDriverConn.QueryContext(ctx, query, args)
+	}
+	release, err := c.queue.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.sqliteDriverConn.QueryContext(ctx, query, args)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return &queuedRows{Rows: rows, release: release}, nil
+}
+
+// queuedRows gives up its turn when it is closed, which database/sql makes
+// happen once, also when its context is cancelled.
+type queuedRows struct {
+	driver.Rows
+	release func()
+}
+
+func (r *queuedRows) Close() error {
+	defer r.release()
+	return r.Rows.Close()
 }
 
 func (c *queuedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
