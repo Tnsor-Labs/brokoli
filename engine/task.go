@@ -549,7 +549,16 @@ func (a *taskAttempt) run(ctx context.Context) (nodeExecutionResult, error) {
 	// Only stage input for a node that actually declares an input port:
 	// handing rows to a task whose contract never mentioned them would
 	// invent a parameter the task author did not declare.
-	var inputPath string
+	inputAs, err := taskInputAs(a.config)
+	if err != nil {
+		return none, err
+	}
+	if inputAs == inputAsTable {
+		if err := requireTables(a.payload); err != nil {
+			return none, err
+		}
+	}
+	var input stagedInput
 	if inPort, declaresInput := portValueFromInterface(a.nodeInterface, "inputs", "input"); declaresInput {
 		// ADR-032 section 10: "Input validation occurs before user code
 		// observes a value." Checked here, as the rows are staged --
@@ -557,12 +566,12 @@ func (a *taskAttempt) run(ctx context.Context) (nodeExecutionResult, error) {
 		// rejects should never be started at all, so the failure names
 		// the contract rather than surfacing later as a confusing error
 		// inside the task.
-		if inputPath, err = a.input.stage(ctx, dir.path, inPort); err != nil {
+		if input, err = a.input.stageAs(ctx, inputAs, dir.path, inPort); err != nil {
 			return none, err
 		}
 	}
 
-	command, err := prepareTaskHarness(a.payload, a.manifest, a.bundleDir, dir.path, invocationPath, a.kwargs, a.nodeInterface, inputPath, limits, dir.id.Enabled())
+	command, err := prepareTaskHarness(a.payload, a.manifest, a.bundleDir, dir.path, invocationPath, a.kwargs, a.nodeInterface, input, limits, dir.id.Enabled())
 	if err != nil {
 		return none, err
 	}
@@ -659,16 +668,6 @@ func declaredOutputMediaType(nodeInterface map[string]any) string {
 	return pv.MediaTypes[0]
 }
 
-// inputCodecFor names how a staged input file is encoded, and says
-// nothing at all when there is no input -- an empty path with a codec
-// would claim a format for a file that does not exist.
-func inputCodecFor(inputPath string) string {
-	if inputPath == "" {
-		return ""
-	}
-	return CodecNDJSON
-}
-
 // declaredOutputKind reports the ADR-032 value kind the node's declared
 // interface says its "result" port produces, or "" when the node
 // declares no interface (absence stays honest -- the harness then uses
@@ -738,7 +737,7 @@ var supportedTaskRuntimes = []string{taskbundlev2.RuntimePython, taskbundlev2.Ru
 // ownCopy is set when the task runs as another user than the server, which
 // cannot read the server's own harness cache: the JVM harness's classes
 // are then copied into the attempt folder.
-func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Manifest, bundleDir, attemptDir, invocationPath string, kwargs map[string]any, nodeInterface map[string]any, inputPath string, limits codeexec.Limits, ownCopy bool) ([]string, error) {
+func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Manifest, bundleDir, attemptDir, invocationPath string, kwargs map[string]any, nodeInterface map[string]any, input stagedInput, limits codeexec.Limits, ownCopy bool) ([]string, error) {
 	outputKind := declaredOutputKind(nodeInterface)
 	outputMediaType := declaredOutputMediaType(nodeInterface)
 	switch payload.Runtime {
@@ -759,8 +758,9 @@ func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Ma
 			InterfaceDigest: manifest.InterfaceDigest,
 			OutputKind:      outputKind,
 			OutputMediaType: outputMediaType,
-			InputPath:       inputPath,
-			InputCodec:      inputCodecFor(inputPath),
+			InputPath:       input.path,
+			InputCodec:      input.codec,
+			InputAs:         input.as,
 		}); err != nil {
 			return nil, fmt.Errorf("write task invocation: %w", err)
 		}
@@ -782,8 +782,8 @@ func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Ma
 			InterfaceDigest: manifest.InterfaceDigest,
 			OutputKind:      outputKind,
 			OutputMediaType: outputMediaType,
-			InputPath:       inputPath,
-			InputCodec:      inputCodecFor(inputPath),
+			InputPath:       input.path,
+			InputCodec:      input.codec,
 		}); err != nil {
 			return nil, fmt.Errorf("write task invocation: %w", err)
 		}
@@ -824,8 +824,8 @@ func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Ma
 			InterfaceDigest: manifest.InterfaceDigest,
 			OutputKind:      outputKind,
 			OutputMediaType: outputMediaType,
-			InputPath:       inputPath,
-			InputCodec:      inputCodecFor(inputPath),
+			InputPath:       input.path,
+			InputCodec:      input.codec,
 		}); err != nil {
 			return nil, fmt.Errorf("write task invocation: %w", err)
 		}

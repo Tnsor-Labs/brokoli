@@ -114,8 +114,20 @@ func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
 		}
 		return nil, b.err
 	}
-	rec := b.rdr.RecordBatch()
+	rows, err := b.rowsOf(b.rdr.RecordBatch())
+	if err != nil {
+		b.err = err
+		return nil, err
+	}
+	if len(rows) == 0 {
+		// A zero-row batch is legal in Arrow and is not the end of the
+		// stream; skip it rather than reporting EOF early.
+		return b.Next()
+	}
+	return &common.DataSet{Columns: b.columns, Rows: rows}, nil
+}
 
+func (b *ArrowBatchReader) rowsOf(rec arrow.RecordBatch) ([]common.DataRow, error) {
 	// Field order comes from the schema, but the caller's declared
 	// columns may name them in a different order; index by schema
 	// position and key by the caller's name for that position, so a
@@ -140,19 +152,13 @@ func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
 			}
 			v, err := arrowValue(col, i)
 			if err != nil {
-				b.err = fmt.Errorf("arrow batch decode: column %q: %w", schemaNames[c], err)
-				return nil, b.err
+				return nil, fmt.Errorf("arrow batch decode: column %q: %w", schemaNames[c], err)
 			}
 			row[schemaNames[c]] = v
 		}
 		rows = append(rows, row)
 	}
-	if len(rows) == 0 {
-		// A zero-row batch is legal in Arrow and is not the end of the
-		// stream; skip it rather than reporting EOF early.
-		return b.Next()
-	}
-	return &common.DataSet{Columns: b.columns, Rows: rows}, nil
+	return rows, nil
 }
 
 // newRow returns an empty row to be the one at index i of a batch.

@@ -27,6 +27,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"iter"
 	"math"
@@ -125,31 +126,52 @@ type stagedDataset struct {
 	checksum string
 }
 
-// read gives use the rows a batch at a time. Each batch has the columns seen so
-// far, and there is always one, if only for its columns.
-//
-// The size and the checksum are the task's own claims, and a file that is
-// different is an error. That may be known only after the last batch, so
-// nothing that use did counts until read has returned.
-func (d *stagedDataset) read(maxBytes int64, use func(*common.DataSet) error) error {
-	batches, ok := taskDatasetCodecs[d.codec]
-	if !ok {
-		return fmt.Errorf("task dataset output declares codec %q, which this server cannot read (supported: %s, %s)", d.codec, CodecNDJSON, CodecArrowIPC)
+// open opens the file. The size and the checksum are the task's own claims, and
+// a file that is different is an error. That may be known only at its end, so
+// nothing that was done with it counts until then.
+func (d *stagedDataset) open(maxBytes int64) (io.ReadCloser, error) {
+	if _, ok := taskDatasetCodecs[d.codec]; !ok {
+		return nil, fmt.Errorf("task dataset output declares codec %q, which this server cannot read (supported: %s, %s)", d.codec, CodecNDJSON, CodecArrowIPC)
 	}
 	f, _, err := openStagedOutput(d.dir, d.path, maxBytes, d.size)
+	if err != nil {
+		return nil, err
+	}
+	// The checksum is of what is read here, and no more than the file had when
+	// its size was checked is read.
+	return &verifiedFile{Closer: f, content: io.LimitReader(f, d.size), sum: sha256.New(), want: d.checksum}, nil
+}
+
+// verifiedFile reads a file whose checksum is known, and fails at its end if it
+// is another one.
+type verifiedFile struct {
+	io.Closer
+	content io.Reader
+	sum     hash.Hash
+	want    string
+}
+
+func (f *verifiedFile) Read(p []byte) (int, error) {
+	n, err := f.content.Read(p)
+	_, _ = f.sum.Write(p[:n])
+	if err == io.EOF {
+		if got := "sha256:" + hex.EncodeToString(f.sum.Sum(nil)); !strings.EqualFold(got, f.want) {
+			return n, fmt.Errorf("failed integrity verification: manifest declares %s, content hashes to %s", f.want, got)
+		}
+	}
+	return n, err
+}
+
+// read gives use the rows a batch at a time. Each batch has the columns seen so
+// far, and there is always one, if only for its columns.
+func (d *stagedDataset) read(maxBytes int64, use func(*common.DataSet) error) error {
+	f, err := d.open(maxBytes)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-
-	// The checksum is of what was parsed, and no more than the file had when
-	// its size was checked is read.
-	sum := sha256.New()
-	if err := batches(io.TeeReader(io.LimitReader(f, d.size), sum), use); err != nil {
+	if err := taskDatasetCodecs[d.codec](f, use); err != nil {
 		return fmt.Errorf("task dataset output %q: %w", d.path, err)
-	}
-	if got := "sha256:" + hex.EncodeToString(sum.Sum(nil)); !strings.EqualFold(got, d.checksum) {
-		return fmt.Errorf("task dataset output %q failed integrity verification: manifest declares %s, content hashes to %s", d.path, d.checksum, got)
 	}
 	return nil
 }
@@ -176,20 +198,21 @@ func appendTaskRows(ds, batch *common.DataSet) error {
 // store puts the dataset into outputs without holding it. Only the disk limits
 // its size.
 func (d *stagedDataset) store(outputs *nodeOutputs, contract *rowContract) (*artifact.DatasetRef, error) {
-	var columns []string
-	var n int64
-	return outputs.PutStream(func(emit func(*common.DataSet) error) error {
-		return d.read(math.MaxInt64, func(batch *common.DataSet) error {
-			for _, row := range batch.Rows {
-				if err := contract.check(n, row); err != nil {
-					return err
-				}
-				n++
-			}
-			columns = batch.Columns
-			return emit(batch)
-		})
-	}, func() []string { return columns })
+	f, err := d.open(math.MaxInt64)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var ref *artifact.DatasetRef
+	if d.codec == CodecArrowIPC {
+		ref, err = storeTable(outputs, f, contract)
+	} else {
+		ref, err = storeBatches(outputs, taskDatasetCodecs[d.codec], f, contract)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("task dataset output %q: %w", d.path, err)
+	}
+	return ref, nil
 }
 
 // taskDatasetCodecs read the files that a task may write its rows to, up to

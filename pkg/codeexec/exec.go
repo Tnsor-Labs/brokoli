@@ -31,7 +31,10 @@ type Request struct {
 	InlineRows      []map[string]any
 	InputColumns    []string
 	InputNDJSON     string
+	InputArrow      string // like InputNDJSON, as Arrow streams
+	InputAs         string // "table": the script takes one Arrow table, from any input
 	OutputNDJSON    string // where file-mode output should land; required
+	OutputTable     string // where a table that the script returns should land
 	LogHandler      func(level, message string)
 	ProgressHandler func(percent int, message string)
 
@@ -64,8 +67,9 @@ type Result struct {
 	// Inline output (small results, zero-emit) …
 	Columns []string
 	Rows    []map[string]any
-	// … or a written NDJSON file.
+	// … or a written file: NDJSON, or an Arrow stream if Table is set.
 	Path        string
+	Table       bool
 	RowsWritten int64
 	Meta        ExecMeta
 }
@@ -138,11 +142,14 @@ func (p *Pool) Exec(ctx context.Context, req Request) (*Result, error) {
 
 	input := ExecInput{Mode: "none"}
 	switch {
+	case req.InputArrow != "":
+		input = ExecInput{Mode: "arrow", Path: req.InputArrow, Columns: req.InputColumns}
 	case req.InputNDJSON != "":
 		input = ExecInput{Mode: "ndjson", Path: req.InputNDJSON, Columns: req.InputColumns}
 	case req.InlineRows != nil:
 		input = ExecInput{Mode: "inline", Rows: req.InlineRows, Columns: req.InputColumns}
 	}
+	input.As = req.InputAs
 	msg := ExecMsg{
 		ExecID:     fmt.Sprintf("x-%d", time.Now().UnixNano()),
 		Script:     req.Script,
@@ -150,7 +157,7 @@ func (p *Pool) Exec(ctx context.Context, req Request) (*Result, error) {
 		Params:     req.Params,
 		TaskParams: req.TaskParams,
 		Input:      input,
-		Output:     ExecOutput{Mode: "ndjson", Path: req.OutputNDJSON},
+		Output:     ExecOutput{Mode: "ndjson", Path: req.OutputNDJSON, TablePath: req.OutputTable},
 		TimeoutMs:  req.Timeout.Milliseconds(),
 	}
 	if req.TaskBundleDir != "" {
@@ -179,7 +186,7 @@ func (p *Pool) Exec(ctx context.Context, req Request) (*Result, error) {
 		// worker names: the host reads it with more privilege than the
 		// worker may have, so a worker naming /proc/1/environ would have
 		// it read on its behalf.
-		if out.err == nil && out.result != nil && out.result.Path != "" && out.result.Path != req.OutputNDJSON {
+		if out.err == nil && out.result != nil && out.result.Path != "" && out.result.Path != req.OutputPath(out.result.Table) {
 			out = outcome{err: fmt.Errorf("code worker reported output at %q, not the path it was given", out.result.Path), fatal: true}
 		}
 		healthy := !out.fatal
@@ -200,6 +207,14 @@ func (p *Pool) Exec(ctx context.Context, req Request) (*Result, error) {
 		p.release(worker, false)
 		return nil, ctx.Err()
 	}
+}
+
+// OutputPath is where the script's rows are, if it wrote them to a file.
+func (r *Request) OutputPath(table bool) string {
+	if table {
+		return r.OutputTable
+	}
+	return r.OutputNDJSON
 }
 
 func wrapperVersionForLanguage(language string) int {
@@ -262,6 +277,7 @@ func (p *Pool) exchange(w *Worker, msg ExecMsg, req Request, meta ExecMeta) (out
 				Columns:     result.Output.Columns,
 				Rows:        result.Output.Rows,
 				Path:        result.Output.Path,
+				Table:       result.Output.Mode == "table",
 				RowsWritten: result.Output.RowsWritten,
 				Meta:        meta,
 			}

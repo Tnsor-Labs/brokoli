@@ -28,13 +28,16 @@ type taskInput struct {
 	count int64
 	// rows reads them from the first one. A row is only good until the next.
 	rows func(ctx context.Context) iter.Seq2[common.DataRow, error]
+	// stored opens the content of an input that this server has stored. Nil if
+	// it is somewhere else.
+	stored func() (*artifact.DatasetRef, io.ReadCloser, error)
 }
 
 func inputInMemory(ds *common.DataSet) *taskInput {
 	if ds == nil {
 		return nil
 	}
-	return &taskInput{ds.Columns, int64(len(ds.Rows)), func(context.Context) iter.Seq2[common.DataRow, error] {
+	return &taskInput{columns: ds.Columns, count: int64(len(ds.Rows)), rows: func(context.Context) iter.Seq2[common.DataRow, error] {
 		return func(yield func(common.DataRow, error) bool) {
 			for _, row := range ds.Rows {
 				if !yield(row, nil) {
@@ -49,7 +52,11 @@ func inputInStore(outputs *nodeOutputs, ref *artifact.DatasetRef) *taskInput {
 	if ref == nil {
 		return nil
 	}
-	return &taskInput{ref.Columns, ref.RowCount, func(ctx context.Context) iter.Seq2[common.DataRow, error] {
+	stored := func() (*artifact.DatasetRef, io.ReadCloser, error) {
+		blob, err := outputs.blobs.Open(context.Background(), &ref.ArtifactRef)
+		return ref, blob, err
+	}
+	return &taskInput{columns: ref.Columns, count: ref.RowCount, stored: stored, rows: func(ctx context.Context) iter.Seq2[common.DataRow, error] {
 		return func(yield func(common.DataRow, error) bool) {
 			batches, closer, err := outputs.OpenBatches(ref)
 			if err != nil {

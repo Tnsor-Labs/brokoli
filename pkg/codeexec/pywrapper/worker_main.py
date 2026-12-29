@@ -71,6 +71,9 @@ _ENV_KEYS = (
     "BROKED_OUTPUT_NDJSON",
     "BROKED_INPUT_COLUMNS",
     "BROKED_OUTPUT_COLUMNS",
+    "BROKED_INPUT_AS",
+    "BROKED_INPUT_TABLE",
+    "BROKED_OUTPUT_TABLE",
 )
 
 
@@ -231,8 +234,13 @@ def _run_exec(sock_file, msg, wrapper_code, tmpdir):
     os.environ["BROKED_PARAMS"] = json.dumps(msg.get("params") or {}, ensure_ascii=False)
     # ADR-032 declared parameters, kept distinct from "params" (see wrapper.py).
     os.environ["BROKED_TASK_PARAMS"] = json.dumps(msg.get("task_params") or {}, ensure_ascii=False)
+    os.environ["BROKED_INPUT_AS"] = inp.get("as") or ""
+    table_path = out.get("table_path") or ""
+    os.environ["BROKED_OUTPUT_TABLE"] = table_path
     output_path = ""
-    if input_path:
+    if input_path and inp.get("mode") == "arrow":
+        os.environ["BROKED_INPUT_TABLE"] = input_path
+    elif input_path:
         os.environ["BROKED_INPUT_NDJSON"] = input_path
         columns = inp.get("columns") or []
         if columns:
@@ -310,7 +318,10 @@ def _run_exec(sock_file, msg, wrapper_code, tmpdir):
         protocol.write_frame(sock_file, protocol.FRAME_ERROR, failure)
         return
 
-    if output_path and os.path.exists(output_path) and os.path.getsize(output_path) > 0 and inline_result is None:
+    if ns.get("_out_table") is not None:
+        result = {"mode": "table", "path": table_path, "columns": list(ns["_out_cols"]),
+                  "rows_written": ns["_out_count"]}
+    elif output_path and os.path.exists(output_path) and os.path.getsize(output_path) > 0 and inline_result is None:
         rows_written = 0
         columns = []
         with open(output_path) as f:

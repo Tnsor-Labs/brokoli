@@ -73,16 +73,20 @@ type InitMsg struct {
 // mode: inline rows (small data) or an NDJSON file by reference —
 // files, not FIFOs, per ADR-029's lazy-rows compatibility policy.
 type ExecInput struct {
-	Mode    string           `json:"mode"` // "inline" | "ndjson" | "none"
+	Mode    string           `json:"mode"` // "inline" | "ndjson" | "arrow" | "none"
 	Rows    []map[string]any `json:"rows,omitempty"`
 	Columns []string         `json:"columns,omitempty"`
 	Path    string           `json:"path,omitempty"`
+	// As is "table" for a script that takes its rows as one Arrow table.
+	As string `json:"as,omitempty"`
 }
 
 // ExecOutput names where the execution's output goes.
 type ExecOutput struct {
 	Mode string `json:"mode"` // "ndjson": file written by the worker; inline results return via ResultMsg either way
 	Path string `json:"path,omitempty"`
+	// TablePath is for a script that returns an Arrow table.
+	TablePath string `json:"table_path,omitempty"`
 }
 
 // ExecBundle mounts a materialized task bundle (ADR-031) for one
@@ -130,7 +134,7 @@ type ProgressMsg struct {
 
 // ResultOutput is what one execution produced.
 type ResultOutput struct {
-	Mode        string           `json:"mode"` // "ndjson" | "inline"
+	Mode        string           `json:"mode"` // "ndjson" | "table" | "inline"
 	Columns     []string         `json:"columns"`
 	Rows        []map[string]any `json:"rows,omitempty"`
 	Path        string           `json:"path,omitempty"`

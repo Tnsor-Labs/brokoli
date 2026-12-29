@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/pytables"
 )
 
 //go:embed harness.py
@@ -37,10 +39,10 @@ const (
 	AdapterVersion = "0.1.0"
 )
 
-// Materialize writes this package's embedded harness.py into dir and
-// returns its path, so a caller can hand pkg/taskharness.Options.Command
-// a real file path without shipping harness.py separately from the
-// binary that launches it.
+// Materialize writes this package's embedded harness.py into dir, with the
+// module it reads tables with, and returns its path, so a caller can hand
+// pkg/taskharness.Options.Command a real file path without shipping harness.py
+// separately from the binary that launches it.
 func Materialize(dir string) (string, error) {
 	data, err := harnessFS.ReadFile("harness.py")
 	if err != nil {
@@ -48,6 +50,9 @@ func Materialize(dir string) (string, error) {
 	}
 	path := filepath.Join(dir, "harness.py")
 	if err := os.WriteFile(path, data, 0o500); err != nil { // #nosec G306 -- an executable script the worker itself just wrote, not attacker-controlled content
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, pytables.Filename), pytables.Source, 0o400); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -101,10 +106,12 @@ type Invocation struct {
 	// kinds; empty means the port constrained nothing.
 	OutputMediaType string `json:"output_media_type,omitempty"`
 	InputPath       string `json:"input_path,omitempty"`
-	// InputCodec is how InputPath is encoded -- always ndjson/v1 today
-	// (ADR-033 section 8's baseline), carried explicitly so a future
-	// Arrow IPC input is a value change rather than a format guess.
+	// InputCodec is how InputPath is encoded: ndjson/v1, or arrow-ipc/v1 for
+	// one or more Arrow streams after each other.
 	InputCodec string `json:"input_codec,omitempty"`
+	// InputAs is what the task gets: "rows", which is also what absent means,
+	// or "table" for a pyarrow.Table, from either codec.
+	InputAs string `json:"input_as,omitempty"`
 }
 
 // WriteInvocation writes inv as JSON to path.

@@ -223,6 +223,11 @@ var SupportedExecutionFeatures = []string{
 	// this name is asking whether the value it sends will be honoured,
 	// which is a different question from whether it will be accepted.
 	"task-parameters-v1",
+	// A 'task' node, or a 'code' node with a Python script, may take its rows as
+	// one Arrow table instead of a list, with input_as: "table", and return one.
+	// A server from before it passes the list, and the code fails on it, so an
+	// SDK must not send such a node to it.
+	"task-tables-v1",
 	// ADR-050 phase 1 (#967): a node's `map` block runs it once per item
 	// of an upstream node, in parallel, with keys, limits and a failure
 	// policy. A server from before it ignored the block and ran the node

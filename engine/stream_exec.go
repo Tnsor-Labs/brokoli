@@ -140,20 +140,21 @@ func streamRowsOut(outputs *nodeOutputs, produce func(write func(rowBatch) error
 // vs. materialized DataSet) from the file's actual size — the honest
 // signal, available only after the script ran.
 type codeStreamResult struct {
-	outputPath string   // empty when the script produced no NDJSON file (stdout fallback below)
+	outputPath string   // empty when the script produced no file (stdout fallback below)
+	table      bool     // the file is an Arrow stream and not NDJSON
 	columns    []string // from the sidecar; nil if the sidecar wasn't written
 	stdout     []byte   // for the JSON fallback when outputPath is empty
 	stderr     string
 }
 
-// executeCodeNodeStreamed runs a script from a file of NDJSON to another, so the
-// engine holds neither dataset. The input, if there is one, is the caller's file.
-func executeCodeNodeStreamed(parent context.Context, script string, bundle *codeBundleSpec, inputNDJSONPath string, inputColumns []string, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int, progress func(int, string)) (*codeStreamResult, error) {
+// executeCodeNodeStreamed runs a script from one file to another, so the engine
+// holds neither dataset. The input, if there is one, is the caller's file.
+func executeCodeNodeStreamed(parent context.Context, script string, bundle *codeBundleSpec, input codeInput, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int, progress func(int, string)) (*codeStreamResult, error) {
 	if _, err := validateCodeRuntimeConstraint(nodeConfig); err != nil {
 		return nil, err
 	}
 	if codeexec.PoolEnabled() {
-		return executeCodeNodeStreamedPooled(parent, script, bundle, inputNDJSONPath, inputColumns, nodeConfig, runParams, taskParams, timeoutSec, progress)
+		return executeCodeNodeStreamedPooled(parent, script, bundle, input, nodeConfig, runParams, taskParams, timeoutSec, progress)
 	}
 	if script == "" {
 		return nil, fmt.Errorf("task bundles require the warm code pool (BROKOLI_CODE_POOL is off for this run)")
@@ -162,10 +163,7 @@ func executeCodeNodeStreamed(parent context.Context, script string, bundle *code
 		timeoutSec = 30
 	}
 
-	call := oneShotScript{source: script, config: nodeConfig, params: runParams, taskParams: taskParams, timeoutSec: timeoutSec, columns: inputColumns}
-	if inputNDJSONPath != "" {
-		call.stage = func(dir *userCodeDir) (string, error) { return dir.moveIn(inputNDJSONPath, "in.ndjson") }
-	}
+	call := oneShotScript{source: script, config: nodeConfig, params: runParams, taskParams: taskParams, timeoutSec: timeoutSec, input: input}
 	res, err := call.run(parent)
 	if err != nil {
 		return nil, err
@@ -526,22 +524,18 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 	r.log(node.ID, models.LogLevelInfo, "code exec: language=%s wrapper v%d, %s",
 		language, codeWrapperVersion(language), codeexec.Resolve(configForScript))
 
-	stagedInput := ""
+	input, err := stageCodeInput(ctx, node.Config, inputInStore(outputs, inputRef), func() (string, error) {
+		return stageRefToNDJSONFile(outputs, inputRef)
+	})
+	if err != nil {
+		return nodeExecutionResult{}, err
+	}
+	defer input.remove()
 	if inputRef != nil {
-		var err error
-		stagedInput, err = stageRefToNDJSONFile(outputs, inputRef)
-		if err != nil {
-			return nodeExecutionResult{}, err
-		}
-		defer os.Remove(stagedInput)
 		r.log(node.ID, models.LogLevelInfo, "Staged %d row(s) to the script by reference (never materialized in the engine)", inputRef.RowCount)
 	}
 
-	var inputCols []string
-	if inputRef != nil {
-		inputCols = inputRef.Columns
-	}
-	res, err := executeCodeNodeStreamed(ctx, script, bundle, stagedInput, inputCols, configForScript, runParams, r.parameters, timeoutSec,
+	res, err := executeCodeNodeStreamed(ctx, script, bundle, input, configForScript, runParams, r.parameters, timeoutSec,
 		func(percent int, message string) {
 			r.log(node.ID, models.LogLevelInfo, "progress %d%%: %s", percent, message)
 		})
@@ -556,7 +550,7 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 		defer os.Remove(res.outputPath)
 		info, statErr := os.Stat(res.outputPath)
 		if statErr == nil && info.Size() >= outputs.streamThreshold {
-			ref, err := storeNDJSONFileAsRef(outputs, res.outputPath, res.columns)
+			ref, err := res.store(outputs)
 			if err != nil {
 				return nodeExecutionResult{}, err
 			}

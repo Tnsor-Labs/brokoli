@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -107,6 +108,7 @@ func executeCodeNodePooled(parent context.Context, script string, bundle *codeBu
 		Interpreter:  interpreter,
 		Limits:       limits,
 		OutputNDJSON: outputPath,
+		OutputTable:  dir.join(scriptTableFile),
 	}
 	if bundle != nil {
 		// A bundle is the script source: the same single-source contract
@@ -148,6 +150,14 @@ func executeCodeNodePooled(parent context.Context, script string, bundle *codeBu
 		return nil, stderrStr, scriptErrorToEngineError(err, language, limits, stderrStr)
 	}
 
+	if res.Table {
+		claimed, claimErr := dir.claim(scriptTableFile)
+		if claimErr != nil {
+			return nil, stderrStr, fmt.Errorf("read code output: %w", claimErr)
+		}
+		ds, readErr := (&codeStreamResult{outputPath: claimed, table: true}).dataset()
+		return ds, stderrStr, readErr
+	}
 	if res.Path != "" {
 		claimed, claimErr := dir.claim("out.ndjson")
 		if claimErr != nil {
@@ -178,7 +188,7 @@ func executeCodeNodePooled(parent context.Context, script string, bundle *codeBu
 	return ds, stderrStr, nil
 }
 
-func executeCodeNodeStreamedPooled(parent context.Context, script string, bundle *codeBundleSpec, inputNDJSONPath string, inputColumns []string, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int, progress func(int, string)) (*codeStreamResult, error) {
+func executeCodeNodeStreamedPooled(parent context.Context, script string, bundle *codeBundleSpec, input codeInput, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int, progress func(int, string)) (*codeStreamResult, error) {
 	limits := codeexec.Resolve(nodeConfig)
 	language, interpreter, err := resolveCodeRuntime(nodeConfig)
 	if err != nil {
@@ -190,10 +200,8 @@ func executeCodeNodeStreamedPooled(parent context.Context, script string, bundle
 	}
 	defer dir.remove()
 	outputPath := dir.join("out.ndjson")
-	if inputNDJSONPath != "" {
-		if inputNDJSONPath, err = dir.moveIn(inputNDJSONPath, "in.ndjson"); err != nil {
-			return nil, fmt.Errorf("stage code input: %w", err)
-		}
+	if err := input.moveInto(dir); err != nil {
+		return nil, err
 	}
 
 	req := codeexec.Request{
@@ -205,9 +213,15 @@ func executeCodeNodeStreamedPooled(parent context.Context, script string, bundle
 		Timeout:      time.Duration(timeoutSec) * time.Second,
 		Interpreter:  interpreter,
 		Limits:       limits,
-		InputNDJSON:  inputNDJSONPath,
-		InputColumns: inputColumns,
+		InputAs:      input.as,
+		InputColumns: input.columns,
 		OutputNDJSON: outputPath,
+		OutputTable:  dir.join(scriptTableFile),
+	}
+	if input.arrow {
+		req.InputArrow = input.path
+	} else {
+		req.InputNDJSON = input.path
 	}
 	if bundle != nil {
 		req.Script = ""
@@ -231,11 +245,12 @@ func executeCodeNodeStreamedPooled(parent context.Context, script string, bundle
 	out := &codeStreamResult{stderr: stderrStr}
 	if res.Path != "" {
 		// Out of the folder before it is removed; the caller removes it.
-		claimed, claimErr := dir.claim("out.ndjson")
+		claimed, claimErr := dir.claim(filepath.Base(req.OutputPath(res.Table)))
 		if claimErr != nil {
 			return nil, fmt.Errorf("read code output: %w", claimErr)
 		}
 		out.outputPath = claimed
+		out.table = res.Table
 		out.columns = res.Columns
 		return out, nil
 	}

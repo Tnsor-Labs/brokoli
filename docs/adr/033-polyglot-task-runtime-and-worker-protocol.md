@@ -528,6 +528,18 @@ advertise it, because it is columnar and cross-language. NDJSON remains the
 baseline interoperable format. Transport choice is physical-plan metadata and
 does not change the logical dataset contract.
 
+> **Amended 2026-12-29 (#581): a table as input.** A Python task gets its
+> dataset as one Arrow table with `input_as: "table"` in the node's config, and
+> a list of rows otherwise. It is how the adapter hands the rows to the task, so
+> it is in the node and not in the interface, and the interface digest does not
+> change with it. The worker that runs the attempt writes the input file itself.
+> It therefore needs no codec that a harness has announced: the one that writes
+> the file is the one that starts the harness. A `code` node takes the same
+> setting, and either may return a table. See [the guide](../tables.md).
+>
+> Announced codecs are still to come for the content that travels between
+> machines, where NDJSON is used today, and for the Node and JVM harnesses.
+
 ### 9. Runtime I/O capabilities and physical selection
 
 Task implementations declare semantic requirements/capabilities, not a chosen

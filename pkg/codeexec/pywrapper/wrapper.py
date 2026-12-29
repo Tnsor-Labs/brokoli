@@ -45,6 +45,11 @@ _input_ndjson = os.environ.get("BROKED_INPUT_NDJSON", "")
 _output_ndjson = os.environ.get("BROKED_OUTPUT_NDJSON", "")
 _output_columns = os.environ.get("BROKED_OUTPUT_COLUMNS", "")
 _input_columns_env = os.environ.get("BROKED_INPUT_COLUMNS", "")
+# One Arrow table: "table" in the first asks for rows to be one, the second is
+# its file, and the third the file for a table that the script returns.
+_input_as = os.environ.get("BROKED_INPUT_AS", "")
+_input_table = os.environ.get("BROKED_INPUT_TABLE", "")
+_output_table = os.environ.get("BROKED_OUTPUT_TABLE", "")
 
 # JSON has no bytes, so a cell of them travels as an object with this one key
 # and their base64 (BytesMark in pkg/common/binary.go). A script gets and
@@ -538,7 +543,11 @@ def _brokoli_excepthook(etype, value, tb):
 sys.excepthook = _brokoli_excepthook
 # Read input — NDJSON mode attaches lazily (constant memory until the
 # script itself demands otherwise via len()/indexing)
-if _input_ndjson:
+if _input_table:
+    import brokoli_tables
+    rows = brokoli_tables.read_table(_input_table)
+    columns = rows.column_names
+elif _input_ndjson:
     rows = _LazyRows(_input_ndjson)
     if _input_columns_env:
         columns = json.loads(_input_columns_env)
@@ -556,6 +565,11 @@ else:
     if _QUOTED_MARK.decode() in _raw:
         for _row in rows:
             _with_bytes(_row)
+if _input_as == "table" and not _input_table:
+    # No rows, or values that the engine has no Arrow type for.
+    import brokoli_tables
+    rows = brokoli_tables.table_of_rows(rows, columns)
+    columns = rows.column_names
 
 # Config and params via env
 _config_json = os.environ.get("BROKED_CONFIG", "{}")
@@ -639,8 +653,11 @@ if _script_path:
     except _BrokoliPreviewHasRows:
         pass
 
-# Write output
-if not _emit_state["mode"] and not isinstance(output_data, dict):
+# Write output. A table has its own columns, so it needs no dict around it.
+_out_table = output_data.get("rows") if isinstance(output_data, dict) else output_data
+if _emit_state["mode"] or not hasattr(_out_table, "__arrow_c_stream__"):
+    _out_table = None
+if _out_table is None and not _emit_state["mode"] and not isinstance(output_data, dict):
     raise TypeError(
         'output_data must be a dict with the columns and the rows, such as '
         '{"columns": columns, "rows": rows}, and it is a %s'
@@ -660,11 +677,19 @@ if _emit_state["mode"]:
         print(f"#PROGRESS:95 Wrote {_emit_state['count']} rows via emit", file=sys.stderr)
     _out_rows = None  # emitted output wins; skip every branch below
     _out_cols = []
+elif _out_table is not None:
+    if not _output_table:
+        raise RuntimeError("this server gave the script no file for a table: return rows")
+    import brokoli_tables
+    with open(_output_table, "wb") as _f:
+        _out_cols, _out_count = brokoli_tables.write_table(_f, _out_table)
+    _out_rows = None
+    print(f"#PROGRESS:95 Wrote {_out_count} rows as a table", file=sys.stderr)
 else:
     _out_cols = output_data.get("columns", columns)
     _out_rows = output_data.get("rows", [])
 
-if _emit_state["mode"]:
+if _emit_state["mode"] or _out_table is not None:
     pass
 elif _output_ndjson and _out_rows is not None:
     # Iterated, not len()'d: _out_rows may be a list, a generator (a

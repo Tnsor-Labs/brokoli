@@ -165,6 +165,18 @@ def _read_bytes(row):
             row[column] = base64.b64decode(value["value"])
 
 
+CODEC_ARROW = "arrow-ipc/v1"
+
+
+def read_input_table(path, codec):
+    """Return the staged rows as a pyarrow.Table."""
+    import brokoli_tables
+
+    if codec == CODEC_ARROW:
+        return brokoli_tables.read_table(path)
+    return brokoli_tables.table_of_rows(read_input_rows(path))
+
+
 def _write_bytes(value):
     """What the JSON encoder calls for a value it does not know."""
     if isinstance(value, (bytes, bytearray, memoryview)):
@@ -270,6 +282,8 @@ def write_dataset_output(staging_dir, rows):
     the same pass, so the worker's own verification (ADR-033 section 7
     rule 6) compares against what is really on disk.
     """
+    if hasattr(rows, "__arrow_c_stream__"):
+        return write_table_output(staging_dir, rows)
     if isinstance(rows, (str, bytes, dict)) or not hasattr(rows, "__iter__"):
         raise TypeError(
             "task declares a dataset output but returned %s; expected an "
@@ -290,6 +304,44 @@ def write_dataset_output(staging_dir, rows):
         "codec": "ndjson/v1",
         "size_bytes": size,
         "checksum": "sha256:" + digest.hexdigest(),
+    }
+
+
+TABLE_FILENAME = "result.arrow"
+
+
+class _Counted:
+    """A file that knows the size and the checksum of what it was given."""
+
+    closed = False
+
+    def __init__(self, f):
+        self._f, self.size, self.digest = f, 0, hashlib.sha256()
+
+    def write(self, data):
+        self._f.write(data)
+        self.digest.update(data)
+        self.size += len(data)
+        return len(data)
+
+    def flush(self):
+        self._f.flush()
+
+
+def write_table_output(staging_dir, table):
+    """Write a table as an Arrow stream and describe it by reference. As in
+    rows, NaN and infinities are refused: a missing value is a null."""
+    import brokoli_tables
+
+    with open(os.path.join(staging_dir, TABLE_FILENAME), "wb") as f:
+        out = _Counted(f)
+        brokoli_tables.write_table(out, table, finite=True)
+    return {
+        "kind": "dataset",
+        "path": TABLE_FILENAME,
+        "codec": CODEC_ARROW,
+        "size_bytes": out.size,
+        "checksum": "sha256:" + out.digest.hexdigest(),
     }
 
 
@@ -395,7 +447,10 @@ def main():
     kwargs = dict(inv.get("kwargs", {}))
     if inv.get("input_path"):
         try:
-            kwargs["input"] = read_input_rows(inv["input_path"])
+            if inv.get("input_as") == "table":
+                kwargs["input"] = read_input_table(inv["input_path"], inv.get("input_codec"))
+            else:
+                kwargs["input"] = read_input_rows(inv["input_path"])
         except Exception as exc:
             fail("contract_violation", "invalid_input", str(exc))
             sys.exit(1)
