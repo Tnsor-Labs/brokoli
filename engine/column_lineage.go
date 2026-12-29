@@ -346,21 +346,32 @@ func transformColumns(req ColumnLineageRequest) ColumnLineage {
 	for _, r := range rules {
 		switch normaliseTransformType(r.Type) {
 		case "rename":
-			for from, to := range r.Mapping {
-				if from == to {
-					continue
+			// All at once, as renameColumns does it: columns may swap
+			// their names, or take one that another gives up.
+			was, wasRule, wasOrder := origin, rule, order
+			origin, rule, order = map[string][]ColumnRef{}, map[string]string{}, nil
+			for _, column := range wasOrder {
+				if to, ok := r.Mapping[column]; ok && to != column {
+					add(to, nil, "") // its place among the columns
+				} else {
+					add(column, was[column], wasRule[column])
 				}
-				src, known := origin[from]
-				if !known {
-					// Renaming a column this build has not seen. The
-					// mapping is still declared by the config, so the
-					// output column is recorded with no traceable
-					// origin rather than dropped: the pipeline says it
-					// exists.
-					src = nil
+			}
+			for _, column := range wasOrder {
+				if to, ok := r.Mapping[column]; ok && to != column {
+					add(to, was[column], "renamed from "+column)
 				}
-				add(to, src, "renamed from "+from)
-				drop(from)
+			}
+			// Renaming a column this build has not seen. The mapping is
+			// still declared by the config, so the output column is
+			// recorded with no traceable origin rather than dropped: the
+			// pipeline says it exists.
+			for _, column := range slices.Sorted(maps.Keys(r.Mapping)) {
+				to := r.Mapping[column]
+				_, known := was[column]
+				if _, taken := origin[to]; !known && !taken && to != column {
+					add(to, nil, "renamed from "+column)
+				}
 			}
 		case "add_column":
 			if r.Name == "" {

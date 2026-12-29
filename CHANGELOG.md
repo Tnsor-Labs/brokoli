@@ -69,6 +69,8 @@ reconstruct from git archaeology.
 - **A task may print.** A `task` step in Python, TypeScript or Java failed with "frame is not valid JSON" as soon as its code
   printed a line, because the step's own messages go over the same output. What it prints is in the run's log now, up to 10,000
   lines for a step, and so is what it writes to its standard error, which was only shown when the step crashed. A child process that a TypeScript or Java task starts with its own output passed on still breaks the step. #1358. _hc12r_
+- **The column lineage of a rename is what the rename does.** Of two columns that swap their names it showed only one, from the
+  wrong column, and which one changed each time it was read. It lost columns of longer chains too. _hc12r_
 
 ## [0.35.1] - 2026-12-28
 
