@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"archive/zip"
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -147,6 +149,50 @@ func TestJVMBundleDeclaresItsEffects(t *testing.T) {
 	}
 	if def := bundleJVMCmd.Flags().Lookup("effects").DefValue; def != taskbundlev2.EffectPure {
 		t.Errorf("the default is %q", def)
+	}
+}
+
+func TestJVMBundleSaysWhichJavaItNeeds(t *testing.T) {
+	class := func(java byte) string { return "\xca\xfe\xba\xbe\x00\x00\x00" + string([]byte{java + 44}) + "the rest" }
+	jar := func(entries map[string]string) string {
+		var b bytes.Buffer
+		w := zip.NewWriter(&b)
+		for name, body := range entries {
+			f, err := w.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = f.Write([]byte(body))
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	const task = "com/example/Rollup.class"
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"Java 21":                        {map[string]string{task: class(21)}, ">=21"},
+		"a newer class beside it":        {map[string]string{task: class(18), "com/example/Helper.class": class(25)}, ">=25"},
+		"what the server needs anyway":   {map[string]string{task: class(17)}, ""},
+		"older":                          {map[string]string{task: class(8)}, ""},
+		"in a jar":                       {map[string]string{"lib/tasks.jar": jar(map[string]string{task: class(21)})}, ">=21"},
+		"a library for a newer Java":     {map[string]string{task: class(17), "lib/x.jar": jar(map[string]string{"x/X.class": class(25)})}, ""},
+		"a newer variant inside a jar":   {map[string]string{"lib/tasks.jar": jar(map[string]string{task: class(17), "META-INF/versions/25/" + task: class(25)})}, ""},
+		"not a class file":               {map[string]string{task: "bytecode of some kind"}, ""},
+		"too short":                      {map[string]string{task: "\xca\xfe\xba\xbe\x00"}, ""},
+		"a jar that is not one":          {map[string]string{task: class(21), "lib/x.jar": "no"}, ">=21"},
+		"a class that is empty in a jar": {map[string]string{"lib/tasks.jar": jar(map[string]string{task: ""})}, ""},
+	} {
+		m, err := jvmManifest("rollup", "com.example.Rollup", "run", taskbundlev2.EffectPure, tc.files)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := m.Payloads[0].Requires; got != tc.want {
+			t.Errorf("%s: requires %q, want %q", name, got, tc.want)
+		}
 	}
 }
 

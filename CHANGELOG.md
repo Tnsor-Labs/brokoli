@@ -18,6 +18,12 @@ reconstruct from git archaeology.
   goes to a worker that has any of them. Such a job went to any worker, and failed there. Workers of an older version get jobs as
   before. #1341. _hc12r_
 
+### Changed
+
+- **`brokoli bundle jvm` says which Java a task needs.** Classes compiled for a Java newer than 17 are refused before they start on an
+  older one, with both versions in the error. It was an `UnsupportedClassVersionError` of the class loader. The bundle of such classes
+  has a new digest. #1341. _hc12r_
+
 ### Removed
 
 - `docs/schema/worker-capabilities-v1.json` and `taskruntime.Match`, which nothing used. What a worker can do is a list of tags, and
