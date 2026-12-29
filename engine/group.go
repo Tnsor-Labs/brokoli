@@ -456,5 +456,6 @@ func (r *Runner) runInnerNode(ctx context.Context, node preparedNode, input *com
 		return nodeExecutionResult{}, err
 	}
 	defer release()
-	return r.runNodeLogic(node.Node, input, nil, allInputs, make([]columnSchema, len(allInputs)), innerOutputs, nodeAttempt, idemKey, ctx, 0)
+	in := &nodeInputs{data: input, all: allInputs, allSchemas: make([]columnSchema, len(allInputs)), byNode: innerOutputs}
+	return r.runNodeLogic(ctx, node.Node, in, nodeTry{number: nodeAttempt, key: idemKey})
 }
