@@ -78,6 +78,12 @@ func (c waitCondition) forStep() bool {
 	return c.Type == waitsForTime || slices.ContainsFunc(c.Any, func(w pendingWait) bool { return w.Condition.forStep() })
 }
 
+// asksAServer says that another server has to answer before it is known whether
+// c is met, which can take as long as waitHTTPClient allows.
+func (c waitCondition) asksAServer() bool {
+	return c.Type == "http" || slices.ContainsFunc(c.Any, func(w pendingWait) bool { return w.Condition.asksAServer() })
+}
+
 // WaitParkError is how a wait node whose condition is not yet met leaves
 // the runner: not a failure -- the signal to park. It carries everything
 // the ParkedWait row needs.

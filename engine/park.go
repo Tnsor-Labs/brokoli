@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -16,6 +17,9 @@ import (
 // like any other node or item.
 const waitsForAny = "any"
 
+// waitAsksOfARun is how many servers are asked at once for one run.
+const waitAsksOfARun = 8
+
 type pendingWait struct {
 	// Node is the node of the pipeline that waits, "" for an item of a group.
 	Node      string        `json:"node,omitempty"`
@@ -25,9 +29,14 @@ type pendingWait struct {
 
 func anyWaitIsOver(ctx context.Context, st waitStore, run *models.Run, waits []pendingWait) (bool, error) {
 	var problem error
+	var ask []waitCondition
 	for _, w := range waits {
 		if !time.Now().Before(w.Until) {
 			return true, nil
+		}
+		if w.Condition.asksAServer() {
+			ask = append(ask, w.Condition)
+			continue
 		}
 		met, err := waitConditionMet(ctx, st, run, w.Condition)
 		if met {
@@ -35,7 +44,45 @@ func anyWaitIsOver(ctx context.Context, st waitStore, run *models.Run, waits []p
 		}
 		problem = errors.Join(problem, err)
 	}
-	return false, problem
+	met, err := anyServerSaysSo(ctx, st, run, ask)
+	if met {
+		return true, nil
+	}
+	return false, errors.Join(problem, err)
+}
+
+// anyServerSaysSo checks conditions that other servers answer, a few at a time,
+// until one is met.
+func anyServerSaysSo(ctx context.Context, st waitStore, run *models.Run, conditions []waitCondition) (over bool, problem error) {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var mu sync.Mutex
+	var checks sync.WaitGroup
+	next := make(chan waitCondition)
+	for range min(len(conditions), waitAsksOfARun) {
+		checks.Go(func() {
+			for c := range next {
+				met, err := waitConditionMet(ctx, st, run, c)
+				if met {
+					stop()
+				}
+				mu.Lock()
+				over, problem = over || met, errors.Join(problem, err)
+				mu.Unlock()
+			}
+		})
+	}
+send:
+	for _, c := range conditions {
+		select {
+		case next <- c:
+		case <-ctx.Done():
+			break send
+		}
+	}
+	close(next)
+	checks.Wait()
+	return over, problem
 }
 
 // parkOnAny is the signal that parks group until one of its items can go on.

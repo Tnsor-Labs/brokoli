@@ -39,6 +39,10 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **One server that hangs no longer holds up every waiting run.** Runs that wait were looked at one after another, also those that
+  wait for an HTTP address, and one that does not answer takes 15 seconds. Ten of them delayed all other runs that wait, of every
+  organization, by two and a half minutes, and so did one mapped group with ten such items. They are asked beside the others now,
+  up to 64 runs at a time and 8 items of each, and stopping the server does not wait for their answers. _hc12r_
 - **An API token that was never used has no `last_used_at`.** Its JSON said that it was used in the year 1. _hc12r_
 - **A CSV with one column keeps its empty rows.** A row whose only value was null or empty text became a blank line, which readers
   skip: of four rows written, two could come back. It is written as `""` now. _hc12r_
