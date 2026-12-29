@@ -5,7 +5,6 @@ package engine
 // policies, and the refusal of `map` on node types that cannot fan out.
 
 import (
-	"context"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -375,7 +374,7 @@ func TestRunNodeLogicRefusesMapOnTypesThatCannotFanOut(t *testing.T) {
 	node := models.Node{ID: "files", Name: "Files", Type: models.NodeTypeSourceFile, Config: map[string]any{
 		"path": filesCSV, "format": "csv", "map": map[string]any{"over": "elsewhere"},
 	}}
-	_, err := r.runNodeLogic(node, nil, nil, nil, nil, nil, 0, "", context.Background(), 0)
+	_, err := r.runNodeLogic(t.Context(), node, &nodeInputs{}, nodeTry{})
 	if err == nil || !strings.Contains(err.Error(), "'map' is not supported on source_file nodes") {
 		t.Fatalf("runNodeLogic error = %v, want the map refused", err)
 	}

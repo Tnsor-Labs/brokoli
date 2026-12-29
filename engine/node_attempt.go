@@ -357,7 +357,7 @@ func (a *nodeAttempt) runOn(ctx context.Context, in *nodeInputs, outputs *nodeOu
 	case in.streamed:
 		return r.runNodeStreamed(ctx, node, in.ref, in.schema, outputs, a.number)
 	default:
-		return r.runNodeLogic(node, in.data, in.schema, in.all, in.allSchemas, in.byNode, a.number, a.key, ctx, a.fence)
+		return r.runNodeLogic(ctx, node, in, nodeTry{a.number, a.key, a.fence})
 	}
 }
 
