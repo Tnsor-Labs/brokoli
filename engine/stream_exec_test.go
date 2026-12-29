@@ -138,7 +138,7 @@ func TestStreamTransformToRef_EquivalentToBatchTransform(t *testing.T) {
 	if !ok {
 		t.Fatal("rules should be streamable")
 	}
-	outRef, err := streamTransformToRef(outputs, inRef, plan)
+	outRef, err := streamTransformToRef(t.Context(), outputs, inRef, plan)
 	if err != nil {
 		t.Fatalf("streamTransformToRef: %v", err)
 	}
@@ -206,7 +206,7 @@ func TestStreamTransformToRef_EmptyResultUsesSentinel(t *testing.T) {
 	plan, _ := planTransformRules([]TransformRule{
 		{Type: "filter_rows", Condition: "id > 9999"}, // drops everything
 	})
-	outRef, err := streamTransformToRef(outputs, inRef, plan)
+	outRef, err := streamTransformToRef(t.Context(), outputs, inRef, plan)
 	if err != nil {
 		t.Fatalf("streamTransformToRef: %v", err)
 	}
@@ -663,7 +663,7 @@ func TestStreamAggregation_EquivalentToBatch(t *testing.T) {
 			if !ok {
 				t.Fatal("rules should plan as streamable")
 			}
-			outRef, err := streamTransformToRef(outputs, inRef, plan)
+			outRef, err := streamTransformToRef(t.Context(), outputs, inRef, plan)
 			if err != nil {
 				t.Fatalf("streamed: %v", err)
 			}
@@ -700,19 +700,31 @@ func TestStreamAggregation_EquivalentToBatch(t *testing.T) {
 }
 
 func TestPlanTransformRules(t *testing.T) {
-	// Blocking before aggregate: not streamable.
-	if _, ok := planTransformRules([]TransformRule{{Type: "sort", Column: "a"}, {Type: "aggregate", GroupBy: []string{"a"}, AggFields: []AggField{{Column: "a", Function: "sum"}}}}); ok {
-		t.Fatal("sort before aggregate must not stream")
-	}
-	// Aggregate then anything: streamable.
 	plan, ok := planTransformRules([]TransformRule{
 		{Type: "filter_rows", Condition: "x > 1"},
+		{Type: "deduplicate", Columns: []string{"a"}},
+		{Type: "sort", Columns: []string{"a"}},
 		{Type: "aggregate", GroupBy: []string{"a"}, AggFields: []AggField{{Column: "a", Function: "sum"}}},
-		{Type: "sort", Columns: []string{"sum_a"}},
-		{Type: "deduplicate"},
+		{Type: "drop", Columns: []string{"a"}},
 	})
-	if !ok || plan.agg == nil || len(plan.prefix) != 1 || len(plan.suffix) != 2 {
-		t.Fatalf("plan = %+v, ok=%v", plan, ok)
+	if !ok || len(plan.prefix) != 2 || plan.sort == nil || plan.agg != nil || plan.first != 0 {
+		t.Fatalf("the first stage is %+v, ok %v", plan, ok)
+	}
+	second := plan.next
+	if second == nil || len(second.prefix) != 0 || second.agg == nil || second.sort != nil || second.first != 3 {
+		t.Fatalf("the second stage is %+v", second)
+	}
+	third := second.next
+	if third == nil || len(third.prefix) != 1 || third.agg != nil || third.next != nil || third.first != 4 {
+		t.Fatalf("the third stage is %+v", third)
+	}
+	if plan, ok = planTransformRules([]TransformRule{{Type: "sort", Columns: []string{"a"}}}); !ok || plan.next != nil {
+		t.Errorf("a sort alone: %+v, ok %v", plan, ok)
+	}
+	for _, rules := range [][]TransformRule{{{Type: "pivot"}}, {{Type: "sort"}, {Type: "pivot"}}} {
+		if _, ok := planTransformRules(rules); ok {
+			t.Errorf("%+v has a plan", rules)
+		}
 	}
 }
 

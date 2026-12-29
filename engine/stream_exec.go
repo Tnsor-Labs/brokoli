@@ -134,80 +134,6 @@ func streamRowsOut(outputs *nodeOutputs, produce func(write func(rowBatch) error
 	}, nil
 }
 
-// streamTransformToRef applies row-local rules to a referenced input,
-// batch by batch, writing the result straight into the blob store —
-// neither the input nor the output dataset ever materializes. The
-// returned ref's RowCount and Columns reflect the transformed output.
-//
-// The per-rule logging runTransform does (rows dropped by filters, etc.)
-// is summarized rather than replicated per batch — one line for the
-// whole streamed pass, so a 100-batch input doesn't produce 100x the log
-// volume of its batch equivalent.
-func streamTransformToRef(outputs *nodeOutputs, inputRef *artifact.DatasetRef, plan transformStreamPlan) (*artifact.DatasetRef, error) {
-	var aggState *streamAggState
-	if plan.agg != nil {
-		var err error
-		if aggState, err = newStreamAggState(*plan.agg); err != nil {
-			return nil, err
-		}
-	}
-	batches, closer, err := outputs.OpenBatches(inputRef)
-	if err != nil {
-		return nil, fmt.Errorf("open streamed input: %w", err)
-	}
-	defer closer.Close()
-
-	reuseRows(batches) // a batch is written, or added to its groups, before the next
-	input := newCarriedInput(batches, plan)
-	return streamRowsOut(outputs, func(write func(rowBatch) error) ([]string, error) {
-		var outCols []string
-		for {
-			batch, err := input.Next()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				return outCols, fmt.Errorf("read streamed input: %w", err)
-			}
-			// The rules change the list, and it is the one of the input's reference.
-			batch.Columns = slices.Clone(batch.Columns)
-			if err := ApplyTransforms(plan.prefix, batch); err != nil {
-				return outCols, err
-			}
-			if aggState != nil {
-				// Milestone 2 streaming aggregation: the batch folds into
-				// small per-group state instead of flowing through; the
-				// grouped result is emitted once, after EOF below.
-				aggState.fold(batch)
-				continue
-			}
-			if outCols == nil && len(batch.Columns) > 0 {
-				outCols = batch.Columns
-			}
-			if err := write(input.output(batch)); err != nil {
-				return outCols, fmt.Errorf("encode streamed output: %w", err)
-			}
-		}
-		if aggState != nil {
-			final := aggState.finalize()
-			// Suffix rules -- anything, including sort -- run on the
-			// grouped output, which is small by construction (one row per
-			// group).
-			if err := ApplyTransforms(plan.suffix, final); err != nil {
-				return outCols, err
-			}
-			outCols = final.Columns
-			if err := write(rowBatch{DataSet: final}); err != nil {
-				return outCols, fmt.Errorf("encode aggregated output: %w", err)
-			}
-		}
-		if outCols == nil {
-			outCols = inputRef.Columns
-		}
-		return outCols, nil
-	})
-}
-
 // codeStreamResult is what executeCodeNodeStreamed hands back: the output
 // as a temp NDJSON file plus the column order the Python wrapper declared
 // via its sidecar. The caller decides the output's final form (blob ref
@@ -484,8 +410,8 @@ func (r *Runner) streamEligible(node models.Node, outputs *nodeOutputs) bool {
 		return sinkCanStream(node)
 	case models.NodeTypeCode:
 		return !nodeHasExpansion(node)
-	case models.NodeTypeTransform:
-		rules, err := parseNodeTransformRules(node)
+	case models.NodeTypeTransform, models.NodeTypeFilter, models.NodeTypeProject, models.NodeTypeAggregate:
+		rules, err := nodeTransformRules(node)
 		if err != nil {
 			return false
 		}
@@ -510,8 +436,8 @@ func (r *Runner) streamEligible(node models.Node, outputs *nodeOutputs) bool {
 // hold by construction.
 func (r *Runner) runNodeStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, inputSchema columnSchema, outputs *nodeOutputs, attempt int) (nodeExecutionResult, error) {
 	switch node.Type {
-	case models.NodeTypeTransform:
-		rules, err := parseNodeTransformRules(node)
+	case models.NodeTypeTransform, models.NodeTypeFilter, models.NodeTypeProject, models.NodeTypeAggregate:
+		rules, err := nodeTransformRules(node)
 		if err != nil {
 			return nodeExecutionResult{}, err
 		}
@@ -523,7 +449,7 @@ func (r *Runner) runNodeStreamed(ctx context.Context, node models.Node, inputRef
 		if inputRef != nil {
 			inRows = inputRef.RowCount
 		}
-		ref, err := streamTransformToRef(outputs, inputRef, plan)
+		ref, err := streamTransformToRef(ctx, outputs, inputRef, plan)
 		if err != nil {
 			return nodeExecutionResult{}, err
 		}

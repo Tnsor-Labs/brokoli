@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -110,45 +109,6 @@ func (r *Runner) segmentPushesDown(fromNodeID string, ref *TableRef) bool {
 		}
 	}
 	return false
-}
-
-// composeOntoTableRef rewrites a reference's query with the work of a node.
-// The look-ahead and the run both ask here, so a kind of node that one of
-// them knows is known to the other: the look-ahead alone knew filter, whose
-// run was then left without input and wrote nothing.
-func (r *Runner) composeOntoTableRef(node models.Node, in *TableRef) (*TableRef, bool) {
-	if node.Type == models.NodeTypeFilter {
-		return r.composeNativeFilterOntoTableRef(node, in)
-	}
-	return r.composeTransformOntoTableRef(node, in)
-}
-
-func (r *Runner) composeNativeFilterOntoTableRef(node models.Node, in *TableRef) (*TableRef, bool) {
-	if in == nil || dataPlaneInterpreted() || r.consumerCount(node.ID) != 1 {
-		return nil, false
-	}
-	ruleJSON, err := json.Marshal(node.Config)
-	if err != nil {
-		return nil, false
-	}
-	var rule TransformRule
-	if err := json.Unmarshal(ruleJSON, &rule); err != nil {
-		return nil, false
-	}
-	rule.Type = "filter_native"
-	d, ok := dbdialect.For(in.Dialect)
-	if !ok {
-		return nil, false
-	}
-	kinds, err := describeQueryColumns(r.ctx, in.ConnURI, in.Query, d)
-	if err != nil {
-		return nil, false
-	}
-	compiled, ok := compilePlanToSQL(transformStreamPlan{prefix: []TransformRule{rule}}, in.Query, in.Columns, in.Dialect, kinds)
-	if !ok {
-		return nil, false
-	}
-	return in.with(node.ID, compiled.Query, compiled.Columns, []TransformRule{rule}), true
 }
 
 // singleConsumer returns the one node reading this node's output, or false if
@@ -335,7 +295,7 @@ func (r *Runner) streamTableRef(ctx context.Context, nodeID string, in *TableRef
 			if !ok {
 				return 0, errors.New("a transform that ran in the database cannot run a batch at a time")
 			}
-			if ref, err = streamTransformToRef(outputs, ref, plan); err != nil {
+			if ref, err = streamTransformToRef(ctx, outputs, ref, plan); err != nil {
 				return 0, err
 			}
 		}
@@ -373,16 +333,18 @@ func (r *Runner) readTableRef(nodeID string, in *TableRef, refused bool, attempt
 	return nil
 }
 
-// composeTransformOntoTableRef rewrites a reference's query with a transform's
-// compiled SQL, or reports that the transform must run in the engine.
-func (r *Runner) composeTransformOntoTableRef(node models.Node, in *TableRef) (*TableRef, bool) {
+// composeOntoTableRef rewrites a reference's query with the compiled SQL of a
+// node that has rules, or reports that it must run in the engine. The look-ahead
+// and the run both ask here, so a kind of node that one of them knows is known
+// to the other.
+func (r *Runner) composeOntoTableRef(node models.Node, in *TableRef) (*TableRef, bool) {
 	if in == nil || dataPlaneInterpreted() {
 		return nil, false
 	}
 	if r.consumerCount(node.ID) != 1 {
 		return nil, false
 	}
-	rules, err := parseNodeTransformRules(node)
+	rules, err := nodeTransformRules(node)
 	if err != nil {
 		return nil, false
 	}

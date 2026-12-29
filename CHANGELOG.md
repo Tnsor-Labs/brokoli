@@ -29,6 +29,10 @@ reconstruct from git archaeology.
   database can hold, the engine does the work, with a warning in the run's log. #331. _hc12r_
 - **A rename in which columns swap their names runs in the database**, and so does one in which a column takes the name that
   another gives up. They ran in the engine. _hc12r_
+- **A sort, a deduplicate and a projection take an input of any size**, and so do the steps `filter`, `project` and `aggregate`.
+  They read all rows into memory, and a run whose data was over the worker's memory budget failed with "too large to
+  materialize". They work on a batch at a time now, and a sort with too many rows uses the disk. A deduplicate needs memory for
+  its keys only. #330. _hc12r_
 - **Small steps take less work.** To store the preview of a step, the server decoded up to a thousand rows of its output and kept 50.
   It decodes 50 now. A run of 8 steps with 1,000 rows each needs 15% less processor time. _hc12r_
 - **Rows that a dbt node leaves in the database are read a batch at a time** by a node on another server
@@ -58,6 +62,10 @@ reconstruct from git archaeology.
 - **A receiver that does not answer no longer holds up other agents' triggers.** The server posted deliveries one after another,
   with up to 10 seconds for each, so one receiver that hung delayed those of everyone else by minutes. It posts up to 64 at the
   same time now. _hc12r_
+- **The lineage goes through a `filter` step.** It ended there: no column after the step had an origin. _hc12r_
+- **A transform of an input without rows gives the right columns.** The result had the columns of the input, as if no rule had
+  renamed, added or dropped any, and a rule with a mistake was not reported. And a transform stops when its run is
+  cancelled. _hc12r_
 - **A plugin that leaves a process behind no longer holds up its step.** When a plugin had ended, but something that it had started
   still held its output open, the step waited until its timeout and failed. It succeeds 5 seconds after the plugin now, with what
   the plugin wrote, and that process is stopped. One that does not hold the output stays, as before. _hc12r_

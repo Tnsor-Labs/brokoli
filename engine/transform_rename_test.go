@@ -90,7 +90,7 @@ func TestAStreamedTransformLeavesItsInputAsItWas(t *testing.T) {
 				t.Fatal(err)
 			}
 			plan, _ := planTransformRules(rules)
-			out, err := streamTransformToRef(outputs, ref, plan)
+			out, err := streamTransformToRef(t.Context(), outputs, ref, plan)
 			if err != nil {
 				t.Fatal(err)
 			}

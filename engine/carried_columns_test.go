@@ -47,7 +47,7 @@ func transformed(t *testing.T, outputs *nodeOutputs, input *artifact.DatasetRef,
 	if !ok {
 		t.Fatalf("the rules do not stream: %+v", rules)
 	}
-	ref, err := streamTransformToRef(outputs, input, plan)
+	ref, err := streamTransformToRef(t.Context(), outputs, input, plan)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -58,9 +58,22 @@ func transformed(t *testing.T, outputs *nodeOutputs, input *artifact.DatasetRef,
 	return ref, rows, nil
 }
 
-// Rules give the same over an input in Arrow, whose columns are carried, and
-// over the same input in NDJSON, whose rows have every cell.
-func TestCarriedColumnsChangeNothing(t *testing.T) {
+// inMemory is transformed for a node that has all rows in memory. What it gives
+// is stored and read too, which makes a whole number of a float.
+func inMemory(t *testing.T, outputs *nodeOutputs, input *artifact.DatasetRef, rules []TransformRule) (*artifact.DatasetRef, []common.DataRow, error) {
+	t.Helper()
+	ds := &common.DataSet{Columns: slices.Clone(input.Columns), Rows: readBack(t, outputs, input)}
+	if err := ApplyTransforms(rules, ds); err != nil {
+		return nil, nil, err
+	}
+	ref := storeRows(t, outputs, "", ds.Columns, []*common.DataSet{ds})
+	return ref, readBack(t, outputs, ref), nil
+}
+
+// Rules over a stored input give what they give over rows in memory: with an
+// input in Arrow, whose columns are carried, and one in NDJSON, and when a sort
+// has to go to the disk.
+func TestStreamedRulesGiveWhatRulesInMemoryGive(t *testing.T) {
 	const seed = 7
 	r := rand.New(rand.NewPCG(seed, seed))
 	columns := []string{"a", "b", "c", "d", "e", "f"}
@@ -94,8 +107,9 @@ func TestCarriedColumnsChangeNothing(t *testing.T) {
 			return nil
 		}
 	}
+	sorts := 0
 	rule := func() TransformRule {
-		switch r.IntN(8) {
+		switch r.IntN(12) {
 		case 0:
 			mapping := map[string]string{}
 			for range 1 + r.IntN(3) {
@@ -116,6 +130,25 @@ func TestCarriedColumnsChangeNothing(t *testing.T) {
 			return TransformRule{Type: "apply_function", Column: pick(), Function: []string{"upper", "trim"}[r.IntN(2)]}
 		case 5:
 			return TransformRule{Type: "replace_values", Column: pick(), Mapping: map[string]string{"5": "five", "true": "yes"}}
+		case 6:
+			return TransformRule{Type: "deduplicate", Columns: []string{pick(), pick()}[:1+r.IntN(2)]}
+		case 7, 8:
+			sorts++
+			return TransformRule{Type: "sort", Columns: []string{pick(), pick()}[:1+r.IntN(2)], Ascending: r.IntN(2) == 0}
+		case 9:
+			projection := TransformRule{Type: "project", ExpressionVersion: 1}
+			for _, name := range r.Perm(6)[:2+r.IntN(4)] {
+				from := map[string]any{"op": "column", "path": []any{pick()}}
+				if r.IntN(3) == 0 {
+					from = map[string]any{"op": "coalesce", "args": []any{from, map[string]any{"op": "column", "path": []any{pick()}}}}
+				}
+				projection.Projections = append(projection.Projections, ProjectionField{Name: columns[name], Expr: from})
+			}
+			return projection
+		case 10:
+			return TransformRule{Type: "aggregate", GroupBy: []string{pick()}, AggFields: []AggField{
+				{Column: pick(), Function: "count", Alias: "b"}, {Column: pick(), Function: "max", Alias: "a"},
+			}}
 		default:
 			return TransformRule{Type: "drop_columns", Columns: []string{pick(), pick()}}
 		}
@@ -141,11 +174,7 @@ func TestCarriedColumnsChangeNothing(t *testing.T) {
 		for range r.IntN(4) {
 			rules = append(rules, rule())
 		}
-		if r.IntN(5) == 0 {
-			rules = append(rules, TransformRule{Type: "aggregate", GroupBy: []string{pick()}, AggFields: []AggField{
-				{Column: pick(), Function: "count", Alias: "n"}, {Column: pick(), Function: "max", Alias: "most"},
-			}})
-		}
+		t.Setenv("BROKOLI_DATASET_MEMORY_BUDGET", []string{"", "1500"}[r.IntN(2)]) // some rows, and every key
 
 		inArrow := storeRows(t, outputs, "", columns, batches)
 		if inArrow.Format == artifact.FormatArrowParts {
@@ -155,36 +184,39 @@ func TestCarriedColumnsChangeNothing(t *testing.T) {
 		if use := columnUseOf(plan, columns); use != nil && len(use.unchanged) > 0 {
 			carried++
 		}
-		got, gotRows, gotErr := transformed(t, outputs, inArrow, rules)
-		want, wantRows, wantErr := transformed(t, outputs, storeRows(t, outputs, "ndjson", columns, batches), rules)
-		if fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
-			t.Fatalf("round %d, %+v: error %v, want %v", round, rules, gotErr, wantErr)
-		}
+		want, wantRows, wantErr := inMemory(t, outputs, inArrow, rules)
 		if wantErr != nil {
 			failed++
-			continue
-		}
-		if !slices.Equal(got.Columns, want.Columns) {
-			t.Fatalf("round %d, %+v: columns %q, want %q", round, rules, got.Columns, want.Columns)
-		}
-		if len(gotRows) != len(wantRows) {
-			t.Fatalf("round %d, %+v: %d rows, want %d", round, rules, len(gotRows), len(wantRows))
-		}
-		if len(wantRows) > 0 && len(wantRows) < len(batches[0].Rows)+len(batches[1].Rows)+len(batches[2].Rows) {
+		} else if len(wantRows) > 0 && int64(len(wantRows)) < inArrow.RowCount {
 			fewer++
 		}
-		for i := range wantRows {
-			for _, column := range want.Columns {
-				if !reflect.DeepEqual(gotRows[i][column], wantRows[i][column]) {
-					t.Fatalf("round %d, %+v: row %d, column %q is %#v, want %#v", round, rules, i, column, gotRows[i][column], wantRows[i][column])
+		for _, input := range []*artifact.DatasetRef{inArrow, storeRows(t, outputs, "ndjson", columns, batches)} {
+			got, gotRows, gotErr := transformed(t, outputs, input, rules)
+			if fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
+				t.Fatalf("round %d, %+v: error %v, want %v", round, rules, gotErr, wantErr)
+			}
+			if wantErr != nil {
+				continue
+			}
+			if !slices.Equal(got.Columns, want.Columns) {
+				t.Fatalf("round %d, %s, %+v: columns %q, want %q", round, input.Format, rules, got.Columns, want.Columns)
+			}
+			if len(gotRows) != len(wantRows) {
+				t.Fatalf("round %d, %s, %+v: %d rows, want %d", round, input.Format, rules, len(gotRows), len(wantRows))
+			}
+			for i := range wantRows {
+				for _, column := range want.Columns {
+					if !reflect.DeepEqual(gotRows[i][column], wantRows[i][column]) {
+						t.Fatalf("round %d, %s, %+v: row %d, column %q is %#v, want %#v", round, input.Format, rules, i, column, gotRows[i][column], wantRows[i][column])
+					}
 				}
 			}
 		}
 	}
-	if parts < 100 || carried < 500 || fewer < 100 {
-		t.Errorf("of the rounds, %d had an input in parts, %d carried columns and %d dropped some rows: too few to say anything", parts, carried, fewer)
+	if parts < 100 || carried < 500 || fewer < 100 || sorts < 500 {
+		t.Errorf("too few rounds to say anything: %d had an input in parts, %d carried columns, %d dropped some rows, and there were %d sorts", parts, carried, fewer, sorts)
 	}
-	t.Logf("%d in parts, %d carried columns, %d dropped some rows, %d failed the same way", parts, carried, fewer, failed)
+	t.Logf("%d in parts, %d carried columns, %d dropped some rows, %d sorts, %d failed the same way", parts, carried, fewer, sorts, failed)
 }
 
 func TestColumnUse(t *testing.T) {
@@ -209,6 +241,18 @@ func TestColumnUse(t *testing.T) {
 		"text joined with +": {
 			[]TransformRule{{Type: "add_column", Name: "a", Expression: "a + x + c"}, {Type: "filter", Condition: "a = 1"}},
 			[]string{"a", "c"}, map[string]string{"b": "b", "c": "c", "d": "d"},
+		},
+		"a projection carries a column and reads what it computes with": {
+			[]TransformRule{{Type: "project", Projections: []ProjectionField{
+				{Name: "b", Expr: map[string]any{"op": "column", "path": []any{"a"}}},
+				{Name: "x", Expr: map[string]any{"op": "is_null", "arg": map[string]any{"op": "column", "path": []any{"c"}}}},
+				{Name: "y", Expr: map[string]any{"op": "column", "path": []any{"d", "inside"}}},
+			}}},
+			[]string{"c", "d"}, map[string]string{"b": "a"},
+		},
+		"a sort needs what goes on": {
+			[]TransformRule{{Type: "drop", Columns: []string{"b", "c"}}, {Type: "sort", Columns: []string{"a"}}},
+			[]string{"a", "d"}, map[string]string{"a": "a", "d": "d"},
 		},
 		"an aggregate": {
 			[]TransformRule{{Type: "aggregate", GroupBy: []string{"a"}, Aggregations: []AggField{{Column: "c", Function: "sum"}}}},

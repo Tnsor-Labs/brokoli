@@ -375,7 +375,7 @@ func TestRoundRunsInTheEngineWhenDoublesAreCut(t *testing.T) {
 	}}
 	for setting, want := range map[string]bool{"": true, "&extra_float_digits=3": true, "&extra_float_digits=0": false} {
 		at.RawQuery = options + setting
-		_, got := r.composeTransformOntoTableRef(transform, &TableRef{
+		_, got := r.composeOntoTableRef(transform, &TableRef{
 			ConnURI: at.String(), Query: "SELECT 5::bigint AS i", Columns: []string{"i"}, Dialect: "postgres",
 		})
 		if got != want {

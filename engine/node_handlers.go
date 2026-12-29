@@ -708,6 +708,27 @@ func parseNodeTransformRules(node models.Node) ([]TransformRule, error) {
 	return rules, nil
 }
 
+// nodeTransformRules returns the rules of a node that does its work with them:
+// those of a transform, and the one that a dedicated relational node is.
+func nodeTransformRules(node models.Node) ([]TransformRule, error) {
+	if node.Type == models.NodeTypeTransform {
+		return parseNodeTransformRules(node)
+	}
+	config, err := json.Marshal(node.Config)
+	if err != nil {
+		return nil, fmt.Errorf("marshal %s config: %w", node.Type, err)
+	}
+	var rule TransformRule
+	if err := json.Unmarshal(config, &rule); err != nil {
+		return nil, fmt.Errorf("parse %s config: %w", node.Type, err)
+	}
+	rule.Type = string(node.Type)
+	if node.Type == models.NodeTypeFilter {
+		rule.Type = "filter_native"
+	}
+	return []TransformRule{rule}, nil
+}
+
 func (r *Runner) runTransform(node models.Node, input *common.DataSet, inputSchema columnSchema) (nodeExecutionResult, error) {
 	if input == nil {
 		return nodeExecutionResult{}, fmt.Errorf("transform node requires input data")
@@ -794,32 +815,24 @@ func (r *Runner) runTransform(node models.Node, input *common.DataSet, inputSche
 // runNativeOperator executes a dedicated relational node without passing
 // through a language runtime. The evaluator is shared with legacy transform
 // rules, but the node type makes planning and capability negotiation explicit.
-func (r *Runner) runNativeOperator(node models.Node, input *common.DataSet, inputSchema columnSchema, operator string) (nodeExecutionResult, error) {
+func (r *Runner) runNativeOperator(node models.Node, input *common.DataSet, inputSchema columnSchema) (nodeExecutionResult, error) {
 	if input == nil {
-		return nodeExecutionResult{}, fmt.Errorf("%s node requires input data", operator)
+		return nodeExecutionResult{}, fmt.Errorf("%s node requires input data", node.Type)
 	}
-	ruleJSON, err := json.Marshal(node.Config)
+	rules, err := nodeTransformRules(node)
 	if err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("marshal %s config: %w", operator, err)
-	}
-	var rule TransformRule
-	if err := json.Unmarshal(ruleJSON, &rule); err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("parse %s config: %w", operator, err)
-	}
-	rule.Type = operator
-	if operator == "filter" {
-		rule.Type = "filter_native"
+		return nodeExecutionResult{}, err
 	}
 	clone := &common.DataSet{Columns: append([]string(nil), input.Columns...), Rows: make([]common.DataRow, len(input.Rows))}
 	for i, row := range input.Rows {
 		clone.Rows[i] = make(common.DataRow, len(row))
 		maps.Copy(clone.Rows[i], row)
 	}
-	if err := ApplyTransforms([]TransformRule{rule}, clone); err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("%s operator: %w", operator, err)
+	if err := ApplyTransforms(rules, clone); err != nil {
+		return nodeExecutionResult{}, fmt.Errorf("%s operator: %w", node.Type, err)
 	}
-	r.log(node.ID, models.LogLevelInfo, "Native %s: %d rows, %d -> %d columns", operator, len(clone.Rows), len(input.Columns), len(clone.Columns))
-	return nodeExecutionResult{output: clone, outputSchema: applyRuleToSchema(rule, inputSchema)}, nil
+	r.log(node.ID, models.LogLevelInfo, "Native %s: %d rows, %d -> %d columns", node.Type, len(clone.Rows), len(input.Columns), len(clone.Columns))
+	return nodeExecutionResult{output: clone, outputSchema: applyRulesToSchema(rules, inputSchema)}, nil
 }
 
 func (r *Runner) runQualityCheck(node models.Node, input *common.DataSet) (*common.DataSet, error) {
