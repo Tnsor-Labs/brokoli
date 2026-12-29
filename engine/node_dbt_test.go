@@ -164,14 +164,14 @@ func TestDBTCommandsActuallyRun(t *testing.T) {
 	// seed first: the models ref it.
 	if _, err := r.runDBT(r.ctx, dbtNode(map[string]any{
 		"command": "seed", "project_dir": projectDir, "profiles_dir": profilesDir,
-	})); err != nil {
+	}), 0); err != nil {
 		t.Fatalf("dbt seed: %v", err)
 	}
 
 	res, err := r.runDBT(r.ctx, dbtNode(map[string]any{
 		"command": "run", "project_dir": projectDir, "profiles_dir": profilesDir,
 		"select": "stg_orders city_totals",
-	}))
+	}), 0)
 	if err != nil {
 		t.Fatalf("dbt run: %v", err)
 	}
@@ -191,14 +191,14 @@ func TestDBTCommandsActuallyRun(t *testing.T) {
 	if _, err := r.runDBT(r.ctx, dbtNode(map[string]any{
 		"command": "test", "project_dir": projectDir, "profiles_dir": profilesDir,
 		"select": "stg_orders city_totals",
-	})); err != nil {
+	}), 0); err != nil {
 		t.Fatalf("dbt test: %v", err)
 	}
 
 	if _, err := r.runDBT(r.ctx, dbtNode(map[string]any{
 		"command": "build", "project_dir": projectDir, "profiles_dir": profilesDir,
 		"select": "stg_orders city_totals",
-	})); err != nil {
+	}), 0); err != nil {
 		t.Fatalf("dbt build: %v", err)
 	}
 }
@@ -212,12 +212,12 @@ func TestDBTListStillUsesOutputJSON(t *testing.T) {
 	// ls writes no results, so those that seed leaves are not its own.
 	if _, err := r.runDBT(r.ctx, dbtNode(map[string]any{
 		"command": "seed", "project_dir": projectDir, "profiles_dir": profilesDir,
-	})); err != nil {
+	}), 0); err != nil {
 		t.Fatalf("dbt seed: %v", err)
 	}
 	res, err := r.runDBT(r.ctx, dbtNode(map[string]any{
 		"command": "ls", "project_dir": projectDir, "profiles_dir": profilesDir,
-	}))
+	}), 0)
 	if err != nil {
 		t.Fatalf("dbt ls: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestDBTFailingModelNamesTheModel(t *testing.T) {
 	_, err := r.runDBT(r.ctx, dbtNode(map[string]any{
 		"command": "run", "project_dir": projectDir, "profiles_dir": profilesDir,
 		"select": "always_fails",
-	}))
+	}), 0)
 	if err == nil {
 		t.Fatal("a failing model must fail the node")
 	}
@@ -257,7 +257,7 @@ func TestDBTReadsResultsFromTheProjectDirectory(t *testing.T) {
 
 	if _, err := r.runDBT(r.ctx, dbtNode(map[string]any{
 		"command": "seed", "project_dir": projectDir, "profiles_dir": profilesDir,
-	})); err != nil {
+	}), 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(projectDir, "target", "run_results.json")); err != nil {
@@ -280,7 +280,7 @@ func TestDBTCancellationStopsTheProcess(t *testing.T) {
 
 	_, err := r.runDBT(r.ctx, dbtNode(map[string]any{
 		"command": "run", "project_dir": projectDir, "profiles_dir": profilesDir,
-	}))
+	}), 0)
 	if err == nil {
 		t.Fatal("a cancelled run must fail the node")
 	}
@@ -309,7 +309,7 @@ func TestDBTDoesNotClobberProfilesDirFromTheEnvironment(t *testing.T) {
 	if _, err := r.runDBT(r.ctx, dbtNode(map[string]any{
 		// No profiles_dir configured on the node.
 		"command": "seed", "project_dir": projectDir,
-	})); err != nil {
+	}), 0); err != nil {
 		t.Fatalf("with no profiles_dir on the node, the environment's DBT_PROFILES_DIR must survive: %v", err)
 	}
 }

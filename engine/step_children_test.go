@@ -69,7 +69,7 @@ output_data = {"columns": ["n"], "rows": [{"n": 1}]}
 			if err := os.WriteFile(filepath.Join(bin, "dbt"), []byte(fake), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			_, err := dbtRunner(t).runDBT(ctx, dbtNode(map[string]any{"command": "compile", "project_dir": t.TempDir()}))
+			_, err := dbtRunner(t).runDBT(ctx, dbtNode(map[string]any{"command": "compile", "project_dir": t.TempDir()}), 0)
 			return err
 		},
 	}

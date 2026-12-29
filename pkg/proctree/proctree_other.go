@@ -31,6 +31,9 @@ func TerminateProcessTree(p *os.Process) error {
 	return p.Kill()
 }
 
+// InterruptProcessTree kills the process, as TerminateProcessTree does.
+func InterruptProcessTree(p *os.Process) error { return TerminateProcessTree(p) }
+
 // KillProcessTree kills the process, but not anything it spawned.
 func KillProcessTree(p *os.Process) error {
 	if p == nil {

@@ -89,6 +89,10 @@ reconstruct from git archaeology.
 - **A worker forgets the credentials of a migration's partition.** A worker that copied a partition of a `migrate` node kept the
   credentials of its connections in memory until it was restarted, and did not mask them in the partition's error. A partition
   that is tried again reads them again now, so it finds a secret that was changed in the meantime. _hc12r_
+- **A dbt step that is cancelled or takes too long stops its queries.** dbt was ended in a way that left the query of the model it
+  was building running in the database, and that lost what it had built by then. It is interrupted now, as with Ctrl-C: it
+  cancels its queries and writes its results, and the run records them. #353. _hc12r_
+- **Every attempt of a dbt step has a history per model.** Only the first one had. #353. _hc12r_
 - **A dbt step reports only what its own command did.** `dbt ls`, and a command that finds the project broken, write no results,
   and the step then took those of the command before it in the same project: `ls` handed on the models of the last `run`, and a
   project that did not compile failed as "a model failed", with the name of a model that had failed earlier. _hc12r_

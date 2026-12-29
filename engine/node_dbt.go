@@ -38,18 +38,12 @@ func dbtCommandError(command string) error {
 	return fmt.Errorf("dbt: unsupported command %q (allowed: run, test, build, seed, snapshot, compile, ls)", command)
 }
 
-// runDBT executes a dbt command against an existing dbt project and returns
-// its per-model results.
+// runDBT runs a dbt command against a dbt project and returns its per-model
+// results. It needs dbt-core on the worker.
 //
-// This shells out to dbt-core, which must be installed on the worker. ADR-025
-// proposes replacing this with a model-level integration that reads dbt's
-// manifest; until that exists, the contract here is narrow: run the command,
-// report what dbt reported, and fail loudly when dbt fails.
-// runDBT runs dbt under ctx, the attempt's context, so a timed-out or
-// cancelled attempt stops its dbt process. It used the run's context,
-// which a timeout never reaches: a dbt run that timed out kept building
-// models, and a retry would start a second one beside it.
-func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionResult, error) {
+// ctx is the attempt's context, so a timeout or a cancelled run stops dbt, and
+// a retry does not start a second one beside it.
+func (r *Runner) runDBT(ctx context.Context, node models.Node, attempt int) (nodeExecutionResult, error) {
 	command, _ := node.Config["command"].(string)
 	projectDir, _ := node.Config["project_dir"].(string)
 	profiles, _ := node.Config["profiles_dir"].(string)
@@ -156,7 +150,9 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionRes
 	start := time.Now()
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
-	proctree.StopGently(cmd, childGrace)
+	// On SIGTERM it would end at once, and leave its queries running in the
+	// database. To cancel them and write its results takes a second or two.
+	proctree.StopByInterrupt(cmd, 3*childGrace)
 	err = proctree.Run(cmd)
 	duration := time.Since(start)
 	outputStr := output.String()
@@ -187,7 +183,7 @@ func (r *Runner) runDBT(ctx context.Context, node models.Node) (nodeExecutionRes
 		r.log(node.ID, models.LogLevelInfo,
 			"per-model history unavailable (%v); the run log is dbt's own output", artifacts.err)
 	} else {
-		summary := r.recordDBTModelOutcomes(node, 0, artifacts.project, artifacts.results)
+		summary := r.recordDBTModelOutcomes(node, attempt, artifacts.project, artifacts.results)
 		r.log(node.ID, models.LogLevelInfo,
 			"dbt %s: %d succeeded, %d failed, %d skipped, %d warned",
 			command, summary.Succeeded, summary.Failed, summary.Skipped, summary.Warned)
