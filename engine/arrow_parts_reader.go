@@ -17,6 +17,7 @@ type arrowPartsReader struct {
 	columns   []string
 	keptBytes bool
 	reuseRows bool
+	first     int
 
 	arrow *ArrowBatchReader // the part being read, or
 	rest  *NDJSONBatchReader
@@ -34,6 +35,9 @@ func (p *arrowPartsReader) Columns() []string { return p.columns }
 
 // ReuseRows is ArrowBatchReader.ReuseRows.
 func (p *arrowPartsReader) ReuseRows() { p.reuseRows = true }
+
+// FirstRows is ArrowBatchReader.FirstRows.
+func (p *arrowPartsReader) FirstRows(n int) { p.first = n }
 
 // Next implements DatasetBatchReader.
 func (p *arrowPartsReader) Next() (*common.DataSet, error) {
@@ -63,6 +67,9 @@ func (p *arrowPartsReader) nextPart() error {
 	if first[0] == '{' {
 		p.rest = NewNDJSONBatchReader(p.src, p.columns, 0)
 		p.rest.keptBytes = p.keptBytes
+		if p.first > 0 {
+			p.rest.FirstRows(p.first)
+		}
 		return nil
 	}
 	arrow, err := NewArrowBatchReader(p.src, p.columns)
@@ -70,7 +77,7 @@ func (p *arrowPartsReader) nextPart() error {
 		return err
 	}
 	arrow.src = nil
-	arrow.reuseRows = p.reuseRows
+	arrow.reuseRows, arrow.first = p.reuseRows, p.first
 	p.arrow = arrow
 	return nil
 }

@@ -29,6 +29,8 @@ reconstruct from git archaeology.
   database can hold, the engine does the work, with a warning in the run's log. #331. _hc12r_
 - **A rename in which columns swap their names runs in the database**, and so does one in which a column takes the name that
   another gives up. They ran in the engine. _hc12r_
+- **Small steps take less work.** To store the preview of a step, the server decoded up to a thousand rows of its output and kept 50.
+  It decodes 50 now. A run of 8 steps with 1,000 rows each needs 15% less processor time. _hc12r_
 - **Rows that a dbt node leaves in the database are read a batch at a time** by a node on another server
   that can work that way. They were read into memory. #331. _hc12r_
 - **A task that runs too long says so.** Its error is "did not finish within its timeout of 30s". It said that the harness did
