@@ -20,6 +20,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskruntime"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
@@ -124,12 +125,12 @@ func TestTaskNodeRemoteDispatch_Succeeds(t *testing.T) {
 			}
 			found := false
 			for _, c := range job.RequiredCapabilities {
-				if c == taskRuntimeCapability {
+				if c == taskruntime.Capability {
 					found = true
 				}
 			}
 			if !found {
-				t.Errorf("RequiredCapabilities = %v, want it to include %q", job.RequiredCapabilities, taskRuntimeCapability)
+				t.Errorf("RequiredCapabilities = %v, want it to include %q", job.RequiredCapabilities, taskruntime.Capability)
 			}
 			// The real worker-side executor, run against the real store --
 			// this is the actual thing being tested, not a fake result.
@@ -431,18 +432,18 @@ func TestTaskNodeRemoteDispatch_CarriesPerRuntimeCapabilityTag(t *testing.T) {
 
 	var hasProtocol, hasRuntime bool
 	for _, c := range gotCaps {
-		if c == taskRuntimeCapability {
+		if c == taskruntime.Capability {
 			hasProtocol = true
 		}
-		if c == taskRuntimeCapabilityFor(taskbundlev2.RuntimeNode) {
+		if c == taskruntime.ClassCapability(taskbundlev2.RuntimeNode) {
 			hasRuntime = true
 		}
 	}
 	if !hasProtocol || !hasRuntime {
-		t.Errorf("RequiredCapabilities = %v, want both %q and %q", gotCaps, taskRuntimeCapability, taskRuntimeCapabilityFor(taskbundlev2.RuntimeNode))
+		t.Errorf("RequiredCapabilities = %v, want both %q and %q", gotCaps, taskruntime.Capability, taskruntime.ClassCapability(taskbundlev2.RuntimeNode))
 	}
 	for _, c := range gotCaps {
-		if c == taskRuntimeCapabilityFor(taskbundlev2.RuntimePython) {
+		if c == taskruntime.ClassCapability(taskbundlev2.RuntimePython) {
 			t.Errorf("a node-only bundle asked for the python runtime tag: %v", gotCaps)
 		}
 	}

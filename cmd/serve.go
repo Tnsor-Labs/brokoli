@@ -197,7 +197,6 @@ var serveCmd = &cobra.Command{
 		// this executable, so a faulty C driver cannot take the server down.
 		eng.NativeADBCWorker = engine.NativeWorkerLauncher{DriverDir: drivers.DefaultDir()}
 		nativeCapabilities := newNativeCapabilities()
-		capabilities := func() []string { return workerCapabilities(eng, nativeCapabilities.advertised()) }
 		// Registered after s.Close so it runs before it (defers are LIFO):
 		// the engine's background goroutines — trigger-mode dependency
 		// fan-out in particular — write through the store, so they must be
@@ -631,6 +630,11 @@ var serveCmd = &cobra.Command{
 				} else {
 					log.Println("Worker: grace period expired with jobs still in-flight — abandoning to the recovery system")
 				}
+			}
+
+			runtimes := engine.TaskCapabilities()
+			capabilities := func() []string {
+				return append(workerCapabilities(eng, nativeCapabilities.advertised()), runtimes...)
 			}
 
 			var lastAdmission time.Time

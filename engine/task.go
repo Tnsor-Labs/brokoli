@@ -75,61 +75,6 @@ var ErrTaskInputContractViolation = errors.New("task input violates its declared
 // ErrParameterResolution's wrapping pattern.
 var ErrTaskOutputContractViolation = errors.New("task output violates its declared contract")
 
-// taskRuntimeCapability is the flat capability tag a remote worker must
-// advertise to be eligible for any task-node job (the OSS-side half of
-// the EE capability-flattening decision, brokoli-ee#55: ADR-033 section
-// 5's structured requirements collapse to plain AND-matched strings).
-// Deliberately coarse: naming a specific runtime/adapter-version tier
-// would require the DISPATCHER to fetch and inspect the bundle manifest
-// before dispatching it, defeating the point of not doing that work
-// twice (once here, once on the worker that actually runs it) — a finer
-// tag scheme is real, separate design work, left open exactly as
-// recorded on ee#55.
-const taskRuntimeCapability = "task-runtime-v1"
-
-// taskRuntimeCapabilityFor names the capability a worker advertises when
-// it can actually run a given runtime class, e.g. "task-runtime-v1:node".
-// The protocol tag above says "I speak task-runtime/v1"; this one says
-// "and I have this adapter's runtime available" -- two separate claims,
-// because phase 4a made them genuinely separable (a host with python but
-// no node satisfies the first and only one half of the second).
-func taskRuntimeCapabilityFor(runtimeClass string) string {
-	return taskRuntimeCapability + ":" + runtimeClass
-}
-
-// taskRuntimeCapabilities returns the capability tags a task job should
-// require, given the bundle it will run.
-//
-// Capability matching is AND-superset (a worker must advertise every tag
-// a job asks for), which cannot express "python OR node". So a bundle
-// whose payloads all share one runtime class gets that class's tag; a
-// bundle offering a CHOICE of runtimes gets only the protocol tag, since
-// any task-capable worker can pick a payload it can run -- and would be
-// wrongly excluded by a tag naming a class it happens to lack.
-//
-// This deliberately does NOT resolve or pin a payload control-plane-side
-// the way ADR-033 section 4 ultimately calls for. Payload selection is
-// platform-dependent (taskbundlev2.PlatformMatches compares against the
-// resolving host's own GOOS/GOARCH), so pinning here would pin for the
-// CONTROL PLANE's platform and silently change which payload a
-// heterogeneous fleet runs. Resolution stays worker-side until workers
-// advertise their platform and the control plane can resolve against
-// the target rather than itself; this function only reads what the
-// manifest offers, and changes nothing about who decides.
-func taskRuntimeCapabilities(manifest *taskbundlev2.Manifest) []string {
-	caps := []string{taskRuntimeCapability}
-	if manifest == nil || len(manifest.Payloads) == 0 {
-		return caps
-	}
-	first := manifest.Payloads[0].Runtime
-	for _, p := range manifest.Payloads[1:] {
-		if p.Runtime != first {
-			return caps // a choice of runtimes: no single tag can describe it
-		}
-	}
-	return append(caps, taskRuntimeCapabilityFor(first))
-}
-
 // taskBundleV2Reference parses a task node's 'task_bundle' config object
 // into the digest it names. Unlike a code node (where task_bundle is one
 // of two mutually exclusive script sources), a 'task' node has no
@@ -359,6 +304,19 @@ func resolveTaskRuntime(payload *taskbundlev2.Payload) (TaskRuntime, error) {
 	rt.fullVersion, err = runtimeVersionString(rt.Path)
 	rt.Version, _, _ = strings.Cut(rt.fullVersion, "\n")
 	return rt, err
+}
+
+// TaskCapabilities returns what this machine tells a job queue about the task
+// bundles it can run: its platform, and the runtimes that it has. It starts
+// each runtime once to ask for its version.
+func TaskCapabilities() []string {
+	versions := make(map[string]string, len(supportedTaskRuntimes))
+	for _, class := range supportedTaskRuntimes {
+		if rt, err := resolveTaskRuntime(&taskbundlev2.Payload{Runtime: class}); err == nil {
+			versions[class] = rt.Version
+		}
+	}
+	return taskruntime.Offered(runtime.GOOS, runtime.GOARCH, versions)
 }
 
 // checkRunsHere returns why this machine cannot run payload, or nil: its runtime
@@ -1089,7 +1047,7 @@ func (r *Runner) dispatchTaskInstanceRemotely(ctx context.Context, node models.N
 
 // taskJobCapabilities reads the bundle's manifest to learn which runtime
 // classes it offers, so the job only goes to a worker that actually has
-// the right runtime (see taskRuntimeCapabilities).
+// the right runtime (see taskruntime.Required).
 //
 // Best-effort by design: a bundle this Runner cannot read here is NOT a
 // dispatch failure, because the worker fetches and validates the bundle
@@ -1101,21 +1059,21 @@ func (r *Runner) taskJobCapabilities(digest string) []string {
 	sb, ok := r.store.(store.TaskBundleV2Store)
 	if !ok {
 		announceFallbackOnce(fmt.Sprintf("task-job-capabilities-store:%T", r.store),
-			"task nodes: store %T cannot read task bundles, so remote task jobs carry only %q and any worker may claim one whatever runtimes it has", r.store, taskRuntimeCapability)
-		return []string{taskRuntimeCapability}
+			"task nodes: store %T cannot read task bundles, so remote task jobs carry only %q and any worker may claim one whatever runtimes it has", r.store, taskruntime.Capability)
+		return taskruntime.Required(nil)
 	}
 	archive, err := sb.GetTaskBundleV2(r.pipe.OrgID, digest)
 	if err != nil {
-		fallbackLogf("task nodes: could not read task bundle %s to tag its job with the runtimes it needs, so it carries only %q: %v", digest, taskRuntimeCapability, err)
-		return []string{taskRuntimeCapability}
+		fallbackLogf("task nodes: could not read task bundle %s to tag its job with the runtimes it needs, so it carries only %q: %v", digest, taskruntime.Capability, err)
+		return taskruntime.Required(nil)
 	}
 	manifest, err := taskbundlev2.ReadManifest(archive)
 	if err != nil {
 		announceFallbackOnce("task-job-capabilities-manifest:"+digest,
-			"task nodes: task bundle %s has no readable manifest, so its job carries only %q and any worker may claim it: %v", digest, taskRuntimeCapability, err)
-		return []string{taskRuntimeCapability}
+			"task nodes: task bundle %s has no readable manifest, so its job carries only %q and any worker may claim it: %v", digest, taskruntime.Capability, err)
+		return taskruntime.Required(nil)
 	}
-	return taskRuntimeCapabilities(manifest)
+	return taskruntime.Required(manifest)
 }
 
 // ExecuteTaskWorkOrderContext runs a task-node WorkOrder's actual work --

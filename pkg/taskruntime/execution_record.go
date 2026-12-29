@@ -23,8 +23,8 @@ type ResolvedExecutionRecord struct {
 }
 
 // ParseResolvedExecutionRecord decodes a resolved-execution-record-v1.json
-// document. Structural decoding only; see ParseWorkerCapabilities's doc
-// comment for why schema validation stays a separate, explicit step.
+// document. Structural decoding only.
+// Validating it against the schema is a separate step.
 func ParseResolvedExecutionRecord(data []byte) (*ResolvedExecutionRecord, error) {
 	var r ResolvedExecutionRecord
 	if err := json.Unmarshal(data, &r); err != nil {

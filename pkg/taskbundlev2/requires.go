@@ -50,6 +50,10 @@ func parseVersion(text string) []int {
 	return version
 }
 
+// VersionIn returns the version in what a runtime reports of itself, such as
+// "3.12.3" in "Python 3.12.3", or "".
+func VersionIn(reported string) string { return versionRE.FindString(reported) }
+
 // CheckVersion returns an error if the payload does not run on a runtime that
 // reports itself as reported, such as "Python 3.12.3".
 func (p *Payload) CheckVersion(reported string) error {
@@ -57,7 +61,7 @@ func (p *Payload) CheckVersion(reported string) error {
 	if err != nil || len(bounds) == 0 {
 		return err
 	}
-	found := versionRE.FindString(reported)
+	found := VersionIn(reported)
 	if found == "" {
 		return fmt.Errorf("requires %s %s, and the runtime here does not say its version: %q", p.Runtime, p.Requires, reported)
 	}

@@ -11,6 +11,18 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **A task goes only to a worker that can run it.** A worker says which platform it has and the version of its Python, Node or Java.
+  The job of a bundle with a range of versions or for one platform waits for a worker that fits, and one with a choice of runtimes
+  goes to a worker that has any of them. Such a job went to any worker, and failed there. Workers of an older version get jobs as
+  before. #1341. _hc12r_
+
+### Removed
+
+- `docs/schema/worker-capabilities-v1.json` and `taskruntime.Match`, which nothing used. What a worker can do is a list of tags, and
+  `taskruntime.Missing` is what decides whether they are enough for a job. #1341. _hc12r_
+
 ## [0.36.0] - 2026-12-29
 
 ### Added

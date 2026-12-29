@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -424,28 +425,19 @@ func TestValidateTaskRuntimeV1_CapabilitiesAdvertiseTheFeatures(t *testing.T) {
 	}
 }
 
-// Capability matching is AND-superset, so it cannot express "python OR
-// node". A bundle offering a CHOICE of runtimes therefore gets only the
-// protocol tag: naming either class would wrongly exclude a worker that
-// has the other one and could have run the bundle fine.
-func TestTaskRuntimeCapabilities_RuntimeChoiceGetsOnlyTheProtocolTag(t *testing.T) {
-	pythonOnly := &taskbundlev2.Manifest{Payloads: []taskbundlev2.Payload{
-		{ID: "p", Runtime: taskbundlev2.RuntimePython},
-	}}
-	if got := taskRuntimeCapabilities(pythonOnly); len(got) != 2 || got[1] != taskRuntimeCapabilityFor(taskbundlev2.RuntimePython) {
-		t.Errorf("single-runtime bundle caps = %v, want the protocol tag plus the python tag", got)
+func TestAMachineSaysWhichTaskRuntimesItHas(t *testing.T) {
+	version, err := exec.Command("node", "--version").Output()
+	if err != nil {
+		t.Skip("node is not installed")
 	}
-
-	mixed := &taskbundlev2.Manifest{Payloads: []taskbundlev2.Payload{
-		{ID: "p", Runtime: taskbundlev2.RuntimePython},
-		{ID: "n", Runtime: taskbundlev2.RuntimeNode},
-	}}
-	if got := taskRuntimeCapabilities(mixed); len(got) != 1 || got[0] != taskRuntimeCapability {
-		t.Errorf("multi-runtime bundle caps = %v, want only the bare protocol tag", got)
-	}
-
-	if got := taskRuntimeCapabilities(nil); len(got) != 1 || got[0] != taskRuntimeCapability {
-		t.Errorf("nil manifest caps = %v, want only the bare protocol tag", got)
+	caps := TaskCapabilities()
+	for _, tag := range []string{
+		"task-runtime-v1", "task-runtime-v1:node", "platform:" + runtime.GOOS + "/" + runtime.GOARCH,
+		"task-runtime-v1:node=" + strings.TrimPrefix(strings.TrimSpace(string(version)), "v"),
+	} {
+		if !slices.Contains(caps, tag) {
+			t.Errorf("no %q in %q", tag, caps)
+		}
 	}
 }
 

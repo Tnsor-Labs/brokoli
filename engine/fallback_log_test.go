@@ -8,6 +8,7 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskruntime"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
@@ -75,7 +76,7 @@ func TestTaskJobCapabilitiesAnnouncesEachFallback(t *testing.T) {
 		logged := captureFallbackLog(t)
 		r := &Runner{store: plainStore{real}, pipe: &models.Pipeline{}}
 		for range 2 {
-			if got := r.taskJobCapabilities(digest); len(got) != 1 || got[0] != taskRuntimeCapability {
+			if got := r.taskJobCapabilities(digest); len(got) != 1 || got[0] != taskruntime.Capability {
 				t.Fatalf("capabilities = %v, want only the protocol tag", got)
 			}
 		}

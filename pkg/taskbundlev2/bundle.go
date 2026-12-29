@@ -288,7 +288,7 @@ func SelectPayload(m *Manifest, check func(*Payload) error) (*Payload, error) {
 //
 // This exists for the control plane, which needs to know what runtime
 // classes a bundle offers in order to tag a dispatched job (see
-// engine.taskRuntimeCapabilities) but has no reason to pay for a full
+// taskruntime.Required) but has no reason to pay for a full
 // extraction of a bundle it is not going to run. Because it verifies
 // nothing beyond manifest well-formedness, its result must only be used
 // for decisions a later Extract re-derives safely -- never as evidence
