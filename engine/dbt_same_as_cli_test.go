@@ -158,11 +158,69 @@ func TestABuildIsWhatDBTBuildsOnTheCommandLine(t *testing.T) {
 			t.Errorf("%s: %s is recorded as %q", build.log, build.failed, got[build.failed])
 		}
 		built, expected := ours.relations(t), theirs.relations(t)
+		// What the lineage graph reads: every model and seed that was built, by
+		// the name that its relation has in the database.
+		records, err := st.GetRunProvenance(run.ID)
+		if err != nil || len(records) != 1 {
+			t.Fatalf("%s: records %+v, error %v", build.log, records, err)
+		}
+		recorded := map[string]bool{}
+		for _, relation := range records[0].Relations {
+			recorded[relation.Model] = true
+			schema, table, _ := strings.Cut(relation.Name, ".")
+			if _, ok := built[table]; !ok || schema != ours.schema {
+				t.Errorf("%s: %s is recorded as %s, and the database has no such relation", build.log, relation.Model, relation.Name)
+			}
+		}
+		for model, status := range want {
+			if done := status == string(models.AttemptStatusCompleted) && !strings.HasPrefix(model, "test."); recorded[model] != done {
+				t.Errorf("%s: %s (%s) is recorded as built: %v", build.log, model, status, recorded[model])
+			}
+		}
 		if !reflect.DeepEqual(built, expected) {
 			t.Errorf("%s: the pipeline built\n%v\nand dbt\n%v", build.log, built, expected)
 		}
 		if !strings.Contains(built["order_log"], build.log) || !strings.Contains(built["order_log"], "the first build") {
 			t.Errorf("%s: the incremental model has %q", build.log, built["order_log"])
+		}
+	}
+}
+
+// builtBy is what a run recorded that a dbt node built.
+func builtBy(t *testing.T, st *store.SQLiteStore, runID, nodeID string) []models.BuiltRelation {
+	t.Helper()
+	records, err := st.GetRunProvenance(runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range records {
+		if record.NodeID == nodeID {
+			return record.Relations
+		}
+	}
+	t.Fatalf("node %s has no record", nodeID)
+	return nil
+}
+
+// A build that passes records what it built, and a test of the same models
+// records nothing.
+func TestOnlyABuildRecordsRelations(t *testing.T) {
+	t.Parallel()
+	project := newDBTProject(t, "dbt_only_builds")
+	seed := models.BuiltRelation{Name: "dbt_only_builds.raw_orders", Model: "seed.brokoli_fixture.raw_orders"}
+	for _, c := range []struct {
+		command string
+		want    []models.BuiltRelation
+	}{{"seed", []models.BuiltRelation{seed}}, {"compile", nil}} {
+		eng, st, pipeline := dbtEngine(t, map[string]any{
+			"command": c.command, "project_dir": project.dir, "profiles_dir": project.profiles, "select": "raw_orders", "max_retries": 0.0,
+		})
+		run, err := eng.RunPipeline(pipeline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := builtBy(t, st, run.ID, "build"); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("dbt %s recorded %+v, want %+v", c.command, got, c.want)
 		}
 	}
 }

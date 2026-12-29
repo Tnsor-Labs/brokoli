@@ -56,9 +56,10 @@ func (s sqlStore) SaveNodeProvenance(p *models.NodeProvenance) error {
 		p.RecordedAt = time.Now().UTC()
 	}
 	facts, err := json.Marshal(struct {
-		Inputs []models.DatasetFact `json:"inputs,omitempty"`
-		Output *models.DatasetFact  `json:"output,omitempty"`
-	}{Inputs: p.Inputs, Output: p.Output})
+		Inputs    []models.DatasetFact   `json:"inputs,omitempty"`
+		Output    *models.DatasetFact    `json:"output,omitempty"`
+		Relations []models.BuiltRelation `json:"relations,omitempty"`
+	}{p.Inputs, p.Output, p.Relations})
 	if err != nil {
 		return fmt.Errorf("save provenance %s/%s: %w", p.RunID, p.NodeID, err)
 	}
@@ -118,12 +119,28 @@ func (s sqlStore) GetNodeProvenanceForRuns(runIDs []string) (map[string][]models
 	return byRun, nil
 }
 
+// GetRecentNodeProvenance returns the last records of some nodes of one
+// pipeline, at most limit of each, the newest first. As with
+// GetNodeProvenanceForRuns, the lineage handler reaches it by type assertion.
+func (s sqlStore) GetRecentNodeProvenance(pipelineID string, nodeIDs []string, limit int) ([]models.NodeProvenance, error) {
+	if len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	marks, args := inList(nodeIDs)
+	out, err := s.provenance(`(run_id, node_id) IN (SELECT run_id, node_id FROM (
+			SELECT p.run_id, p.node_id, ROW_NUMBER() OVER (PARTITION BY p.node_id ORDER BY p.recorded_at DESC) AS place
+			FROM run_provenance p JOIN runs r ON r.id = p.run_id
+			WHERE r.pipeline_id = ? AND p.node_id IN `+marks+`) latest
+		WHERE place <= ?) ORDER BY recorded_at DESC`, append(append([]any{pipelineID}, args...), limit)...)
+	return out, wrapStoreErr("GetRecentNodeProvenance", pipelineID, err)
+}
+
 // provenance reads the records that meet a condition.
 //
 // One this build cannot decode is left out rather than failing the whole
 // request: an unreadable node must not hide the rest of the provenance
 // somebody is looking at.
-func (s sqlStore) provenance(condition, arg string) ([]models.NodeProvenance, error) {
+func (s sqlStore) provenance(condition string, args ...any) ([]models.NodeProvenance, error) {
 	var out []models.NodeProvenance
 	err := s.each(func(row scanner) error {
 		var rec models.NodeProvenance
@@ -132,15 +149,16 @@ func (s sqlStore) provenance(condition, arg string) ([]models.NodeProvenance, er
 			return err
 		}
 		var decoded struct {
-			Inputs []models.DatasetFact `json:"inputs"`
-			Output *models.DatasetFact  `json:"output"`
+			Inputs    []models.DatasetFact   `json:"inputs"`
+			Output    *models.DatasetFact    `json:"output"`
+			Relations []models.BuiltRelation `json:"relations"`
 		}
 		if json.Unmarshal([]byte(facts), &decoded) == nil {
-			rec.Inputs, rec.Output = decoded.Inputs, decoded.Output
+			rec.Inputs, rec.Output, rec.Relations = decoded.Inputs, decoded.Output, decoded.Relations
 			out = append(out, rec)
 		}
 		return nil
-	}, `SELECT run_id, node_id, facts, recorded_at FROM run_provenance WHERE `+condition, arg)
+	}, `SELECT run_id, node_id, facts, recorded_at FROM run_provenance WHERE `+condition, args...)
 	if err != nil {
 		return nil, err
 	}

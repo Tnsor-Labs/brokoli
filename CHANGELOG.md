@@ -17,6 +17,9 @@ reconstruct from git archaeology.
   `--input` and parameters from `--param`, and writes what it returns. With `--pipeline` it checks the rows against the contract
   of the task's step, and uses the step's timeout and limits. `brokoli bundle inspect <bundle>` shows what is in a bundle, and
   which part of it this machine can run. #1339. _hc12r_
+- **The lineage graph shows what dbt built.** The tables and views of a dbt step are in it, each with the model that built it
+  and the last run that did, also when that run failed later on. A pipeline that reads one of them is connected to it.
+  #353. _hc12r_
 - **The log of a task that runs on a worker.** What the task prints, its log messages and its progress are in the run's log, as when
   the server runs it. They were thrown away. So was the output of a mapped `code` step, which is there once the server and the
   worker are both on this version. #1362. _hc12r_

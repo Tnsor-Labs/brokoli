@@ -411,7 +411,7 @@ func (a *nodeAttempt) succeed(result nodeExecutionResult, in *nodeInputs, output
 	// After the output is stored in every form: a node that returned rows in
 	// memory has a digest only once they are spilled, and its consumer
 	// records that digest.
-	r.recordNodeProvenance(node.Node, outputs, in.edges, result.output, result.outputRef)
+	r.recordNodeProvenance(node.Node, outputs, in.edges, result)
 	a.announceSuccess(result)
 	return nil
 }

@@ -271,6 +271,8 @@ type nodeExecutionResult struct {
 	// inputRead is the input of a node that was offered a table reference
 	// and could not use it, once its rows had been read.
 	inputRead *nodeInputs
+	// relations are the tables and views that a dbt step built.
+	relations []models.BuiltRelation
 	// outputSchema is what this node could say about its output columns'
 	// real types (#363). Nil is the normal answer -- most nodes cannot
 	// say, and a consumer that gets nothing infers, as it always did.

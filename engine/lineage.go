@@ -20,6 +20,9 @@ type LineageNode struct {
 	PipelineID string           `json:"pipeline_id,omitempty"` // which pipeline owns this (processing nodes only)
 	Pipeline   string           `json:"pipeline,omitempty"`    // pipeline name (processing nodes only)
 	Metadata   *LineageMetadata `json:"metadata,omitempty"`
+	// Builds are the dbt models that built a table, and the last run that each
+	// did so in, the newest first.
+	Builds []LineageBuild `json:"builds,omitempty"`
 	// ColumnsOpaque means this node cannot say which of its output
 	// columns came from which input, so no column edges are drawn
 	// through it (ADR-039).
@@ -31,6 +34,15 @@ type LineageNode struct {
 	ColumnsOpaque bool `json:"columns_opaque,omitempty"`
 	// OpaqueReason is why, in terms a reader of the graph can act on.
 	OpaqueReason string `json:"opaque_reason,omitempty"`
+}
+
+// LineageBuild is what built a table, and when it last did.
+type LineageBuild struct {
+	Model      string    `json:"model"` // dbt's unique id, as "model.shop.orders"
+	PipelineID string    `json:"pipeline_id"`
+	Pipeline   string    `json:"pipeline"`
+	RunID      string    `json:"run_id"`
+	BuiltAt    time.Time `json:"built_at"`
 }
 
 // LineageMetadata is the latest observed metadata for a dataset or processing
@@ -70,6 +82,9 @@ type LineageProfile struct {
 	// profile, when the store keeps one (ADR-039). It is what can promote a
 	// declared column edge to attested.
 	Provenance *models.NodeProvenance
+	// Recent are the last records of a dbt step, the newest first. Which
+	// tables it builds is only known from what it built.
+	Recent []models.NodeProvenance
 }
 
 // LineageEdge represents data flow between nodes through a pipeline.
@@ -209,8 +224,30 @@ func (g *lineageBuilder) addNode(p *lineagePipeline, n models.Node) string {
 	}
 	if profile, ok := g.profiles[profileKey(p.ID, n.ID)]; ok {
 		g.attachProfile(node.ID, profile)
+		g.addBuilds(p, node.ID, profile.Recent)
 	}
 	return node.ID
+}
+
+// addBuilds adds the tables that a dbt step built, each with the last run that
+// built it.
+func (g *lineageBuilder) addBuilds(p *lineagePipeline, step string, recent []models.NodeProvenance) {
+	seen := make(map[models.BuiltRelation]bool)
+	for _, record := range recent {
+		for _, relation := range record.Relations {
+			if seen[relation] {
+				continue
+			}
+			seen[relation] = true
+			table := tableAsset(relation.Name)
+			g.keep(table)
+			table = g.nodes[table.ID]
+			table.Builds = append(table.Builds, LineageBuild{Model: relation.Model, PipelineID: p.ID, Pipeline: p.Name,
+				RunID: record.RunID, BuiltAt: record.RecordedAt})
+			g.nodes[table.ID] = table
+			g.edges[LineageEdge{From: step, To: table.ID, PipelineID: p.ID, Pipeline: p.Name}] = true
+		}
+	}
 }
 
 // keep adds a node, unless an earlier pipeline brought it: what is known of an
@@ -267,6 +304,9 @@ func (g *lineageBuilder) addColumns(p *lineagePipeline, nodeID string) {
 func (g *lineageBuilder) graph() *LineageGraph {
 	out := &LineageGraph{Nodes: make([]LineageNode, 0, len(g.nodes)), Edges: make([]LineageEdge, 0, len(g.edges))}
 	for _, id := range slices.Sorted(maps.Keys(g.nodes)) {
+		slices.SortFunc(g.nodes[id].Builds, func(a, b LineageBuild) int {
+			return cmp.Or(b.BuiltAt.Compare(a.BuiltAt), cmp.Compare(a.PipelineID, b.PipelineID), cmp.Compare(a.Model, b.Model))
+		})
 		out.Nodes = append(out.Nodes, g.nodes[id])
 	}
 	out.Edges = slices.AppendSeq(out.Edges, maps.Keys(g.edges))

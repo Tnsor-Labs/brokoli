@@ -292,5 +292,42 @@ func TestProvenanceOfARun(t *testing.T) {
 		if got, err = s.GetRunProvenance(prefix + "r1"); len(got) != 1 || err != nil {
 			t.Errorf("with one that cannot be decoded: %+v, %v", got, err)
 		}
+
+		// The last records of some nodes, over the runs of one pipeline.
+		recent := func(pipeline string, nodes []string, limit int) (out []string) {
+			t.Helper()
+			records, err := s.(interface {
+				GetRecentNodeProvenance(string, []string, int) ([]models.NodeProvenance, error)
+			}).GetRecentNodeProvenance(prefix+pipeline, nodes, limit)
+			must(t, err)
+			for _, record := range records {
+				out = append(out, strings.TrimPrefix(record.RunID, prefix)+"/"+record.NodeID)
+				if record.NodeID == "dbt" && (len(record.Relations) != 1 || record.Relations[0].Name != "shop."+record.RunID || record.Relations[0].Model != "model.a") {
+					t.Errorf("relations %+v", record.Relations)
+				}
+			}
+			return out
+		}
+		for i, run := range []string{"r1", "r2", "r3", "r4"} {
+			must(t, s.SaveNodeProvenance(&models.NodeProvenance{RunID: prefix + run, NodeID: "dbt", RecordedAt: testTime.Add(time.Duration(i) * time.Minute),
+				Relations: []models.BuiltRelation{{Name: "shop." + prefix + run, Model: "model.a"}}}))
+		}
+		for _, c := range []struct {
+			pipeline string
+			nodes    []string
+			limit    int
+			want     string
+		}{
+			{"p1", []string{"dbt"}, 2, "r3/dbt r2/dbt"},
+			{"p1", []string{"dbt"}, 9, "r3/dbt r2/dbt r1/dbt"},
+			{"p1", []string{"dbt", "b"}, 1, "r3/dbt r1/b"},
+			{"p2", []string{"dbt"}, 9, "r4/dbt"},
+			{"p3", []string{"dbt"}, 9, ""},
+			{"p1", nil, 9, ""},
+		} {
+			if got := strings.Join(recent(c.pipeline, c.nodes, c.limit), " "); got != c.want {
+				t.Errorf("the last %d of %v in %s: %q, want %q", c.limit, c.nodes, c.pipeline, got, c.want)
+			}
+		}
 	})
 }
