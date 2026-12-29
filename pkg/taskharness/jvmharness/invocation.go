@@ -9,7 +9,7 @@
 // measurement rejected it -- 1.07-1.16s per launch against 0.07s
 // precompiled, on a runtime whose task nodes get a fresh child per
 // attempt (ADR-035). So this package embeds .java SOURCE, compiles it
-// ONCE per (source, JDK) pair into a cache, and launches the compiled
+// ONCE per source into a cache, and launches the compiled
 // classes thereafter.
 //
 // ADR-026 carries over unchanged: no JDK is ever downloaded. The
@@ -232,11 +232,13 @@ func sourceNames() ([]string, error) {
 // it on first use and reusing it forever after.
 //
 // cacheRoot is a host-level directory (not per-attempt): the whole point
-// is that the ~1.6s compile happens once per (harness source, JDK), not
-// once per task attempt. The key covers both, so a harness bump or a JDK
-// upgrade produces a NEW directory rather than reusing a stale one --
-// nothing is ever invalidated in place, which also means two Brokoli
-// versions can share a cache root without fighting.
+// is that the ~1.6s compile happens once per harness source, not once per
+// task attempt. The classes are for MinJavaVersion whatever compiles them,
+// because javac may be of a newer JDK than java: a host can have the runtime
+// of one version first on its PATH and the compiler of another. A harness bump
+// produces a NEW directory rather than reusing a stale one -- nothing is ever
+// invalidated in place, which also means two Brokoli versions can share a
+// cache root without fighting.
 //
 // Concurrency-safe by construction: compilation goes to a temporary
 // sibling and is published with a single rename, so a half-built
@@ -250,7 +252,7 @@ func Materialize(cacheRoot string, tc *Toolchain) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	classDir := filepath.Join(cacheRoot, fmt.Sprintf("jvmharness-%s-jdk%d", digest[:16], tc.Version))
+	classDir := filepath.Join(cacheRoot, fmt.Sprintf("jvmharness-%s-release%d", digest[:16], MinJavaVersion))
 	// A marker file, not the directory's existence: the directory can
 	// exist and be empty (an interrupted older build, a partially removed
 	// cache), and treating that as "already compiled" would launch a JVM
@@ -281,7 +283,7 @@ func Materialize(cacheRoot string, tc *Toolchain) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	args := []string{"-d", outDir}
+	args := []string{"--release", strconv.Itoa(MinJavaVersion), "-d", outDir}
 	for _, name := range names {
 		data, readErr := harnessFS.ReadFile(name)
 		if readErr != nil {
@@ -304,8 +306,8 @@ func Materialize(cacheRoot string, tc *Toolchain) (string, error) {
 
 	if err := os.Rename(outDir, classDir); err != nil {
 		// Lost a race with another worker that published the same key
-		// first. Its output is byte-identical by construction (same
-		// sources, same JDK), so using it is correct, not a fallback.
+		// first. Its output is of the same sources and for the same Java, so
+		// using it is correct, not a fallback.
 		if _, statErr := os.Stat(marker); statErr == nil {
 			return classDir, nil
 		}
