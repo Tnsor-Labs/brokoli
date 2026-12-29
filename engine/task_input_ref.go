@@ -157,7 +157,7 @@ func inputByReference(wo *extensions.InstanceWorkOrder, runID, nodeID string) (*
 		Attempt:      wo.CapabilityAttempt,
 		Capabilities: map[string]string{wo.InputRef: wo.InputCapability},
 	}
-	return &taskInput{wo.InputColumns, -1, func(ctx context.Context) iter.Seq2[common.DataRow, error] {
+	return &taskInput{wo.InputColumns, maxInlineTaskInputRows + 1, func(ctx context.Context) iter.Seq2[common.DataRow, error] {
 		return func(yield func(common.DataRow, error) bool) {
 			rc, err := store.Open(ctx, &artifact.ArtifactRef{Checksum: wo.InputRef})
 			if err != nil {

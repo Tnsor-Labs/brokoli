@@ -7,7 +7,6 @@ package engine
 // becomes the node's DataSet the same way every other node type's does.
 
 import (
-	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -357,7 +356,11 @@ func TestReadTaskResult_UnknownOutputKindIsRefusedByName(t *testing.T) {
 		"interface_digest": "`+digest+`",
 		"outputs": {"result": {"kind": "hologram"}}
 	}`)
-	_, err := readTaskResult(context.Background(), nil, "run-1", resultPath, dir, digest, nil)
+	out, err := readTaskResult(resultPath, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = (&taskAttempt{}).output(t.Context(), out, dir)
 	if err == nil || !strings.Contains(err.Error(), "hologram") {
 		t.Fatalf("expected the unrecognised kind named, got: %v", err)
 	}
@@ -374,7 +377,11 @@ func TestReadTaskResult_ArtifactWithoutABlobStoreIsRefusedByName(t *testing.T) {
 		"interface_digest": "`+digest+`",
 		"outputs": {"result": {"kind": "artifact", "path": "out.bin", "codec": "application/pdf", "size_bytes": 3, "checksum": "sha256:`+strings.Repeat("0", 64)+`"}}
 	}`)
-	_, err := readTaskResult(context.Background(), nil, "run-1", resultPath, dir, digest, nil)
+	out, err := readTaskResult(resultPath, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = (&taskAttempt{}).output(t.Context(), out, dir)
 	if err == nil || !strings.Contains(err.Error(), "no artifact blob store") {
 		t.Fatalf("err = %v, want a named refusal about the missing blob store", err)
 	}
@@ -389,7 +396,7 @@ func TestReadTaskResult_InterfaceDigestMismatchIsRefused(t *testing.T) {
 		"interface_digest": "`+other+`",
 		"outputs": {"result": {"kind": "scalar", "value": 1}}
 	}`)
-	if _, err := readTaskResult(context.Background(), nil, "run-1", resultPath, dir, digest, nil); err == nil {
+	if _, err := readTaskResult(resultPath, digest); err == nil {
 		t.Fatal("expected an interface_digest mismatch to be refused")
 	}
 }

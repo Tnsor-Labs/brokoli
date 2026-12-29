@@ -46,12 +46,18 @@ reconstruct from git archaeology.
 - **A quality check no longer reads its input into memory.** It works on a batch at a time, reads only the columns that have a
   check, and passes the stored rows on without storing them again. A `unique` check needs memory for the values it has seen,
   which is about 40 bytes each. _hc12r_
+- **A task may return as many rows as there is disk space for.** An output of 8 MB or more (`BROKOLI_STREAM_THRESHOLD_BYTES`) is
+  checked and stored a batch at a time. The server held all of it, and refused more than 64 MB or a million rows. A million
+  rows took it 720 MB and now take 67 MB, with half the processor time. The old limits stay for a task that runs on a worker.
+  #330. _hc12r_
+- **The first thousand rows of a task's input and output are all checked against its contract**, and then every tenth. In a dataset
+  of more than a thousand rows it was every tenth from the start, so a wrong row near the start was missed nine times out of ten. A
+  task whose data has such a row fails now, with the row and the field in its error. _hc12r_
 - **A task that runs too long says so.** Its error is "did not finish within its timeout of 30s". It said that the harness did
   not exit within a grace period. _hc12r_
 - **A busy server needs far less memory and time to keep the pages live.** For each step of a run it reserved room for a thousand
   changes, 587 KB for a run of ten steps, which now takes 12 KB. And at the start and end of every step it went through all the
   recent runs of all organizations to compute the same dashboard again; now it does that when a run starts or ends. _hc12r_
-
 - **The server no longer holds the input of a task.** It reads the rows from the store a batch at a time and writes them to the file
   that the task reads. A pipeline that gives a million rows to a Python task needed 1.1 GB on the server and now needs 67 MB, in
   about a quarter less time. A worker does the same, and no longer refuses an input of more than a million rows. #330. _hc12r_

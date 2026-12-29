@@ -8,7 +8,7 @@ package engine
 // queue instead of running in-process — one job per node, not a fan-out,
 // since a task node has no expansion semantics.
 //
-// executeTaskBundle is the shared core both paths call: given a resolved
+// taskStep.execute is the shared core both paths call: given a resolved
 // task_bundle digest, an org, and run parameters, fetch+extract the
 // bundle, select a payload whose runtime class this build has a
 // reference adapter for (phase 4a added the second one, node, alongside
@@ -194,7 +194,7 @@ func materializeTaskBundleV2(s store.Store, orgID, digest string) (*taskbundlev2
 // phase applies to every task attempt -- "trusted@1": the trusted
 // isolation profile (ADR-033 section 12), revision 1 of its concrete
 // resource baseline (pkg/codeexec.Resolve's limits, reused as-is per
-// executeTaskBundle). Pinned into every resolved execution record; a
+// taskStep.execute). Pinned into every resolved execution record; a
 // future revision or profile bumps this string, the same "name@revision"
 // convention ADR-033 section 4's own examples use ("standard@7").
 const executionProfile = "trusted@1"
@@ -409,46 +409,66 @@ func runtimeVersionString(binPath string) (string, error) {
 	return version, nil
 }
 
-// executeTaskBundle fetches+extracts digest, resolves (or reuses a
-// pinned) payload, and runs it as a taskAttempt. Shared by Runner.runTask
-// (local) and ExecuteTaskWorkOrderContext
-// (remote) — see this file's own doc comment. runID/nodeID identify the
-// execution lineage a resolved execution record (ADR-033 section 4) is
-// pinned against.
-func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store, orgID, runID, nodeID, instanceKey, digest string, config, nodeInterface map[string]any, runParams map[string]string, typedParams map[string]any, input *taskInput, timeoutSec int, handlers taskharness.Handlers) (*common.DataSet, error) {
-	manifest, bundleDir, err := materializeTaskBundleV2(s, orgID, digest)
+// taskStep is a step that runs a task: on this server, or on a worker that has
+// its work order.
+type taskStep struct {
+	db store.Store
+
+	// The execution that a resolved payload is pinned to (ADR-033 section 4).
+	// itemKey is that of an item of a mapped step, or "".
+	orgID, runID, nodeID, itemKey string
+
+	digest        string
+	config        map[string]any
+	nodeInterface map[string]any
+	runParams     map[string]string
+	typedParams   map[string]any
+	input         *taskInput
+	timeoutSec    int
+	handlers      taskharness.Handlers
+
+	blobs   artifact.Store // as in taskAttempt
+	outputs *nodeOutputs   // as in taskAttempt
+}
+
+// execute gets the bundle, resolves its payload or takes the one that the
+// record of this execution names, and runs it as a taskAttempt.
+func (t *taskStep) execute(ctx context.Context) (nodeExecutionResult, error) {
+	none := nodeExecutionResult{}
+	manifest, bundleDir, err := materializeTaskBundleV2(t.db, t.orgID, t.digest)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	defer os.RemoveAll(bundleDir)
 
-	recordKey := executionRecordKey(manifest, nodeID, instanceKey)
-	payload, record, err := resolveExecutionRecord(s, runID, recordKey, digest, manifest)
+	recordKey := executionRecordKey(manifest, t.nodeID, t.itemKey)
+	payload, record, err := resolveExecutionRecord(t.db, t.runID, recordKey, t.digest, manifest)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 
 	attempt := &taskAttempt{
-		digest:    digest,
+		digest:    t.digest,
 		manifest:  manifest,
 		payload:   payload,
 		bundleDir: bundleDir,
 
-		config:        config,
-		nodeInterface: nodeInterface,
+		config:        t.config,
+		nodeInterface: t.nodeInterface,
 		// A task's keyword parameters come from the pipeline's run
 		// parameters -- the same "sugar for a pipeline-level parameter"
 		// mechanism ADR-032 step 3 already established for an inferred task
 		// keyword parameter (issue #439's own step-3 scoping note), since no
 		// typed per-node parameter binding exists yet.
-		kwargs:     taskKwargs(runParams, typedParams),
-		input:      input,
-		timeoutSec: timeoutSec,
+		kwargs:     taskKwargs(t.runParams, t.typedParams),
+		input:      t.input,
+		timeoutSec: t.timeoutSec,
 
-		effectKey: effectKey(runID, nodeID, instanceKey),
-		blobs:     blobs,
-		namespace: runID,
-		handlers:  handlers,
+		effectKey: effectKey(t.runID, t.nodeID, t.itemKey),
+		blobs:     t.blobs,
+		namespace: t.runID,
+		outputs:   t.outputs,
+		handlers:  t.handlers,
 	}
 	if payload.Effects != taskbundlev2.EffectNonIdempotent {
 		return attempt.run(ctx)
@@ -456,7 +476,7 @@ func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store,
 
 	started := false
 	attempt.beforeStart = func() error {
-		if err := claimOnlyStart(s, runID, recordKey, record); err != nil {
+		if err := claimOnlyStart(t.db, t.runID, recordKey, record); err != nil {
 			return err
 		}
 		started = true
@@ -470,7 +490,7 @@ func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store,
 			err = ctx.Err()
 		}
 		if err != nil {
-			return nil, &startedOnceError{err}
+			return none, &startedOnceError{err}
 		}
 	}
 	return out, err
@@ -496,24 +516,28 @@ type taskAttempt struct {
 
 	blobs     artifact.Store // for what the task returns as a file; may be nil
 	namespace string         // in blobs
-	handlers  taskharness.Handlers
+	// outputs stores a large dataset that the task returns. Nil returns every
+	// dataset in memory, and then its size is limited.
+	outputs  *nodeOutputs
+	handlers taskharness.Handlers
 }
 
 // run runs the payload through pkg/taskharness and its runtime's reference
-// adapter, and maps the outcome into the DataSet contract that every other
-// node type returns.
-func (a *taskAttempt) run(ctx context.Context) (*common.DataSet, error) {
+// adapter, and maps the outcome into the dataset that every other node type
+// returns.
+func (a *taskAttempt) run(ctx context.Context) (nodeExecutionResult, error) {
+	none := nodeExecutionResult{}
 	// The attempt's folder, handed (with the bundle) to the user the task
 	// runs as just before it starts; see userCodeDir.
 	dir, err := newUserCodeDir(ctx, "brokoli-task-attempt-")
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	defer dir.remove()
 
 	outputStagingDir := dir.join("out")
 	if err := os.MkdirAll(outputStagingDir, 0o750); err != nil {
-		return nil, err
+		return none, err
 	}
 	resultPath := dir.join("result.json")
 	invocationPath := dir.join("invocation.json")
@@ -534,19 +558,19 @@ func (a *taskAttempt) run(ctx context.Context) (*common.DataSet, error) {
 		// the contract rather than surfacing later as a confusing error
 		// inside the task.
 		if inputPath, err = a.input.stage(ctx, dir.path, inPort); err != nil {
-			return nil, err
+			return none, err
 		}
 	}
 
 	command, err := prepareTaskHarness(a.payload, a.manifest, a.bundleDir, dir.path, invocationPath, a.kwargs, a.nodeInterface, inputPath, limits, dir.id.Enabled())
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	if err := dir.id.Own(a.bundleDir); err != nil {
-		return nil, err
+		return none, err
 	}
 	if err := dir.handOver(); err != nil {
-		return nil, err
+		return none, err
 	}
 
 	timeoutSec := a.timeoutSec
@@ -579,10 +603,10 @@ func (a *taskAttempt) run(ctx context.Context) (*common.DataSet, error) {
 	if a.beforeStart != nil {
 		// Last, so that whatever failed before this may be tried again.
 		if err := runCtx.Err(); err != nil {
-			return nil, err
+			return none, err
 		}
 		if err := a.beforeStart(); err != nil {
-			return nil, fmt.Errorf("task bundle %s: %w", a.digest, err)
+			return none, fmt.Errorf("task bundle %s: %w", a.digest, err)
 		}
 	}
 
@@ -598,7 +622,7 @@ func (a *taskAttempt) run(ctx context.Context) (*common.DataSet, error) {
 		},
 	}, a.handlers)
 	if err != nil {
-		return nil, fmt.Errorf("task bundle %s: run harness: %w", a.digest, err)
+		return none, fmt.Errorf("task bundle %s: run harness: %w", a.digest, err)
 	}
 	if failure := result.Failure; failure != nil {
 		if failure.Category == taskharness.FailureCancelled && ctx.Err() == nil {
@@ -606,15 +630,19 @@ func (a *taskAttempt) run(ctx context.Context) (*common.DataSet, error) {
 			failure.Category = taskharness.FailureDeadlineExceeded
 			failure.Message = fmt.Sprintf("the task did not finish within its timeout of %ds", timeoutSec)
 		}
-		return nil, fmt.Errorf("task bundle %s: %s: %s", a.digest, failure.Category, failure.Message)
+		return none, fmt.Errorf("task bundle %s: %s: %s", a.digest, failure.Category, failure.Message)
 	}
 
 	claimedResult, err := dir.claim(filepath.Base(resultPath))
 	if err != nil {
-		return nil, fmt.Errorf("read task result: %w", err)
+		return none, fmt.Errorf("read task result: %w", err)
 	}
 	defer os.Remove(claimedResult)
-	return readTaskResult(ctx, a.blobs, a.namespace, claimedResult, outputStagingDir, a.manifest.InterfaceDigest, a.nodeInterface)
+	out, err := readTaskResult(claimedResult, a.manifest.InterfaceDigest)
+	if err != nil {
+		return none, err
+	}
+	return a.output(ctx, out, outputStagingDir)
 }
 
 // declaredOutputMediaType is the first media type the node's output port
@@ -823,10 +851,10 @@ func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Ma
 // execution attempt (see runNodeLogic's own doc comment) -- meaningless
 // when there is no execution-attempt store, which is exactly when they
 // go unused below.
-func (r *Runner) runTask(ctx context.Context, node models.Node, input *taskInput, attempt int, execFencingGen int64) (*common.DataSet, error) {
+func (r *Runner) runTask(ctx context.Context, node models.Node, input *taskInput, outputs *nodeOutputs, attempt int, execFencingGen int64) (nodeExecutionResult, error) {
 	digest, err := taskBundleV2Reference(node.Config)
 	if err != nil {
-		return nil, err
+		return nodeExecutionResult{}, err
 	}
 
 	timeoutSec := configTimeout(node, 30)
@@ -835,9 +863,9 @@ func (r *Runner) runTask(ctx context.Context, node models.Node, input *taskInput
 	// own, which is what a worker reports to.
 	scope := itemScope(ctx)
 	if _, ok := r.store.(store.ExecutionAttemptStore); ok && r.instanceJobQueue != nil && scope == "" {
-		return r.dispatchTaskInstanceRemotely(ctx, node, digest, input, timeoutSec, attempt, "", execFencingGen)
+		return outputExecutionResult(r.dispatchTaskInstanceRemotely(ctx, node, digest, input, timeoutSec, attempt, "", execFencingGen))
 	}
-	return r.runTaskLocally(ctx, node, digest, input, timeoutSec, scope)
+	return r.runTaskLocally(ctx, node, digest, input, outputs, timeoutSec, scope)
 }
 
 // taskKwargs is a task's keyword parameters: typed when the pipeline
@@ -881,13 +909,21 @@ func (r *Runner) taskParameters() (map[string]string, map[string]any) {
 }
 
 // runTaskLocally runs a task node's bundle in this process.
-func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest string, input *taskInput, timeoutSec int, instanceKey string) (*common.DataSet, error) {
+func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest string, input *taskInput, outputs *nodeOutputs, timeoutSec int, instanceKey string) (nodeExecutionResult, error) {
 	runParams, typedParams := r.taskParameters()
 	limits := codeexec.Resolve(node.Config)
 	r.log(node.ID, models.LogLevelInfo, "task exec: bundle=%s %s", digest, limits)
 	handlers, done := r.taskHandlers(node.ID)
 	defer done()
-	return executeTaskBundle(ctx, r.store, r.taskBlobStore(), r.orgID, r.run.ID, node.ID, instanceKey, digest, node.Config, node.Interface, runParams, typedParams, input, timeoutSec, handlers)
+	step := &taskStep{
+		db:    r.store,
+		orgID: r.orgID, runID: r.run.ID, nodeID: node.ID, itemKey: instanceKey,
+		digest: digest, config: node.Config, nodeInterface: node.Interface,
+		runParams: runParams, typedParams: typedParams, input: input,
+		timeoutSec: timeoutSec, handlers: handlers,
+		blobs: r.taskBlobStore(), outputs: outputs,
+	}
+	return step.execute(ctx)
 }
 
 // taskHandlers write what a task reports and prints to the run's log. done
@@ -1141,7 +1177,16 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 		done()
 		r.flushLogs() // before the run learns that the task has ended
 	}()
-	return executeTaskBundle(ctx, s, taskOutputStore(artifacts, wo, runID, nodeID), wo.OrgID, runID, nodeID, wo.CapabilityInstance, digest, wo.Config, wo.NodeInterface, wo.RunParams, wo.TypedParams, input, wo.TimeoutSeconds, handlers)
+	step := &taskStep{
+		db:    s,
+		orgID: wo.OrgID, runID: runID, nodeID: nodeID, itemKey: wo.CapabilityInstance,
+		digest: digest, config: wo.Config, nodeInterface: wo.NodeInterface,
+		runParams: wo.RunParams, typedParams: wo.TypedParams, input: input,
+		timeoutSec: wo.TimeoutSeconds, handlers: handlers,
+		blobs: taskOutputStore(artifacts, wo, runID, nodeID),
+	}
+	result, err := step.execute(ctx)
+	return result.output, err
 }
 
 // taskOutputPort is one entry of a task-result-v1 candidate's outputs,
@@ -1160,29 +1205,12 @@ type taskOutputPort struct {
 	ItemKey   any              `json:"item_key"`
 }
 
-// readTaskResult reads and interprets a task-result-v1 candidate
-// manifest, mapping its single "result" output port into the row-shaped
-// DataSet contract every other node type returns downstream. Phase 2b
-// supports only the "scalar" output kind -- "dataset"/"artifact"/
-// "collection" kinds need a codec reader this phase does not build; a
-// task declaring one of those fails clearly rather than silently
-// mishandling it.
-//
-// nodeInterface is the task node's own ADR-032 Interface (nil when the
-// node carries none -- a hand-authored task with no SDK-inferred
-// contract), consulted to validate the harness's claimed value before
-// trusting it downstream (ADR-032 section 10, phase 3b): a task's own
-// claim that it produced valid output is not trusted uncritically. Only
-// validated when the declared output port is itself scalar-kind --
-// nothing in this codebase can produce a non-scalar candidate yet (the
-// "not yet supported" refusal above), so a declared dataset/artifact/
-// collection output has nothing here to check against and is silently
-// skipped, exactly like effectiveNodeInterface's own "absence is honest"
-// rule for a genuinely unknown case.
-func readTaskResult(ctx context.Context, blobs artifact.Store, runID, resultPath, outputStagingDir, wantInterfaceDigest string, nodeInterface map[string]any) (*common.DataSet, error) {
+// readTaskResult reads what a task said about its "result", the one output that
+// it has (task-result-v1).
+func readTaskResult(resultPath, wantInterfaceDigest string) (taskOutputPort, error) {
 	raw, err := os.ReadFile(resultPath) // #nosec G304 -- resultPath is this attempt's own worker-generated scratch path, not attacker-controlled
 	if err != nil {
-		return nil, fmt.Errorf("read task result: %w", err)
+		return taskOutputPort{}, fmt.Errorf("read task result: %w", err)
 	}
 	var candidate struct {
 		Contract        string                    `json:"contract"`
@@ -1199,7 +1227,7 @@ func readTaskResult(ctx context.Context, blobs artifact.Store, runID, resultPath
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(&candidate); err != nil {
-		return nil, fmt.Errorf("task result is not valid JSON: %w", err)
+		return taskOutputPort{}, fmt.Errorf("task result is not valid JSON: %w", err)
 	}
 	// Convert the json.Numbers UseNumber left behind into int64/float64
 	// immediately, so nothing downstream has to know this path decodes
@@ -1212,63 +1240,70 @@ func readTaskResult(ctx context.Context, blobs artifact.Store, runID, resultPath
 		candidate.Outputs[name] = normalizeTaskOutputNumbers(out)
 	}
 	if candidate.Contract != "brokoli.task-result/v1" {
-		return nil, fmt.Errorf("task result has unexpected contract %q", candidate.Contract)
+		return taskOutputPort{}, fmt.Errorf("task result has unexpected contract %q", candidate.Contract)
 	}
 	if candidate.InterfaceDigest != wantInterfaceDigest {
-		return nil, fmt.Errorf("task result interface_digest %q does not match the bundle's %q", candidate.InterfaceDigest, wantInterfaceDigest)
+		return taskOutputPort{}, fmt.Errorf("task result interface_digest %q does not match the bundle's %q", candidate.InterfaceDigest, wantInterfaceDigest)
 	}
 	out, ok := candidate.Outputs["result"]
 	if !ok {
-		return nil, fmt.Errorf("task result has no \"result\" output port")
+		return taskOutputPort{}, fmt.Errorf("task result has no \"result\" output port")
 	}
-	// A dataset output is rows the task wrote to a staging file; a
-	// scalar is one value carried inline. "artifact"/"collection" still
-	// have no reader (each needs its own reference-handling contract) and
-	// are refused by name rather than mishandled.
-	if out.Kind == "dataset" {
-		ds, err := readTaskDatasetOutput(outputStagingDir, out.Path, out.Codec, out.SizeBytes, out.Checksum)
-		if err != nil {
-			return nil, err
-		}
-		// Section 10's output half: check the rows against the declared
-		// row type before they are committed and flow downstream, the
-		// same way the scalar branch below checks a scalar. Skipped when
-		// the port declares no row shape (absence is honest).
-		if pv, ok := portValueFromInterface(nodeInterface, "outputs", "result"); ok {
-			if verr := validateTaskDatasetOutput(pv, ds); verr != nil {
-				return nil, verr
-			}
-		}
-		return ds, nil
+	return out, nil
+}
+
+// output makes what the task returned into the output of its node, once it has
+// checked it against the contract of the node's port: a task's own word that its
+// output is valid is not enough (ADR-032 section 10). A node without a contract
+// has nothing to check against.
+func (a *taskAttempt) output(ctx context.Context, out taskOutputPort, stagingDir string) (nodeExecutionResult, error) {
+	port, _ := portValueFromInterface(a.nodeInterface, "outputs", "result")
+	switch out.Kind {
+	case "dataset":
+		return a.datasetOutput(&stagedDataset{stagingDir, out.Path, out.Codec, out.SizeBytes, out.Checksum}, port)
+	case "artifact":
+		// Its bytes stay opaque: they go to the blob store and the output is
+		// the reference, in the columns that a source_api node with
+		// response="artifact" gives it.
+		return outputExecutionResult(readTaskArtifactOutput(ctx, a.blobs, a.namespace, stagingDir, out.Path, out.Codec, out.SizeBytes, out.Checksum, port))
+	case "collection":
+		return outputExecutionResult(readTaskCollectionOutput(ctx, a.blobs, a.namespace, stagingDir, out.Items, port))
+	case "scalar":
+		return outputExecutionResult(scalarOutput(out.Value, port))
+	default:
+		return nodeExecutionResult{}, fmt.Errorf("task output kind %q is not recognised (this server reads \"scalar\", \"dataset\", \"artifact\" and \"collection\")", out.Kind)
 	}
-	if out.Kind == "artifact" {
-		// An artifact's bytes stay opaque: they move into the
-		// content-addressed blob store and the node's output is the
-		// REFERENCE, in the same four-column shape a source_api node
-		// with response="artifact" already produces.
-		pv, _ := portValueFromInterface(nodeInterface, "outputs", "result")
-		return readTaskArtifactOutput(ctx, blobs, runID, outputStagingDir, out.Path, out.Codec, out.SizeBytes, out.Checksum, pv)
+}
+
+func (a *taskAttempt) datasetOutput(staged *stagedDataset, port taskinterface.PortValue) (nodeExecutionResult, error) {
+	contract := func(count int64) *rowContract {
+		return newRowContract(port, count, taskinterface.DirectionOutput, "result", ErrTaskOutputContractViolation)
 	}
-	if out.Kind == "collection" {
-		pv, _ := portValueFromInterface(nodeInterface, "outputs", "result")
-		return readTaskCollectionOutput(ctx, blobs, runID, outputStagingDir, out.Items, pv)
+	if a.outputs != nil && staged.size >= min(a.outputs.streamThreshold, maxTaskDatasetBytes) {
+		ref, err := staged.store(a.outputs, contract(-1))
+		return nodeExecutionResult{outputRef: ref}, err
 	}
-	if out.Kind != "scalar" {
-		return nil, fmt.Errorf("task output kind %q is not recognised (this server reads \"scalar\", \"dataset\", \"artifact\" and \"collection\")", out.Kind)
+	ds, err := staged.inMemory()
+	if err == nil {
+		err = contract(int64(len(ds.Rows))).checkAll(ds.Rows)
 	}
-	if pv, ok := portValueFromInterface(nodeInterface, "outputs", "result"); ok && pv.Kind == taskinterface.ValueScalar && pv.ScalarType != nil {
-		if verr := taskinterface.ValidateValue(out.Value, *pv.ScalarType, "$"); verr != nil {
+	return outputExecutionResult(ds, err)
+}
+
+func scalarOutput(value any, port taskinterface.PortValue) (*common.DataSet, error) {
+	if port.Kind == taskinterface.ValueScalar && port.ScalarType != nil {
+		if verr := taskinterface.ValidateValue(value, *port.ScalarType, "$"); verr != nil {
 			// Output ports carry no "sensitive" flag today (only
 			// ParameterDeclaration does -- see NewValidationFailure's own
 			// doc comment), so a task output is never redacted here.
-			failure := taskinterface.NewValidationFailure(taskinterface.DirectionOutput, "result", *pv.ScalarType, out.Value, verr, "$", false)
+			failure := taskinterface.NewValidationFailure(taskinterface.DirectionOutput, "result", *port.ScalarType, value, verr, "$", false)
 			// Multi-%w for the same reason the input boundary uses it
 			// (engine/task_dataset.go): errors.Is classifies the fault,
 			// errors.As reaches the structured report's own fields.
 			return nil, fmt.Errorf("%w: %w", ErrTaskOutputContractViolation, failure)
 		}
 	}
-	row := common.DataRow{"result": out.Value}
+	row := common.DataRow{"result": value}
 	if err := common.UntagBytes(row); err != nil {
 		return nil, fmt.Errorf("task output: %w", err)
 	}

@@ -16,7 +16,6 @@ import (
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
-	"github.com/Tnsor-Labs/brokoli/pkg/taskharness"
 )
 
 // JSON has no number for a NaN, and rows are written as JSON in several places.
@@ -289,7 +288,10 @@ func TestATaskWithANaNInItsInput(t *testing.T) {
 		}
 	}
 	run := func(digest string, row map[string]any) (*common.DataSet, error) {
-		return executeTaskBundle(t.Context(), e.s, nil, taskOrg, "run", "task-"+digest[7:15], "", digest, map[string]any{}, port(row), nil, nil, inputInMemory(ds), 60, taskharness.Handlers{})
+		step := &taskStep{db: e.s, orgID: taskOrg, runID: "run", nodeID: "task-" + digest[7:15], digest: digest,
+			nodeInterface: port(row), input: inputInMemory(ds), timeoutSec: 60}
+		result, err := step.execute(t.Context())
+		return result.output, err
 	}
 	for name, digest := range digests {
 		got, err := run(digest, map[string]any{"kind": "unknown"})

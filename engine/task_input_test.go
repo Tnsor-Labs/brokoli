@@ -36,7 +36,7 @@ func TestATaskGetsTheSameRowsWhereverTheyAre(t *testing.T) {
 	var content strings.Builder
 	for i := range rows {
 		city := fmt.Sprintf(`"<city %d>"`, i%7)
-		if i == sampleValidationRate+1 {
+		if i == maxFullValidationRows+1 {
 			city = "null" // which the contract refuses, in a row that is not checked
 		}
 		fmt.Fprintf(&content, `,{"id":%d,"city":%s}`, int64(9007199254740993)+int64(i), city)
