@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/fairqueue"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskruntime"
 )
 
 // ── Default implementations (open source / community edition) ──
@@ -233,7 +234,7 @@ func (q *inMemoryJobQueue) DequeueForCapabilities(advertised func() []string) (R
 		if advertised != nil {
 			available = advertised()
 		}
-		return func(job RunJob) bool { return jobCapabilitiesMatch(job.RequiredCapabilities, available) }
+		return func(job RunJob) bool { return len(taskruntime.Missing(job.RequiredCapabilities, available)) == 0 }
 	})
 }
 
@@ -255,22 +256,6 @@ func (q *inMemoryJobQueue) claim(fit func() func(RunJob) bool) (RunJob, error) {
 }
 
 func (j RunJob) tenant() string { return cmp.Or(j.Tenant, j.OrgID) }
-
-func jobCapabilitiesMatch(required, available []string) bool {
-	if len(required) == 0 {
-		return true
-	}
-	have := make(map[string]struct{}, len(available))
-	for _, capability := range available {
-		have[capability] = struct{}{}
-	}
-	for _, capability := range required {
-		if _, ok := have[capability]; !ok {
-			return false
-		}
-	}
-	return true
-}
 
 func (q *inMemoryJobQueue) Ack(jobID string) error {
 	return q.settle(jobID, false)

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskruntime"
 )
 
 // Run tests the queues that open returns, each new and empty. tenantLimit is how
@@ -30,6 +32,7 @@ func Run(t *testing.T, open func(t *testing.T, tenantLimit int) extensions.JobQu
 		"a settled job makes a place":                  {1, makesPlace},
 		"the organization stands for no tenant":        {1, organizationStands},
 		"a job goes only to a worker that can do it":   {0, goesToAbleWorker},
+		"a task goes to a worker with its runtime":     {0, goesToItsRuntime},
 		"a worker may become able while it waits":      {0, becomesAble},
 		"the same job is there once":                   {0, isThereOnce},
 		"only a claimed job is settled, and only once": {0, settlesOnce},
@@ -265,6 +268,21 @@ func goesToAbleWorker(q queue) {
 	q.nothing(q.claim("cpu", "gpu"))
 	if job := q.wait(q.claim("gpu", "big")); job.ID != "a1" {
 		q.t.Fatalf("claimed %s, want a1", job.ID)
+	}
+}
+
+func goesToItsRuntime(q queue) {
+	choice := taskruntime.Required(&taskbundlev2.Manifest{Payloads: []taskbundlev2.Payload{
+		{Runtime: "jvm", Requires: ">=21"}, {Runtime: "node", OS: "linux", Arch: "arm64"},
+	}})
+	q.enqueue(extensions.RunJob{ID: "a1", Tenant: "a", RequiredCapabilities: choice})
+	q.enqueue(extensions.RunJob{ID: "a2", Tenant: "a", RequiredCapabilities: choice})
+	q.nothing(q.claim(taskruntime.Offered("linux", "amd64", map[string]string{"node": "v24.1.0", "jvm": "17.0.2"})...))
+	for _, able := range [][]string{
+		taskruntime.Offered("linux", "arm64", map[string]string{"node": "v24.1.0"}),
+		taskruntime.Offered("linux", "amd64", map[string]string{"jvm": "21.0.2"}),
+	} {
+		q.wait(q.claim(able...))
 	}
 }
 

@@ -1,118 +1,136 @@
+// Package taskruntime decides which worker may run a task bundle, and holds the
+// record of what was run (ADR-033 sections 4 and 5).
+//
+// What a job needs and what a worker has are lists of tags, which is what every
+// job queue passes on. A worker with a tag of the same text satisfies a tag,
+// apart from the one that says which payloads a bundle has: Missing knows that a
+// worker needs to run only one of them.
 package taskruntime
 
 import (
-	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 
-	"golang.org/x/mod/semver"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
 )
 
-// Requirements is the server-derived placement predicate ADR-033
-// section 5 describes as an AND-chain (protocol, runtime+version,
-// adapter, io, isolation, resources) -- built by a caller from a
-// ResolvedExecutionRecord plus the selected bundle payload's own
-// declared requirements and the execution profile's resource policy.
-// This package does not derive Requirements itself: nothing here reads
-// a task-bundle-v2 manifest or a resolved execution record together, by
-// design -- that assembly is the "physical planning" step ADR-033
-// section 4 describes, out of scope for this rollout phase.
+const (
+	// Capability is the tag of a worker that runs task bundles.
+	Capability = "task-runtime-v1"
+
+	platformPrefix = "platform:"     // + os/arch, of a worker
+	payloadsPrefix = "task-payload:" // + class[range]@os/arch, more of them with "|", of a job
+	anyPlatform    = "any/any"
+)
+
+// ClassCapability is the tag of a worker that has the runtime class, such as
+// "task-runtime-v1:node".
+func ClassCapability(class string) string { return Capability + ":" + class }
+
+// Offered returns the tags of a worker on a platform. versions has the version
+// that each of its runtime classes reports, such as "Python 3.12.3".
+func Offered(goos, goarch string, versions map[string]string) []string {
+	if len(versions) == 0 {
+		return nil
+	}
+	tags := []string{Capability, platformPrefix + platform(goos, goarch)}
+	for class, reported := range versions {
+		tags = append(tags, ClassCapability(class))
+		if version := taskbundlev2.VersionIn(reported); version != "" {
+			tags = append(tags, ClassCapability(class)+"="+version)
+		}
+	}
+	slices.Sort(tags)
+	return tags
+}
+
+// Required returns the tags of a job that runs a bundle.
 //
-// A zero-value field means "unconstrained" for that clause -- e.g. an
-// empty RuntimeClass never checks runtime capability at all, which is
-// correct for a code-node-only worker capability document that legally
-// has no Runtimes entries.
-type Requirements struct {
-	Protocol     string
-	RuntimeClass RuntimeClass
-	// RuntimeVersion is one exact, concrete version (e.g. "3.11.9"), not
-	// a range -- range matching against a bundle payload's declared
-	// 'requires' happens before Requirements is constructed.
-	RuntimeVersion string
-	// MinAdapterVersion is an inclusive semver lower bound (e.g. "1.2.0",
-	// with or without a leading "v"). Empty means unconstrained.
-	MinAdapterVersion string
-	IOMode            IOMode
-	// Isolation names one required mechanism, checked by exact set
-	// membership against WorkerCapabilities.Isolation -- not an ordering
-	// comparison. ADR-033 section 5's own worked example writes
-	// "isolation >=process", implying some strength ordering exists, but
-	// section 12 only names trust profiles (trusted/tenant/untrusted),
-	// never a numeric rank between mechanism name strings. Inventing
-	// that ordering here would be this package asserting a policy ADR-033
-	// itself doesn't state; membership matching is the honest v1
-	// behavior until a later phase resolves trust profiles into a real
-	// mechanism-strength table.
-	Isolation      string
-	MinCPUMillis   int64
-	MinMemoryBytes int64
-}
-
-// MatchResult is Match's verdict. Reason is populated only when Matched
-// is false, naming the first AND-clause (in the order ADR-033 section
-// 5's own worked example lists them) that failed.
-type MatchResult struct {
-	Matched bool
-	Reason  string
-}
-
-func matched() MatchResult { return MatchResult{Matched: true} }
-
-func unmatched(format string, args ...any) MatchResult {
-	return MatchResult{Matched: false, Reason: fmt.Sprintf(format, args...)}
-}
-
-// Match reports whether capabilities satisfies requirements, per
-// ADR-033 section 5's placement predicate. Pure and side-effect-free:
-// it consults nothing beyond its two arguments, so it is exactly as
-// testable offline as it will be once a real worker fleet exists.
-func Match(req Requirements, caps WorkerCapabilities) MatchResult {
-	if req.Protocol != "" && !caps.HasProtocol(req.Protocol) {
-		return unmatched("worker %s does not advertise protocol %q", caps.WorkerID, req.Protocol)
+// A bundle with a choice of runtimes, or for one platform or a range of
+// versions, gets a tag with its payloads. A worker or a queue from before that
+// tag does not know it, so the other bundles go without.
+func Required(m *taskbundlev2.Manifest) []string {
+	tags := []string{Capability}
+	if m == nil || len(m.Payloads) == 0 {
+		return tags
 	}
+	plain, choice := true, false
+	payloads := make([]string, len(m.Payloads))
+	for i, p := range m.Payloads {
+		on := platform(p.OS, p.Arch)
+		payloads[i] = p.Runtime + strings.Join(strings.Fields(p.Requires), "") + "@" + on
+		plain = plain && p.Requires == "" && on == anyPlatform
+		choice = choice || p.Runtime != m.Payloads[0].Runtime
+	}
+	if !choice {
+		tags = append(tags, ClassCapability(m.Payloads[0].Runtime))
+	}
+	if choice || !plain {
+		tags = append(tags, payloadsPrefix+strings.Join(payloads, "|"))
+	}
+	return tags
+}
 
-	if req.RuntimeClass != "" {
-		rc, ok := caps.Runtime(req.RuntimeClass)
-		if !ok {
-			return unmatched("worker %s has no %q runtime capability", caps.WorkerID, req.RuntimeClass)
+// Missing returns the tags of required that a worker with the tags offered does
+// not satisfy.
+func Missing(required, offered []string) []string {
+	var missing []string
+	for _, tag := range required {
+		if slices.Contains(offered, tag) {
+			continue
 		}
-		if req.RuntimeVersion != "" && !caps.HasRuntimeVersion(req.RuntimeClass, req.RuntimeVersion) {
-			return unmatched("worker %s's %q runtime does not include version %q", caps.WorkerID, req.RuntimeClass, req.RuntimeVersion)
-		}
-		if req.MinAdapterVersion != "" {
-			if rc.Adapter == "" {
-				return unmatched("worker %s's %q runtime reports no adapter version, but >=%s is required", caps.WorkerID, req.RuntimeClass, req.MinAdapterVersion)
-			}
-			if semver.Compare(canonicalSemver(rc.Adapter), canonicalSemver(req.MinAdapterVersion)) < 0 {
-				return unmatched("worker %s's %q adapter %s is older than the required minimum %s", caps.WorkerID, req.RuntimeClass, rc.Adapter, req.MinAdapterVersion)
-			}
+		payloads, ok := strings.CutPrefix(tag, payloadsPrefix)
+		if !ok || !slices.ContainsFunc(strings.Split(payloads, "|"), func(payload string) bool { return runs(payload, offered) }) {
+			missing = append(missing, tag)
 		}
 	}
-
-	if req.IOMode != "" && !caps.HasIO(req.IOMode) {
-		return unmatched("worker %s does not support io mode %q", caps.WorkerID, req.IOMode)
-	}
-
-	if req.Isolation != "" && !caps.HasIsolation(req.Isolation) {
-		return unmatched("worker %s does not support isolation mechanism %q", caps.WorkerID, req.Isolation)
-	}
-
-	if req.MinCPUMillis > 0 && caps.Resources.CPUMillis < req.MinCPUMillis {
-		return unmatched("worker %s cpu_millis %d is below the required minimum %d", caps.WorkerID, caps.Resources.CPUMillis, req.MinCPUMillis)
-	}
-
-	if req.MinMemoryBytes > 0 && caps.Resources.MemoryBytes < req.MinMemoryBytes {
-		return unmatched("worker %s memory_bytes %d is below the required minimum %d", caps.WorkerID, caps.Resources.MemoryBytes, req.MinMemoryBytes)
-	}
-
-	return matched()
+	return missing
 }
 
-// canonicalSemver prepends "v" when absent -- ADR-033's own examples
-// write adapter versions without one (e.g. "1.2.0"), but
-// golang.org/x/mod/semver requires it.
-func canonicalSemver(v string) string {
-	if strings.HasPrefix(v, "v") {
-		return v
+// runs reports whether a worker can run a payload of a job's tag. One that does
+// not say its platform or the version of its runtime is from before those tags:
+// it gets the job, as it did then, and checks the payload itself.
+func runs(payload string, offered []string) bool {
+	runtime, on, _ := strings.Cut(payload, "@")
+	class, requires := runtime, ""
+	if i := strings.IndexAny(runtime, "<>"); i >= 0 {
+		class, requires = runtime[:i], runtime[i:]
 	}
-	return "v" + v
+	if !slices.Contains(offered, ClassCapability(class)) {
+		return false
+	}
+	if host, ok := valueOf(platformPrefix, offered); ok && !platformFits(on, host) {
+		return false
+	}
+	version, ok := valueOf(ClassCapability(class)+"=", offered)
+	return !ok || (&taskbundlev2.Payload{Runtime: class, Requires: requires}).CheckVersion(version) == nil
+}
+
+func valueOf(prefix string, tags []string) (string, bool) {
+	for _, tag := range tags {
+		if value, ok := strings.CutPrefix(tag, prefix); ok {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+// platform writes a platform so that nothing in it can be taken for a part of
+// the tag around it.
+func platform(goos, goarch string) string {
+	return url.PathEscape(orAny(goos)) + "/" + url.PathEscape(orAny(goarch))
+}
+
+func orAny(s string) string {
+	if s == "" {
+		return "any"
+	}
+	return s
+}
+
+func platformFits(payload, host string) bool {
+	payloadOS, payloadArch, _ := strings.Cut(payload, "/")
+	hostOS, hostArch, _ := strings.Cut(host, "/")
+	return (payloadOS == "any" || payloadOS == hostOS) && (payloadArch == "any" || payloadArch == hostArch)
 }

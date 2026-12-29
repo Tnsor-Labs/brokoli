@@ -1742,3 +1742,26 @@ field. `brokoli bundle jvm` writes `pure` unless `--effects` says otherwise.
 This section says that undeclared code counts as `non_idempotent`. Applying
 that to the bundles that exist would end the retries of every pipeline that
 uses one, so the default stays, and the flag's help says what it means.
+
+## Update (2026-12-29): placement with tags, not with a document
+
+Section 5 has a worker send a document with its protocols, platform, runtimes,
+isolation and resources, and a predicate over it. Phase 1 shipped the schema
+and the predicate, and nothing used them. They are removed (issue #1341).
+
+- **What a job needs and what a worker has stay lists of tags.** Every queue
+  passes them on already, and stores them with the job.
+- **A worker adds its platform and the versions of its runtimes**:
+  `platform:linux/amd64`, `task-runtime-v1:python=3.12.3`.
+- **A bundle that needs more than one runtime class of any version adds a tag
+  with its payloads**: `task-payload:python>=3.11,<3.14@any/any|jvm>=21@any/any`.
+  A worker has to run one of them. The other bundles have no such tag, because
+  a queue that compares tags as texts would never give the job away.
+- **`taskruntime.Missing` is the one place that decides.** The queue tests in
+  `extensions/queuetest` hold every queue to it.
+- **What a worker does not say is not held against it.** One from before this
+  change gets jobs as it did, and the check of the payload on the worker itself
+  stays (`taskbundlev2.SelectPayload`), with the reason in the error.
+
+Isolation, I/O modes, adapter versions and resources are not matched. No bundle
+can ask for them today, and a tag can be added for each when one does.

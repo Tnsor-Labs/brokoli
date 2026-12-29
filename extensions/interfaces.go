@@ -537,10 +537,10 @@ type ProcessLocalJobQueue interface {
 }
 
 // CapabilityJobQueue is an optional JobQueue capability: claim only a job
-// whose RequiredCapabilities are all among the worker's. advertised is called
-// each time a job is considered, not once, so a worker that gains a
-// capability while waiting (a driver installed) is offered matching jobs
-// without reconnecting. Workers fall back to Dequeue on a queue without it,
+// whose RequiredCapabilities the worker's satisfy, which taskruntime.Missing
+// decides. advertised is called each time a job is considered, not once, so a
+// worker that gains a capability while waiting (a driver installed) is offered
+// matching jobs without reconnecting. Workers fall back to Dequeue on a queue without it,
 // and return a job they cannot run with Fail.
 type CapabilityJobQueue interface {
 	DequeueForCapabilities(advertised func() []string) (RunJob, error)
@@ -636,8 +636,8 @@ type RunJob struct {
 	// without one.
 	Tenant string            `json:"tenant,omitempty"`
 	Params map[string]string `json:"params,omitempty"`
-	// RequiredCapabilities restricts delivery to workers advertising every
-	// listed capability. Empty means any eligible worker may claim the job.
+	// RequiredCapabilities restricts delivery to workers that satisfy every
+	// listed capability (see taskruntime.Missing). Empty means any worker.
 	RequiredCapabilities []string  `json:"required_capabilities,omitempty"`
 	Priority             int       `json:"priority"`
 	EnqueuedAt           time.Time `json:"enqueued_at"`
