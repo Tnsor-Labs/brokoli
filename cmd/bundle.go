@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"archive/zip"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -73,6 +75,9 @@ runtime on the classpath at run time, so pass its jar too:
 
 Every jar in the bundle is placed on the task's classpath automatically;
 the bundle root comes first, so plain class files need no extra flags.
+
+Classes compiled for a Java newer than 17 are only run on that version or a
+later one. The bundle says so, from what the class files say.
 
 --effects says what the task does besides returning its output, and so
 whether Brokoli may run it twice:
@@ -223,6 +228,10 @@ func jvmManifest(name, className, methodName, effects string, files map[string]s
 	// having.
 	sourceDigest := "sha256:" + hex.EncodeToString(contentHash.Sum(nil))
 
+	var requires string
+	if java := javaOf(className, files); java > jvmharness.MinJavaVersion {
+		requires = fmt.Sprintf(">=%d", java)
+	}
 	manifest := &taskbundlev2.Manifest{
 		Format: taskbundlev2.Format,
 		Name:   name,
@@ -234,10 +243,11 @@ func jvmManifest(name, className, methodName, effects string, files map[string]s
 		InterfaceDigest: sourceDigest,
 		SourceDigest:    sourceDigest,
 		Payloads: []taskbundlev2.Payload{{
-			ID:      "jvm-any",
-			Runtime: taskbundlev2.RuntimeJVM,
-			OS:      "any",
-			Arch:    "any",
+			ID:       "jvm-any",
+			Runtime:  taskbundlev2.RuntimeJVM,
+			Requires: requires,
+			OS:       "any",
+			Arch:     "any",
 			Entrypoint: taskbundlev2.Entrypoint{
 				Module: className,
 				Symbol: methodName,
@@ -251,6 +261,49 @@ func jvmManifest(name, className, methodName, effects string, files map[string]s
 		return nil, fmt.Errorf("describe the bundle: %w", err)
 	}
 	return manifest, nil
+}
+
+// javaOf returns the lowest Java version that loads the class of the task and the
+// class files next to it, or 0. What other jars hold is not looked at: a library
+// may have classes for a newer Java that it uses only there.
+func javaOf(className string, files map[string]string) int {
+	var java int
+	taskClass := strings.ReplaceAll(className, ".", "/") + ".class"
+	for path, body := range files {
+		if strings.HasSuffix(path, ".jar") {
+			body = readFromJar(body, taskClass)
+		}
+		java = max(java, javaOfClass(body))
+	}
+	return java
+}
+
+// javaOfClass reads the version in the header of a class file: four bytes that
+// say it is one, the minor version, and the major version, which is 65 for Java
+// 21 and goes up by one with each. It returns 0 for anything else.
+func javaOfClass(class string) int {
+	if len(class) < 8 || !strings.HasPrefix(class, "\xca\xfe\xba\xbe") {
+		return 0
+	}
+	return int(binary.BigEndian.Uint16([]byte(class[6:8]))) - 44
+}
+
+// readFromJar returns the header of a class in a jar, or "" if it has none.
+func readFromJar(jar, class string) string {
+	r, err := zip.NewReader(strings.NewReader(jar), int64(len(jar)))
+	if err != nil {
+		return ""
+	}
+	f, err := r.Open(class)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	header := make([]byte, 8)
+	if _, err := io.ReadFull(f, header); err != nil {
+		return ""
+	}
+	return string(header)
 }
 
 func init() {
