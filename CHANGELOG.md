@@ -24,6 +24,10 @@ reconstruct from git archaeology.
   the server runs it. They were thrown away. So was the output of a mapped `code` step, which is there once the server and the
   worker are both on this version. #1362. _hc12r_
 
+- **A plugin can say what is wrong with its steps before a run.** With `validates` in its node type it is asked when a pipeline is
+  validated, with all of its steps in one call. The answer of the validate endpoints has `warnings` next to `errors`.
+  _hc12r_
+
 ### Changed
 
 - **Calculations on `double precision` columns run in the database.** So do those on `numeric` columns

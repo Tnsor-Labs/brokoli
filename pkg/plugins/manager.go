@@ -293,8 +293,23 @@ func (inv *invocation) result(res *RunResult) *extensions.ExecutionResult {
 	}
 }
 
-// invocation prepares a call of the plugin that owns ctx's node type.
+// invocation prepares a call of the plugin that owns ctx's node type, to run
+// the node.
 func (m *Manager) invocation(ctx extensions.ExecutionContext) (*invocation, error) {
+	inv, err := m.call(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A source or sink has to say which of the plugin's streams it means.
+	inv.stream, _ = ctx.Config["stream"].(string)
+	if inv.stream == "" && (inv.kind == KindSource || inv.kind == KindSink) {
+		return nil, fmt.Errorf("plugin %s: %s node %q missing required 'stream' config field", inv.man.Name, inv.kind, ctx.NodeType)
+	}
+	return inv, nil
+}
+
+// call prepares any call of the plugin that owns ctx's node type.
+func (m *Manager) call(ctx extensions.ExecutionContext) (*invocation, error) {
 	man := m.resolveOnDisk(ctx.NodeType)
 	if man == nil {
 		// The engine asks CanHandle first, so this is defensive.
@@ -303,11 +318,6 @@ func (m *Manager) invocation(ctx extensions.ExecutionContext) (*invocation, erro
 	inv := &invocation{man: man, kind: kindOfNodeType(man, ctx.NodeType), cfg: Config(ctx.Config), ctx: ctx.Context, live: ctx.Log, start: time.Now()}
 	if inv.kind == "" {
 		return nil, fmt.Errorf("plugin %s: node type %q not declared in manifest", man.Name, ctx.NodeType)
-	}
-	// A source or sink has to say which of the plugin's streams it means.
-	inv.stream, _ = ctx.Config["stream"].(string)
-	if inv.stream == "" && (inv.kind == KindSource || inv.kind == KindSink) {
-		return nil, fmt.Errorf("plugin %s: %s node %q missing required 'stream' config field", man.Name, inv.kind, ctx.NodeType)
 	}
 	if inv.ctx == nil {
 		inv.ctx = context.Background()

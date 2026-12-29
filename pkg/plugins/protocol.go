@@ -102,6 +102,13 @@ const (
 	// is not run again. Its input is RunParams with a Reason. The plugin stops
 	// what it started elsewhere, and has nothing to answer.
 	CmdStop Command = "stop"
+
+	// CmdValidate says what is wrong with nodes before a pipeline runs, for
+	// the types that declare NodeTypeDecl.Validates. Its input is
+	// ValidateParams with every such node of the pipeline, and its output a
+	// MsgProblem for each thing that is wrong. The plugin does nothing else:
+	// it changes no system, and gets no connections.
+	CmdValidate Command = "validate"
 )
 
 // MessageType identifies a JSONL line emitted by a plugin.
@@ -159,6 +166,10 @@ const (
 	// after it, with no records. Only a host that sent RunInfo.CanWait knows
 	// it; an older one takes the end of the plugin for success.
 	MsgWait MessageType = "wait"
+
+	// MsgProblem is one thing that is wrong with a node, in answer to
+	// `validate`. The node would fail, or with Level LogWarn it may.
+	MsgProblem MessageType = "problem"
 )
 
 // Message is a single JSONL line on a plugin's stdout stream. The
@@ -171,14 +182,16 @@ type Message struct {
 	EmittedAt  string         `json:"emitted_at,omitempty"` // MsgRecord: ISO-8601 timestamp (optional)
 	Value      map[string]any `json:"value,omitempty"`      // MsgState: cursor value
 	Stream     *Stream        `json:"stream,omitempty"`     // MsgStream: the declared stream
-	Level      LogLevel       `json:"level,omitempty"`      // MsgLog: severity
-	Message    string         `json:"message,omitempty"`    // MsgLog, MsgError, MsgStatus, MsgWait
+	Level      LogLevel       `json:"level,omitempty"`      // MsgLog, MsgProblem: severity
+	Message    string         `json:"message,omitempty"`    // MsgLog, MsgError, MsgStatus, MsgWait, MsgProblem
 	StatusCode string         `json:"status,omitempty"`     // MsgStatus: "ok" or "error"
 	Progress   *Progress      `json:"progress,omitempty"`   // MsgProgress: the progress report
 	WorkUnit   *WorkUnit      `json:"work_unit,omitempty"`  // MsgWorkUnit: the declared unit
 
 	Seconds   float64         `json:"seconds,omitempty"` // MsgWait: how long to wait
 	WaitState json.RawMessage `json:"state,omitempty"`   // MsgWait: what to give the next run
+
+	NodeID string `json:"node_id,omitempty"` // MsgProblem: the node that has it
 
 	// line is what a decoded message was read from, while its handler runs.
 	line []byte
@@ -396,6 +409,11 @@ type RunInfo struct {
 	// CanWait says that the host takes a MsgWait. Without it the plugin has
 	// to wait in its own process.
 	CanWait bool `json:"can_wait,omitempty"`
+}
+
+// ValidateParams is the stdin payload for `validate`.
+type ValidateParams struct {
+	Nodes []extensions.NodeConfig `json:"nodes"`
 }
 
 // CheckParams is the stdin payload for `check`. Just the config; the

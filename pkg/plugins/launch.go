@@ -17,7 +17,8 @@ type Launch func(ctx context.Context, call Call) (*RunResult, error)
 // Call is one plugin command to run.
 type Call struct {
 	Manifest *Manifest
-	// Node is the node the plugin runs for: its run, attempt and type.
+	// Node is the node the plugin runs for: its run, attempt and type. For
+	// CmdValidate, which is about several nodes and no run, it has a type only.
 	Node    extensions.ExecutionContext
 	Command Command
 	// Input is the command's parameters, the first line of the plugin's

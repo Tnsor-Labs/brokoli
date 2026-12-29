@@ -12,6 +12,7 @@ import (
 	"slices"
 	"syscall"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/pkg/proctree"
 )
 
@@ -136,6 +137,10 @@ func (a *answer) take(m Message) error {
 			return nil
 		}
 		res.Wait = wait
+	case MsgProblem:
+		res.Problems = append(res.Problems, extensions.NodeProblem{
+			NodeID: m.NodeID, Message: m.Message, Warning: m.Level == LogWarn,
+		})
 	case MsgError:
 		a.err = cmp.Or(a.err, errors.New(m.Message))
 		a.runner.log(LogError, m.Message)

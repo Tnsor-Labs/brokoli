@@ -118,6 +118,33 @@ type NodeKindDeclarer interface {
 	DeclaredCapabilities(nodeType string) (caps []string, ok bool)
 }
 
+// NodeValidator is an optional interface of a NodeExecutor that can tell,
+// without running a node, whether its config would work.
+type NodeValidator interface {
+	// ValidatesNodes reports whether nodes of nodeType can be asked about.
+	ValidatesNodes(nodeType string) bool
+	// ValidateNodes returns what is wrong with nodes, which all have such a
+	// type. Problems that come with an error are not all there are.
+	ValidateNodes(ctx context.Context, nodes []NodeConfig) ([]NodeProblem, error)
+}
+
+// NodeConfig is a node to validate. References in its config, such as
+// ${param.day}, are as the pipeline has them.
+type NodeConfig struct {
+	ID     string         `json:"id"`
+	Name   string         `json:"name"`
+	Type   string         `json:"type"`
+	Config map[string]any `json:"config"`
+}
+
+// NodeProblem is what is wrong with a node.
+type NodeProblem struct {
+	NodeID  string
+	Message string
+	// Warning is a problem that the node may run with.
+	Warning bool
+}
+
 // UnitReader is an optional interface of a NodeExecutor that can read a
 // source in units instead of in one call. The engine plans the units, reads
 // each as an instance of the node, and on a retry reads only those that have

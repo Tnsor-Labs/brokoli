@@ -385,6 +385,48 @@ In a pipeline:
 plugin("Start the job", "acme_job", kind="action", config={"conn_id": "jobs", "job": "load"})
 ```
 
+#### Saying what is wrong before a run
+
+A plugin can say that a step will fail before its pipeline runs, for example because the
+job that it names does not exist. It declares `validates` in its node type:
+
+```json
+{"type": "acme_job", "kind": "action", "validates": true}
+```
+
+The server then calls it with `validate` when somebody validates a pipeline. The first and
+only line on stdin has every node of the pipeline whose type declares it:
+
+```json
+{"nodes": [{"id": "start_job", "name": "Start the job", "type": "acme_job", "config": {"job": "nightly", "day": "${param.day}"}}]}
+```
+
+The plugin writes a `problem` line for each thing that is wrong, and nothing when all is well:
+
+```python
+    elif cmd == "validate":
+        for node in json.loads(sys.stdin.readline())["nodes"]:
+            job = node["config"].get("job", "")
+            if "${" not in job and job not in KNOWN_JOBS:
+                print(json.dumps({"type": "problem", "node_id": node["id"], "message": f"there is no job {job!r}"}))
+```
+
+- A `problem` makes the pipeline invalid. With `"level": "warn"` it is a warning, for
+  something that the step may still run with.
+- References such as `${param.day}` are not filled in: their values are known in a run only.
+  Do not call one wrong.
+- The plugin gets no connections, and it should change nothing in another system.
+- All plugins of a pipeline have 30 seconds together. One that fails or takes longer gives a
+  warning, and the pipeline stays valid, since this says nothing about the pipeline.
+- Only a person who may create or edit pipelines has plugins asked. Anybody else gets a
+  warning that they were not.
+- Saving, deploying and starting a pipeline do not call `validate`, so they do not wait for it.
+  The step itself still has to check its config when it runs.
+
+The answer is in `errors` and `warnings` of `POST /api/pipelines/validate`, for a definition,
+and `GET /api/pipelines/{id}/validate`, for a saved pipeline. The tool `validate_pipeline`
+of the [MCP server](mcp.md) gives it to an agent.
+
 ### Reading a source in units
 
 A source that reads a large stream in one `read` starts over when it fails near

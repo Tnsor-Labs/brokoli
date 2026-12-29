@@ -117,6 +117,9 @@ type RunResult struct {
 	Status  string // "ok" | "error" | ""
 	Message string // human-readable status detail
 
+	// Problems is populated by `validate`.
+	Problems []extensions.NodeProblem
+
 	// Wait is the action's request to be run again later.
 	Wait *extensions.Wait
 }
@@ -306,6 +309,15 @@ func (r *Runner) Action(ctx context.Context, params RunParams, input *common.Dat
 func (r *Runner) Stop(ctx context.Context, params RunParams) error {
 	_, err := r.runWithRecords(ctx, CmdStop, params, nil)
 	return err
+}
+
+// Validate runs the `validate` command and returns what is wrong with nodes.
+func (r *Runner) Validate(ctx context.Context, nodes []extensions.NodeConfig) ([]extensions.NodeProblem, error) {
+	res, err := r.runWithRecords(ctx, CmdValidate, ValidateParams{Nodes: nodes}, nil)
+	if res == nil {
+		return nil, err
+	}
+	return res.Problems, err
 }
 
 func (r *Runner) runWithRecords(ctx context.Context, cmd Command, params any, input *common.DataSet) (*RunResult, error) {
