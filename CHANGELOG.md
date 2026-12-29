@@ -23,6 +23,12 @@ reconstruct from git archaeology.
 - `docs/schema/worker-capabilities-v1.json` and `taskruntime.Match`, which nothing used. What a worker can do is a list of tags, and
   `taskruntime.Missing` is what decides whether they are enough for a job. #1341. _hc12r_
 
+### Fixed
+
+- **Java tasks with a compiler newer than the Java that runs them.** When `java` on the server's `PATH` was version 17 and `javac` was
+  of a newer JDK, every Java task failed with `UnsupportedClassVersionError: Harness has been compiled by a more recent version`.
+  _hc12r_
+
 ## [0.36.0] - 2026-12-29
 
 ### Added

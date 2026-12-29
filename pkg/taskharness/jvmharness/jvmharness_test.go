@@ -2,7 +2,9 @@ package jvmharness
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -159,6 +161,40 @@ func TestMaterializeCompilesOnceAndReuses(t *testing.T) {
 	}
 	if warm > cold/4 {
 		t.Errorf("warm Materialize took %v against a cold %v -- it looks like it recompiled", warm, cold)
+	}
+}
+
+// The java that runs the harness may be older than the javac that compiled it: a
+// host can have a runtime of Java 17 first on its PATH, and the compiler of 25.
+func TestTheHarnessRunsOnTheOldestJavaWhateverCompiledIt(t *testing.T) {
+	tc := toolchain(t)
+	// The JDK here may be of the oldest version itself, so its arguments count too.
+	given := filepath.Join(t.TempDir(), "args")
+	javac := filepath.Join(t.TempDir(), "javac")
+	script := "#!/bin/sh\necho \"$@\" > '" + given + "'\nexec '" + tc.Javac + "' \"$@\"\n"
+	if err := os.WriteFile(javac, []byte(script), 0o700); err != nil { // #nosec G306 -- it is run
+		t.Fatal(err)
+	}
+	tc.Javac = javac
+	dir, err := Materialize(t.TempDir(), tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args, err := os.ReadFile(given); err != nil || !strings.Contains(string(args), fmt.Sprintf("--release %d ", MinJavaVersion)) {
+		t.Errorf("javac got %q, %v", args, err)
+	}
+	classes, err := filepath.Glob(filepath.Join(dir, "*.class"))
+	if err != nil || len(classes) == 0 {
+		t.Fatalf("no classes in %s: %v", dir, err)
+	}
+	for _, path := range classes {
+		class, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if java := int(binary.BigEndian.Uint16(class[6:8])) - 44; java != MinJavaVersion {
+			t.Errorf("%s is for Java %d", filepath.Base(path), java)
+		}
 	}
 }
 
