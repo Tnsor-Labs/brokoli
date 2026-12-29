@@ -8,18 +8,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/store/storetest"
 	"github.com/golang-jwt/jwt/v5"
-	_ "modernc.org/sqlite"
 )
 
+// newTestUserStore is a user store on a database of the store, as serve makes
+// one: its writers wait in line.
 func newTestUserStore(t *testing.T) *UserStore {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "auth.db")
-	db, err := sql.Open("sqlite", dbPath)
+	st, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "auth.db"))
 	if err != nil {
-		t.Fatalf("sql.Open: %v", err)
+		t.Fatal(err)
 	}
-	us, err := NewUserStore(db)
+	t.Cleanup(func() { st.Close() })
+	us, err := NewUserStore(st.RawDB().(*sql.DB))
 	if err != nil {
 		t.Fatalf("NewUserStore: %v", err)
 	}

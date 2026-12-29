@@ -43,8 +43,9 @@ const (
 	// slow transaction can commit an id lower than one already read.
 	recentMargin = 2 * time.Minute
 	matchBatch   = 500
-	sendBatch    = 20
-	sendTimeout  = 10 * time.Second
+	// sendBatch is how many deliveries are posted at once.
+	sendBatch   = 64
+	sendTimeout = 10 * time.Second
 	// retryWindow is how long a delivery is retried before it is given up.
 	retryWindow      = 24 * time.Hour
 	retryBase        = 30 * time.Second
@@ -409,14 +410,15 @@ func (d *triggerDispatcher) send(ctx context.Context) {
 		log.Printf("agent triggers: due deliveries: %v", err)
 		return
 	}
+	var posts sync.WaitGroup
 	for i := range due {
-		if ctx.Err() != nil {
-			return
-		}
-		if err := d.deliver(ctx, &due[i]); err != nil {
-			log.Printf("agent triggers: delivery %s: %v", due[i].ID, err)
-		}
+		posts.Go(func() {
+			if err := d.deliver(ctx, &due[i]); err != nil {
+				log.Printf("agent triggers: delivery %s: %v", due[i].ID, err)
+			}
+		})
 	}
+	posts.Wait()
 }
 
 // deliver makes one attempt at del. The trigger, the pipeline and what the

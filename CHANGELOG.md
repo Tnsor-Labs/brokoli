@@ -42,6 +42,9 @@ reconstruct from git archaeology.
 - **An API token that was never used has no `last_used_at`.** Its JSON said that it was used in the year 1. _hc12r_
 - **A CSV with one column keeps its empty rows.** A row whose only value was null or empty text became a blank line, which readers
   skip: of four rows written, two could come back. It is written as `""` now. _hc12r_
+- **A receiver that does not answer no longer holds up other agents' triggers.** The server posted deliveries one after another,
+  with up to 10 seconds for each, so one receiver that hung delayed those of everyone else by minutes. It posts up to 64 at the
+  same time now. _hc12r_
 - **A plugin that leaves a process behind no longer holds up its step.** When a plugin had ended, but something that it had started
   still held its output open, the step waited until its timeout and failed. It succeeds 5 seconds after the plugin now, with what
   the plugin wrote, and that process is stopped. One that does not hold the output stays, as before. _hc12r_
