@@ -398,6 +398,7 @@ func previewFromRef(outputs *nodeOutputs, ref *artifact.DatasetRef, previewRows 
 		return nil, err
 	}
 	defer closer.Close()
+	firstRows(batches, previewRows)
 	out := &common.DataSet{Columns: ref.Columns}
 	for len(out.Rows) < previewRows {
 		batch, err := batches.Next()

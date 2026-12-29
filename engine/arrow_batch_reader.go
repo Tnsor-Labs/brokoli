@@ -45,6 +45,7 @@ type ArrowBatchReader struct {
 
 	reuseRows bool
 	rows      []common.DataRow // the ones to use again
+	first     int              // see FirstRows, 0 for all
 }
 
 // NewArrowBatchReader wraps r, which must contain an Arrow IPC stream.
@@ -79,6 +80,17 @@ func reuseRows(batches DatasetBatchReader) {
 	}
 }
 
+// FirstRows is for a caller that wants the first n rows of the stream and
+// nothing after them: Next makes rows of no more than n of a batch.
+func (b *ArrowBatchReader) FirstRows(n int) { b.first = n }
+
+// firstRows is FirstRows for a reader of any format.
+func firstRows(batches DatasetBatchReader, n int) {
+	if typed, ok := batches.(interface{ FirstRows(n int) }); ok {
+		typed.FirstRows(n)
+	}
+}
+
 // Next returns the next record batch as rows, or io.EOF when the stream
 // ends.
 func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
@@ -105,11 +117,15 @@ func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
 		}
 	}
 
-	rows := make([]common.DataRow, 0, rec.NumRows())
-	for i := int64(0); i < rec.NumRows(); i++ {
-		row := b.newRow(int(i), int(rec.NumCols()))
+	wanted := int(rec.NumRows())
+	if b.first > 0 {
+		wanted = min(wanted, b.first)
+	}
+	rows := make([]common.DataRow, 0, wanted)
+	for i := range wanted {
+		row := b.newRow(i, int(rec.NumCols()))
 		for c, col := range rec.Columns() {
-			v, err := arrowValue(col, int(i))
+			v, err := arrowValue(col, i)
 			if err != nil {
 				b.err = fmt.Errorf("arrow batch decode: column %q: %w", schemaNames[c], err)
 				return nil, b.err

@@ -116,6 +116,9 @@ type NDJSONBatchReader struct {
 	keptBytes bool // written by encodeNDJSON, which marks bytes
 }
 
+// FirstRows is ArrowBatchReader.FirstRows.
+func (b *NDJSONBatchReader) FirstRows(n int) { b.batchSize = min(b.batchSize, n) }
+
 // newKeptBytesReader is NewNDJSONBatchReader for what encodeNDJSON wrote.
 func newKeptBytesReader(r io.Reader, columns []string) *NDJSONBatchReader {
 	b := NewNDJSONBatchReader(r, columns, 0)
