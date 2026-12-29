@@ -51,6 +51,10 @@ reconstruct from git archaeology.
 - **Transforms take half the time.** The engine made a row of all columns for every rule, and read it again to write the result.
   It takes only the columns that the rules read now, and copies the others as they are. With 200,000 rows of eight columns a
   rename and a filter take half as long, a calculation 40% less and an aggregate a third less. #330. _hc12r_
+- **Large joins take a fifth of the time.** The engine made a row of every input and output of a join. When both inputs are
+  stored as Arrow, it now looks only at the keys and copies the other cells from column to column. A million orders with the
+  columns of their 50,000 customers took 3.5 s and take 0.7 s. The right side takes about a quarter of the memory, so more joins
+  do without the disk. #330. _hc12r_
 - **A quality check no longer reads its input into memory.** It works on a batch at a time, reads only the columns that have a
   check, and passes the stored rows on without storing them again. A `unique` check needs memory for the values it has seen,
   which is about 40 bytes each. _hc12r_

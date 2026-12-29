@@ -17,18 +17,42 @@ import (
 // cells of those only. The other columns go from the input to the output as they
 // are, whatever name they have by then.
 
-// rowBatch is a batch of rows that do not hold all of their cells.
+// rowBatch is a batch of rows that do not hold all of their cells. A row that
+// holds none may be nil.
 type rowBatch struct {
 	*common.DataSet
-	carried map[string]arrow.Array // the columns that the rows do not hold
-	at      []int                  // the place in those that each row has
+	carried map[string]carriedCells // the columns that the rows do not hold
+}
+
+// carriedCells is a column of a rowBatch: for each row the place of its cell in
+// the array, or noCell.
+type carriedCells struct {
+	arrow.Array
+	at []int
+}
+
+// noCell is the place of a cell that is null, whatever the array has.
+const noCell = -1
+
+func (c carriedCells) value(row int) (any, error) {
+	if c.at[row] == noCell {
+		return nil, nil
+	}
+	return arrowValue(c.Array, c.at[row])
+}
+
+func (c carriedCells) allNull() bool {
+	return !slices.ContainsFunc(c.at, func(at int) bool { return at != noCell && c.IsValid(at) })
 }
 
 // from returns the batch without its first n rows.
 func (b rowBatch) from(n int) rowBatch {
-	rest := rowBatch{DataSet: &common.DataSet{Columns: b.Columns, Rows: b.Rows[n:]}, carried: b.carried}
-	if b.carried != nil {
-		rest.at = b.at[n:]
+	rest := rowBatch{
+		DataSet: &common.DataSet{Columns: b.Columns, Rows: b.Rows[n:]},
+		carried: make(map[string]carriedCells, len(b.carried)),
+	}
+	for column, cells := range b.carried {
+		rest.carried[column] = carriedCells{cells.Array, cells.at[n:]}
 	}
 	return rest
 }
@@ -36,12 +60,15 @@ func (b rowBatch) from(n int) rowBatch {
 // fill puts the cells of a carried column into the rows.
 func (b rowBatch) fill(column string) error {
 	cells := b.carried[column]
-	for i, row := range b.Rows {
-		value, err := arrowValue(cells, b.at[i])
+	for i := range b.Rows {
+		value, err := cells.value(i)
 		if err != nil {
 			return err
 		}
-		row[column] = value
+		if b.Rows[i] == nil {
+			b.Rows[i] = make(common.DataRow, len(b.Columns))
+		}
+		b.Rows[i][column] = value
 	}
 	delete(b.carried, column)
 	return nil
@@ -65,7 +92,7 @@ func (b rowBatch) arrowTypes() ([]arrow.DataType, string) {
 	types := make([]arrow.DataType, len(b.Columns))
 	for i, column := range b.Columns {
 		if cells, ok := b.carried[column]; ok {
-			if slices.ContainsFunc(b.at, cells.IsValid) {
+			if !cells.allNull() {
 				types[i] = cells.DataType()
 			}
 			continue
@@ -116,7 +143,9 @@ func appendCarried(to array.Builder, from arrow.Array, at []int) {
 func bytesAt(from interface{ ValueLen(int) int }, at []int) int {
 	n := 0
 	for _, i := range at {
-		n += from.ValueLen(i)
+		if i != noCell {
+			n += from.ValueLen(i)
+		}
 	}
 	return n
 }
@@ -129,7 +158,7 @@ func copyCells[T any](to interface {
 	Value(int) T
 }, at []int) {
 	for _, i := range at {
-		if from.IsNull(i) {
+		if i == noCell || from.IsNull(i) {
 			to.AppendNull()
 		} else {
 			to.Append(from.Value(i))
@@ -322,12 +351,11 @@ func (in *carriedInput) output(ds *common.DataSet) rowBatch {
 	if record == nil {
 		return out
 	}
-	out.carried = make(map[string]arrow.Array, len(in.fields))
-	for name, i := range in.fields {
-		out.carried[name] = record.Column(i)
-	}
 	in.at = placesOf(ds.Rows, in.all, in.at[:0])
-	out.at = in.at
+	out.carried = make(map[string]carriedCells, len(in.fields))
+	for name, i := range in.fields {
+		out.carried[name] = carriedCells{record.Column(i), in.at}
+	}
 	return out
 }
 
