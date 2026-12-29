@@ -25,14 +25,14 @@ By default the UI and API are at http://localhost:8080. If port 8080 is already 
 
 ## A connection test fails
 
-- Check the host, port and database name first. The server, or its container, must be able to reach the database, so a connection is reached from the machine that runs the Brokoli server, so check that the database accepts connections from that machine, not only from your own computer.
+- Check the host, port and database name first. The Brokoli server, or its container, must be able to reach the database, so check that the database accepts connections from that machine, not only from your own computer.
 - For PostgreSQL and MySQL, confirm that the user can connect from the server address and that the database accepts connections from outside its container or VPC.
 - For Snowflake, BigQuery and Databricks, check the account, warehouse, project and region values against the guide for that system in this directory.
 - Never paste passwords, connection strings with credentials, private keys or warehouse tokens into an issue. Remove them from logs and screenshots too.
 
 ## A pipeline run fails part way through
 
-Start with the first error in the run output, not the final summary. The run page in the web UI shows which node failed and its log, and `brokoli status` and `brokoli logs` show it from the command line. After fixing the cause, resume the run from the run page instead of starting again, so finished nodes are not run twice. To check a YAML pipeline before running it, use `brokoli test my_pipeline.yaml`. Dry run and preview are in the editor in the web UI. Note which step failed, whether the same pipeline worked before, and what changed in the source data, destination or credentials since the last successful run.
+Start with the first error in the run output, not the final summary. The run page in the web UI shows which node failed and its log. After fixing the cause, resume the run from the run page instead of starting again, so finished nodes are not run twice. To check a YAML pipeline before running it, use `brokoli test my_pipeline.yaml`. Dry run and preview are in the editor in the web UI. Note which step failed, whether the same pipeline worked before, and what changed in the source data, destination or credentials since the last successful run.
 
 ## Data lands in the wrong shape
 
