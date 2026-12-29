@@ -49,6 +49,10 @@ reconstruct from git archaeology.
   changes, 587 KB for a run of ten steps, which now takes 12 KB. And at the start and end of every step it went through all the
   recent runs of all organizations to compute the same dashboard again; now it does that when a run starts or ends. _hc12r_
 
+- **The server no longer holds the input of a task.** It reads the rows from the store a batch at a time and writes them to the file
+  that the task reads. A pipeline that gives a million rows to a Python task needed 1.1 GB on the server and now needs 67 MB, in
+  about a quarter less time. A worker does the same, and no longer refuses an input of more than a million rows. #330. _hc12r_
+
 ### Fixed
 
 - **One server that hangs no longer holds up every waiting run.** Runs that wait were looked at one after another, also those that

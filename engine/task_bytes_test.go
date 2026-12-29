@@ -96,10 +96,10 @@ func TestATaskDeclaresBytesAsBytes(t *testing.T) {
 	port := func(kind string) taskinterface.PortValue {
 		return datasetPortWithRow(t, `{"kind":"record","fields":[{"name":"v","required":true,"type":{"kind":"`+kind+`"}}]}`)
 	}
-	if err := validateTaskInputDataset(port("bytes"), ds); err != nil {
+	if err := stageTaskRows(t, port("bytes"), ds); err != nil {
 		t.Errorf("bytes: %v", err)
 	}
-	if err := validateTaskInputDataset(port("string"), ds); err == nil || !strings.Contains(err.Error(), "expected string, got bytes") {
+	if err := stageTaskRows(t, port("string"), ds); err == nil || !strings.Contains(err.Error(), "expected string, got bytes") {
 		t.Errorf("string: %v", err)
 	}
 }
@@ -133,7 +133,7 @@ func TestARemoteTaskGetsBytes(t *testing.T) {
 		node := models.Node{ID: "task", Type: models.NodeTypeTask, Interface: map[string]any{
 			"contract": "brokoli.task-interface/v1", "inputs": map[string]any{"input": port}, "outputs": map[string]any{"result": port},
 		}}
-		columns, rows, err := taskWorkOrderInput(node, input)
+		columns, rows, err := taskWorkOrderInput(t.Context(), node, inputInMemory(input))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -158,7 +158,7 @@ func TestARemoteTaskGetsBytes(t *testing.T) {
 	})
 	t.Run("in the blob store", func(t *testing.T) {
 		blobs := artifact.NewLocalDiskStore(t.TempDir())
-		digest, err := spillTaskInput(t.Context(), blobs, "run", input)
+		digest, err := spillTaskInput(t.Context(), blobs, "run", inputInMemory(input))
 		if err != nil {
 			t.Fatal(err)
 		}

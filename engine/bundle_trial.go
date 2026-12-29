@@ -61,7 +61,7 @@ func (t BundleTrial) Run(ctx context.Context) (*common.DataSet, error) {
 		config:        t.Node.Config,
 		nodeInterface: t.Node.Interface,
 		kwargs:        taskKwargs(t.Params, t.Parameters),
-		input:         t.Input,
+		input:         inputInMemory(t.Input),
 		timeoutSec:    configTimeout(t.Node, 30),
 		effectKey:     rand.Text(),
 		blobs:         t.Files,

@@ -167,10 +167,17 @@ func datasetPortWithRow(t *testing.T, rowJSON string) taskinterface.PortValue {
 	return pv
 }
 
+// stageTaskRows writes rows for a task with such a port.
+func stageTaskRows(t *testing.T, port taskinterface.PortValue, ds *common.DataSet) error {
+	t.Helper()
+	_, err := inputInMemory(ds).stage(t.Context(), t.TempDir(), port)
+	return err
+}
+
 func TestValidateTaskInputDataset_AcceptsConformingRows(t *testing.T) {
 	port := datasetPortWithRow(t, `{"kind":"record","fields":[{"name":"n","type":{"kind":"int64"},"required":true}]}`)
 	ds := &common.DataSet{Rows: []common.DataRow{{"n": float64(1)}, {"n": float64(2)}}}
-	if err := validateTaskInputDataset(port, ds); err != nil {
+	if err := stageTaskRows(t, port, ds); err != nil {
 		t.Fatalf("conforming rows rejected: %v", err)
 	}
 }
@@ -178,7 +185,7 @@ func TestValidateTaskInputDataset_AcceptsConformingRows(t *testing.T) {
 func TestValidateTaskInputDataset_RejectsAndBlamesTheInput(t *testing.T) {
 	port := datasetPortWithRow(t, `{"kind":"record","fields":[{"name":"n","type":{"kind":"int64"},"required":true}]}`)
 	ds := &common.DataSet{Rows: []common.DataRow{{"n": float64(1)}, {"n": "not-an-int"}}}
-	err := validateTaskInputDataset(port, ds)
+	err := stageTaskRows(t, port, ds)
 	if err == nil {
 		t.Fatal("a row violating the declared input type was accepted")
 	}
@@ -210,7 +217,7 @@ func TestValidateTaskInputDataset_NoDeclaredRowAcceptsAnything(t *testing.T) {
 		t.Fatal(err)
 	}
 	ds := &common.DataSet{Rows: []common.DataRow{{"anything": []any{1, "two"}}}}
-	if err := validateTaskInputDataset(port, ds); err != nil {
+	if err := stageTaskRows(t, port, ds); err != nil {
 		t.Fatalf("an undeclared row shape rejected rows: %v", err)
 	}
 }
@@ -226,7 +233,7 @@ func TestValidateTaskInputDataset_LargeInputSamplesAndReportsHonestly(t *testing
 	}
 	// Index 10 is on the sampled stride; index 11 is not.
 	rows[10] = common.DataRow{"n": "bad"}
-	err := validateTaskInputDataset(port, &common.DataSet{Rows: rows})
+	err := stageTaskRows(t, port, &common.DataSet{Rows: rows})
 	if err == nil {
 		t.Fatal("a bad row on the sampled stride was missed")
 	}
@@ -256,9 +263,9 @@ func TestValidateTaskInputDataset_SamplingIsDeterministicAcrossRetries(t *testin
 	rows[maxFullValidationRows+1] = common.DataRow{"n": "bad"}
 	ds := &common.DataSet{Rows: rows}
 
-	first := validateTaskInputDataset(port, ds)
+	first := stageTaskRows(t, port, ds)
 	for i := range 5 {
-		if got := validateTaskInputDataset(port, ds); (got == nil) != (first == nil) {
+		if got := stageTaskRows(t, port, ds); (got == nil) != (first == nil) {
 			t.Fatalf("run %d disagreed with the first: %v vs %v", i, got, first)
 		}
 	}

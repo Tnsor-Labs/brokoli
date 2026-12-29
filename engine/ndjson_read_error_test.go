@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
-	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // failsOnce reports its error to one Read and io.EOF to every later one.
@@ -78,13 +77,5 @@ func TestNDJSONBatchReaderStopsAtARowThatIsNotAnObject(t *testing.T) {
 		if ds, err := r.Next(); err == nil || !strings.Contains(err.Error(), "row 2") {
 			t.Errorf("%+v, %v; want an error naming row 2", ds, err)
 		}
-	}
-}
-
-func TestSpilledTaskInputWithoutRowsIsEmpty(t *testing.T) {
-	digest, err := spillTaskInput(t.Context(), artifact.NewLocalDiskStore(t.TempDir()), "run-1", &common.DataSet{})
-	const none = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	if err != nil || digest != none {
-		t.Errorf("digest %s, %v; want that of no bytes", digest, err)
 	}
 }

@@ -289,7 +289,7 @@ func TestATaskWithANaNInItsInput(t *testing.T) {
 		}
 	}
 	run := func(digest string, row map[string]any) (*common.DataSet, error) {
-		return executeTaskBundle(t.Context(), e.s, nil, taskOrg, "run", "task-"+digest[7:15], "", digest, map[string]any{}, port(row), nil, nil, ds, 60, taskharness.Handlers{})
+		return executeTaskBundle(t.Context(), e.s, nil, taskOrg, "run", "task-"+digest[7:15], "", digest, map[string]any{}, port(row), nil, nil, inputInMemory(ds), 60, taskharness.Handlers{})
 	}
 	for name, digest := range digests {
 		got, err := run(digest, map[string]any{"kind": "unknown"})
@@ -314,14 +314,14 @@ func TestATaskWithANaNInItsInput(t *testing.T) {
 
 	t.Run("on a worker", func(t *testing.T) {
 		var staged bytes.Buffer
-		if err := encodeTaskRows(&staged, ds); err != nil {
+		if _, err := inputInMemory(ds).encode(t.Context(), &staged, nil); err != nil {
 			t.Fatal(err)
 		}
 		byReference, err := decodeNDJSONRows(&staged)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, inline, err := taskWorkOrderInput(models.Node{Type: models.NodeTypeTask, Interface: port(map[string]any{"kind": "unknown"})}, ds)
+		_, inline, err := taskWorkOrderInput(t.Context(), models.Node{Type: models.NodeTypeTask, Interface: port(map[string]any{"kind": "unknown"})}, inputInMemory(ds))
 		if err != nil {
 			t.Fatal(err)
 		}

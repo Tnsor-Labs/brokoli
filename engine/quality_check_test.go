@@ -130,7 +130,7 @@ func qualityInput(t *testing.T, rows int, rules ...any) (*Runner, *nodeInputs, m
 func TestAQualityCheckPassesItsInputOn(t *testing.T) {
 	t.Setenv("BROKOLI_DATASET_MEMORY_BUDGET", "30000") // less than the rows take
 	r, in, node, outputs := qualityInput(t, 5000, map[string]any{"rule": "min", "column": "amount"})
-	result, err := r.runNodeStreamed(t.Context(), node, in.ref, in.schema, outputs, 0)
+	result, err := r.runNodeStreamed(t.Context(), node, in.ref, in.schema, outputs, nodeTry{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,11 +161,11 @@ func TestAQualityCheckStops(t *testing.T) {
 	r, in, node, outputs := qualityInput(t, 5000, map[string]any{"rule": "unique", "column": "id"})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := r.runNodeStreamed(ctx, node, in.ref, nil, outputs, 0); !errors.Is(err, context.Canceled) {
+	if _, err := r.runNodeStreamed(ctx, node, in.ref, nil, outputs, nodeTry{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: error %v", err)
 	}
 	t.Setenv("BROKOLI_DATASET_MEMORY_BUDGET", "30000")
-	_, err := r.runNodeStreamed(t.Context(), node, in.ref, nil, outputs, 0)
+	_, err := r.runNodeStreamed(t.Context(), node, in.ref, nil, outputs, nodeTry{})
 	if err == nil || !strings.Contains(err.Error(), "unique(id): more than 750 different keys") || !strings.Contains(err.Error(), "BROKOLI_DATASET_MEMORY_BUDGET") {
 		t.Errorf("too many values for a unique check: error %v", err)
 	}

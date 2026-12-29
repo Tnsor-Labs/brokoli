@@ -55,12 +55,12 @@ func (r *Runner) runMappedTask(ctx context.Context, node models.Node, edgeInputs
 	delete(itemNode.Config, "map")
 	storesOutput := taskNeedsOutputBlobStore(itemNode)
 	return r.fanOut(ctx, node, cfg, rows, nodeAttempt, r.sendsItems(), func(ctx context.Context, item mappedItem) (*common.DataSet, error) {
-		input := rowDataset(rows[item.index])
+		input := inputInMemory(rowDataset(rows[item.index]))
 		return r.runMappedItem(ctx, item, timeoutSec, func(ctx context.Context, fencing int64) (*common.DataSet, error) {
 			var ds *common.DataSet
 			var err error
 			if item.remote {
-				ds, err = r.dispatchTaskInstanceRemotely(itemNode, digest, input, timeoutSec, item.attempt, item.key, fencing)
+				ds, err = r.dispatchTaskInstanceRemotely(ctx, itemNode, digest, input, timeoutSec, item.attempt, item.key, fencing)
 			} else {
 				ds, err = r.runTaskLocally(ctx, itemNode, digest, input, timeoutSec, item.key)
 			}
