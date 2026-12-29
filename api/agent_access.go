@@ -17,7 +17,7 @@ import (
 //
 // It does not restate the rules. It builds the request the agent's own
 // token would make for the pipeline, with the identity token resolution
-// gives it (ResolveAgentToken, agentClaims), its organization and the
+// gives it (agentTokenClaims, agentClaims), its organization and the
 // workspace, applies RequestIdentityFunc as the middleware does, and asks
 // what every handler asks: the permissions, the organization, the
 // workspace.

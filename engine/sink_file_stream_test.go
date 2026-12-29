@@ -25,19 +25,26 @@ func sinkFixture() *common.DataSet {
 	}
 }
 
-// batchesOf turns a dataset into a puller that yields n rows at a time, so
-// a test can vary where the batch boundaries fall.
-func batchesOf(ds *common.DataSet, n int) func() (*common.DataSet, error) {
-	i := 0
-	return func() (*common.DataSet, error) {
-		if i >= len(ds.Rows) {
-			return nil, io.EOF
-		}
-		end := min(i+n, len(ds.Rows))
-		b := &common.DataSet{Columns: ds.Columns, Rows: ds.Rows[i:end]}
-		i = end
-		return b, nil
+// batchesOf reads a dataset n rows at a time, so a test can vary where the
+// batch boundaries fall.
+func batchesOf(ds *common.DataSet, n int) DatasetBatchReader {
+	return &datasetBatches{ds: ds, size: n}
+}
+
+type datasetBatches struct {
+	ds         *common.DataSet
+	read, size int
+}
+
+func (b *datasetBatches) Columns() []string { return b.ds.Columns }
+
+func (b *datasetBatches) Next() (*common.DataSet, error) {
+	from := b.read
+	if from >= len(b.ds.Rows) {
+		return nil, io.EOF
 	}
+	b.read = min(from+b.size, len(b.ds.Rows))
+	return &common.DataSet{Columns: b.ds.Columns, Rows: b.ds.Rows[from:b.read]}, nil
 }
 
 // The streamed writer must produce exactly what the buffered one produces.
@@ -45,12 +52,7 @@ func batchesOf(ds *common.DataSet, n int) func() (*common.DataSet, error) {
 // worse than a slow one.
 func TestStreamedSinkFileMatchesBufferedBytes(t *testing.T) {
 	ds := sinkFixture()
-	r := &Runner{}
-
-	wantCSV, err := r.marshalCSV(ds)
-	if err != nil {
-		t.Fatal(err)
-	}
+	wantCSV := encodingCSV(t, ds)
 	wantJSON, err := json.MarshalIndent(ds.Rows, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -89,11 +91,7 @@ func TestStreamedSinkFileMatchesBufferedBytes(t *testing.T) {
 // not a truncated or absent one.
 func TestStreamedSinkFileEmptyInput(t *testing.T) {
 	empty := &common.DataSet{Columns: []string{"a", "b"}, Rows: nil}
-	r := &Runner{}
-	wantCSV, err := r.marshalCSV(empty)
-	if err != nil {
-		t.Fatal(err)
-	}
+	wantCSV := encodingCSV(t, empty)
 	wantJSON, err := json.MarshalIndent([]common.DataRow{}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -151,12 +149,12 @@ func TestSinkFileFormatResolution(t *testing.T) {
 // writeStreamedLocal drives the streamed sink's real destination step,
 // writeFileOutput, with a local path: the bytes these tests compare are
 // the ones a run writes, not a test-only copy of the plumbing.
-func writeStreamedLocal(path, format string, columns []string, next func() (*common.DataSet, error)) (int64, int64, error) {
+func writeStreamedLocal(path, format string, columns []string, batches DatasetBatchReader) (int64, int64, error) {
 	r := &Runner{}
 	var rows int64
 	out, err := r.writeFileOutput(context.Background(), models.Node{ID: "sink", Config: map[string]any{"path": path}}, path, func(w io.Writer) error {
 		var encErr error
-		rows, encErr = encodeSinkFile(w, format, columns, next)
+		rows, encErr = encodeSinkFile(w, format, columns, batches)
 		return encErr
 	})
 	return rows, out.bytes, err

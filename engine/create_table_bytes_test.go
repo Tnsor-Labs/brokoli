@@ -2,9 +2,11 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,7 +25,8 @@ func createBackends(t *testing.T) map[string]string {
 	return backends
 }
 
-// runCreate runs a sink_db or a migrate of query that creates table.
+// runCreate runs a sink_db or a migrate of query that creates table. The run
+// may have failed.
 func runCreate(t *testing.T, kind, from, query, to, table string, extra map[string]any) *models.Run {
 	t.Helper()
 	config := map[string]any{"create_table": true, "chunk_size": 2}
@@ -35,16 +38,14 @@ func runCreate(t *testing.T, kind, from, query, to, table string, extra map[stri
 		p.Nodes = append(p.Nodes, models.Node{ID: "read", Name: "Read", Type: models.NodeTypeSourceDB, Config: map[string]any{"uri": from, "query": query}})
 		p.Edges = append(p.Edges, models.Edge{From: "read", To: "write"})
 	}
-	for k, v := range extra {
-		config[k] = v
-	}
+	maps.Copy(config, extra)
 	p.Nodes = append(p.Nodes, models.Node{ID: "write", Name: "Write", Type: models.NodeType(kind), Config: config})
 	eng, st := newExecCtxTestEngine(t)
 	if err := st.CreatePipeline(p); err != nil {
 		t.Fatal(err)
 	}
 	run, err := eng.RunPipeline(p.ID)
-	if err != nil {
+	if run == nil {
 		t.Fatal(err)
 	}
 	return run
@@ -59,13 +60,13 @@ func TestCreatedTableHoldsBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The first are text too, so that a table made for them alone would not do.
-	values := append(textBytes[:len(textBytes):len(textBytes)], binaryBytes...)
+	values := append(slices.Clip(textBytes), binaryBytes...)
 	want := map[int64]any{-1: nil}
 	if _, err := src.Exec("INSERT INTO src VALUES (-1, x'6b', NULL)"); err != nil {
 		t.Fatal(err)
 	}
 	for i, v := range values {
-		if _, err := src.Exec("INSERT INTO src VALUES (?, ?, ?)", i, []byte(fmt.Sprintf("\xff%d", i)), []byte(v)); err != nil {
+		if _, err := src.Exec("INSERT INTO src VALUES (?, ?, ?)", i, fmt.Appendf(nil, "\xff%d", i), []byte(v)); err != nil {
 			t.Fatal(err)
 		}
 		want[int64(i)] = v
@@ -180,5 +181,35 @@ func TestMigrateWithoutRowsCreatesNoTableOfGuesses(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// table_engine also counts where the types are inferred from the values.
+func TestMigrateCreatesTheTableWithItsEngine(t *testing.T) {
+	uri := os.Getenv("BROKOLI_TEST_CLICKHOUSE_URL")
+	if uri == "" {
+		t.Skip("BROKOLI_TEST_CLICKHOUSE_URL not set")
+	}
+	source := "sqlite://" + filepath.Join(t.TempDir(), "source.db")
+	if _, err := openFor(t, source).Exec("CREATE TABLE src (id INTEGER PRIMARY KEY); INSERT INTO src VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bulk := range []string{"true", "false"} {
+		t.Setenv("BROKOLI_SINK_COPY", bulk)
+		db := openFor(t, uri)
+		_, _ = db.Exec("DROP TABLE IF EXISTS created_engine")
+		run := runCreate(t, "migrate", source, "SELECT id FROM src", uri, "created_engine",
+			map[string]any{"mode": "append", "table_engine": "ReplacingMergeTree ORDER BY id"})
+		if run.Status != models.RunStatusSuccess {
+			t.Fatalf("the run failed: %s", run.Error)
+		}
+		var engine string
+		if err := db.QueryRow("SELECT engine FROM system.tables WHERE database = currentDatabase() AND name = 'created_engine'").Scan(&engine); err != nil {
+			t.Fatal(err)
+		}
+		if engine != "ReplacingMergeTree" {
+			t.Errorf("with bulk=%s the engine is %s", bulk, engine)
+		}
+		_, _ = db.Exec("DROP TABLE created_engine")
 	}
 }

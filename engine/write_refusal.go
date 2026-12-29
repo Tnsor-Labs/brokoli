@@ -20,9 +20,6 @@ func (r *WriteRefusal) Error() string { return r.Reason.Error() }
 
 func (r *WriteRefusal) Unwrap() error { return r.Reason }
 
-var errOracleWrite = errors.New("Oracle connections are read-only in this build: " +
-	"source_db and migrate sources can read from Oracle, but sink_db and migrate cannot write to it yet")
-
 var errBigQueryUpsert = errors.New("BigQuery does not support upsert in this build: a merge bills a scan of the whole " +
 	"table on every write. Append or overwrite instead")
 
@@ -50,13 +47,7 @@ var errClickHouseUpsert = errors.New(
 // Snowflake has earned no write at all yet, and every mode is refused by
 // name (errSnowflakeWrite says why).
 //
-// Oracle has earned reads only, so every write to it is refused by name,
-// whatever the mode. The shared statement writer would produce SQL Oracle
-// rejects or misreads: multi-row VALUES (only 23ai accepts it), TEXT and
-// BOOLEAN columns (only 23ai has BOOLEAN), and unquoted-versus-quoted case
-// folding that sends a quoted lowercase name to a different table than the
-// one an Oracle user sees. Overwrite would be worse than refused: TRUNCATE
-// commits in Oracle, so a failed load would leave the table emptied.
+// Oracle takes every mode, from the array writer alone (writeBatchesToOracle).
 //
 // BigQuery loads replace or append. Upsert would be a MERGE, which bills a
 // scan of the whole target table on every write (ADR-042).
@@ -80,7 +71,10 @@ func RefuseUnearnedWrite(uri, mode string) error {
 	case "snowflake":
 		return &WriteRefusal{Database: "snowflake", Reason: errSnowflakeWrite}
 	case "oracle":
-		return &WriteRefusal{Database: "oracle", Reason: errOracleWrite}
+		if strings.EqualFold(strings.TrimSpace(mode), ModeUpsert) {
+			return nil
+		}
+		return refuseMode("Oracle", mode, nil)
 	case "clickhouse":
 		return refuseMode("ClickHouse", mode, &WriteRefusal{Database: "clickhouse", Reason: errClickHouseUpsert})
 	default:

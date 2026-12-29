@@ -402,11 +402,11 @@ func (us *UserStore) RevokeAgentToken(agentID, tokenID string) error {
 // every request.
 const lastUsedEvery = time.Minute
 
-// ResolveAgentToken returns the claims for an agent token, or false when
+// agentTokenClaims returns the claims for an agent token, or errAgentToken when
 // it is not a live token of an enabled agent whose owner still exists.
-func (us *UserStore) ResolveAgentToken(token string) (*jwt.MapClaims, bool) {
-	if !AgentIdentitiesEnabled || !strings.HasPrefix(token, AgentTokenPrefix) {
-		return nil, false
+func (us *UserStore) agentTokenClaims(token string) (*jwt.MapClaims, error) {
+	if !AgentIdentitiesEnabled {
+		return nil, errAgentToken
 	}
 	var tokenID, tokenName, expires, revoked, used string
 	var behalf int
@@ -421,17 +421,17 @@ func (us *UserStore) ResolveAgentToken(token string) (*jwt.MapClaims, bool) {
 		WHERE t.token_hash = ?`), hashAgentToken(token)).Scan(&tokenID, &tokenName, &expires, &revoked, &used, &behalf,
 		&agentID, &agentName, &agentRole, &ownerID, &disabled, &ownerName, &ownerDisplay, &ownerRole, &ownerKind, &ownerDisabled)
 	if err != nil {
-		return nil, false
+		return nil, refusedOr(err, errAgentToken)
 	}
 	now := time.Now().UTC()
 	exp, err := time.Parse(time.RFC3339, expires)
 	switch {
 	case err != nil || !now.Before(exp):
-		return nil, false
+		return nil, errAgentToken
 	case revoked != "" || disabled != "":
-		return nil, false
+		return nil, errAgentToken
 	case !ownerName.Valid || ownerKind.String != UserKindPerson || ownerDisabled.String != "":
-		return nil, false // the person answering for it is gone
+		return nil, errAgentToken // the person answering for it is gone
 	}
 	if last := parseStoredTime(used); last == nil || now.Sub(*last) >= lastUsedEvery {
 		_, _ = us.db.Exec(us.q(`UPDATE agent_tokens SET last_used_at = ? WHERE id = ?`), now.Format(time.RFC3339), tokenID)
@@ -447,7 +447,7 @@ func (us *UserStore) ResolveAgentToken(token string) (*jwt.MapClaims, bool) {
 		}
 		claims["on_behalf_of"] = name
 	}
-	return &claims, true
+	return &claims, nil
 }
 
 // agentClaims is who an agent is, for any credential that acts as it.

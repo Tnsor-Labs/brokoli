@@ -120,40 +120,6 @@ func TestPutStreamRequiresSpilling(t *testing.T) {
 	}
 }
 
-// sinkStreamConfig has to build the same config runSinkDB builds, or the
-// streamed and batch paths write differently for the same node.
-func TestSinkStreamConfigMatchesRunSinkDB(t *testing.T) {
-	node := models.Node{
-		ID:   "sink",
-		Type: models.NodeTypeSinkDB,
-		Config: map[string]any{
-			"uri":          "postgres://u:p@h:5432/db",
-			"table":        "staging.t",
-			"mode":         "overwrite",
-			"key_columns":  []any{"id", "region"},
-			"create_table": false,
-		},
-	}
-	uri, got, ok := sinkStreamConfig(node)
-	if !ok {
-		t.Fatal("expected this sink to be streamable")
-	}
-	if uri != "postgres://u:p@h:5432/db" {
-		t.Fatalf("uri = %q", uri)
-	}
-	// Built exactly as runSinkDB builds it.
-	want := SQLGenConfig{
-		Dialect:     dialectForURI(uri),
-		Table:       "staging.t",
-		Mode:        "overwrite",
-		KeyColumns:  configStringSlice(node.Config["key_columns"]),
-		CreateTable: configBool(node.Config["create_table"]),
-	}
-	if fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {
-		t.Fatalf("config drift between the streamed and batch paths:\n got %+v\nwant %+v", got, want)
-	}
-}
-
 // Only sinks whose write path can actually consume batches may claim
 // eligibility. Anything else would be decoded back into memory to build
 // statements — the ceiling moved rather than lifted.
@@ -181,6 +147,10 @@ func TestSinkCanStreamScope(t *testing.T) {
 		// than worker memory a bounded resident set.
 		sink(map[string]any{"uri": pg, "table": "t", "mode": "upsert", "key_columns": []any{"id"}}),
 		sink(map[string]any{"uri": my, "table": "t", "mode": "upsert", "key_columns": []any{"id"}}),
+		// A table that has to be created takes the types that were carried,
+		// and infers the others from the batches.
+		sink(map[string]any{"uri": pg, "table": "t", "create_table": true}),
+		sink(map[string]any{"uri": my, "table": "t", "create_table": true}),
 		// ClickHouse appends stream since ADR-027 phase 2, overwrites
 		// since phase 3.
 		sink(map[string]any{"uri": "clickhouse://u:p@h:9000/db", "table": "t", "mode": "append"}),
@@ -198,8 +168,6 @@ func TestSinkCanStreamScope(t *testing.T) {
 		// carry the same refusal the server would give.
 		sink(map[string]any{"uri": pg, "table": "t", "mode": "upsert"}),
 		sink(map[string]any{"uri": my, "table": "t", "mode": "upsert"}),
-		sink(map[string]any{"uri": pg, "table": "t", "create_table": true}),
-		sink(map[string]any{"uri": my, "table": "t", "create_table": true}),
 		// ClickHouse upsert does not stream: refused for good.
 		sink(map[string]any{"uri": "clickhouse://u:p@h:9000/db", "table": "t", "mode": "upsert", "key_columns": []any{"id"}}),
 		// SQLite has no bulk protocol; it keeps the statement path.

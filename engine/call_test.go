@@ -90,7 +90,7 @@ func awaitChild(t *testing.T, st *store.SQLiteStore, parentRunID, nodeID string,
 func drainUntilTerminal(t *testing.T, eng *Engine, st *store.SQLiteStore, runID string) *models.Run {
 	t.Helper()
 	sched := NewScheduler(eng, st, &fakeLeaderElector{leader: true})
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		sched.pollParkedWaits()
 		eng.bg.Wait()

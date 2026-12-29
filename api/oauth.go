@@ -27,6 +27,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -221,7 +222,7 @@ func (us *UserStore) redeemOAuthCode(code, clientID, redirectURI, verifier strin
 	h := oauthHash(code)
 	if err := us.db.QueryRow(us.q(`SELECT client_id, user_id, agent_id, redirect_uri, challenge, scope, expires_at, used FROM oauth_codes WHERE code_hash = ?`), h).
 		Scan(&cClient, &cUser, &agentID, &cRedirect, &challenge, &scope, &expires, &used); err != nil {
-		return "", "", "", errOAuthGrant
+		return "", "", "", refusedOr(err, errOAuthGrant)
 	}
 	// Spent whatever happens next: a code is good for one attempt.
 	res, err := us.db.Exec(us.q(`UPDATE oauth_codes SET used = 1 WHERE code_hash = ? AND used = 0`), h)
@@ -283,19 +284,16 @@ func (us *UserStore) refreshOAuthGrant(refresh, clientID string) (*OAuthTokens, 
 	var id, gClient, userID, agentID, scope, expires, revoked string
 	if err := us.db.QueryRow(us.q(`SELECT id, client_id, user_id, agent_id, scope, refresh_expires_at, revoked_at FROM oauth_grants WHERE refresh_hash = ?`),
 		oauthHash(refresh)).Scan(&id, &gClient, &userID, &agentID, &scope, &expires, &revoked); err != nil {
-		return nil, errOAuthGrant
+		return nil, refusedOr(err, errOAuthGrant)
 	}
 	exp, _ := time.Parse(time.RFC3339, expires)
 	if revoked != "" || gClient != clientID || !time.Now().UTC().Before(exp) {
 		return nil, errOAuthGrant
 	}
-	if _, ok := us.oauthPerson(userID); !ok {
+	if _, _, err := us.oauthIdentity(userID, agentID); errors.Is(err, errNotOAuthUser) {
 		return nil, errOAuthGrant
-	}
-	if agentID != "" {
-		if _, ok := us.oauthAgent(agentID, userID); !ok {
-			return nil, errOAuthGrant
-		}
+	} else if err != nil {
+		return nil, err
 	}
 	access, next, err := newOAuthPair()
 	if err != nil {
@@ -325,60 +323,69 @@ func (us *UserStore) RevokeOAuthToken(token string) {
 
 // oauthPerson is the person a grant acts as, while they are an enabled
 // person.
-func (us *UserStore) oauthPerson(userID string) (*User, bool) {
+func (us *UserStore) oauthPerson(userID string) (*User, error) {
+	var u User
 	var kind, disabled string
-	if err := us.db.QueryRow(us.q(`SELECT kind, disabled_at FROM users WHERE id = ?`), userID).Scan(&kind, &disabled); err != nil {
-		return nil, false
+	if err := us.db.QueryRow(us.q(`SELECT id, username, display_name, email, role, kind, disabled_at FROM users WHERE id = ?`), userID).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &kind, &disabled); err != nil {
+		return nil, refusedOr(err, errNotOAuthUser)
 	}
 	if kind != UserKindPerson || disabled != "" {
-		return nil, false
+		return nil, errNotOAuthUser
 	}
-	u, err := us.GetUserByID(userID)
-	if err != nil || u == nil {
-		return nil, false
-	}
-	return u, true
+	return &u, nil
 }
 
-// oauthAgent is the agent a grant acts as, while it is enabled and still
-// owned by the person who approved the grant.
-func (us *UserStore) oauthAgent(agentID, ownerID string) (*Agent, bool) {
+// oauthAgent is the agent a grant acts as, while it is an enabled agent of
+// the person who approved it.
+func (us *UserStore) oauthAgent(agentID, ownerID string) (*Agent, error) {
 	if !AgentIdentitiesEnabled {
-		return nil, false
+		return nil, errNotOAuthUser
 	}
 	a, err := us.GetAgent(agentID)
-	if err != nil || a.Disabled || a.OwnerID != ownerID {
-		return nil, false
+	switch {
+	case errors.Is(err, ErrAgentNotFound):
+		return nil, errNotOAuthUser
+	case err != nil:
+		return nil, refusedOr(err, errNotOAuthUser)
+	case a.Disabled || a.OwnerID != ownerID:
+		return nil, errNotOAuthUser
 	}
-	return a, true
+	return a, nil
 }
 
-// ResolveOAuthToken returns the claims for a live OAuth access token: the
+// oauthIdentity is who a grant acts as: the person who approved it, and the
+// agent of theirs they chose, if any. The error is errNotOAuthUser when one of
+// them may no longer sign in.
+func (us *UserStore) oauthIdentity(userID, agentID string) (*User, *Agent, error) {
+	person, err := us.oauthPerson(userID)
+	if err != nil || agentID == "" {
+		return person, nil, err
+	}
+	agent, err := us.oauthAgent(agentID, userID)
+	return person, agent, err
+}
+
+// oauthTokenClaims returns the claims for a live OAuth access token: the
 // person who approved the grant, or the agent of theirs they chose, as
 // they are now.
-func (us *UserStore) ResolveOAuthToken(token string) (*jwt.MapClaims, bool) {
-	if !strings.HasPrefix(token, OAuthAccessTokenPrefix) {
-		return nil, false
-	}
+func (us *UserStore) oauthTokenClaims(token string) (*jwt.MapClaims, error) {
 	var id, clientID, userID, agentID, expires, revoked, used string
 	if err := us.db.QueryRow(us.q(`SELECT id, client_id, user_id, agent_id, access_expires_at, revoked_at, last_used_at FROM oauth_grants WHERE access_hash = ?`),
 		oauthHash(token)).Scan(&id, &clientID, &userID, &agentID, &expires, &revoked, &used); err != nil {
-		return nil, false
+		return nil, refusedOr(err, errAccessToken)
 	}
 	exp, err := time.Parse(time.RFC3339, expires)
 	now := time.Now().UTC()
 	if err != nil || revoked != "" || !now.Before(exp) {
-		return nil, false
+		return nil, errAccessToken
 	}
-	u, ok := us.oauthPerson(userID)
-	if !ok {
-		return nil, false
+	u, agent, err := us.oauthIdentity(userID, agentID)
+	if errors.Is(err, errNotOAuthUser) {
+		return nil, errAccessToken
 	}
-	var agent *Agent
-	if agentID != "" {
-		if agent, ok = us.oauthAgent(agentID, userID); !ok {
-			return nil, false
-		}
+	if err != nil {
+		return nil, err
 	}
 	if last := parseStoredTime(used); last == nil || now.Sub(*last) >= lastUsedEvery {
 		_, _ = us.db.Exec(us.q(`UPDATE oauth_grants SET last_used_at = ? WHERE id = ?`), now.Format(time.RFC3339), id)
@@ -391,7 +398,7 @@ func (us *UserStore) ResolveOAuthToken(token string) (*jwt.MapClaims, bool) {
 		claims["oauth_client_id"] = clientID
 		claims["oauth_grant_id"] = id
 		claims["token_name"] = "oauth:" + clientID
-		return &claims, true
+		return &claims, nil
 	}
 	claims := jwt.MapClaims{
 		"sub":             u.ID,
@@ -412,7 +419,7 @@ func (us *UserStore) ResolveOAuthToken(token string) (*jwt.MapClaims, bool) {
 			claims["org_id"] = orgID
 		}
 	}
-	return &claims, true
+	return &claims, nil
 }
 
 // --- the endpoints
@@ -601,15 +608,15 @@ func oauthDecide(us *UserStore) http.HandlerFunc {
 			writeJSON(w, http.StatusOK, map[string]string{"redirect": redirectWith(req.RedirectURI, map[string]string{"error": "access_denied", "state": req.State})})
 			return
 		}
-		if _, ok := us.oauthPerson(userID); !ok {
-			writeError(w, http.StatusForbidden, "only a person's account can approve a connection")
+		if _, err := us.oauthPerson(userID); err != nil {
+			refuseApproval(w, err, "only a person's account can approve a connection")
 			return
 		}
 		identity := map[string]any{"client": c.Name, "redirect_uri": req.RedirectURI}
 		if body.AgentID != "" {
-			a, ok := us.oauthAgent(body.AgentID, userID)
-			if !ok {
-				writeError(w, http.StatusForbidden, "the connection can act only as you or an enabled agent you own")
+			a, err := us.oauthAgent(body.AgentID, userID)
+			if err != nil {
+				refuseApproval(w, err, "the connection can act only as you or an enabled agent you own")
 				return
 			}
 			identity["agent"] = a.Name
@@ -659,7 +666,10 @@ func oauthToken(us *UserStore) http.HandlerFunc {
 			return
 		}
 		clientID := r.PostForm.Get("client_id")
-		if _, err := us.OAuthClientByID(clientID); err != nil {
+		if _, err := us.OAuthClientByID(clientID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			oauthError(w, http.StatusInternalServerError, "server_error", "could not look up the client")
+			return
+		} else if err != nil {
 			oauthError(w, http.StatusUnauthorized, "invalid_client", "unknown client_id")
 			return
 		}
@@ -694,6 +704,15 @@ func oauthToken(us *UserStore) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, tokens)
 	}
+}
+
+// refuseApproval says why a connection cannot be approved.
+func refuseApproval(w http.ResponseWriter, err error, refusal string) {
+	if errors.Is(err, errSessionUnavailable) {
+		refuseForOutage(w, err)
+		return
+	}
+	writeError(w, http.StatusForbidden, refusal)
 }
 
 func oauthRevoke(us *UserStore) http.HandlerFunc {

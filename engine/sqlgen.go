@@ -40,10 +40,10 @@ type SQLGenConfig struct {
 	CreateTable bool     `json:"create_table"`
 	Mode        string   `json:"mode"`        // append (default), overwrite, upsert
 	KeyColumns  []string `json:"key_columns"` // conflict target for upsert
-	// DedupPolicy decides which staged row wins when several share a key in
-	// one upsert batch: "" or "latest" keeps the last (last-write-wins, the
-	// default), "first" keeps the earliest, "fail" stops the run instead of
-	// collapsing them. Only the upsert (postgres) path reads it.
+	// DedupPolicy decides which row wins when several rows of an upsert share
+	// a key: "" or "latest" keeps the last (last-write-wins, the default),
+	// "first" keeps the earliest, "fail" stops the run instead of collapsing
+	// them. An upsert that cannot apply it fails (see dedup).
 	DedupPolicy string `json:"dedup_policy,omitempty"`
 	// Partitioned marks an upsert whose ranges are proven disjoint by the
 	// migration planner. Postgres can then avoid serializing writers with a
@@ -125,7 +125,7 @@ type SQLGenConfig struct {
 }
 
 // GenerateSQL produces SQL statements from a DataSet. The statements are
-// meant to run as one transaction (ExecuteSQL splits on ";"), so overwrite's
+// meant to run as one transaction (ExecuteSQLContext splits on ";"), so overwrite's
 // clear-then-insert is atomic.
 func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 	if len(ds.Columns) == 0 {
@@ -177,6 +177,15 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 		return "", fmt.Errorf("unsupported write mode %q: expected append, overwrite, or upsert", cfg.Mode)
 	}
 
+	if mode == ModeUpsert {
+		// Each statement sees only its own rows, and the last one wins.
+		if policy, err := cfg.dedup(); err != nil {
+			return "", err
+		} else if policy != dedupLatest {
+			return "", fmt.Errorf("an upsert into %s that runs as statements keeps the last row of a key, and cannot apply dedup_policy %q", cfg.Dialect, policy)
+		}
+	}
+
 	d := getDialect(cfg.Dialect)
 	d.emptyStringAsNull = cfg.EmptyStringAsNull
 	d.binaryColumns = cfg.BinaryColumns
@@ -186,7 +195,7 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 	var sb strings.Builder
 
 	if cfg.CreateTable {
-		columns, err := createdColumns(d, cfg, ds)
+		columns, err := createdColumns(d, cfg, ds.Columns, typesFromRows(ds.Rows))
 		if err != nil {
 			return "", err
 		}
@@ -224,6 +233,23 @@ func GenerateSQL(cfg SQLGenConfig, ds *common.DataSet) (string, error) {
 	return sb.String(), nil
 }
 
+const (
+	dedupLatest = "latest"
+	dedupFirst  = "first"
+	dedupFail   = "fail"
+)
+
+// dedup is the DedupPolicy of an upsert, spelled as one of the constants.
+func (cfg SQLGenConfig) dedup() (string, error) {
+	switch policy := strings.ToLower(strings.TrimSpace(cfg.DedupPolicy)); policy {
+	case "":
+		return dedupLatest, nil
+	case dedupLatest, dedupFirst, dedupFail:
+		return policy, nil
+	}
+	return "", fmt.Errorf("unsupported dedup_policy %q: expected latest, first or fail", cfg.DedupPolicy)
+}
+
 // validateIdentifiers checks the names that statements for columns contain.
 func (cfg SQLGenConfig) validateIdentifiers(columns []string) error {
 	for _, id := range append([]string{cfg.Table}, columns...) {
@@ -241,6 +267,14 @@ func (cfg SQLGenConfig) validateIdentifiers(columns []string) error {
 
 // --- Type inference ---
 
+// A typeSource gives the types of columns that nothing but their values can
+// tell.
+type typeSource func(columns []string) (map[string]string, error)
+
+func typesFromRows(rows []common.DataRow) typeSource {
+	return func(columns []string) (map[string]string, error) { return inferTypes(columns, rows), nil }
+}
+
 func inferTypes(columns []string, rows []common.DataRow) map[string]string {
 	types := make(map[string]string, len(columns))
 	for _, col := range columns {
@@ -249,55 +283,65 @@ func inferTypes(columns []string, rows []common.DataRow) map[string]string {
 	return types
 }
 
-// inferColumnType returns a type that holds every value of the column in rows.
-// A type that only fits most of them creates a table which refuses the rest.
 func inferColumnType(col string, rows []common.DataRow) string {
-	var intCount, floatCount, boolCount, dateCount, bytesCount, total int
+	var seen seenValues
+	for _, row := range rows {
+		seen.add(row[col])
+	}
+	return seen.columnType()
+}
+
+// seenValues counts the kinds of values in a column.
+type seenValues struct {
+	ints, floats, bools, dates, bytes, total int
 	// wide records that at least one integer does not fit in 32 bits.
 	// Without it the column was declared INTEGER, which every dialect
 	// renders as a 32-bit type, so a table created from a bigint column
 	// could not hold its own rows: the script generated cleanly and
 	// failed on load with "integer out of range" (#547).
-	var wide bool
+	wide bool
+}
 
-	for _, row := range rows {
-		val, ok := row[col]
-		if !ok || val == nil {
-			continue
-		}
-		total++
-		switch kind, n := inferKind(val); kind {
-		case kindInt:
-			intCount++
-			if n > math.MaxInt32 || n < math.MinInt32 {
-				wide = true
-			}
-		case kindFloat:
-			floatCount++
-		case kindBool:
-			boolCount++
-		case kindDate:
-			dateCount++
-		case kindBytes:
-			bytesCount++
-		}
+func (s *seenValues) add(val any) {
+	if val == nil {
+		return
 	}
+	s.total++
+	switch kind, n := inferKind(val); kind {
+	case kindInt:
+		s.ints++
+		if n > math.MaxInt32 || n < math.MinInt32 {
+			s.wide = true
+		}
+	case kindFloat:
+		s.floats++
+	case kindBool:
+		s.bools++
+	case kindDate:
+		s.dates++
+	case kindBytes:
+		s.bytes++
+	}
+}
 
-	switch total {
+// columnType returns a type that holds every value. A type that only fits most
+// of them creates a table which refuses the rest.
+func (s *seenValues) columnType() string {
+	switch s.total {
 	case 0:
 		return "TEXT"
-	case intCount:
-		if wide {
+	case s.ints:
+		if s.wide {
 			return "BIGINT"
 		}
 		return "INTEGER"
-	case intCount + floatCount:
+	case s.ints + s.floats:
 		return "FLOAT"
-	case boolCount:
+	case s.bools:
 		return "BOOLEAN"
-	case dateCount:
+	case s.dates:
 		return "TIMESTAMP"
-	case bytesCount:
+	case s.bytes:
 		return "BINARY"
 	}
 	return "TEXT"
@@ -475,6 +519,10 @@ type dialect struct {
 	// binaryColumns is SQLGenConfig.BinaryColumns.
 	binaryColumns map[string]bool
 
+	// booleanColumns are the ones where the text true or false is written as a
+	// boolean, because the database does not read the text as one.
+	booleanColumns map[string]bool
+
 	// createTableSuffix is what this dialect requires after the column
 	// list of a CREATE TABLE. Empty for every backend but ClickHouse,
 	// whose language has no default: a table must declare an ENGINE, and
@@ -486,6 +534,8 @@ type dialect struct {
 	createIfNotExists bool
 	// keyTextType and keyBinaryType: see dbdialect.WriteSyntax.
 	keyTextType, keyBinaryType string
+	// upperCaseNames and emptyIsNull: see dbdialect.WriteSyntax.
+	upperCaseNames, emptyIsNull bool
 }
 
 func getDialect(name string) dialect {
@@ -522,6 +572,7 @@ func getDialect(name string) dialect {
 		typeMap: ws.TypeMap, tsLayout: ws.TSLayout, tsUTC: ws.TSUTC,
 		backslashEscapes: ws.BackslashEscapes, createTableSuffix: ws.CreateTableSuffix,
 		createIfNotExists: ws.CreateIfNotExists, keyTextType: ws.KeyTextType, keyBinaryType: ws.KeyBinaryType,
+		upperCaseNames: ws.UpperCaseNames, emptyIsNull: ws.EmptyIsNull,
 	}
 }
 
@@ -540,20 +591,53 @@ func (d dialect) quoteIdent(s string) string {
 	// names read from the source query's result, which nothing validates.
 	parts := strings.Split(s, ".")
 	for i, part := range parts {
-		if d.quoteChar == "[" {
-			parts[i] = "[" + strings.ReplaceAll(part, "]", "]]") + "]"
-		} else {
-			parts[i] = d.quoteChar + strings.ReplaceAll(part, d.quoteChar, d.quoteChar+d.quoteChar) + d.quoteChar
-		}
+		parts[i] = d.quotePart(part)
 	}
 	return strings.Join(parts, ".")
+}
+
+func (d dialect) quoteIdents(names []string) []string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = d.quoteIdent(name)
+	}
+	return quoted
+}
+
+// quotePart quotes one name, whatever is in it.
+func (d dialect) quotePart(name string) string {
+	if d.quoteChar == "[" {
+		return "[" + strings.ReplaceAll(name, "]", "]]") + "]"
+	}
+	return d.quoteChar + strings.ReplaceAll(name, d.quoteChar, d.quoteChar+d.quoteChar) + d.quoteChar
+}
+
+// namesOf are the names that something called name in a node can have in the
+// database, the likeliest first. Where a name without quotes is upper case,
+// "orders" is ORDERS, unless someone did quote it.
+func (d dialect) namesOf(name string) []string {
+	if upper := strings.ToUpper(name); d.upperCaseNames && upper != name {
+		return []string{name, upper}
+	}
+	return []string{name}
+}
+
+// createdName is the name that something new gets for a name in a node: the
+// one that a person finds without writing quotes.
+func (d dialect) createdName(name string) string {
+	if d.upperCaseNames && !strings.ContainsFunc(name, func(r rune) bool {
+		return r != '.' && r != '_' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+	}) {
+		return strings.ToUpper(name)
+	}
+	return name
 }
 
 // identifierBreakoutChars are the characters that let an identifier break
 // out of quoteIdent's wrapping into the surrounding SQL text: every
 // dialect's own quote character (so this list is dialect-independent --
 // an identifier destined for one dialect can't smuggle another dialect's
-// quote char through either), plus the statement terminator ExecuteSQL
+// quote char through either), plus the statement terminator ExecuteSQLContext
 // splits generated SQL text on (engine/database.go), which a naive split
 // doesn't understand quoting well enough to skip over even inside an
 // otherwise-safely-quoted identifier.
@@ -712,7 +796,7 @@ func (d dialect) timeText(t time.Time) string {
 // statement is guarded with OBJECT_ID instead; a backend the generator
 // knows nothing about gets the plain form.
 func (d dialect) createTableHead(table string) string {
-	q := d.quoteIdent(table)
+	q := d.quoteIdent(d.createdName(table))
 	switch {
 	case d.createIfNotExists:
 		return "CREATE TABLE IF NOT EXISTS " + q
@@ -745,14 +829,14 @@ func (d dialect) createTableFrom(head string, columns []columnDef, keyColumns []
 	for _, c := range columns {
 		if slices.Contains(keyColumns, c.name) {
 			switch {
-			case c.sqlType == "TEXT" && d.keyTextType != "":
+			case d.keyTextType != "" && c.sqlType == d.typeMap["TEXT"]:
 				c.sqlType = d.keyTextType
 			case d.keyBinaryType != "" && isBinaryType(c.sqlType):
 				c.sqlType = d.keyBinaryType
 			}
 		}
-		line := "  " + d.quoteIdent(c.name) + " " + c.sqlType
-		if c.notNull {
+		line := "  " + d.quoteIdent(d.createdName(c.name)) + " " + c.sqlType
+		if c.notNull && !(d.emptyIsNull && holdsEmpty(c.sqlType)) {
 			line += " NOT NULL"
 		}
 		lines = append(lines, line)
@@ -760,11 +844,18 @@ func (d dialect) createTableFrom(head string, columns []columnDef, keyColumns []
 	if len(keyColumns) > 0 {
 		quoted := make([]string, len(keyColumns))
 		for i, k := range keyColumns {
-			quoted[i] = d.quoteIdent(k)
+			quoted[i] = d.quoteIdent(d.createdName(k))
 		}
 		lines = append(lines, "  PRIMARY KEY ("+strings.Join(quoted, ", ")+")")
 	}
 	return head + " (\n" + strings.Join(lines, ",\n") + "\n)" + d.createTableSuffix + d.terminator
+}
+
+// holdsEmpty reports whether a column of an Oracle type can be given an empty
+// text or no bytes. Oracle stores both as NULL, so NOT NULL would refuse a
+// value that the source has.
+func holdsEmpty(sqlType string) bool {
+	return strings.HasPrefix(sqlType, "VARCHAR2") || strings.HasPrefix(sqlType, "RAW") || strings.HasSuffix(sqlType, "LOB")
 }
 
 func (d dialect) insertBatch(table string, columns []string, rows []common.DataRow) string {
@@ -786,6 +877,8 @@ func (d dialect) insertBatch(table string, columns []string, rows []common.DataR
 		for j, col := range columns {
 			b, ok := row[col].(common.Binary)
 			switch {
+			case d.booleanColumns[col]:
+				vals[j] = d.formatValue(textAsBool(row[col]))
 			case !ok || !d.binaryColumns[col]:
 				vals[j] = d.formatValue(row[col])
 			case d.name == "postgres":
@@ -954,30 +1047,21 @@ func (d dialect) upsertStageDDL(table string) []string {
 	return nil
 }
 
-// upsertDedupSQL renders the last-write-wins delete: every staged row that
-// shares its key with a later one goes. Postgres only -- MySQL's merge
-// applies the rule by processing order instead, because MySQL cannot
-// reference a temp table twice in one statement (ERROR 1137).
+// upsertDedupSQL deletes the staged rows that the policy does not keep: those
+// with a later row of the same key, or with an earlier one for "first".
+// Postgres only -- MySQL's merge applies the rule by processing order instead,
+// because MySQL cannot reference a temp table twice in one statement (ERROR
+// 1137).
 //
 // NULL keys are deliberately not deduplicated: NULL never equals NULL, so
 // the target's unique index does not collide such rows either, and they
 // all insert -- the same outcome the statement path had.
-func (d dialect) upsertDedupSQL(keyCols []string) string {
-	return d.upsertDedupSQLPolicy(keyCols, "")
-}
-
-// upsertDedupSQLPolicy renders the dedup delete for a dedup policy. "latest"
-// (default, empty) keeps the last-written row of a key; "first" keeps the
-// earliest. The comparison direction is the only difference: keep-latest
-// deletes any row with a smaller seq than another of its key, keep-first
-// deletes any row with a larger seq. "fail" is handled before dedup (the
-// caller counts duplicates and stops), so it renders the keep-latest form.
-func (d dialect) upsertDedupSQLPolicy(keyCols []string, policy string) string {
+func (d dialect) upsertDedupSQL(keyCols []string, policy string) string {
 	conds := make([]string, 0, len(keyCols)+1)
 	for _, k := range keyCols {
 		conds = append(conds, "a."+d.quoteIdent(k)+" = b."+d.quoteIdent(k))
 	}
-	if strings.EqualFold(strings.TrimSpace(policy), "first") {
+	if policy == dedupFirst {
 		conds = append(conds, "a.__brokoli_seq > b.__brokoli_seq")
 	} else {
 		conds = append(conds, "a.__brokoli_seq < b.__brokoli_seq")
@@ -986,17 +1070,12 @@ func (d dialect) upsertDedupSQLPolicy(keyCols []string, policy string) string {
 	return "DELETE FROM " + stage + " a USING " + stage + " b WHERE " + strings.Join(conds, " AND ")
 }
 
-// upsertDuplicateCountSQL counts how many staged rows share a key with another
-// (the rows a dedup would drop), for the "fail" policy: a non-zero count means
-// the batch holds duplicate keys the sync was told to reject rather than merge.
-func (d dialect) upsertDuplicateCountSQL(keyCols []string) string {
-	conds := make([]string, 0, len(keyCols)+1)
-	for _, k := range keyCols {
-		conds = append(conds, "a."+d.quoteIdent(k)+" = b."+d.quoteIdent(k))
-	}
-	conds = append(conds, "a.__brokoli_seq <> b.__brokoli_seq")
-	stage := d.quoteIdent(upsertStageName)
-	return "SELECT COUNT(*) FROM " + stage + " a WHERE EXISTS (SELECT 1 FROM " + stage + " b WHERE " + strings.Join(conds, " AND ") + ")"
+// upsertDuplicateCountSQL counts the staged rows that share a key with
+// another, for the "fail" policy. The stage and the keys are quoted.
+func upsertDuplicateCountSQL(stage string, keys []string) string {
+	list := strings.Join(keys, ", ")
+	return "SELECT COALESCE(SUM(n), 0) FROM (SELECT COUNT(*) AS n FROM " + stage +
+		" WHERE " + strings.Join(keys, " IS NOT NULL AND ") + " IS NOT NULL GROUP BY " + list + " HAVING COUNT(*) > 1) d"
 }
 
 // upsertMergeSQL renders the statements that move the staged rows into the
@@ -1026,8 +1105,9 @@ func (d dialect) upsertDuplicateCountSQL(keyCols []string) string {
 // MySQL is one statement: INSERT ... SELECT ... ORDER BY seq with ON
 // DUPLICATE KEY UPDATE. The ORDER BY is what carries last-write-wins --
 // rows merge in staging order, so a later duplicate updates the earlier
-// row, the same behaviour its VALUES form always had.
-func (d dialect) upsertMergeSQL(table string, columns, keyCols []string) ([]string, error) {
+// row, the same behaviour its VALUES form always had. For the "first" policy
+// they merge in the opposite order.
+func (d dialect) upsertMergeSQL(table string, columns, keyCols []string, policy string) ([]string, error) {
 	if len(keyCols) == 0 {
 		return nil, fmt.Errorf("upsert requires key_columns for %s", d.name)
 	}
@@ -1083,8 +1163,12 @@ func (d dialect) upsertMergeSQL(table string, columns, keyCols []string) ([]stri
 				sets = append(sets, d.quoteIdent(col)+" = "+stage+"."+d.quoteIdent(col))
 			}
 		}
+		order := ""
+		if policy == dedupFirst {
+			order = " DESC"
+		}
 		return []string{"INSERT INTO " + target + " (" + colList + ") SELECT " + colList +
-			" FROM " + stage + " ORDER BY __brokoli_seq ON DUPLICATE KEY UPDATE " +
+			" FROM " + stage + " ORDER BY __brokoli_seq" + order + " ON DUPLICATE KEY UPDATE " +
 			strings.Join(sets, ", ")}, nil
 	}
 	return nil, fmt.Errorf("staged upsert is not supported for dialect %q", d.name)

@@ -3,9 +3,11 @@ package engine
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // overwrites reports whether a write mode replaces the table's content.
@@ -24,6 +26,12 @@ func overwrites(mode string) bool {
 // can be written without them.
 func (r *Runner) writeNoRows(ctx context.Context, nodeID, uri string, cfg SQLGenConfig) error {
 	return r.clearOrLeave(nodeID, cfg.Table, cfg.Mode, cfg.CreateTable, func() error {
+		if bulkOnly(cfg.Dialect) {
+			cfg.CreateTable = false
+			w, _ := bulkWriterFor(cfg)
+			_, err := w(ctx, uri, cfg, nil, func() (*common.DataSet, error) { return nil, io.EOF })
+			return err
+		}
 		if err := validateIdentifier(cfg.Table); err != nil {
 			return fmt.Errorf("invalid identifier %q: %w", cfg.Table, err)
 		}

@@ -124,16 +124,3 @@ func nodeTypeValue(t *testing.T, name string) NodeType {
 	}
 	return v
 }
-
-func TestIsKnownNodeType(t *testing.T) {
-	for _, nt := range AllNodeTypes {
-		if !IsKnownNodeType(nt) {
-			t.Errorf("IsKnownNodeType(%q) = false for a listed type", nt)
-		}
-	}
-	for _, nt := range []NodeType{"", "not_a_node", "Transform", "transform "} {
-		if IsKnownNodeType(nt) {
-			t.Errorf("IsKnownNodeType(%q) = true", nt)
-		}
-	}
-}

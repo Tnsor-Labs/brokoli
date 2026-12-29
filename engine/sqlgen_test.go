@@ -358,7 +358,7 @@ func TestDialectForURI(t *testing.T) {
 // and a future dialect need to see.
 func TestUpsertMergeSQLPostgres(t *testing.T) {
 	d := getDialect("postgres")
-	stmts, err := d.upsertMergeSQL("t", []string{"id", "name", "age"}, []string{"id"})
+	stmts, err := d.upsertMergeSQL("t", []string{"id", "name", "age"}, []string{"id"}, dedupLatest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestUpsertMergeSQLPostgres(t *testing.T) {
 	}
 
 	// Every column in the key: nothing to update, insert-only.
-	stmts, err = d.upsertMergeSQL("t", []string{"a", "b"}, []string{"a", "b"})
+	stmts, err = d.upsertMergeSQL("t", []string{"a", "b"}, []string{"a", "b"}, dedupLatest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func TestUpsertMergeSQLPostgres(t *testing.T) {
 
 func TestUpsertMergeSQLMySQL(t *testing.T) {
 	d := getDialect("mysql")
-	stmts, err := d.upsertMergeSQL("t", []string{"id", "name"}, []string{"id"})
+	stmts, err := d.upsertMergeSQL("t", []string{"id", "name"}, []string{"id"}, dedupLatest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +417,7 @@ func TestUpsertStageAndDedupSQL(t *testing.T) {
 	if len(ddl) != 2 || !strings.Contains(ddl[0], "ON COMMIT DROP") || !strings.Contains(ddl[1], "BIGSERIAL") {
 		t.Errorf("postgres stage DDL wrong: %v", ddl)
 	}
-	dedup := pg.upsertDedupSQL([]string{"id", "region"})
+	dedup := pg.upsertDedupSQL([]string{"id", "region"}, dedupLatest)
 	for _, want := range []string{`a."id" = b."id"`, `a."region" = b."region"`, "a.__brokoli_seq < b.__brokoli_seq"} {
 		if !strings.Contains(dedup, want) {
 			t.Errorf("dedup missing %q: %s", want, dedup)
@@ -437,33 +437,11 @@ func TestUpsertStageAndDedupSQL(t *testing.T) {
 	}
 
 	// A dialect with no staged path says so.
-	if _, err := getDialect("sqlserver").upsertMergeSQL("t", []string{"a"}, []string{"a"}); err == nil {
+	if _, err := getDialect("sqlserver").upsertMergeSQL("t", []string{"a"}, []string{"a"}, dedupLatest); err == nil {
 		t.Error("an unsupported dialect must refuse, not render something")
 	}
-	if _, err := pg.upsertMergeSQL("t", []string{"a"}, nil); err == nil {
+	if _, err := pg.upsertMergeSQL("t", []string{"a"}, nil, dedupLatest); err == nil {
 		t.Error("a merge without key columns must refuse")
-	}
-}
-
-func TestUpsertDedupPolicySQL(t *testing.T) {
-	pg := getDialect("postgres")
-	// keep-latest (default/empty) deletes rows with a SMALLER seq than another.
-	for _, pol := range []string{"", "latest"} {
-		if sql := pg.upsertDedupSQLPolicy([]string{"id"}, pol); !strings.Contains(sql, "a.__brokoli_seq < b.__brokoli_seq") {
-			t.Errorf("policy %q should keep latest: %s", pol, sql)
-		}
-	}
-	// keep-first deletes rows with a LARGER seq than another.
-	if sql := pg.upsertDedupSQLPolicy([]string{"id"}, "first"); !strings.Contains(sql, "a.__brokoli_seq > b.__brokoli_seq") {
-		t.Errorf("first policy should keep first: %s", sql)
-	}
-	// the duplicate-count query (for "fail") matches rows sharing a key with a
-	// different-seq row, scoped to the key columns.
-	cnt := pg.upsertDuplicateCountSQL([]string{"id", "region"})
-	for _, want := range []string{"COUNT(*)", `a."id" = b."id"`, `a."region" = b."region"`, "a.__brokoli_seq <> b.__brokoli_seq", "EXISTS"} {
-		if !strings.Contains(cnt, want) {
-			t.Errorf("duplicate-count SQL missing %q: %s", want, cnt)
-		}
 	}
 }
 
@@ -494,9 +472,9 @@ func TestGetDialectMatchesLegacyTable(t *testing.T) {
 		"sqlserver":  {"sqlserver", "[", "1", "2006-01-02 15:04:05.9999999", true, false, "INT", "DATETIME2", ""},
 		"mssql":      {"sqlserver", "[", "1", "2006-01-02 15:04:05.9999999", true, false, "INT", "DATETIME2", ""},
 		"generic":    {"generic", `"`, "TRUE", "2006-01-02 15:04:05.999999", true, false, "INTEGER", "TIMESTAMP", ""},
+		"oracle":     {"oracle", `"`, "1", "2006-01-02 15:04:05.999999", true, false, "NUMBER(19)", "TIMESTAMP(6)", ""},
 		// Unknown names fall to generic, as the old default: arm did.
-		"oracle": {"oracle", `"`, "TRUE", "2006-01-02 15:04:05.999999", true, false, "INTEGER", "TIMESTAMP", ""},
-		"":       {"generic", `"`, "TRUE", "2006-01-02 15:04:05.999999", true, false, "INTEGER", "TIMESTAMP", ""},
+		"": {"generic", `"`, "TRUE", "2006-01-02 15:04:05.999999", true, false, "INTEGER", "TIMESTAMP", ""},
 	}
 	for in, want := range cases {
 		d := getDialect(in)

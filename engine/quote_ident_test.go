@@ -128,7 +128,7 @@ func TestSameServerMigrateValidatesItsIdentifiers(t *testing.T) {
 		{`t"; DROP TABLE users; --`, []string{"id"}},
 		{"t", []string{`id"`}},
 	} {
-		_, err := migratePostgresSameServer(context.Background(), "postgres://unused.invalid/db", "SELECT 1", c.table, c.keys, nil, false)
+		_, err := migratePostgresSameServer(context.Background(), "postgres://unused.invalid/db", "SELECT 1", nil, SQLGenConfig{Table: c.table, KeyColumns: c.keys})
 		if err == nil || !containsAll(err.Error(), "invalid identifier") {
 			t.Errorf("table %q keys %q: err = %v, want an invalid identifier error", c.table, c.keys, err)
 		}

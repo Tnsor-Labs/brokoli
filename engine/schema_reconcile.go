@@ -40,7 +40,7 @@ func (r *Runner) reconcileDestSchema(
 	sourceColumns []string, srcTypes map[string]dbdialect.ColumnType, inferred map[string]string,
 	mode string, keyColumns []string,
 ) ([]string, error) {
-	destCols, ok := destTableColumns(ctx, destURI, d, table)
+	table, destCols, ok := destTableColumns(ctx, destURI, d, table)
 	if !ok {
 		return nil, nil
 	}
@@ -82,7 +82,7 @@ func (r *Runner) reconcileDestSchema(
 	for _, col := range newCols {
 		ct, hasType := srcTypes[col]
 		typ := reconcileColumnType(d, ct, hasType, inferred[col])
-		stmt := "ALTER TABLE " + d.quoteIdent(table) + " ADD COLUMN " + d.quoteIdent(col) + " " + typ + d.terminator
+		stmt := d.addColumn(table, columnDef{name: d.createdName(col), sqlType: typ})
 		if _, err := ExecuteSQLContext(ctx, destURI, stmt); err != nil {
 			return nil, fmt.Errorf("add column %q to %s: %w", col, table, err)
 		}
@@ -125,15 +125,27 @@ func dropColumnsFromDataSet(ds *common.DataSet, cols []string) {
 }
 
 // destTableColumns reads an existing table's columns with a zero-row probe
-// that every SQL dialect understands. ok=false means the table is not
-// there, or the backend would not answer, in which case the caller leaves
-// the schema alone.
-func destTableColumns(ctx context.Context, uri string, d dialect, table string) (cols []string, ok bool) {
-	ds, err := QueryDatabaseContext(ctx, uri, "SELECT * FROM "+d.quoteIdent(table)+" WHERE 1=0")
-	if err != nil || ds == nil || len(ds.Columns) == 0 {
-		return nil, false
+// that every SQL dialect understands, and the name that the table has.
+// ok=false means the table is not there, or the backend would not answer, in
+// which case the caller leaves the schema alone.
+func destTableColumns(ctx context.Context, uri string, d dialect, table string) (name string, cols []string, ok bool) {
+	for _, name := range d.namesOf(table) {
+		ds, err := QueryDatabaseContext(ctx, uri, "SELECT * FROM "+d.quoteIdent(name)+" WHERE 1=0")
+		if err == nil && ds != nil && len(ds.Columns) > 0 {
+			return name, ds.Columns, true
+		}
 	}
-	return ds.Columns, true
+	return "", nil, false
+}
+
+// addColumn is the statement that adds a column to a table. It has no
+// semicolon, which Oracle 21 and older refuse.
+func (d dialect) addColumn(table string, c columnDef) string {
+	add := " ADD COLUMN "
+	if d.name == "oracle" {
+		add = " ADD "
+	}
+	return "ALTER TABLE " + d.quoteIdent(table) + add + d.quoteIdent(c.name) + " " + c.sqlType
 }
 
 // reconcileColumnType renders the type of an added column: the source's

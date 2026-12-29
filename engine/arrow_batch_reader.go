@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -42,6 +43,11 @@ type ArrowBatchReader struct {
 	rdr     *ipc.Reader
 	columns []string
 	err     error
+
+	reuseRows bool
+	rows      []common.DataRow // the ones to use again
+	first     int              // see FirstRows, 0 for all
+	cells     []bool           // see PickCells, nil for all
 }
 
 // NewArrowBatchReader wraps r, which must contain an Arrow IPC stream.
@@ -64,6 +70,36 @@ func NewArrowBatchReader(r io.Reader, columns []string) (*ArrowBatchReader, erro
 	}
 	return b, nil
 }
+
+// ReuseRows makes Next fill the rows of the batch before again, for a caller
+// that keeps none of them.
+func (b *ArrowBatchReader) ReuseRows() { b.reuseRows = true }
+
+// reuseRows is ReuseRows for a reader of any format.
+func reuseRows(batches DatasetBatchReader) {
+	if typed, ok := batches.(interface{ ReuseRows() }); ok {
+		typed.ReuseRows()
+	}
+}
+
+// FirstRows is for a caller that wants the first n rows of the stream and
+// nothing after them: Next makes rows of no more than n of a batch.
+func (b *ArrowBatchReader) FirstRows(n int) { b.first = n }
+
+// firstRows is FirstRows for a reader of any format.
+func firstRows(batches DatasetBatchReader, n int) {
+	if typed, ok := batches.(interface{ FirstRows(n int) }); ok {
+		typed.FirstRows(n)
+	}
+}
+
+// PickCells implements columnarReader.
+func (b *ArrowBatchReader) PickCells(pick func(*arrow.Schema) []bool) {
+	b.cells = pick(b.rdr.Schema())
+}
+
+// Record implements columnarReader.
+func (b *ArrowBatchReader) Record() arrow.RecordBatch { return b.rdr.RecordBatch() }
 
 // Next returns the next record batch as rows, or io.EOF when the stream
 // ends.
@@ -91,11 +127,18 @@ func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
 		}
 	}
 
-	rows := make([]common.DataRow, 0, rec.NumRows())
-	for i := int64(0); i < rec.NumRows(); i++ {
-		row := make(common.DataRow, rec.NumCols())
+	wanted := int(rec.NumRows())
+	if b.first > 0 {
+		wanted = min(wanted, b.first)
+	}
+	rows := make([]common.DataRow, 0, wanted)
+	for i := range wanted {
+		row := b.newRow(i, int(rec.NumCols()))
 		for c, col := range rec.Columns() {
-			v, err := arrowValue(col, int(i))
+			if b.cells != nil && !b.cells[c] {
+				continue
+			}
+			v, err := arrowValue(col, i)
 			if err != nil {
 				b.err = fmt.Errorf("arrow batch decode: column %q: %w", schemaNames[c], err)
 				return nil, b.err
@@ -112,6 +155,19 @@ func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
 	return &common.DataSet{Columns: b.columns, Rows: rows}, nil
 }
 
+// newRow returns an empty row to be the one at index i of a batch.
+func (b *ArrowBatchReader) newRow(i, columns int) common.DataRow {
+	if i < len(b.rows) {
+		clear(b.rows[i])
+		return b.rows[i]
+	}
+	row := make(common.DataRow, columns)
+	if b.reuseRows {
+		b.rows = append(b.rows, row)
+	}
+	return row
+}
+
 // arrowStreamEnd is the error a finished rdr ended with, if any. It reads src
 // to its end first. An Arrow stream ends at its own mark, or wherever it was
 // cut between two batches, and a store compares the checksum only at the end
@@ -119,6 +175,9 @@ func (b *ArrowBatchReader) Next() (*common.DataSet, error) {
 func arrowStreamEnd(rdr *ipc.Reader, src io.Reader) error {
 	if err := rdr.Err(); err != nil && err != io.EOF {
 		return err
+	}
+	if src == nil {
+		return nil // more follows: see arrowPartsReader
 	}
 	_, err := io.Copy(io.Discard, src)
 	return err

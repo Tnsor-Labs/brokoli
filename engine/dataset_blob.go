@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -47,26 +48,10 @@ func putDataset(ctx context.Context, blobs artifact.Store, namespace string, ds 
 		}
 	}
 
-	// io.Pipe so the encoder and the store run concurrently and neither
-	// holds the encoded form. CloseWithError(nil) behaves as Close, and a
-	// failed encode surfaces as a failed Put and not as a truncated blob.
-	pr, pw := io.Pipe()
-	encoded := make(chan struct{})
-	go func() {
-		defer close(encoded)
-		pw.CloseWithError(encode(pw))
-	}()
-
-	ref, err := blobs.Put(ctx, namespace, pr, artifact.PutOptions{
-		MediaType: mediaType,
-	})
+	ref, err := putBlob(ctx, blobs, namespace, mediaType, encode)
 	if err != nil {
-		_ = pr.CloseWithError(err)
 		return nil, err
 	}
-
-	_ = pr.Close() // ends the encoder, had the store stopped early
-	<-encoded      // and now the format is known
 
 	// Recorded because NDJSON rows do not preserve the order of columns.
 	cols, rowCount := []string{}, 0
@@ -82,6 +67,25 @@ func putDataset(ctx context.Context, blobs artifact.Store, namespace string, ds 
 		Columns:     cols,
 		RowCount:    int64(rowCount),
 	}, nil
+}
+
+// putBlob stores what encode writes. The two run side by side, so nothing holds
+// the encoded form, and encode is done when putBlob returns. A failed encode is
+// a failed Put and not a blob that was cut.
+func putBlob(ctx context.Context, blobs artifact.Store, namespace, mediaType string, encode func(io.Writer) error) (*artifact.ArtifactRef, error) {
+	pr, pw := io.Pipe()
+	encoded := make(chan error, 1)
+	go func() {
+		err := encode(pw)
+		pw.CloseWithError(err) // nil is the end
+		encoded <- err
+	}()
+	ref, err := blobs.Put(ctx, namespace, pr, artifact.PutOptions{MediaType: mediaType})
+	_ = pr.CloseWithError(err) // ends encode, had the store stopped early
+	if encodeErr := <-encoded; encodeErr != nil && err != nil && !errors.Is(encodeErr, err) {
+		return nil, encodeErr // the cause, without what the store says about it
+	}
+	return ref, err
 }
 
 // ReadDataset reads the whole dataset that ref names, in whichever format it
@@ -109,6 +113,8 @@ func decodeDatasetRef(r io.Reader, ref *artifact.DatasetRef) (*common.DataSet, e
 	case *NDJSONBatchReader:
 		return batches.all()
 	case *ArrowBatchReader:
+		defer batches.Release()
+	case *arrowPartsReader:
 		defer batches.Release()
 	}
 	out := &common.DataSet{Columns: batches.Columns()}
@@ -150,6 +156,8 @@ func newDatasetReader(r io.Reader, ref *artifact.DatasetRef) (DatasetBatchReader
 	switch ref.Format {
 	case artifact.FormatArrowIPC:
 		return NewArrowBatchReader(r, ref.Columns)
+	case artifact.FormatArrowParts, artifact.FormatArrowPartsBytes:
+		return newArrowPartsReader(r, ref), nil
 	case artifact.FormatNDJSON, "":
 		return NewNDJSONBatchReader(r, ref.Columns, 0), nil
 	case artifact.FormatNDJSONBytes:
@@ -160,6 +168,7 @@ func newDatasetReader(r io.Reader, ref *artifact.DatasetRef) (DatasetBatchReader
 }
 
 func errUnknownFormat(ref *artifact.DatasetRef) error {
-	return fmt.Errorf("dataset ref declares format %q, which this server cannot read (supported: %s, %s, %s)",
-		ref.Format, artifact.FormatNDJSON, artifact.FormatNDJSONBytes, artifact.FormatArrowIPC)
+	return fmt.Errorf("dataset ref declares format %q, which this server cannot read (supported: %s, %s, %s, %s, %s)",
+		ref.Format, artifact.FormatNDJSON, artifact.FormatNDJSONBytes, artifact.FormatArrowIPC,
+		artifact.FormatArrowParts, artifact.FormatArrowPartsBytes)
 }

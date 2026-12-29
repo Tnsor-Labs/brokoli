@@ -13,6 +13,244 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **Try a task bundle without a server.** `brokoli bundle run <bundle>` runs the task as a pipeline run does, with rows from
+  `--input` and parameters from `--param`, and writes what it returns. With `--pipeline` it checks the rows against the contract
+  of the task's step, and uses the step's timeout and limits. `brokoli bundle inspect <bundle>` shows what is in a bundle, and
+  which part of it this machine can run. #1339. _hc12r_
+- **The log of a task that runs on a worker.** What the task prints, its log messages and its progress are in the run's log, as when
+  the server runs it. They were thrown away. So was the output of a mapped `code` step, which is there once the server and the
+  worker are both on this version. #1362. _hc12r_
+
+### Changed
+
+- **Calculations on `double precision` columns run in the database.** So do those on `numeric` columns
+  without a declared size. One of them in an `add_column` was enough to move every row through the engine,
+  also between two tables on the same PostgreSQL or MySQL server. When a result is larger than the
+  database can hold, the engine does the work, with a warning in the run's log. #331. _hc12r_
+- **A rename in which columns swap their names runs in the database**, and so does one in which a column takes the name that
+  another gives up. They ran in the engine. _hc12r_
+- **A sort, a deduplicate and a projection take an input of any size**, and so do the steps `filter`, `project` and `aggregate`.
+  They read all rows into memory, and a run whose data was over the worker's memory budget failed with "too large to
+  materialize". They work on a batch at a time now, and a sort with too many rows uses the disk. A deduplicate needs memory for
+  its keys only. #330. _hc12r_
+- **Small steps take less work.** To store the preview of a step, the server decoded up to a thousand rows of its output and kept 50.
+  It decodes 50 now. A run of 8 steps with 1,000 rows each needs 15% less processor time. _hc12r_
+- **Rows that a dbt node leaves in the database are read a batch at a time** by a node on another server
+  that can work that way. They were read into memory. #331. _hc12r_
+- **Transforms take half the time.** The engine made a row of all columns for every rule, and read it again to write the result.
+  It takes only the columns that the rules read now, and copies the others as they are. With 200,000 rows of eight columns a
+  rename and a filter take half as long, a calculation 40% less and an aggregate a third less. #330. _hc12r_
+- **A quality check no longer reads its input into memory.** It works on a batch at a time, reads only the columns that have a
+  check, and passes the stored rows on without storing them again. A `unique` check needs memory for the values it has seen,
+  which is about 40 bytes each. _hc12r_
+- **A task that runs too long says so.** Its error is "did not finish within its timeout of 30s". It said that the harness did
+  not exit within a grace period. _hc12r_
+- **A busy server needs far less memory and time to keep the pages live.** For each step of a run it reserved room for a thousand
+  changes, 587 KB for a run of ten steps, which now takes 12 KB. And at the start and end of every step it went through all the
+  recent runs of all organizations to compute the same dashboard again; now it does that when a run starts or ends. _hc12r_
+
+- **The server no longer holds the input of a task.** It reads the rows from the store a batch at a time and writes them to the file
+  that the task reads. A pipeline that gives a million rows to a Python task needed 1.1 GB on the server and now needs 67 MB, in
+  about a quarter less time. A worker does the same, and no longer refuses an input of more than a million rows. #330. _hc12r_
+
+### Fixed
+
+- **One server that hangs no longer holds up every waiting run.** Runs that wait were looked at one after another, also those that
+  wait for an HTTP address, and one that does not answer takes 15 seconds. Ten of them delayed all other runs that wait, of every
+  organization, by two and a half minutes, and so did one mapped group with ten such items. They are asked beside the others now,
+  up to 64 runs at a time and 8 items of each, and stopping the server does not wait for their answers. _hc12r_
+- **An API token that was never used has no `last_used_at`.** Its JSON said that it was used in the year 1. _hc12r_
+- **A filter that drops the first thousand rows no longer makes the rest slow.** The format of a step's output was chosen from
+  its first batch, also when no row was left in it, and all rows after it were stored as JSON instead of Arrow. _hc12r_
+- **The column lineage of a native projection finds every column.** It missed those inside `case_when`, `not` and
+  `is_null`. _hc12r_
+- **A CSV with one column keeps its empty rows.** A row whose only value was null or empty text became a blank line, which readers
+  skip: of four rows written, two could come back. It is written as `""` now. _hc12r_
+- **A table that is created after a `quality_check`, a `contract_gate`, a `condition` or a `union` has the types of the source.**
+  Those steps lost them, and the types were guessed from the values: `numeric(12,2)` became `double precision`, `bigint` became
+  `integer` and `date` became text. A union keeps the types on which its inputs agree. _hc12r_
+- **`max_hours` of a `freshness` check can be a number.** It had to be text, and a number was ignored: the limit was 24 hours.
+  _hc12r_
+- **A receiver that does not answer no longer holds up other agents' triggers.** The server posted deliveries one after another,
+  with up to 10 seconds for each, so one receiver that hung delayed those of everyone else by minutes. It posts up to 64 at the
+  same time now. _hc12r_
+- **The lineage goes through a `filter` step.** It ended there: no column after the step had an origin. _hc12r_
+- **A transform of an input without rows gives the right columns.** The result had the columns of the input, as if no rule had
+  renamed, added or dropped any, and a rule with a mistake was not reported. And a transform stops when its run is
+  cancelled. _hc12r_
+- **A plugin that leaves a process behind no longer holds up its step.** When a plugin had ended, but something that it had started
+  still held its output open, the step waited until its timeout and failed. It succeeds 5 seconds after the plugin now, with what
+  the plugin wrote, and that process is stopped. One that does not hold the output stays, as before. _hc12r_
+- **A worker masks the secrets of its work.** When an item of a mapped node failed on a worker, the database kept the error as the
+  worker reported it, with any `${secret...}` that the script had printed. The log and the errors of the run were masked. An order
+  names the secrets that it carries now, and the worker masks them in what it reports. _hc12r_
+- **The lineage graph keeps what was seen of a shared file or table.** With two pipelines that use the same one, the schema and
+  row count of the first were lost when the second had none, or replaced by older ones. The page also failed for a pipeline
+  whose API address was only `http://`, and the graph came in another order every time. _hc12r_
+- **More queries start the pipelines that read them.** A pipeline that runs when its input changes, and the lineage graph, read
+  the table's name out of the query of a `source_db`. They did not find it when `FROM` ended a line, in a subquery, or after a
+  column such as `valid_from`. _hc12r_
+- **A worker forgets the credentials of a migration's partition.** A worker that copied a partition of a `migrate` node kept the
+  credentials of its connections in memory until it was restarted, and did not mask them in the partition's error. A partition
+  that is tried again reads them again now, so it finds a secret that was changed in the meantime. _hc12r_
+- **A dbt step that is cancelled or takes too long stops its queries.** dbt was ended in a way that left the query of the model it
+  was building running in the database, and that lost what it had built by then. It is interrupted now, as with Ctrl-C: it
+  cancels its queries and writes its results, and the run records them. #353. _hc12r_
+- **Every attempt of a dbt step has a history per model.** Only the first one had. #353. _hc12r_
+- **A dbt step reports only what its own command did.** `dbt ls`, and a command that finds the project broken, write no results,
+  and the step then took those of the command before it in the same project: `ls` handed on the models of the last `run`, and a
+  project that did not compile failed as "a model failed", with the name of a model that had failed earlier. _hc12r_
+- **A task may print.** A `task` step in Python, TypeScript or Java failed with "frame is not valid JSON" as soon as its code
+  printed a line, because the step's own messages go over the same output. What it prints is in the run's log now, up to 10,000
+  lines for a step, and so is what it writes to its standard error, which was only shown when the step crashed. A child process that a TypeScript or Java task starts with its own output passed on still breaks the step. #1358. _hc12r_
+- **The column lineage of a rename is what the rename does.** Of two columns that swap their names it showed only one, from the
+  wrong column, and which one changed each time it was read. It lost columns of longer chains too. _hc12r_
+
+## [0.35.1] - 2026-12-28
+
+### Added
+
+- **A key for tasks that change another system.** A task whose bundle declares `idempotent_with_key` finds
+  one in `BROKOLI_EFFECT_IDEMPOTENCY_KEY`. It is the same in every attempt of the run, so a service that
+  takes an idempotency key does the work once. `brokoli bundle jvm --effects` declares what a task does.
+  #1337. _hc12r_
+- **Workers read the pages of a source that tells how many there are.** A `source_api` with
+  `total_pages_path` or `end_flag` was read by the process that ran it, also where workers read the pages
+  of other sources. Each page is now a job of its own, so a page that was being read by a worker that died
+  is read again by another one and the rest are not. A worker of an older version cannot do this. The
+  server notices and reads the pages itself. #143. _hc12r_
+
+### Changed
+
+- **A sink that creates its table no longer holds the dataset in memory.** With `create_table`, all rows
+  were read into memory to find the types of the columns, also when the source had given them. The types
+  that the source gave are now used as they are, the others are found by reading the stored rows one batch
+  at a time, and the write streams like that of a sink without the option. Loading a million rows from
+  PostgreSQL into a new table takes 70 MB instead of 1.1 GB. #330. _hc12r_
+- **Large CSV files go through a pipeline about twice as fast.** The server built a map for every row when
+  it read a CSV file into a dataset and again when it wrote one to a CSV file. It now does both without
+  one, and a transform uses the same maps again from batch to batch. A million rows of eight columns from
+  a file to a file took 8.5 seconds and take 3.7. With a transform that adds a column in between it was
+  14.5 and is 7.7. The files are the same byte for byte. A CSV file with a column that is empty in its
+  first rows is stored as Arrow too, where before it fell back to NDJSON. #330. _hc12r_
+- **`length` and `%` of an `add_column` run in the database.** A transform between two tables on the same
+  PostgreSQL or MySQL server stays there when an expression counts the characters of a text or takes the
+  remainder of a division, on PostgreSQL between whole numbers. A length can go into a whole number
+  column. The remainder of `-4 % 2` is now `0`, where the engine gave `-0`. #331. _hc12r_
+- **No request for a page past the last one.** With `max_concurrency`, a source that tells how many pages
+  it has was still asked for pages after the last, up to a full batch. _hc12r_
+- **A table with a timestamp is stored as Arrow.** One column of times was enough to send all of a large
+  dataset through JSON. A time is now a text in Arrow, the same text that it is in JSON, so nothing
+  changes for the node that reads it. A million rows of eight columns with one timestamp are read from
+  PostgreSQL in 4 seconds instead of 8.6, and a transform after it takes 2.9 instead of 6.2. #330. _hc12r_
+
+### Fixed
+
+- **A large output no longer fails when a column changes type on the way.** The types of the columns were
+  taken from the first 1,000 rows. A later row with another type ended the run, usually with "some fields
+  have excessive number of rows". A column of decimal numbers that begins with 1,000 whole ones was enough.
+  The rows from there on are now stored with types that fit them. Such an output has a format of its own,
+  `arrow-parts`, which a worker of an older version refuses by name. A column without a value in the first
+  1,000 rows no longer sends the output through JSON either. #1352. _hc12r_
+- **A task that must not run twice is started once per run.** A bundle can declare `non_idempotent`, and
+  Brokoli started such a task again when it failed and its step had retries, and when its worker died and
+  another one got the job. Now the run fails and says why. What failed before the task started is still
+  retried, and a run that is resumed by hand starts the task again. #1337. _hc12r_
+- **A task in a mapped group finishes when workers are configured.** Its items waited for a result that
+  could not arrive and failed after the task's timeout and two minutes. #1342. _hc12r_
+- **MySQL takes `true` and `false` from a file.** A sink with `create_table` makes a boolean column for text
+  that is always `true` or `false`, and MySQL then refused the text with error 1366. The text is now
+  written as a boolean in a `BOOLEAN` or `TINYINT` column. A column of text keeps it as it is. #1347.
+  _hc12r_
+- **A rename in a streamed transform changed what the other readers of its input got.** When a transform
+  node read a large dataset batch by batch, its rules also changed the list of columns of the node before
+  it. Another node that read the same output then looked for columns that were not there. It wrote rows
+  without values, under the wrong names, and the run ended as a success. _hc12r_
+- **Renaming columns to each other's names lost one of them.** With `a` to `b` and `b` to `a` in one
+  `rename_columns` rule, or a chain such as `a` to `b` and `b` to `c`, a value was dropped, and which one
+  differed from row to row. A column that was renamed to its own name disappeared. All the names of a
+  rule now change at once. _hc12r_
+- **Workers read a paginated API to its end when it answers with plain lists.** Such an API ends with an
+  empty list, `[]`. A worker took that for a bad response, so a run whose pages were read by workers failed
+  on its last page. A server that reads its own pages did not. _hc12r_
+
+## [0.35.0] - 2026-12-27
+
+### Added
+
+- **Workspaces take turns for the slots of a server.** With `BROKOLI_MAX_CONCURRENT_RUNS` runs going,
+  the others waited in the order they came, so 500 runs of one workspace made everybody else wait for
+  all of them. Now the next free slot goes to the workspaces that wait in turn, or to the
+  organizations on a server that has them. `BROKOLI_MAX_SLOTS_PER_TENANT` limits how many one can have
+  at a time, which is for long runs. ADR-052, #224. _hc12r_
+- **Metrics for runs that wait.** `brokoli_runs_waiting_tenants`, `brokoli_runs_waiting_max_per_tenant`
+  and `brokoli_runs_waiting_oldest_seconds` tell a server with too few slots, where many tenants wait,
+  from one busy tenant. They name no tenant, because `/metrics` answers without a login. _hc12r_
+
+### Fixed
+
+- **A secret in the error of a step is masked everywhere.** An error that had the value of a `${secret.*}`
+  or a secret `${var.*}` in it was masked in the run and its log, but not in the server's own log, in
+  the traces, and in the stored records of attempts and of the items of a mapped step. _hc12r_
+- **A database outage does not sign anybody out.** When the database could not be read, a good agent token,
+  OAuth access token, or session on a WebSocket was refused with 401, as if it had been revoked, and a
+  client that refreshed its OAuth token in that moment lost the connection for good. The answer is now 503,
+  or `server_error` for a refresh, and the connection stays. _hc12r_
+- **A waiting run is always woken.** A run that waited could stay `waiting` for ever: when the leader
+  looked at it in the moment it was parked, when a server stopped while it woke the run, or after an
+  error of the database. A run that is stuck from before can be cancelled. #1315. _hc12r_
+- **What a step starts ends with it.** A script (with `BROKOLI_CODE_POOL=0`) or a `dbt` step that was
+  cancelled or timed out waited for as long as a process that it had started lived. A script or a
+  `bash` step that ended well and left such a process behind failed. #1314. _hc12r_
+- **A cancelled or timed-out plugin call always ends.** It hung for as long as a process that the
+  plugin had started lived, when that ignored SIGTERM or had left the plugin's process group.
+  #1314. _hc12r_
+- **A cancelled `dataset_map` or `dataset_filter` stops at once.** Its function ran on until the
+  step's timeout. _hc12r_
+- **Without the warm pool, a script gives the same result as with it.** With `BROKOLI_CODE_POOL=0` a
+  `print` in a script broke a result of few rows, and one of 10,000 rows or more lost the order of its
+  columns. _hc12r_
+- **No step keeps running in a run that has ended.** When a server stopped while several steps of a run
+  were in progress, the run was closed as failed with only one of them. The others said "running" for
+  good. _hc12r_
+- **A task that does not stop is stopped.** Brokoli waited for as long as the process lived, also after a
+  cancel or a timeout, when a task closed its output and went on, sent a line that is no frame and
+  ignored SIGTERM, or left a process behind that held its stderr. Now it ends after the grace period of
+  five seconds. A task that Brokoli had to kill no longer says it reached its CPU limit. _hc12r_
+- **A script gets a warm worker also when another workspace had them all.** Workers that nobody used kept
+  their places for five minutes. Each script of another workspace, or with other limits, waited 0.1
+  seconds and then started an interpreter of its own. Now a worker that was not used for a second gives
+  way. With `BROKOLI_CODE_POOL_QUEUE=1` such a script could wait for good, also behind one that was
+  cancelled. _hc12r_
+- **Script workers leave nothing in the temporary folder.** Each one that was killed, which includes every
+  one that was started because all the others were busy, left a folder with a copy of its script, and
+  each start of the server left another. A server that stops now also ends the scripts that still run,
+  where before they went on without it. _hc12r_
+- **A run whose worker died runs again.** It was put back on the queue if it had written nothing, and then
+  failed with "claim execution attempt: already claimed or terminal", because the attempts of its steps
+  had ended with the worker. The step that was interrupted also said "running" for good. _hc12r_
+
+### Changed
+
+- **A script with a large input starts sooner.** pandas and pyarrow were loaded for every input of
+  10,000 rows or more, which took a second or more. They are loaded for a script that uses `pd`,
+  `pyarrow` or `pa_csv` without an import. _hc12r_
+
+## [0.34.2] - 2026-12-27
+
+### Added
+
+- **`sink_db` and `migrate` write to Oracle.** They append, overwrite or upsert, in one transaction,
+  and `create_table` makes the table with the types that the source declares. A name without quotes
+  means its upper case, as in a query. See [docs/oracle.md](docs/oracle.md) for how values are
+  stored and what is refused. #683. _hc12r_
+- **A plugin's action can wait without a process.** It ends, says when to call it again and leaves a
+  small state for that. The run holds no place meanwhile and goes on after a restart of the server.
+  A step that is cancelled or takes too long is called with `stop`, to stop what it started
+  elsewhere. See
+  [docs/community-plugins.md](docs/community-plugins.md#waiting-without-a-process). #1302. _hc12r_
+- **A waiting run says what it waits for**, at which node and until when, on its page and as
+  `waits` in `GET /api/runs/{id}`. _hc12r_
 - **`BROKOLI_BLOB_S3_PREFIX`** keeps the blobs that pods share under a key prefix of their bucket,
   for a bucket with other things in it or credentials that reach only a part of it. _hc12r_
 - **A file on S3 or Azure can be larger than 49 GiB.** `sink_file` sends it in parts of 16 MiB, where
@@ -36,6 +274,20 @@ reconstruct from git archaeology.
 - **`migrate` creates its table for all the rows.** Where it writes with statements, as for an
   upsert, it took the types from the first chunk, so a later value that did not fit them failed the
   run. _hc12r_
+- **`dedup_policy` counts for every upsert.** Only a load into PostgreSQL from elsewhere read it. A
+  `migrate` within one PostgreSQL server and any upsert into MySQL kept the last row of a key even
+  for `first`, and for `fail`, which should stop the run. An upsert into SQLite, which cannot apply
+  `first` or `fail`, now refuses them, and an unknown policy fails. #1307. _hc12r_
+- **An upsert that creates its table loads in bulk**, as it does into a table that is there. _hc12r_
+- **A run that goes on after a wait reads only what it needs.** It read the stored output of every
+  node before the wait again, also of those whose rows nothing used any more. _hc12r_
+- **`on_start` is called once per run.** A run that waited called the hook again each time it went
+  on. _hc12r_
+- **A cancel is not lost when the run stops waiting at that moment.** The request was not stored for
+  a run that waits, only for one that runs or is in the queue. _hc12r_
+- **`migrate` honours `table_engine` when it infers the types.** A table that it created in
+  ClickHouse from the types of the values, as for a source in SQLite or SQL Server, had the default
+  engine. _hc12r_
 - **Bytes stay bytes in a `BLOB` column of SQLite.** `sink_db` and `migrate` wrote a value that is
   also valid text, an empty one included, as text, and a task that declares the column as bytes
   then refused it. The type of the column now decides. Rows written before keep what they have:
@@ -44,6 +296,10 @@ reconstruct from git archaeology.
   bucket that refuses it, for a missing permission for example, and the streamed output of a node on
   a disk that is full, both waited forever. The run now fails with the reason. A bulk load that
   PostgreSQL refuses no longer leaves a goroutine behind either. _hc12r_
+- **A `source_api` with the `strict` profile works with every pagination.** With `cursor`, `next_link`
+  or `link_header` it was saved, and then every run failed on the profile's own `max_concurrency` of 1.
+  One request at a time is what those do. Without a pagination the profile is now refused when the
+  pipeline is saved. @DarzVadckawy found it. _hc12r_
 - **A blob that pods share can be larger than 5 GB.** S3 does not copy a larger object in one
   request, and such a blob failed after its upload. It can have up to 156 GiB. #1293. _hc12r_
 - **A password that a connection holds without a reference is hidden from the log of a run.** Only

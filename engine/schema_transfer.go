@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
 
@@ -85,24 +84,6 @@ func sourceColumnTypes(ctx context.Context, uri, query string, args ...any) (map
 // rather than substituted with text. A migration that half-works is worse
 // than one that says which column it cannot carry: the first is discovered
 // in the data, the second before anything moves.
-// createTableHeadFor opens a typed CREATE TABLE that does nothing when the
-// table is already there, so a migrate re-run (or an additive-drift run,
-// where the destination exists and reconcile has just added the new columns)
-// does not fail with "already exists". It mirrors the statement generator's
-// createTableHead for the typed path (#360): IF NOT EXISTS where the backend
-// has it, the OBJECT_ID guard for SQL Server, and a plain CREATE for a
-// backend nothing is known about.
-func createTableHeadFor(d dbdialect.Dialect, table string) string {
-	q := d.QuoteQualifiedIdent(table)
-	if sw, ok := d.(dbdialect.StatementWriter); ok && sw.WriteSyntax().CreateIfNotExists {
-		return "CREATE TABLE IF NOT EXISTS " + q
-	}
-	if d.Name() == "sqlserver" {
-		return "IF OBJECT_ID(N" + d.QuoteLiteral(q) + ", N'U') IS NULL CREATE TABLE " + q
-	}
-	return "CREATE TABLE " + q
-}
-
 func createTableFromSourceTypes(
 	destDialect string,
 	tableEngine string,
@@ -140,7 +121,7 @@ func createTableFromSourceTypes(
 	if tableEngine != "" && dd.createTableSuffix != "" {
 		dd.createTableSuffix = " ENGINE = " + tableEngine
 	}
-	return dd.createTableFrom(createTableHeadFor(d, table), defs, keyColumns), nil
+	return dd.createTableFrom(dd.createTableHead(table), defs, keyColumns), nil
 }
 
 // rendersColumnTypes reports whether a destination can be created from the
@@ -171,15 +152,15 @@ func rendersColumnTypes(destDialect string) bool {
 // a type the destination genuinely cannot hold.
 //
 // With no carried types at all this is byte-for-byte the old path.
-func createTableDDL(d dialect, cfg SQLGenConfig, ds *common.DataSet) (string, error) {
+func createTableDDL(d dialect, cfg SQLGenConfig, columns []string, infer typeSource) (string, error) {
 	if cfg.TableEngine != "" && d.createTableSuffix != "" {
 		d.createTableSuffix = " ENGINE = " + cfg.TableEngine
 	}
-	columns, err := createdColumns(d, cfg, ds)
+	defs, err := createdColumns(d, cfg, columns, infer)
 	if err != nil {
 		return "", err
 	}
-	return d.createTableFrom(d.createTableHead(cfg.Table), columns, cfg.createdKey()), nil
+	return d.createTableFrom(d.createTableHead(cfg.Table), defs, cfg.createdKey()), nil
 }
 
 // createdKey is the PRIMARY KEY of a table that the write creates: an upsert
@@ -191,17 +172,30 @@ func (cfg SQLGenConfig) createdKey() []string {
 	return nil
 }
 
-// createdColumns are the columns that createTableDDL gives the table.
-func createdColumns(d dialect, cfg SQLGenConfig, ds *common.DataSet) ([]columnDef, error) {
+// createdColumns are the columns that createTableDDL gives the table. It asks
+// infer only for the types that were not carried.
+func createdColumns(d dialect, cfg SQLGenConfig, columns []string, infer typeSource) ([]columnDef, error) {
 	// Rendering carried types needs the dialect that owns them. Without one
 	// they are inferred rather than refused.
 	var renderer dbdialect.TypeRenderer
 	if dd, ok := dbdialect.For(cfg.Dialect); ok {
 		renderer, _ = dd.(dbdialect.TypeRenderer)
 	}
-	inferred := inferTypes(ds.Columns, ds.Rows)
-	defs := make([]columnDef, len(ds.Columns))
-	for i, col := range ds.Columns {
+	var unknown []string
+	for _, col := range columns {
+		if _, known := cfg.ColumnTypes.known(col); !known || renderer == nil {
+			unknown = append(unknown, col)
+		}
+	}
+	var inferred map[string]string
+	if len(unknown) > 0 {
+		var err error
+		if inferred, err = infer(unknown); err != nil {
+			return nil, err
+		}
+	}
+	defs := make([]columnDef, len(columns))
+	for i, col := range columns {
 		ct, known := cfg.ColumnTypes.known(col)
 		if !known || renderer == nil {
 			defs[i] = d.inferredColumn(col, inferred)

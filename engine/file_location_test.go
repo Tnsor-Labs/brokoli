@@ -442,17 +442,13 @@ func TestRemoteFilesAreNotWorkerDiskFiles(t *testing.T) {
 }
 
 func TestARemoteFileIsItsOwnLineageAsset(t *testing.T) {
-	nodes := map[string]LineageNode{}
-	local := extractFileAsset(map[string]any{"path": "outbound/orders.csv"}, nodes)
-	remote := extractFileAsset(map[string]any{"path": "outbound/orders.csv", "conn_id": "partner"}, nodes)
-	if local != "file:outbound/orders.csv" {
-		t.Errorf("local asset %q", local)
+	local := fileAsset(map[string]any{"path": "outbound/orders.csv"})
+	remote := fileAsset(map[string]any{"path": "outbound/orders.csv", "conn_id": "partner"})
+	if local.ID != "file:outbound/orders.csv" {
+		t.Errorf("local asset %q", local.ID)
 	}
-	if remote != "sftp://partner/outbound/orders.csv" {
-		t.Errorf("remote asset %q", remote)
-	}
-	if n := nodes[remote]; n.Name != "orders.csv" || n.Type != "file" {
-		t.Errorf("remote asset node %+v", n)
+	if want := (LineageNode{ID: "sftp://partner/outbound/orders.csv", Type: "file", Name: "orders.csv"}); !reflect.DeepEqual(remote, want) {
+		t.Errorf("remote asset %+v, want %+v", remote, want)
 	}
 }
 

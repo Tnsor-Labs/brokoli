@@ -407,9 +407,9 @@ func TestAgentStoreOnBothDialects(t *testing.T) {
 		if err != nil || rec.ExpiresAt.Sub(rec.CreatedAt) != 90*24*time.Hour {
 			t.Fatalf("token: %+v %v", rec, err)
 		}
-		claims, ok := us.ResolveAgentToken(token)
-		if !ok || (*claims)["sub"] != a.ID || (*claims)["owner_role"] != string(RoleEditor) || (*claims)["on_behalf_of"] != owner.Username {
-			t.Fatalf("resolve = %v %v", claims, ok)
+		claims, err := us.agentTokenClaims(token)
+		if err != nil || (*claims)["sub"] != a.ID || (*claims)["owner_role"] != string(RoleEditor) || (*claims)["on_behalf_of"] != owner.Username {
+			t.Fatalf("resolve = %v %v", claims, err)
 		}
 		if got, _ := us.GetAgent(a.ID); got.LastUsedAt == nil {
 			t.Fatal("last use not recorded")
@@ -433,7 +433,7 @@ func TestAgentStoreOnBothDialects(t *testing.T) {
 		if err := us.RevokeAgentToken(a.ID, rec.ID); !errors.Is(err, ErrTokenNotFound) {
 			t.Fatalf("revoked twice: %v", err)
 		}
-		if _, ok := us.ResolveAgentToken(token); ok {
+		if _, err := us.agentTokenClaims(token); !errors.Is(err, errAgentToken) {
 			t.Fatal("a revoked token resolved")
 		}
 		token2, _, _ := us.CreateAgentToken(a.ID, "two", owner.ID, 1, false)
@@ -443,7 +443,7 @@ func TestAgentStoreOnBothDialects(t *testing.T) {
 		if err := us.DisableAgent(a.ID); err != nil {
 			t.Fatalf("disabling twice: %v", err)
 		}
-		if _, ok := us.ResolveAgentToken(token2); ok {
+		if _, err := us.agentTokenClaims(token2); !errors.Is(err, errAgentToken) {
 			t.Fatal("a disabled agent's token resolved")
 		}
 		tokens, _ := us.ListAgentTokens(a.ID)

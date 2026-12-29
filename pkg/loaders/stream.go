@@ -21,7 +21,7 @@ const defaultStreamBatchRows = 5000
 //
 // CSV can: its header row names the columns before any data is read, so the
 // shape of the result is known up front. JSON cannot, and the reason is
-// structural rather than unfinished work — ConvertToDataSet derives the
+// structural rather than unfinished work — ConvertToDataSetOrdered derives the
 // column set from the union of keys across every object in the file, so the
 // columns are not known until the last object has been parsed. A single-pass
 // JSON reader would have to either guess the columns from the first batch,
@@ -44,13 +44,41 @@ func SupportsStreaming(filePath string) bool {
 // the batch is dropped as soon as emit returns so retaining it defeats the
 // bounded-memory property.
 func StreamBatches(ctx context.Context, filePath string, batchSize int, emit func(*common.DataSet) error) ([]string, int64, error) {
-	if !SupportsStreaming(filePath) {
-		return nil, 0, fmt.Errorf("streaming is not supported for %q files", filepath.Ext(filePath))
-	}
 	if batchSize <= 0 {
 		batchSize = defaultStreamBatchRows
 	}
+	batch := make([]common.DataRow, 0, batchSize)
+	flush := func(columns []string) error {
+		if len(batch) == 0 {
+			return nil
+		}
+		rows := batch
+		batch = make([]common.DataRow, 0, batchSize)
+		return emit(&common.DataSet{Columns: columns, Rows: rows})
+	}
+	columns, total, err := StreamRecords(ctx, filePath, func(columns, record []string) error {
+		batch = append(batch, csvRowFrom(record, columns))
+		if len(batch) < batchSize {
+			return nil
+		}
+		return flush(columns)
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := flush(columns); err != nil {
+		return nil, 0, err
+	}
+	return columns, total, nil
+}
 
+// StreamRecords is StreamBatches for a caller that needs no rows. It calls
+// each with the fields of every record, as the text that is in the file. An
+// empty one stands for NULL. record is only valid during the call.
+func StreamRecords(ctx context.Context, filePath string, each func(columns, record []string) error) ([]string, int64, error) {
+	if !SupportsStreaming(filePath) {
+		return nil, 0, fmt.Errorf("streaming is not supported for %q files", filepath.Ext(filePath))
+	}
 	file, err := common.SafeOpenFile(filePath)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to open CSV file: %w", err)
@@ -62,39 +90,24 @@ func StreamBatches(ctx context.Context, filePath string, batchSize int, emit fun
 	}()
 
 	reader := csv.NewReader(file)
-
-	headers, err := reader.Read()
+	columns, err := reader.Read()
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to read CSV headers: %w", err)
 	}
-	for i, header := range headers {
-		headers[i] = strings.TrimSpace(header)
+	for i, column := range columns {
+		columns[i] = strings.TrimSpace(column)
 	}
+	reader.ReuseRecord = true
 
-	var total int64
-	batch := make([]common.DataRow, 0, batchSize)
-
-	flush := func() error {
-		if len(batch) == 0 {
-			return nil
-		}
-		if err := emit(&common.DataSet{Columns: headers, Rows: batch}); err != nil {
-			return err
-		}
-		batch = make([]common.DataRow, 0, batchSize)
-		return nil
-	}
-
-	for {
+	for total := int64(0); ; total++ {
 		// Checked per row rather than per batch: a cancelled run should stop
 		// reading a large file promptly, not at the next batch boundary.
 		if err := ctx.Err(); err != nil {
 			return nil, 0, err
 		}
-
 		record, err := reader.Read()
 		if err == io.EOF {
-			break
+			return columns, total, nil
 		}
 		if err != nil {
 			// A malformed or truncated row fails the read. The channel-based
@@ -104,21 +117,10 @@ func StreamBatches(ctx context.Context, filePath string, batchSize int, emit fun
 			// success.
 			return nil, 0, fmt.Errorf("failed to read CSV data: %w", err)
 		}
-
-		batch = append(batch, csvRowFrom(record, headers))
-		total++
-
-		if len(batch) >= batchSize {
-			if err := flush(); err != nil {
-				return nil, 0, err
-			}
+		if err := each(columns, record); err != nil {
+			return nil, 0, err
 		}
 	}
-
-	if err := flush(); err != nil {
-		return nil, 0, err
-	}
-	return headers, total, nil
 }
 
 // csvRowFrom builds one row, matching CSVLoader.Load exactly. The empty-field

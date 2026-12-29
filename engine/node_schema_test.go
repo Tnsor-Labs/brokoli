@@ -2,6 +2,7 @@ package engine
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -358,7 +359,7 @@ func TestAColumnWithoutACarriedTypeIsInferred(t *testing.T) {
 	}
 	want := "CREATE TABLE IF NOT EXISTS \"t\" (\n  \"id\" INTEGER,\n  \"city\" TEXT,\n  \"amount\" DOUBLE PRECISION\n);"
 	for _, types := range []columnSchema{nil, {"elsewhere": {Class: dbdialect.TypeInt, Bits: 64}}} {
-		got, err := createTableDDL(getDialect("postgres"), SQLGenConfig{Dialect: "postgres", Table: "t", ColumnTypes: types}, ds)
+		got, err := createTableDDL(getDialect("postgres"), SQLGenConfig{Dialect: "postgres", Table: "t", ColumnTypes: types}, ds.Columns, typesFromRows(ds.Rows))
 		if err != nil || got != want {
 			t.Errorf("with %v the DDL is %q, %v, want %q", types, got, err, want)
 		}
@@ -375,7 +376,7 @@ func TestCarriedAndInferredTypesMixInOneTable(t *testing.T) {
 	got, err := createTableDDL(getDialect("postgres"), SQLGenConfig{
 		Dialect: "postgres", Table: "t",
 		ColumnTypes: columnSchema{"id": {Class: dbdialect.TypeInt, Bits: 64, Nullable: false}},
-	}, ds)
+	}, ds.Columns, typesFromRows(ds.Rows))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,9 +411,8 @@ func TestSchemaWorkIsSkippedWhenNothingWouldUseIt(t *testing.T) {
 	}
 }
 
-// A rename onto an occupied name leaves two columns sharing it, and which
-// value survives is a map-iteration detail. Carrying either type would be
-// carrying a coin flip.
+// A rename onto an occupied name leaves two columns sharing it, so neither
+// type is carried.
 func TestRenameOntoAnOccupiedNameInvalidatesIt(t *testing.T) {
 	in := columnSchema{
 		"a": {Class: dbdialect.TypeInt, Bits: 64},
@@ -483,5 +483,26 @@ func TestEveryTransformRuleHasASchemaRule(t *testing.T) {
 	// nothing.
 	if applyRuleToSchema(TransformRule{Type: "definitely_not_a_rule"}, srcSchema()) != nil {
 		t.Error("an unrecognised rule must invalidate the schema")
+	}
+}
+
+func TestUnionSchema(t *testing.T) {
+	big := dbdialect.ColumnType{Class: dbdialect.TypeInt, Bits: 64}
+	nullable := big
+	nullable.Nullable = true
+	small := dbdialect.ColumnType{Class: dbdialect.TypeInt, Bits: 32}
+	left := &common.DataSet{Columns: []string{"same", "maybe", "differs", "unknown", "left"}}
+	right := &common.DataSet{Columns: []string{"right", "unknown", "differs", "maybe", "same"}}
+	got := unionSchema([]string{"same", "maybe", "differs", "unknown", "left", "right"},
+		[]*common.DataSet{left, nil, right}, []columnSchema{
+			{"same": big, "maybe": nullable, "differs": big, "unknown": big, "left": big},
+			nil,
+			{"same": big, "maybe": big, "differs": small, "right": nullable},
+		})
+	if want := (columnSchema{"same": big, "maybe": nullable, "left": nullable, "right": nullable}); !reflect.DeepEqual(got, want) {
+		t.Errorf("types %v, want %v", got, want)
+	}
+	if got := unionSchema([]string{"a"}, []*common.DataSet{{Columns: []string{"a"}}, {Columns: []string{"a"}}}, []columnSchema{nil, nil}); len(got) != 0 {
+		t.Errorf("types %v of inputs without any", got)
 	}
 }

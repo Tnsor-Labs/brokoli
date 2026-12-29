@@ -13,7 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundle"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
@@ -219,6 +221,10 @@ func TestTaskBundleRunsOncePerMappedItem(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newTBEngine(t)
+			// Workers take the items of a script. Those from before bundles
+			// would take these too, and refuse them.
+			e.eng.InstanceJobQueue = &fakeInstanceJobQueue{attempts: e.s, artifacts: e.eng.ArtifactStore,
+				respond: func(extensions.RunJob) ([]string, []common.DataRow, string) { return nil, nil, "sent to a worker" }}
 			digest := e.bundle(t, 2)
 			in := writeCSV(t, t.TempDir(), "in.csv", "v\n2\n3\n4\n")
 			codeConfig := map[string]any{

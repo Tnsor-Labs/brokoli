@@ -125,6 +125,17 @@ const FormatNDJSONBytes = "ndjson-bytes"
 // read as NDJSON, with no migration.
 const FormatArrowIPC = "arrow-ipc"
 
+// FormatArrowParts is several Arrow IPC streams one after the other, for rows
+// whose columns change type on the way: each part has the types of its own
+// rows. From the first row that Arrow cannot hold, the rest is NDJSON.
+// FormatArrowPartsBytes says that this rest is FormatNDJSONBytes. Both have
+// names of their own because a reader of FormatArrowIPC stops at the end of the
+// first stream.
+const (
+	FormatArrowParts      = "arrow-parts"
+	FormatArrowPartsBytes = "arrow-parts-bytes"
+)
+
 // MediaTypeNDJSON is the media type recorded for FormatNDJSON datasets.
 const MediaTypeNDJSON = "application/x-ndjson"
 

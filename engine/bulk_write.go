@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"io"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -29,10 +28,13 @@ type bulkBatchWriter func(ctx context.Context, uri string, cfg SQLGenConfig, col
 // dialect with no writer here simply keeps today's statement path -- absence
 // degrades, it does not error.
 func bulkWriterFor(cfg SQLGenConfig) (bulkBatchWriter, bool) {
-	if copyFastPathDisabled() {
+	if cfg.CreateTable {
 		return nil, false
 	}
-	if cfg.CreateTable {
+	if bulkOnly(cfg.Dialect) {
+		return writeBatchesToOracle, true
+	}
+	if copyFastPathDisabled() {
 		return nil, false
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.Mode)) {
@@ -76,6 +78,10 @@ func bulkWriterFor(cfg SQLGenConfig) (bulkBatchWriter, bool) {
 	return nil, false
 }
 
+// bulkOnly reports whether the bulk writer is the only way to write to a
+// backend. Oracle does not run the statements that GenerateSQL renders.
+func bulkOnly(dialect string) bool { return dialect == "oracle" }
+
 // bulkCreateReady moves a pending CREATE TABLE off the statement path and
 // into the bulk writer's transaction, when a writer would otherwise take
 // this write (#376).
@@ -88,17 +94,9 @@ func bulkWriterFor(cfg SQLGenConfig) (bulkBatchWriter, bool) {
 //
 // Returns cfg untouched when there is nothing to create, or when no writer
 // would take this write anyway -- the statement path then emits the DDL
-// exactly as it always did. ds is needed because a column the caller could
-// not describe has its type inferred from the values.
-func bulkCreateReady(cfg SQLGenConfig, ds *common.DataSet) (SQLGenConfig, error) {
+// exactly as it always did.
+func bulkCreateReady(cfg SQLGenConfig, columns []string, infer typeSource) (SQLGenConfig, error) {
 	if !cfg.CreateTable {
-		return cfg, nil
-	}
-	// create_table plus upsert stays on the statement path. A table this
-	// run creates has no unique index, so the merge has nothing to
-	// conflict on -- the combination fails today and would fail staged;
-	// moving a failure is not a speed-up.
-	if strings.EqualFold(strings.TrimSpace(cfg.Mode), ModeUpsert) {
 		return cfg, nil
 	}
 	moved := cfg
@@ -106,24 +104,10 @@ func bulkCreateReady(cfg SQLGenConfig, ds *common.DataSet) (SQLGenConfig, error)
 	if _, ok := bulkWriterFor(moved); !ok {
 		return cfg, nil
 	}
-	ddl, err := createTableDDL(getDialect(cfg.Dialect), cfg, ds)
+	ddl, err := createTableDDL(getDialect(cfg.Dialect), cfg, columns, infer)
 	if err != nil {
 		return cfg, err
 	}
 	moved.CreateDDL = ddl
 	return moved, nil
-}
-
-// bulkWriteRowsContext writes one materialized dataset through the bulk writer
-// that the streaming path uses, bounded by ctx, so a node's
-// write stops when its attempt times out or its run is cancelled.
-func bulkWriteRowsContext(ctx context.Context, w bulkBatchWriter, uri string, cfg SQLGenConfig, ds *common.DataSet) (int64, error) {
-	sent := false
-	return w(ctx, uri, cfg, ds.Columns, func() (*common.DataSet, error) {
-		if sent {
-			return nil, io.EOF
-		}
-		sent = true
-		return ds, nil
-	})
 }

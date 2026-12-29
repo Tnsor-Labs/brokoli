@@ -19,11 +19,12 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/memory"
 )
 
-// Without rows in between, the lines must be the ones that encoding the rows
-// gives.
-func TestArrowBecomesTheNDJSONOfItsRows(t *testing.T) {
+// randomArrowStreams calls test with streams of every column type, with the
+// values that are hard to write as text among them.
+func randomArrowStreams(t *testing.T, test func(round int, stream []byte)) {
+	t.Helper()
 	texts := []string{"", "plain", "a\"b\\c", "a < b", "a > b", "a & b", "line\nend\ttab\x01\x7f", "\u00e9\u4e2d\U0001F600",
-		"\u2028 and \u2029", "\u20ac 5", "not \xff valid", "cut \xe2\x80", "\xc3\xa9", strings.Repeat("long ", 300)}
+		"\u2028 and \u2029", "\u20ac 5", "not \xff valid", "cut \xe2\x80", "\xc3\xa9", strings.Repeat("long ", 300), "a,b", "a\rb", `\.`, " lead", "\u00a0lead", "\"", "\"\"a\"", "tail "}
 	floats := []float64{0, math.Copysign(0, -1), 1.5, -2, 1e-7, 1.25e-7, 1e-6, 9.99e-7, 1e-300, 1e20, 1e21, 1.5e300, 1e100, 1 << 53,
 		math.MaxFloat64, math.SmallestNonzeroFloat64, 1 << 62, 1 << 63, -(1 << 63), math.NaN(), math.Inf(1), math.Inf(-1), 0.1 + 0.2, 123456.789}
 	rng := rand.New(rand.NewPCG(1, 2))
@@ -95,41 +96,63 @@ func TestArrowBecomesTheNDJSONOfItsRows(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		var want, got bytes.Buffer
-		rows, err := NewArrowBatchReader(bytes.NewReader(stream.Bytes()), nil)
+		test(round, stream.Bytes())
+	}
+}
+
+// arrowRows reads a stream as rows, which is what the writers without rows are
+// held against.
+func arrowRows(t *testing.T, stream []byte) *common.DataSet {
+	t.Helper()
+	r, err := NewArrowBatchReader(bytes.NewReader(stream), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := &common.DataSet{Columns: r.Columns()}
+	for {
+		batch, err := r.Next()
+		if err == io.EOF {
+			return ds
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
+		ds.Rows = append(ds.Rows, batch.Rows...)
+	}
+}
+
+func sameLines(t *testing.T, round int, got, want string) {
+	t.Helper()
+	if got == want {
+		return
+	}
+	g, w := strings.Split(got, "\n"), strings.Split(want, "\n")
+	for i := range min(len(g), len(w)) {
+		if g[i] != w[i] {
+			t.Fatalf("round %d, line %d\n got %s\nwant %s", round, i, g[i], w[i])
+		}
+	}
+	t.Fatalf("round %d: %d lines, want %d", round, len(g), len(w))
+}
+
+// Without rows in between, the lines must be the ones that encoding the rows
+// gives.
+func TestArrowBecomesTheNDJSONOfItsRows(t *testing.T) {
+	randomArrowStreams(t, func(round int, stream []byte) {
+		var want, got bytes.Buffer
 		encode := json.NewEncoder(&want).Encode
-		for {
-			batch, err := rows.Next()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
+		for _, row := range arrowRows(t, stream).Rows {
+			row, _ = common.MarkBytes(row)
+			if err := common.WriteJSON(row, encode); err != nil {
 				t.Fatal(err)
-			}
-			for _, row := range batch.Rows {
-				row, _ = common.MarkBytes(row)
-				if err := common.WriteJSON(row, encode); err != nil {
-					t.Fatal(err)
-				}
 			}
 		}
 		ref := &artifact.DatasetRef{Format: artifact.FormatArrowIPC}
-		if err := writeRefAsNDJSON(ref, bytes.NewReader(stream.Bytes()), &got); err != nil {
+		if err := writeRefAsNDJSON(ref, bytes.NewReader(stream), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.String() != want.String() {
-			g, w := strings.Split(got.String(), "\n"), strings.Split(want.String(), "\n")
-			for i := range min(len(g), len(w)) {
-				if g[i] != w[i] {
-					t.Fatalf("round %d, row %d\n got %s\nwant %s", round, i, g[i], w[i])
-				}
-			}
-			t.Fatalf("round %d: %d lines, want %d", round, len(g), len(w))
-		}
-	}
+		sameLines(t, round, got.String(), want.String())
+	})
 }
 
 func TestArrowThatHasNoNDJSONIsRefused(t *testing.T) {

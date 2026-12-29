@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -46,6 +49,12 @@ func fakeHarnessCommand(script string) ([]string, []string) {
 //	sleep:<duration>         -- pause (e.g. to blow a handshake/cancel timeout)
 //	exit:<code>              -- exit immediately with code, no further output
 //	read_cancel_ack          -- block for one stdin line, then reply cancel_ack
+//	ignore_term              -- go on after a SIGTERM
+//	close_stdout             -- close the output that the frames go to
+//	leave_child              -- start a process that keeps stderr open and outlives this one
+//	leave_daemon             -- the same, in a session of its own, and it keeps stdout too
+//	stderr:<message>         -- write to stderr
+//	flood                    -- emit log frames for as long as this process lives
 //	spin                     -- CPU-bound busy loop (rlimit tests); killed externally
 func runFakeHarnessScript(script string) {
 	w := bufio.NewWriter(os.Stdout)
@@ -82,6 +91,29 @@ func runFakeHarnessScript(script string) {
 			w.Flush()
 			_, _ = reader.ReadString('\n')
 			fmt.Fprint(w, `{"type":"cancel_ack"}`+"\n")
+		case "ignore_term":
+			signal.Ignore(syscall.SIGTERM)
+		case "close_stdout":
+			w.Flush()
+			os.Stdout.Close()
+		case "leave_child":
+			child := exec.Command("sleep", "20")
+			child.Stderr = os.Stderr
+			if err := child.Start(); err != nil {
+				panic(err)
+			}
+		case "leave_daemon":
+			child := exec.Command("setsid", "sleep", "20")
+			child.Stdout, child.Stderr = os.Stdout, os.Stderr
+			if err := child.Start(); err != nil {
+				panic(err)
+			}
+		case "stderr":
+			fmt.Fprintln(os.Stderr, arg)
+		case "flood":
+			for {
+				fmt.Fprint(w, `{"type":"log","level":"info","message":"more"}`+"\n")
+			}
 		case "spin":
 			w.Flush()
 			deadline := time.Now().Add(30 * time.Second)

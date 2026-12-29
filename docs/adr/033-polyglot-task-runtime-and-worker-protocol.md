@@ -1697,3 +1697,36 @@ boundary should resolve these references against a *local* store instead
 of the control plane. Routing task bytes through the control plane is
 correct when the worker is ours and wrong when it is the customer's, and
 that is a deployment-topology decision rather than a protocol one.
+
+## Update (2026-12-28): the effect class decides about retries
+
+Section 14's table is enforced (issue #1337).
+
+- **`non_idempotent`: a run starts the task once.** The resolved execution
+  record of section 4 is created at most once per run and node, and its
+  creator is told so. For this class it is created right before the harness
+  starts instead of when the payload is resolved, and creating it is the
+  permission to start. A retry and a job that is delivered again find the
+  record and are refused. A run whose server died is not started again if a
+  task of it had started, which was so before (`engine/recovery_requeue.go`). Two workers with the
+  same job cannot both create it. A worker without a database needs nothing
+  new: it creates the record through the API it already has.
+- **The start is recorded before it happens.** A process that dies between the
+  two leaves a task that is refused although it never ran. The other order
+  would let one run twice, which is the promise.
+- **What fails before the start may be repeated**: a bundle that cannot be
+  fetched, an input that does not fit the contract, a missing runtime.
+- **The items of a mapped task and of a mapped group are separate starts.** The
+  record of such a bundle is kept under the node and the item.
+- **`idempotent_with_key`: the key is in `BROKOLI_EFFECT_IDEMPOTENCY_KEY`**, a
+  digest of the run, the node and the item. It is not in the invocation
+  descriptor: a variable is there for every runtime, and for a library that the
+  task calls. Brokoli gives the key and cannot check that the task sends it.
+- **Resuming a run is a decision of a person**, makes a new run, and starts the
+  task again with a new key.
+
+A bundle that declares nothing cannot exist, because the schema requires the
+field. `brokoli bundle jvm` writes `pure` unless `--effects` says otherwise.
+This section says that undeclared code counts as `non_idempotent`. Applying
+that to the bundles that exist would end the retries of every pipeline that
+uses one, so the default stays, and the flag's help says what it means.

@@ -27,11 +27,12 @@ const terminationGrace = 5 * time.Second
 // Worker is one long-lived interpreter process plus its socket.
 type Worker struct {
 	cmd       *exec.Cmd
+	key       string // workerKind.key, set by the pool
 	conn      net.Conn
 	rw        *bufio.ReadWriter
 	hello     HelloMsg
 	sockPath  string
-	home      string // the worker's own folder when it runs as its tenant's user; removed with it
+	home      string // the worker's own folder; removed with it
 	execs     int
 	idleAt    time.Time
 	oneShot   bool
@@ -73,26 +74,29 @@ func spawnWorker(ctx context.Context, language, interpreter string, limits Limit
 	// os.MkdirTemp is the uniqueness primitive: the kernel guarantees the
 	// directory name is unused, so the socket inside it cannot collide
 	// however many workers start at once.
-	sockHome, err := os.MkdirTemp(sockDir, "w-")
+	home, err := os.MkdirTemp(sockDir, "w-")
 	if err != nil {
-		return nil, fmt.Errorf("create worker socket dir: %w", err)
+		return nil, fmt.Errorf("create worker folder: %w", err)
 	}
-	sockPath := filepath.Join(sockHome, "w.sock")
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(home)
+		}
+	}()
+	sockPath := filepath.Join(home, "w.sock")
 	listener, err := net.Listen("unix", sockPath)
 	if err != nil {
 		return nil, fmt.Errorf("listen %s: %w", sockPath, err)
 	}
-	// Safe to remove on return, including every error path: this
-	// function blocks on listener.Accept() below, so the child has
-	// already connected by the time it returns, and a Unix socket keeps
-	// working once its path is unlinked. Without this the directory
-	// would leak per worker -- Worker.cleanup only knows the socket
-	// file, whose removal is now redundant but harmless.
-	defer func() { _ = os.RemoveAll(sockHome) }()
 	defer listener.Close()
 	cmd := workerCommand(ctx, language, interpreter, workerMain, sockPath, limits, oneShot)
 	cmd.Env = append(WorkerEnv(), limits.Env()...)
-	return startWorker(ctx, cmd, listener, language, sockPath, "", limits, oneShot)
+	// The worker has its scripts in the folder too, and cannot remove them
+	// when it is killed. So the folder goes when the worker has ended.
+	w, err := startWorker(ctx, cmd, listener, language, sockPath, home, limits, oneShot)
+	ok = err == nil
+	return w, err
 }
 
 // spawnWorkerAs is spawnWorker for a worker that runs as its tenant's own
@@ -172,9 +176,7 @@ func workerCommand(ctx context.Context, language, interpreter, workerMain, sockP
 	// exists to run pipeline-author code) and the script is our own
 	// materialized worker_main.py.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), interpreter, args...)
-	proctree.ConfigureProcessGroup(cmd)
-	cmd.Cancel = func() error { return proctree.TerminateProcessTree(cmd.Process) }
-	cmd.WaitDelay = terminationGrace
+	proctree.StopGently(cmd, terminationGrace)
 	tail := &stderrTail{}
 	cmd.Stdout = nil
 	cmd.Stderr = tail

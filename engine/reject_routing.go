@@ -119,7 +119,7 @@ func (r *Runner) quarantineRow(
 	}
 	payload, merr := common.MarshalJSON(ordered)
 	if merr != nil {
-		payload = []byte(fmt.Sprintf("%v", row))
+		payload = fmt.Appendf(nil, "%v", row)
 	}
 	reason := humanizeDBError(cause, dbErrorHints{Role: "destination", Table: rejectsTable})
 	if reason == "" {

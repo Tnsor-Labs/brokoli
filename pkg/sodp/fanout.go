@@ -1,6 +1,7 @@
 package sodp
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/vmihailenco/msgpack/v5"
@@ -41,13 +42,16 @@ func (fb *FanoutBus) Unsubscribe(key string, sessionID string, streamID uint32) 
 	fb.mu.Lock()
 	defer fb.mu.Unlock()
 
-	subs := fb.subs[key]
-	for i, s := range subs {
-		if s.SessionID == sessionID && s.StreamID == streamID {
-			subs[i] = subs[len(subs)-1]
-			fb.subs[key] = subs[:len(subs)-1]
-			return
-		}
+	fb.remove(key, func(s Subscriber) bool { return s.SessionID == sessionID && s.StreamID == streamID })
+}
+
+// remove takes subscribers off a key, and the key with its last one. The caller
+// holds the lock.
+func (fb *FanoutBus) remove(key string, gone func(Subscriber) bool) {
+	if left := slices.DeleteFunc(fb.subs[key], gone); len(left) > 0 {
+		fb.subs[key] = left
+	} else {
+		delete(fb.subs, key)
 	}
 }
 
@@ -56,18 +60,8 @@ func (fb *FanoutBus) RemoveSession(sessionID string) {
 	fb.mu.Lock()
 	defer fb.mu.Unlock()
 
-	for key, subs := range fb.subs {
-		filtered := subs[:0]
-		for _, s := range subs {
-			if s.SessionID != sessionID {
-				filtered = append(filtered, s)
-			}
-		}
-		if len(filtered) == 0 {
-			delete(fb.subs, key)
-		} else {
-			fb.subs[key] = filtered
-		}
+	for key := range fb.subs {
+		fb.remove(key, func(s Subscriber) bool { return s.SessionID == sessionID })
 	}
 }
 
@@ -75,18 +69,19 @@ func (fb *FanoutBus) RemoveSession(sessionID string) {
 // envelope per-subscriber with their specific stream_id.
 // Skips the sender session and subscribers whose OrgID doesn't match the key's org.
 func (fb *FanoutBus) Broadcast(delta DeltaEntry, senderSessionID string, keyOrgID string) {
+	fb.mu.RLock()
+	snapshot := slices.Clone(fb.subs[delta.Key])
+	fb.mu.RUnlock()
+	if len(snapshot) == 0 {
+		return // nobody watches most keys, such as the steps of a run
+	}
+
 	// Encode the delta body to raw msgpack bytes — done once
 	bodyBytes, err := msgpack.Marshal(delta)
 	if err != nil {
 		return
 	}
 	rawBody := msgpack.RawMessage(bodyBytes)
-
-	fb.mu.RLock()
-	subs := fb.subs[delta.Key]
-	snapshot := make([]Subscriber, len(subs))
-	copy(snapshot, subs)
-	fb.mu.RUnlock()
 
 	for _, sub := range snapshot {
 		if sub.SessionID == senderSessionID {

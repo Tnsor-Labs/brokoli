@@ -136,17 +136,18 @@ func (e *Engine) enqueueAgain(run *models.Run, pipe *models.Pipeline) error {
 	if err != nil {
 		return fmt.Errorf("pipeline worker requirements: %w", err)
 	}
-	return e.JobQueue.Enqueue(pipelineRunJob(run, capabilities))
+	return e.JobQueue.Enqueue(pipelineRunJob(run, pipe, capabilities))
 }
 
 // pipelineRunJob is the queue's job for a pipeline run, given only to a
 // worker that has capabilities.
-func pipelineRunJob(run *models.Run, capabilities []string) extensions.RunJob {
+func pipelineRunJob(run *models.Run, pipe *models.Pipeline, capabilities []string) extensions.RunJob {
 	job := extensions.RunJob{
 		ID:                   run.ID,
 		PipelineID:           run.PipelineID,
 		RunID:                run.ID,
 		OrgID:                run.OrgID,
+		Tenant:               tenantOf(pipe),
 		EnqueuedAt:           time.Now().UTC(),
 		IdempotencyKey:       run.ID,
 		RequiredCapabilities: capabilities,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -61,11 +62,26 @@ type waitCondition struct {
 	// that wakes a wait wakes a call when its child finishes.
 	ChildRunID string `json:"child_run_id,omitempty"`
 
-	// any: see waitsForAny. Not a condition an author can write either.
+	// any and time: see waitsForAny and waitsForTime. Not conditions an
+	// author can write either.
 	Any []pendingWait `json:"any,omitempty"`
+	At  time.Time     `json:"at,omitzero"`
+	// Message is what a step says it waits for.
+	Message string `json:"message,omitempty"`
 
 	PollInterval string `json:"poll_interval,omitempty"`
 	Timeout      string `json:"timeout,omitempty"`
+}
+
+// forStep says that a step is among what is waited for (step_wait.go).
+func (c waitCondition) forStep() bool {
+	return c.Type == waitsForTime || slices.ContainsFunc(c.Any, func(w pendingWait) bool { return w.Condition.forStep() })
+}
+
+// asksAServer says that another server has to answer before it is known whether
+// c is met, which can take as long as waitHTTPClient allows.
+func (c waitCondition) asksAServer() bool {
+	return c.Type == "http" || slices.ContainsFunc(c.Any, func(w pendingWait) bool { return w.Condition.asksAServer() })
 }
 
 // WaitParkError is how a wait node whose condition is not yet met leaves
@@ -225,6 +241,8 @@ func waitConditionMet(ctx context.Context, st waitStore, run *models.Run, c wait
 			return false, nil
 		}
 		return isTerminalRunStatus(child.Status), nil
+	case waitsForTime:
+		return !time.Now().Before(c.At), nil
 	case waitsForAny:
 		return anyWaitIsOver(ctx, st, run, c.Any)
 	default:
@@ -333,30 +351,40 @@ type PipelineWaitChecker interface {
 	PipelineWaitMet(pipelineID string) (met, found bool, err error)
 }
 
-// parkRun finalizes a run as parked (#399): the ParkedWait row FIRST --
-// a crash between the two writes leaves a running run recovery owns plus
-// a stale park the watcher deletes on its status check -- then the run
-// flips to waiting. No failure hooks, no failure alerts: parked is not
-// failed. Execute returns nil after this; the run's slot frees when the
-// runner's goroutine does.
-func (r *Runner) parkRun(p *WaitParkError) error {
-	condJSON, err := json.Marshal(p.Condition)
+// record is what the watcher needs to wake a run that parks for p.
+func (p *WaitParkError) record(runID, pipelineID string) (*models.ParkedWait, error) {
+	cond, err := json.Marshal(p.Condition)
 	if err != nil {
-		return r.failRun(fmt.Errorf("park run: marshal condition: %w", err))
+		return nil, fmt.Errorf("marshal condition: %w", err)
 	}
 	now := time.Now().UTC()
-	if err := r.store.CreateParkedWait(&models.ParkedWait{
-		RunID:        r.run.ID,
-		PipelineID:   r.pipe.ID,
+	return &models.ParkedWait{
+		RunID:        runID,
+		PipelineID:   pipelineID,
 		NodeID:       p.NodeID,
-		Condition:    string(condJSON),
+		Condition:    string(cond),
 		PollInterval: p.Poll.Milliseconds(),
 		NextPollAt:   now.Add(p.Poll),
 		ExpiresAt:    p.Deadline,
 		CreatedAt:    now,
-	}); err != nil {
-		// A park that cannot be persisted must not strand the run in
-		// waiting with nothing to wake it: fail loudly instead.
+	}, nil
+}
+
+// parkRun finalizes a run as parked (#399): the record that wakes it first,
+// then the status. A crash between the two leaves a running run, which
+// recovery owns. No failure hooks, no failure alerts: parked is not failed.
+// Execute returns nil after this; the run's slot frees when the runner's
+// goroutine does.
+func (r *Runner) parkRun(p *WaitParkError) error {
+	if err := r.saveStepWaits(); err != nil {
+		return r.failRun(fmt.Errorf("park run: %w", err))
+	}
+	parked, err := p.record(r.run.ID, r.pipe.ID)
+	if err == nil {
+		err = r.store.CreateParkedWait(parked)
+	}
+	if err != nil {
+		// Without the record nothing would wake the run.
 		return r.failRun(fmt.Errorf("park run at wait node %s: %w", p.NodeID, err))
 	}
 	r.run.Status = models.RunStatusWaiting
@@ -383,8 +411,7 @@ func (r *Runner) parkRun(p *WaitParkError) error {
 
 // WakeParkedRun continues a parked run -- the SAME run row, not a resume
 // lineage child. The claim is the conditional waiting->running flip
-// (store.ClaimWaitingRun), so two watchers cannot both wake it; the
-// caller is expected to have already deleted the ParkedWait. The run
+// (store.ClaimWaitingRun), so two watchers cannot both wake it. The run
 // takes a fresh concurrency slot -- while parked it held none, which is
 // the entire point of a deferrable wait.
 func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
@@ -403,6 +430,11 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 		// Someone else woke it, or it left waiting some other way; both
 		// are the no-op case, not an error.
 		return run, nil
+	}
+	// Only now: a server that stops before the claim leaves the run to the
+	// next one. A record that stays here is replaced when the run waits again.
+	if _, err := e.store.DeleteParkedWait(runID); err != nil {
+		common.SLog().Warn("delete the record of a woken run", common.RunAttr(runID), "error", err)
 	}
 	run.Status = models.RunStatusRunning
 	run.Error = ""
@@ -457,6 +489,9 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 		}
 	}
 	runner.earlierItems = sync.OnceValues(itemsOf(e.store, runID))
+	if err := runner.loadStepWaits(runID); err != nil {
+		return e.failAcceptedRun(full, err)
+	}
 	runner.conditionResults = conditionResults
 	runner.artifactSourceRunIDs = artifactSourceRunIDs
 	runner.pipelineVersion = full.PipelineVersion
@@ -472,8 +507,7 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 		e.mu.Unlock()
 	}()
 
-	e.runSem <- struct{}{}
-	defer func() { <-e.runSem }()
+	defer e.takeSlot(pipe)()
 
 	common.SLog().Info("parked run woken", common.RunAttr(runID), common.PipelineAttr(pipe.ID))
 	finished, err := runner.Execute()
@@ -498,10 +532,10 @@ func (e *Engine) TimeoutParkedRun(w models.ParkedWait, now time.Time) {
 		common.SLog().Error("timeout parked run", common.RunAttr(w.RunID), "error", err)
 		return
 	}
-	_, _ = e.store.DeleteParkedWait(w.RunID)
 	if !failed {
-		return // it woke first; the park row was stale
+		return // it woke first, and may wait again under a new record
 	}
+	_, _ = e.store.DeleteParkedWait(w.RunID)
 	e.appendEvent(&models.RunEvent{
 		RunID:     w.RunID,
 		NodeID:    w.NodeID,

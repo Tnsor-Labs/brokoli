@@ -13,7 +13,16 @@ import (
 // The recovery sweep runs every 20 seconds, so its cost must follow what is
 // unfinished and not the length of the run history.
 func TestTheRecoverySweepReadsOnlyUnfinishedRuns(t *testing.T) {
-	query := `SELECT ` + runColumns + ` FROM runs WHERE ` + nonTerminalRunStatusFilter + ` AND id > '' ORDER BY id ASC LIMIT 101`
+	readsOnlyUnfinishedRuns(t, `SELECT `+runColumns+` FROM runs WHERE `+nonTerminalRunStatusFilter+` AND id > '' ORDER BY id ASC LIMIT 101`)
+}
+
+// The metrics are read every few seconds.
+func TestTheWaitingRunsAreCountedFromUnfinishedRuns(t *testing.T) {
+	readsOnlyUnfinishedRuns(t, strings.Replace(waitingRunsByTenant, "?", "'pending'", 1))
+}
+
+func readsOnlyUnfinishedRuns(t *testing.T, query string) {
+	t.Helper()
 
 	t.Run("sqlite", func(t *testing.T) {
 		rows, err := aggregateTestStore(t).db.Query("EXPLAIN QUERY PLAN " + query)
@@ -34,7 +43,7 @@ func TestTheRecoverySweepReadsOnlyUnfinishedRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !strings.Contains(plan, "idx_runs_unfinished") {
-			t.Errorf("the sweep does not use idx_runs_unfinished:\n%s", plan)
+			t.Errorf("the query does not use idx_runs_unfinished:\n%s", plan)
 		}
 	})
 	t.Run("postgres", func(t *testing.T) {
@@ -46,7 +55,7 @@ func TestTheRecoverySweepReadsOnlyUnfinishedRuns(t *testing.T) {
 		defer tx.Rollback() //nolint:errcheck // read only
 		// An empty table is cheapest to read whole; the question is
 		// whether the index can answer.
-		if _, err := tx.Exec(`SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off; DROP INDEX idx_runs_pipeline_status; ALTER TABLE runs DROP CONSTRAINT runs_pkey CASCADE`); err != nil {
+		if _, err := tx.Exec(`SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off; DROP INDEX idx_runs_pipeline_status, idx_runs_pipeline; ALTER TABLE runs DROP CONSTRAINT runs_pkey CASCADE`); err != nil {
 			t.Fatal(err)
 		}
 		rows, err := tx.Query("EXPLAIN " + query)
@@ -54,7 +63,7 @@ func TestTheRecoverySweepReadsOnlyUnfinishedRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		if plan := readPlan(t, rows); !strings.Contains(plan, "idx_runs_unfinished") {
-			t.Errorf("the sweep does not use idx_runs_unfinished:\n%s", plan)
+			t.Errorf("the query does not use idx_runs_unfinished:\n%s", plan)
 		}
 	})
 }

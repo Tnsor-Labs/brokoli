@@ -25,21 +25,22 @@ import (
 // rows, so every row carries its position and the results are merged by it.
 
 const (
-	// joinMemoryBytes is how much of the right side is held in memory, as
-	// estimateRowBytes counts it, before the join goes to disk.
-	joinMemoryBytes int64 = 128 << 20
-	// joinPartitionsMax bounds the open files, and joinBatchRows the output
+	// workMemoryBytes is how much of its rows a node holds in memory, as
+	// estimateRowBytes counts it, before it goes to the disk: the right side of
+	// a join, and what a sort has to order.
+	workMemoryBytes int64 = 128 << 20
+	// openSpoolsMax bounds the open files, and joinBatchRows the output
 	// held before it is written.
-	joinPartitionsMax = 128
-	joinBatchRows     = 1000
+	openSpoolsMax = 128
+	joinBatchRows = 1000
 )
 
-// joinMemory is joinMemoryBytes, or less on a worker with little memory.
-func joinMemory() int64 {
+// workMemory is workMemoryBytes, or less on a worker with little memory.
+func workMemory() int64 {
 	if budget := datasetMemoryBudget(); budget > 0 {
-		return min(joinMemoryBytes, budget)
+		return min(workMemoryBytes, budget)
 	}
-	return joinMemoryBytes
+	return workMemoryBytes
 }
 
 // joinSide is one input: held in memory (data) or stored (ref).
@@ -208,7 +209,7 @@ func (r *Runner) runJoinStreamed(ctx context.Context, node models.Node, sides []
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}
-	ref, partitions, err := streamJoin(ctx, outputs, left, right, plan, joinMemory())
+	ref, partitions, err := streamJoin(ctx, outputs, left, right, plan, workMemory())
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}
@@ -224,7 +225,7 @@ func (r *Runner) runJoinStreamed(ctx context.Context, node models.Node, sides []
 // joinPartitions is how many partitions leave each one half the memory, so
 // that one with more than its share of the rows still fits.
 func joinPartitions(rightBytes, memory int64) int {
-	return int(min(max(2*rightBytes/memory+1, 2), joinPartitionsMax))
+	return int(min(max(2*rightBytes/memory+1, 2), openSpoolsMax))
 }
 
 // joinWriter batches output rows.
@@ -331,10 +332,14 @@ func (s *joinSpill) join(ctx context.Context, emit func(ordinal int64, row commo
 		}
 		matched, unmatched = append(matched, rows), append(unmatched, rest)
 	}
-	if err := mergeSpools(ctx, matched, emit); err != nil {
+	byOrdinal := func(spools []*rowSpool) error {
+		return mergeSpools(ctx, spools, func(in joinInput) int64 { return in.ordinal }, cmp.Compare[int64],
+			func(in joinInput) error { return emit(in.ordinal, in.row) })
+	}
+	if err := byOrdinal(matched); err != nil {
 		return err
 	}
-	return mergeSpools(ctx, unmatched, emit)
+	return byOrdinal(unmatched)
 }
 
 func (s *joinSpill) joinPartition(ctx context.Context, i int) (matched, unmatched *rowSpool, err error) {
@@ -395,12 +400,12 @@ func drainSpool(ctx context.Context, spool *rowSpool, f func(joinInput) error) e
 	}
 }
 
-// mergeSpools emits the rows of spools that are each in order of their
-// ordinals, in that order over all of them. The rows of one ordinal are all
-// in one spool.
-func mergeSpools(ctx context.Context, spools []*rowSpool, emit func(ordinal int64, row common.DataRow) error) error {
-	merge := make(spoolHeap, 0, len(spools))
-	for _, spool := range spools {
+// mergeSpools emits the rows of spools in the order that compare gives their
+// keys. Each spool is in that order by itself. Of rows whose keys are equal, those
+// of an earlier spool come first.
+func mergeSpools[K any](ctx context.Context, spools []*rowSpool, keyOf func(joinInput) K, compare func(a, b K) int, emit func(joinInput) error) error {
+	merge := &spoolHeap[K]{compare: compare}
+	for i, spool := range spools {
 		r, err := spool.rewind()
 		if err != nil {
 			return err
@@ -412,46 +417,55 @@ func mergeSpools(ctx context.Context, spools []*rowSpool, emit func(ordinal int6
 		if err != nil {
 			return err
 		}
-		merge = append(merge, spoolHead{in, r})
+		merge.heads = append(merge.heads, spoolHead[K]{in, keyOf(in), i, r})
 	}
-	heap.Init(&merge)
-	for n := 0; len(merge) > 0; n++ {
+	heap.Init(merge)
+	for n := 0; len(merge.heads) > 0; n++ {
 		if n%joinBatchRows == 0 && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		first := &merge[0]
-		if err := emit(first.in.ordinal, first.in.row); err != nil {
+		first := &merge.heads[0]
+		if err := emit(first.in); err != nil {
 			return err
 		}
 		in, err := first.r.next()
 		if err == io.EOF {
-			heap.Pop(&merge)
+			heap.Pop(merge)
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		first.in = in
-		heap.Fix(&merge, 0)
+		first.in, first.key = in, keyOf(in)
+		heap.Fix(merge, 0)
 	}
 	return nil
 }
 
 // spoolHead is a spool and the next row it has.
-type spoolHead struct {
-	in joinInput
-	r  *rowSpoolReader
+type spoolHead[K any] struct {
+	in    joinInput
+	key   K
+	spool int
+	r     *rowSpoolReader
 }
 
-type spoolHeap []spoolHead
+type spoolHeap[K any] struct {
+	heads   []spoolHead[K]
+	compare func(a, b K) int
+}
 
-func (h spoolHeap) Len() int           { return len(h) }
-func (h spoolHeap) Less(i, j int) bool { return cmp.Less(h[i].in.ordinal, h[j].in.ordinal) }
-func (h spoolHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *spoolHeap) Push(x any)        { *h = append(*h, x.(spoolHead)) }
-func (h *spoolHeap) Pop() any {
-	old := *h
-	last := old[len(old)-1]
-	*h = old[:len(old)-1]
+func (h *spoolHeap[K]) Len() int { return len(h.heads) }
+func (h *spoolHeap[K]) Less(i, j int) bool {
+	if order := h.compare(h.heads[i].key, h.heads[j].key); order != 0 {
+		return order < 0
+	}
+	return h.heads[i].spool < h.heads[j].spool
+}
+func (h *spoolHeap[K]) Swap(i, j int) { h.heads[i], h.heads[j] = h.heads[j], h.heads[i] }
+func (h *spoolHeap[K]) Push(x any)    { h.heads = append(h.heads, x.(spoolHead[K])) }
+func (h *spoolHeap[K]) Pop() any {
+	last := h.heads[len(h.heads)-1]
+	h.heads = h.heads[:len(h.heads)-1]
 	return last
 }

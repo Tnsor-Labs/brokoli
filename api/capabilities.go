@@ -12,7 +12,7 @@ import (
 )
 
 // nodeTypeCapabilities maps each built-in node type to the capability
-// tags it implies. Used by CapabilitiesHandler as a reference for SDK/UI
+// tags it implies. Used by capabilitiesOf as a reference for SDK/UI
 // clients; the engine itself only consults Node.Capabilities at runtime
 // (falling back to type-based inference per node, not this table).
 var nodeTypeCapabilities = map[models.NodeType][]string{
@@ -95,19 +95,14 @@ func codeRuntimeCapabilities() (languages []string, features []string, nodePath 
 	return languages, features, nodePath
 }
 
-// CapabilitiesHandler returns the host's supported pipeline IR versions,
+// capabilitiesOf returns the host's supported pipeline IR versions,
 // plugin protocol versions, plugin packaging versions and runtime classes,
 // and known node/connector capability tags.
 // Unauthenticated and static/derived — SDK clients and the UI use it to
 // discover what a given Brokoli deployment understands before deploying
 // a pipeline (e.g. whether IR 2.1 conditional edges or decorator-based
-// source nodes are supported).
-func CapabilitiesHandler(w http.ResponseWriter, r *http.Request) {
-	capabilitiesOf(nil)(w, r)
-}
-
-// capabilitiesOf is CapabilitiesHandler for a server running e, which also
-// decides whether generators work here.
+// source nodes are supported). The engine of the server decides whether
+// generators work here.
 func capabilitiesOf(e *engine.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		writeCapabilities(w, e != nil && e.GeneratorsSupported())

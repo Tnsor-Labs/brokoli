@@ -102,6 +102,20 @@ bundle, creates the pipeline in
 so it runs exactly the classes that were uploaded. To run changed code, upload the
 new bundle and put its digest in the pipeline.
 
+To try a task without a server, run its bundle on your machine:
+
+```bash
+brokoli bundle inspect greet.tar.gz
+echo '{"name": "Ana"}' | brokoli bundle run greet.tar.gz --input - --pipeline pipeline.json
+```
+
+`inspect` shows what is in the bundle, and whether this machine has the runtime
+for it. `run` starts the task the way a pipeline run does and writes the rows it
+returns. With `--pipeline` it checks the rows against what the pipeline declares,
+and uses the timeout and the parameters set there. The task runs as you, without a
+sandbox, so what it does to other systems is done. `brokoli bundle run --help` has
+the other options.
+
 The [Brokoli JVM SDK](https://github.com/Tnsor-Labs/brokoli-jvm), which declares
 tasks and pipelines in code, is in development.
 

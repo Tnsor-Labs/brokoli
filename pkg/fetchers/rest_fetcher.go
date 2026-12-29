@@ -141,35 +141,38 @@ func (f *RESTFetcher) FetchPaginatedResumableContext(ctx context.Context, source
 	return f.parseResponseContract(responseBody, options, headers.Get("Content-Type"))
 }
 
-// FetchPage executes one pagination request without entering the fetcher's
-// multi-page coordinator. It is the worker-side primitive for a source_api
-// page WorkOrder; pageURL is used by link-based callers while pageParams are
-// merged into the source node's configured params for offset/numbered pages.
-func (f *RESTFetcher) FetchPage(source string, options map[string]any, pageURL string, pageParams map[string]string) (*common.DataSet, error) {
-	return f.FetchPageContext(context.Background(), source, options, pageURL, pageParams)
-}
-
-// FetchPageContext executes one pagination request while honoring ctx.
-func (f *RESTFetcher) FetchPageContext(ctx context.Context, source string, options map[string]any, pageURL string, pageParams map[string]string) (*common.DataSet, error) {
+// FetchPage implements PageFetcher.
+func (f *RESTFetcher) FetchPage(ctx context.Context, source string, options map[string]any, page PageRequest) (Page, error) {
 	if source == "" {
-		return nil, ErrInvalidURL
+		return Page{}, ErrInvalidURL
 	}
 
 	f.ensureClientInitialized(options)
 	requestOptions, err := f.extractRequestOptions(options)
 	if err != nil {
-		return nil, err
+		return Page{}, err
 	}
-	requestOptions.Params = mergeParams(requestOptions.Params, pageParams)
+	requestOptions.Params = mergeParams(requestOptions.Params, page.Params)
+	pageURL := page.URL
 	if pageURL == "" {
 		pageURL = source
 	}
 
-	responseBody, headers, err := f.executeRequestContext(ctx, pageURL, requestOptions)
+	body, _, err := f.executeRequestContext(ctx, pageURL, requestOptions)
 	if err != nil {
-		return nil, err
+		return Page{}, err
 	}
-	return f.parseResponseContract(responseBody, options, headers.Get("Content-Type"))
+	// As fetchPaginated reads a page, not as a single request is read: an
+	// empty list is the end of the pages here, and an error there.
+	records, err := extractDatasetRecords(body, options)
+	if err != nil {
+		return Page{}, err
+	}
+	pagination, _ := asStringMap(options["pagination"])
+	return Page{
+		Data:  common.ConvertToDataSetOrdered(records, common.KeyOrder(body)),
+		Count: readPageCount(pagination, body, page.Number),
+	}, nil
 }
 
 // outboundPolicy is the SSRF policy used for externally-supplied
@@ -764,7 +767,6 @@ func (f *RESTFetcher) paginateOffset(source string, baseOptions RequestOptions, 
 	}
 	offsetParam := stringOpt(cfg, "offset_param", "offset")
 	limitParam := stringOpt(cfg, "limit_param", "limit")
-	endFlagPath, _ := cfg["end_flag"].(string)
 
 	buildOpts := func(offset int) RequestOptions {
 		opts := baseOptions
@@ -775,27 +777,15 @@ func (f *RESTFetcher) paginateOffset(source string, baseOptions RequestOptions, 
 		return opts
 	}
 
-	hasEndFlag := func(body []byte) bool {
-		if endFlagPath == "" {
-			return false
-		}
-		if root, jsonErr := common.DecodeJSONValue(body); jsonErr == nil {
-			if v, ok := common.ExtractPath(root, endFlagPath); ok {
-				endFlag, _ := v.(bool)
-				return endFlag
-			}
-		}
-		return false
-	}
-
 	offset := 0
 	pagesFetched := 0
 	if resume != nil {
 		offset = resume.Offset
 		pagesFetched = resume.PagesFetched
 	}
+	count := UnknownPageCount
 	for pagesFetched < maxPaginationPages {
-		batch := min(maxConcurrency, maxPaginationPages-pagesFetched)
+		batch := min(count.Batch(maxConcurrency, pagesFetched), maxPaginationPages-pagesFetched)
 
 		offsets := make([]int, batch)
 		opts := make([]RequestOptions, batch)
@@ -814,7 +804,8 @@ func (f *RESTFetcher) paginateOffset(source string, baseOptions RequestOptions, 
 				return fmt.Errorf("pagination page at offset %d: %w", offsets[i], err)
 			}
 			pagesFetched++
-			if stop || hasEndFlag(res.body) {
+			count = readPageCount(cfg, res.body, pagesFetched)
+			if stop || count.Reached(pagesFetched) {
 				return nil
 			}
 			checkpoint(pagesFetched, PaginationCheckpoint{Offset: offsets[i] + pageSize})
@@ -827,26 +818,11 @@ func (f *RESTFetcher) paginateOffset(source string, baseOptions RequestOptions, 
 func (f *RESTFetcher) paginateNumbered(source string, baseOptions RequestOptions, cfg map[string]any, fetchPage fetchPageFunc, appendPage appendPageFunc, maxConcurrency int, resume *PaginationCheckpoint, checkpoint checkpointFunc) error {
 	pageParam := stringOpt(cfg, "page_param", "page")
 	start := intOpt(cfg, "start", 1)
-	totalPagesPath, _ := cfg["total_pages_path"].(string)
 
 	buildOpts := func(page int) RequestOptions {
 		opts := baseOptions
 		opts.Params = mergeParams(baseOptions.Params, map[string]string{pageParam: strconv.Itoa(page)})
 		return opts
-	}
-
-	readTotalPages := func(body []byte) int {
-		if totalPagesPath == "" {
-			return -1
-		}
-		if root, jsonErr := common.DecodeJSONValue(body); jsonErr == nil {
-			if v, ok := common.ExtractPath(root, totalPagesPath); ok {
-				if n, ok := toFloat(v); ok {
-					return int(n)
-				}
-			}
-		}
-		return -1
 	}
 
 	page := start
@@ -855,8 +831,9 @@ func (f *RESTFetcher) paginateNumbered(source string, baseOptions RequestOptions
 		page = resume.Page
 		pagesFetched = resume.PagesFetched
 	}
+	count := UnknownPageCount
 	for pagesFetched < maxPaginationPages {
-		batch := min(maxConcurrency, maxPaginationPages-pagesFetched)
+		batch := min(count.Batch(maxConcurrency, pagesFetched), maxPaginationPages-pagesFetched)
 
 		pages := make([]int, batch)
 		opts := make([]RequestOptions, batch)
@@ -875,11 +852,8 @@ func (f *RESTFetcher) paginateNumbered(source string, baseOptions RequestOptions
 				return fmt.Errorf("pagination page %d: %w", pages[i], err)
 			}
 			pagesFetched++
-
-			if stop {
-				return nil
-			}
-			if totalPages := readTotalPages(res.body); totalPages >= 0 && pagesFetched >= totalPages {
+			count = readPageCount(cfg, res.body, pagesFetched)
+			if stop || count.Reached(pagesFetched) {
 				return nil
 			}
 			checkpoint(pagesFetched, PaginationCheckpoint{Page: pages[i] + 1})

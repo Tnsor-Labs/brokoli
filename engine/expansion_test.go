@@ -133,7 +133,7 @@ func TestResolveExpansionItems_SingleCollection(t *testing.T) {
 			},
 		},
 	}
-	items, _, err := resolveExpansionItems(node, cfg, edgeInputs)
+	items, err := resolveExpansionItems(node, cfg, edgeInputs)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestResolveExpansionItems_SingleCollection(t *testing.T) {
 func TestResolveExpansionItems_MissingUpstream(t *testing.T) {
 	node := models.Node{ID: "expand1", Name: "Parse"}
 	cfg := &expansionConfig{Over: map[string]string{"file": "files"}}
-	if _, _, err := resolveExpansionItems(node, cfg, map[string]*common.DataSet{}); err == nil {
+	if _, err := resolveExpansionItems(node, cfg, map[string]*common.DataSet{}); err == nil {
 		t.Fatal("expected error when the named upstream collection has no resolved input")
 	}
 }
@@ -160,7 +160,7 @@ func TestResolveExpansionItems_MismatchedCounts(t *testing.T) {
 		"colA": {Columns: []string{"x"}, Rows: []common.DataRow{{"x": 1}, {"x": 2}}},
 		"colB": {Columns: []string{"y"}, Rows: []common.DataRow{{"y": 1}}},
 	}
-	if _, _, err := resolveExpansionItems(node, cfg, edgeInputs); err == nil {
+	if _, err := resolveExpansionItems(node, cfg, edgeInputs); err == nil {
 		t.Fatal("expected error for mismatched item counts across named collections")
 	}
 }
@@ -600,6 +600,8 @@ func TestPipeline_ExpandRetry_SkipsAlreadySucceededSiblings(t *testing.T) {
 	pipeline := &models.Pipeline{
 		ID:   "expand-retry-skip-pipeline",
 		Name: "Expand retry skips successful siblings",
+		// Its two items, which the retry must not count again.
+		MaxInstances: 2,
 		Nodes: []models.Node{
 			{ID: "files", Type: models.NodeTypeSourceFile, Name: "Files", Config: map[string]any{"path": filesCSV, "format": "csv"}},
 			{
@@ -827,19 +829,19 @@ func TestRunUnion_SingleInput_IdentityPassThrough(t *testing.T) {
 	ds := &common.DataSet{Columns: []string{"id"}, Rows: []common.DataRow{{"id": "1"}, {"id": "2"}}}
 	node := models.Node{ID: "u1", Name: "Collected", Type: models.NodeTypeUnion}
 
-	result, err := r.runUnion(node, []*common.DataSet{ds})
+	result, err := r.runUnion(node, []*common.DataSet{ds}, []columnSchema{nil})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(result.Rows) != 2 {
-		t.Errorf("expected identity pass-through of 2 rows, got %d", len(result.Rows))
+	if len(result.output.Rows) != 2 {
+		t.Errorf("expected identity pass-through of 2 rows, got %d", len(result.output.Rows))
 	}
 }
 
 func TestRunUnion_StillRequiresTwoForOrdinaryMultiInput(t *testing.T) {
 	r := newUnitTestRunner(t)
 	node := models.Node{ID: "u1", Name: "U", Type: models.NodeTypeUnion}
-	if _, err := r.runUnion(node, nil); err == nil {
+	if _, err := r.runUnion(node, nil, nil); err == nil {
 		t.Fatal("expected an error for zero inputs")
 	}
 }

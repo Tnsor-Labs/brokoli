@@ -201,10 +201,7 @@ func (r *Runner) previewCode(ctx context.Context, node models.Node, input *commo
 	} else if script, _ = node.Config["script"].(string); script == "" {
 		return nodeExecutionResult{}, true, fmt.Errorf("code node requires 'script' in config")
 	}
-	timeoutSec := 30
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
+	timeoutSec := configTimeout(node, 30)
 	var runParams map[string]string
 	if r.varCtx != nil {
 		runParams = r.varCtx.Params
@@ -227,12 +224,8 @@ func (r *Runner) previewCode(ctx context.Context, node models.Node, input *commo
 	}
 
 	out, err := executeCodeNodeStreamed(ctx, script, bundle, inputPath, inputCols, configForScript, runParams, r.parameters, timeoutSec, nil)
-	if out != nil && out.stderr != "" {
-		for _, line := range splitLines(out.stderr) {
-			if line != "" {
-				r.log(node.ID, models.LogLevelWarning, "python: %s", line)
-			}
-		}
+	if out != nil {
+		r.logStderr(node.ID, "python", out.stderr)
 	}
 	if err != nil {
 		return nodeExecutionResult{}, true, err

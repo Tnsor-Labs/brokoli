@@ -79,7 +79,7 @@ type AuditFilter struct {
 	Action     string    `json:"action,omitempty"`
 	Resource   string    `json:"resource,omitempty"`
 	ResourceID string    `json:"resource_id,omitempty"`
-	Since      time.Time `json:"since,omitempty"`
+	Since      time.Time `json:"since,omitzero"`
 	Limit      int       `json:"limit,omitempty"`
 }
 
@@ -215,6 +215,12 @@ type ExecutionContext struct {
 	// new one. See engine/runner.go's nodeAttemptIdempotencyKey.
 	IdempotencyKey string
 
+	// CanWait says that the node may ask to be called again later, with
+	// ExecutionResult.Wait. Waited is what it left when it did, for the call
+	// that goes on; such a call has no InputData.
+	CanWait bool
+	Waited  *Waited
+
 	// FencingGeneration is the generation this attempt's claim was issued
 	// under (models.ExecutionAttempt.FencingGeneration), used to detect a
 	// stale dispatch after a lease was reassigned to another worker. It is
@@ -240,6 +246,44 @@ type ExecutionResult struct {
 	RowCount   int
 	DurationMs int64
 	Logs       []string
+
+	// Wait is set by a node that is not done and wants to be called again
+	// (ExecutionContext.CanWait). It has no output then.
+	Wait *Wait
+}
+
+// Wait is a node's request to be called again, so that it holds neither a
+// process nor a place while something outside is not ready.
+type Wait struct {
+	For time.Duration
+	// State is what the next call needs to go on, as JSON. It is kept as it
+	// is, outside the run's log, and is not hidden like a credential.
+	State json.RawMessage
+	// Message says what the node waits for.
+	Message string
+}
+
+// Waited is what a node left when it asked to wait.
+type Waited struct {
+	State json.RawMessage
+	Since time.Time // when the attempt began
+}
+
+// StopReason is why a node that waits is not called again.
+type StopReason string
+
+const (
+	StopCancelled StopReason = "cancelled" // the run was cancelled
+	StopTimeout   StopReason = "timeout"   // the node took longer than it may
+	StopFailed    StopReason = "failed"    // the run failed elsewhere
+)
+
+// WaitStopper is a NodeExecutor whose nodes can wait. Only one that also can
+// be told to stop what a waiting node started may have such nodes.
+type WaitStopper interface {
+	// StopWaiting ends the wait of the node of ctx, which has what it left
+	// in Waited.
+	StopWaiting(ctx ExecutionContext, reason StopReason) error
 }
 
 // GitSyncProvider manages pipeline-as-code with git.
@@ -424,7 +468,9 @@ type EventMessage struct {
 	Data    []byte
 }
 
-// JobQueue manages pipeline execution jobs.
+// JobQueue manages pipeline execution jobs. The tenants whose jobs wait take
+// turns, and those of one tenant are claimed in their order (ADR-052).
+// The tests in extensions/queuetest say what each of them has to do.
 // Open source: in-memory (runs in goroutines in the same process).
 // Enterprise: Redis queue (distributed workers).
 type JobQueue interface {
@@ -554,11 +600,15 @@ type RunJob struct {
 	// other kind to the handler registered for it in Registry.JobHandlers;
 	// the run fields (PipelineID, RunID, WorkOrder) do not apply to it, and
 	// it carries its own input in Params.
-	Kind       string            `json:"kind,omitempty"`
-	PipelineID string            `json:"pipeline_id"`
-	RunID      string            `json:"run_id"`
-	OrgID      string            `json:"org_id"`
-	Params     map[string]string `json:"params,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	PipelineID string `json:"pipeline_id"`
+	RunID      string `json:"run_id"`
+	OrgID      string `json:"org_id"`
+	// Tenant is for whom the job takes turns with those of others (ADR-052).
+	// The engine sets it on the jobs of runs. OrgID stands for it in a job
+	// without one.
+	Tenant string            `json:"tenant,omitempty"`
+	Params map[string]string `json:"params,omitempty"`
 	// RequiredCapabilities restricts delivery to workers advertising every
 	// listed capability. Empty means any eligible worker may claim the job.
 	RequiredCapabilities []string  `json:"required_capabilities,omitempty"`
@@ -725,6 +775,14 @@ type InstanceWorkOrder struct {
 	// remote claimant's own lease duration should be derived from (see
 	// that function's claim-duration comment).
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+	// Secrets are the credentials that the run put into this order, such as
+	// one that the script names as ${secret.token}. The worker masks them in
+	// what it reports. A value that is nowhere else in the order is not here.
+	Secrets []string `json:"secrets,omitempty"`
+	// LogAs begins each line of the script's output in the run's log. Without
+	// it the worker logs none: the order is from a server that does not name
+	// the secrets in it.
+	LogAs string `json:"log_as,omitempty"`
 
 	// SourceURL/SourceType/PageURL/PageParams describe one source_api page.
 	// They are populated only when NodeType is "source_api"; code expansion
@@ -741,6 +799,8 @@ type InstanceWorkOrder struct {
 	SourceType string            `json:"source_type,omitempty"`
 	PageURL    string            `json:"page_url,omitempty"`
 	PageParams map[string]string `json:"page_params,omitempty"`
+	// PageNumber is the page's place in the order they are read, from 1.
+	PageNumber int `json:"page_number,omitempty"`
 	// WorkspaceID is the owning pipeline's workspace: the scope a worker
 	// resolves a conn_id in, the one the dispatcher would have used.
 	WorkspaceID string `json:"workspace_id,omitempty"`

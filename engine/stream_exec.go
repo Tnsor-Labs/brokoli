@@ -3,13 +3,12 @@ package engine
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +57,13 @@ const DefaultStreamThresholdBytes int64 = 8 << 20 // 8 MiB
 // Either side can fail first, and the other then fails on the pipe between
 // them. The error is of the one that was the cause.
 func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) error) ([]string, error)) (*artifact.DatasetRef, error) {
+	return streamRowsOut(outputs, func(write func(rowBatch) error) ([]string, error) {
+		return produce(func(ds *common.DataSet) error { return write(rowBatch{DataSet: ds}) })
+	})
+}
+
+// streamRowsOut is streamOut for rows whose other cells are in columns.
+func streamRowsOut(outputs *nodeOutputs, produce func(write func(rowBatch) error) ([]string, error)) (*artifact.DatasetRef, error) {
 	pr, pw := io.Pipe()
 	type putResult struct {
 		ref *artifact.ArtifactRef
@@ -66,9 +72,9 @@ func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) er
 	putDone := make(chan putResult, 1)
 	writer := newDatasetStreamWriter(pw, streamCodecFromEnv())
 	started := false
-	startPut := func(first *common.DataSet) error {
+	startPut := func(first rowBatch) error {
 		started = true
-		mediaType, err := writer.Decide(first)
+		mediaType, err := writer.decideFor(first)
 		if err != nil {
 			_ = pr.CloseWithError(err)
 			putDone <- putResult{} // there is none to wait for
@@ -83,23 +89,26 @@ func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) er
 	}
 
 	rowCount := int64(0)
-	write := func(ds *common.DataSet) error {
+	write := func(b rowBatch) error {
+		if b.DataSet == nil || len(b.Rows) == 0 {
+			return nil // and the codec is not chosen from no rows
+		}
 		if !started {
-			if err := startPut(ds); err != nil {
+			if err := startPut(b); err != nil {
 				return err
 			}
 		}
-		if err := writer.WriteBatch(ds); err != nil {
+		if err := writer.writeRows(b); err != nil {
 			return err
 		}
-		rowCount += int64(len(ds.Rows))
+		rowCount += int64(len(b.Rows))
 		return nil
 	}
 
 	outCols, streamErr := produce(write)
 
 	if !started {
-		if err := startPut(nil); err != nil && streamErr == nil {
+		if err := startPut(rowBatch{}); err != nil && streamErr == nil {
 			streamErr = err
 		}
 	}
@@ -125,76 +134,6 @@ func streamOut(outputs *nodeOutputs, produce func(write func(*common.DataSet) er
 	}, nil
 }
 
-// streamTransformToRef applies row-local rules to a referenced input,
-// batch by batch, writing the result straight into the blob store —
-// neither the input nor the output dataset ever materializes. The
-// returned ref's RowCount and Columns reflect the transformed output.
-//
-// The per-rule logging runTransform does (rows dropped by filters, etc.)
-// is summarized rather than replicated per batch — one line for the
-// whole streamed pass, so a 100-batch input doesn't produce 100x the log
-// volume of its batch equivalent.
-func streamTransformToRef(outputs *nodeOutputs, inputRef *artifact.DatasetRef, plan transformStreamPlan) (*artifact.DatasetRef, error) {
-	var aggState *streamAggState
-	if plan.agg != nil {
-		var err error
-		if aggState, err = newStreamAggState(*plan.agg); err != nil {
-			return nil, err
-		}
-	}
-	batches, closer, err := outputs.OpenBatches(inputRef)
-	if err != nil {
-		return nil, fmt.Errorf("open streamed input: %w", err)
-	}
-	defer closer.Close()
-
-	return streamOut(outputs, func(write func(*common.DataSet) error) ([]string, error) {
-		var outCols []string
-		for {
-			batch, err := batches.Next()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				return outCols, fmt.Errorf("read streamed input: %w", err)
-			}
-			if err := ApplyTransforms(plan.prefix, batch); err != nil {
-				return outCols, err
-			}
-			if aggState != nil {
-				// Milestone 2 streaming aggregation: the batch folds into
-				// small per-group state instead of flowing through; the
-				// grouped result is emitted once, after EOF below.
-				aggState.fold(batch)
-				continue
-			}
-			if outCols == nil && len(batch.Columns) > 0 {
-				outCols = batch.Columns
-			}
-			if err := write(batch); err != nil {
-				return outCols, fmt.Errorf("encode streamed output: %w", err)
-			}
-		}
-		if aggState != nil {
-			final := aggState.finalize()
-			// Suffix rules -- anything, including sort -- run on the
-			// grouped output, which is small by construction (one row per
-			// group).
-			if err := ApplyTransforms(plan.suffix, final); err != nil {
-				return outCols, err
-			}
-			outCols = final.Columns
-			if err := write(final); err != nil {
-				return outCols, fmt.Errorf("encode aggregated output: %w", err)
-			}
-		}
-		if outCols == nil {
-			outCols = inputRef.Columns
-		}
-		return outCols, nil
-	})
-}
-
 // codeStreamResult is what executeCodeNodeStreamed hands back: the output
 // as a temp NDJSON file plus the column order the Python wrapper declared
 // via its sidecar. The caller decides the output's final form (blob ref
@@ -207,16 +146,8 @@ type codeStreamResult struct {
 	stderr     string
 }
 
-// executeCodeNodeStreamed runs a code node's script with file-based
-// NDJSON I/O on both sides, without ever holding the dataset in Go:
-// the input, when present, is an existing NDJSON file (stream-copied from
-// a blob by the caller); the output is left as the temp file this returns.
-//
-// Deliberately a separate, narrower function from ExecuteCodeNode rather
-// than a refactor of it: that function's CSV and stdin/stdout fallback
-// lattice is battle-tested and this path never needs it — a streamed
-// invocation is by definition the large-NDJSON case. The subprocess
-// mechanics (env, timeout, progress-line filtering) mirror it exactly.
+// executeCodeNodeStreamed runs a script from a file of NDJSON to another, so the
+// engine holds neither dataset. The input, if there is one, is the caller's file.
 func executeCodeNodeStreamed(parent context.Context, script string, bundle *codeBundleSpec, inputNDJSONPath string, inputColumns []string, nodeConfig map[string]any, runParams map[string]string, taskParams map[string]any, timeoutSec int, progress func(int, string)) (*codeStreamResult, error) {
 	if _, err := validateCodeRuntimeConstraint(nodeConfig); err != nil {
 		return nil, err
@@ -231,130 +162,14 @@ func executeCodeNodeStreamed(parent context.Context, script string, bundle *code
 		timeoutSec = 30
 	}
 
-	dir, err := newUserCodeDir(parent, "brokoli-code-")
+	call := oneShotScript{source: script, config: nodeConfig, params: runParams, taskParams: taskParams, timeoutSec: timeoutSec, columns: inputColumns}
+	if inputNDJSONPath != "" {
+		call.stage = func(dir *userCodeDir) (string, error) { return dir.moveIn(inputNDJSONPath, "in.ndjson") }
+	}
+	res, err := call.run(parent)
 	if err != nil {
 		return nil, err
 	}
-	// The output is claimed out of the folder before this returns; the
-	// caller consumes and removes it.
-	defer dir.remove()
-	wrapperFile, werr := dir.wrapper()
-	if werr != nil {
-		return nil, fmt.Errorf("materialize code wrapper: %w", werr)
-	}
-	scriptFile := dir.join("script.py")
-	if err := os.WriteFile(scriptFile, []byte(script), 0o600); err != nil {
-		return nil, fmt.Errorf("write script file: %w", err)
-	}
-	if inputNDJSONPath != "" {
-		if inputNDJSONPath, err = dir.moveIn(inputNDJSONPath, "in.ndjson"); err != nil {
-			return nil, fmt.Errorf("stage code input: %w", err)
-		}
-	}
-
-	outputNDJSON := dir.join("out.ndjson")
-	outputCols := dir.join("cols.json")
-
-	configJSON, _ := json.Marshal(nodeConfig)
-	paramsJSON, _ := json.Marshal(runParams)
-	taskParamsJSON := marshalTaskParams(taskParams)
-	pythonPath := "python3"
-	if pp, ok := nodeConfig["python_path"].(string); ok && pp != "" {
-		pythonPath = pp
-	}
-
-	ctx, cancel := context.WithTimeout(parent, time.Duration(timeoutSec)*time.Second)
-	defer cancel()
-
-	limits := codeexec.Resolve(nodeConfig)
-
-	cmd := exec.CommandContext(ctx, pythonPath, wrapperFile) // #nosec G204 -- identical to ExecuteCodeNode's baseline-accepted launch: a code node exists to run pipeline-author code, and an author-set python_path grants nothing the script itself doesn't already have.
-	// codeexec.WorkerEnv(), not os.Environ(): a code node runs
-	// pipeline-author code, and the server's own environment holds its
-	// database URL, signing secret and encryption key. The pooled
-	// executor (pkg/codeexec/worker.go) has always filtered; this path
-	// and the streamed one did not, so which of two interchangeable
-	// executors happened to run a script decided whether that script
-	// could read the deployment's secrets.
-	//
-	// BROKOLI_CODE_PASS_ENV opts names back in, the same knob the
-	// pooled path already documents.
-	cmd.Env = append(codeexec.WorkerEnv(),
-		"BROKED_SCRIPT="+scriptFile,
-		"BROKED_CONFIG="+string(configJSON),
-		"BROKED_PARAMS="+string(paramsJSON),
-		"BROKED_TASK_PARAMS="+string(taskParamsJSON),
-		"BROKED_OUTPUT_NDJSON="+outputNDJSON,
-		"BROKED_OUTPUT_COLUMNS="+outputCols,
-	)
-	cmd.Env = append(cmd.Env, limits.Env()...)
-	if inputNDJSONPath != "" {
-		cmd.Env = append(cmd.Env, "BROKED_INPUT_NDJSON="+inputNDJSONPath)
-		if len(inputColumns) > 0 {
-			// Milestone 1.5: hand the wrapper the column order from the
-			// input ref so its lazy rows never need a first-row peek —
-			// and column ORDER survives, which map keys never preserved.
-			if colsJSON, err := json.Marshal(inputColumns); err == nil {
-				cmd.Env = append(cmd.Env, "BROKED_INPUT_COLUMNS="+string(colsJSON))
-			}
-		}
-	}
-	cmd.Stdin = bytes.NewReader([]byte(""))
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := dir.handOver(); err != nil {
-		return nil, err
-	}
-	dir.prepare(cmd)
-	err = cmd.Run()
-
-	stderrStr := stderr.String()
-	var cleanStderr []string
-	for line := range strings.SplitSeq(stderrStr, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#PROGRESS:") {
-			continue
-		}
-		cleanStderr = append(cleanStderr, line)
-	}
-	stderrStr = strings.Join(cleanStderr, "\n")
-
-	if ctx.Err() == context.DeadlineExceeded {
-		return nil, fmt.Errorf("script timed out after %ds", timeoutSec)
-	}
-	if err != nil {
-		if ctx.Err() == nil {
-			if lerr := limitBreachError(err, stderrStr, limits); lerr != nil {
-				return nil, lerr
-			}
-		}
-		return nil, fmt.Errorf("script failed: %w\nstderr: %s", err, stderrStr)
-	}
-
-	res := &codeStreamResult{stderr: stderrStr, stdout: stdout.Bytes()}
-	// Through claim: the folder is the script's by now (see userCodeDir).
-	if _, statErr := os.Lstat(outputNDJSON); statErr == nil {
-		path, claimErr := dir.claim(filepath.Base(outputNDJSON))
-		if claimErr != nil {
-			return nil, fmt.Errorf("read code output: %w", claimErr)
-		}
-		res.outputPath = path
-		if _, colsErr := os.Lstat(outputCols); colsErr == nil {
-			if colsPath, claimErr := dir.claim(filepath.Base(outputCols)); claimErr == nil {
-				colsData, readErr := os.ReadFile(colsPath) // #nosec G304 -- claimed into the server's own folder and checked to be a regular file
-				_ = os.Remove(colsPath)
-				var cols []string
-				if readErr == nil && json.Unmarshal(colsData, &cols) == nil {
-					res.columns = cols
-				}
-			}
-		}
-	}
-	// No output file: the wrapper's empty-rows (or non-NDJSON) case fell
-	// through to printing JSON on stdout — the caller parses that exactly
-	// like ExecuteCodeNode's own JSON fallback.
 	return res, nil
 }
 
@@ -388,6 +203,14 @@ func writeRefAsNDJSON(ref *artifact.DatasetRef, rc io.Reader, w io.Writer) error
 		}
 		defer batches.Release()
 		if err := batches.WriteNDJSON(w); err != nil {
+			return fmt.Errorf("stage input: %w", err)
+		}
+		return nil
+	}
+	if ref.Format == artifact.FormatArrowParts || ref.Format == artifact.FormatArrowPartsBytes {
+		parts := newArrowPartsReader(rc, ref)
+		defer parts.Release()
+		if err := parts.WriteNDJSON(w); err != nil {
 			return fmt.Errorf("stage input: %w", err)
 		}
 		return nil
@@ -512,6 +335,7 @@ func previewFromRef(outputs *nodeOutputs, ref *artifact.DatasetRef, previewRows 
 		return nil, err
 	}
 	defer closer.Close()
+	firstRows(batches, previewRows)
 	out := &common.DataSet{Columns: ref.Columns}
 	for len(out.Rows) < previewRows {
 		batch, err := batches.Next()
@@ -586,13 +410,15 @@ func (r *Runner) streamEligible(node models.Node, outputs *nodeOutputs) bool {
 		return sinkCanStream(node)
 	case models.NodeTypeCode:
 		return !nodeHasExpansion(node)
-	case models.NodeTypeTransform:
-		rules, err := parseNodeTransformRules(node)
+	case models.NodeTypeTransform, models.NodeTypeFilter, models.NodeTypeProject, models.NodeTypeAggregate:
+		rules, err := nodeTransformRules(node)
 		if err != nil {
 			return false
 		}
 		_, ok := planTransformRules(rules)
 		return ok
+	case models.NodeTypeQualityCheck, models.NodeTypeTask:
+		return true
 	case models.NodeTypeContractGate:
 		// A gate decides each record on its own and the contract engine
 		// checks with a stream checker, so nothing has to be held to
@@ -610,10 +436,10 @@ func (r *Runner) streamEligible(node models.Node, outputs *nodeOutputs) bool {
 // after streamEligible plus the input-form checks passed, so the
 // preconditions (transform: inputRef non-nil; code: inputRef or no input)
 // hold by construction.
-func (r *Runner) runNodeStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, inputSchema columnSchema, outputs *nodeOutputs, attempt int) (nodeExecutionResult, error) {
+func (r *Runner) runNodeStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, inputSchema columnSchema, outputs *nodeOutputs, try nodeTry) (nodeExecutionResult, error) {
 	switch node.Type {
-	case models.NodeTypeTransform:
-		rules, err := parseNodeTransformRules(node)
+	case models.NodeTypeTransform, models.NodeTypeFilter, models.NodeTypeProject, models.NodeTypeAggregate:
+		rules, err := nodeTransformRules(node)
 		if err != nil {
 			return nodeExecutionResult{}, err
 		}
@@ -625,7 +451,7 @@ func (r *Runner) runNodeStreamed(ctx context.Context, node models.Node, inputRef
 		if inputRef != nil {
 			inRows = inputRef.RowCount
 		}
-		ref, err := streamTransformToRef(outputs, inputRef, plan)
+		ref, err := streamTransformToRef(ctx, outputs, inputRef, plan)
 		if err != nil {
 			return nodeExecutionResult{}, err
 		}
@@ -639,17 +465,21 @@ func (r *Runner) runNodeStreamed(ctx context.Context, node models.Node, inputRef
 	case models.NodeTypeSourceFile:
 		return r.runSourceFileStreamed(ctx, node, outputs)
 	case models.NodeTypeSourceDB:
-		return r.runSourceDBStreamed(ctx, node, outputs, attempt)
+		return r.runSourceDBStreamed(ctx, node, outputs, try.number)
 	case models.NodeTypeSinkAPI:
 		return r.runSinkAPIStreamed(ctx, node, inputRef, outputs)
 	case models.NodeTypeSinkFile:
 		return r.runSinkFileStreamed(ctx, node, inputRef, outputs)
 	case models.NodeTypeSinkDB:
-		return r.runSinkDBStreamed(ctx, node, inputRef, outputs, attempt)
+		return r.runSinkDBStreamed(ctx, node, inputRef, inputSchema, outputs, try.number)
 	case models.NodeTypeCode:
 		return r.runCodeStreamed(ctx, node, inputRef, outputs)
+	case models.NodeTypeTask:
+		return outputExecutionResult(r.runTask(ctx, node, inputInStore(outputs, inputRef), try.number, try.fence))
+	case models.NodeTypeQualityCheck:
+		return r.runQualityCheckStreamed(ctx, node, inputRef, inputSchema, outputs)
 	case models.NodeTypeContractGate:
-		return r.runContractGateStreamed(ctx, node, inputRef, outputs)
+		return r.runContractGateStreamed(ctx, node, inputRef, inputSchema, outputs)
 	}
 	return nodeExecutionResult{}, fmt.Errorf("node type %q is not stream-capable", node.Type)
 }
@@ -676,10 +506,7 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 			return nodeExecutionResult{}, fmt.Errorf("code node requires 'script' in config")
 		}
 	}
-	timeoutSec := 30
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
+	timeoutSec := configTimeout(node, 30)
 	configForScript := make(map[string]any)
 	for k, v := range node.Config {
 		if k != "script" && k != "task_bundle" {
@@ -718,12 +545,8 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 		func(percent int, message string) {
 			r.log(node.ID, models.LogLevelInfo, "progress %d%%: %s", percent, message)
 		})
-	if res != nil && res.stderr != "" {
-		for _, line := range splitLines(res.stderr) {
-			if line != "" {
-				r.log(node.ID, models.LogLevelWarning, "%s: %s", language, line)
-			}
-		}
+	if res != nil {
+		r.logStderr(node.ID, language, res.stderr)
 	}
 	if err != nil {
 		return nodeExecutionResult{}, err
@@ -743,78 +566,30 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 			}
 			return nodeExecutionResult{outputRef: ref, outputSchema: schema}, nil
 		}
-		// Small output: materialize, exactly as the batch path would have.
-		ds, err := ReadNDJSON(res.outputPath)
-		if err != nil {
-			return nodeExecutionResult{}, fmt.Errorf("read script output: %w", err)
-		}
-		if len(res.columns) > 0 {
-			ds.Columns = res.columns
-		}
-		schema, schemaErr := declaredOutputSchema(node.Config)
-		if schemaErr != nil {
-			return nodeExecutionResult{}, schemaErr
-		}
-		return nodeExecutionResult{output: ds, outputSchema: schema}, nil
 	}
-
-	// No NDJSON file: the wrapper printed JSON on stdout (empty result, or
-	// a script that bypassed output_data) — same fallback ExecuteCodeNode
-	// implements.
-	ds, err := parseCodeOutput(res.stdout)
+	ds, err := res.dataset() // small enough to hold
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}
-	schema, schemaErr := declaredOutputSchema(node.Config)
-	if schemaErr != nil {
-		return nodeExecutionResult{}, schemaErr
+	schema, err := declaredOutputSchema(node.Config)
+	if err != nil {
+		return nodeExecutionResult{}, err
 	}
 	return nodeExecutionResult{output: ds, outputSchema: schema}, nil
-}
-
-// sinkStreamConfig builds the same SQLGenConfig runSinkDB builds, and
-// reports whether this sink can be written by streaming.
-//
-// It deliberately mirrors runSinkDB rather than sharing a helper with it:
-// the two must agree, and a test asserts they do, but runSinkDB also has
-// to handle the sql_generate hand-off path that has no config to inspect.
-// Requiring a table here is what excludes that path — a sql_generate
-// upstream produces one row, which is inline rather than a ref, so it
-// never reaches this decision anyway.
-func sinkStreamConfig(node models.Node) (string, SQLGenConfig, bool) {
-	uri, _ := node.Config["uri"].(string)
-	table, _ := node.Config["table"].(string)
-	if uri == "" || table == "" {
-		return "", SQLGenConfig{}, false
-	}
-	mode, _ := node.Config["mode"].(string)
-	tableEngine, _ := node.Config["table_engine"].(string)
-	cfg := SQLGenConfig{
-		Dialect:     dialectForURI(uri),
-		Table:       table,
-		Mode:        mode,
-		KeyColumns:  configStringSlice(node.Config["key_columns"]),
-		DedupPolicy: getStr(node.Config, "dedup_policy"),
-		CreateTable: configBool(node.Config["create_table"]),
-		Truncate:    configBool(node.Config["truncate"]),
-		TableEngine: tableEngine,
-	}
-	_, ok := bulkWriterFor(cfg)
-	return uri, cfg, ok
 }
 
 // sinkCanStream reports whether a sink_db node's write path can consume
 // batches rather than a materialized dataset.
 func sinkCanStream(node models.Node) bool {
-	_, _, ok := sinkStreamConfig(node)
-	return ok
+	uri, cfg := sinkWriteConfig(node)
+	return uri != "" && cfg.Table != "" && canBulkWrite(cfg)
 }
 
 // runSourceDBStreamed reads a query straight into the blob store, batch by
 // batch, and hands downstream a reference rather than a dataset.
 //
 // ctx is the attempt's context, so the node's configured timeout and a
-// cancelled run both stop the scan where it is. QueryDatabase cannot do
+// cancelled run both stop the scan where it is. QueryDatabaseContext cannot do
 // that — it uses a context of its own — so a cancelled run there reads to
 // the end of the result set before noticing.
 //
@@ -837,25 +612,7 @@ func (r *Runner) runSourceFileStreamed(ctx context.Context, node models.Node, ou
 	}
 	defer cleanup()
 
-	var columns []string
-	var sample common.DataRow
-	ref, err := outputs.PutStream(
-		func(emit func(*common.DataSet) error) error {
-			cols, _, lerr := loaders.StreamBatches(ctx, file.local, 0, func(b *common.DataSet) error {
-				// One row kept for the sample log the materialising path
-				// prints. Holding a single row costs nothing and losing it
-				// would make the streamed path harder to eyeball than the
-				// path it replaces.
-				if sample == nil && len(b.Rows) > 0 {
-					sample = b.Rows[0]
-				}
-				return emit(b)
-			})
-			columns = cols
-			return lerr
-		},
-		func() []string { return columns },
-	)
+	ref, sample, err := outputs.PutCSV(ctx, file.local)
 	if err != nil {
 		return nodeExecutionResult{}, file.loadError(err)
 	}
@@ -955,45 +712,41 @@ func (r *Runner) runSourceDBStreamed(ctx context.Context, node models.Node, outp
 // runSinkDBStreamed writes a referenced input with the dialect's bulk
 // path, pulling batches off the blob store instead of decoding the whole
 // thing first.
-func (r *Runner) runSinkDBStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, outputs *nodeOutputs, attempt int) (nodeExecutionResult, error) {
-	uri, cfg, ok := sinkStreamConfig(node)
-	if !ok {
-		return nodeExecutionResult{}, fmt.Errorf("sink_db node is not streamable (dispatch bug: eligibility should have caught this)")
+func (r *Runner) runSinkDBStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, inputSchema columnSchema, outputs *nodeOutputs, attempt int) (nodeExecutionResult, error) {
+	if inputRef == nil {
+		return nodeExecutionResult{}, fmt.Errorf("sink_db streamed path requires a referenced input (dispatch bug)")
 	}
+	if inputRef.RowCount == 1 && slices.Contains(inputRef.Columns, "sql_output") {
+		// The script of a sql_generate node, which is to be run.
+		input, err := ReadDataset(ctx, outputs.blobs, inputRef)
+		if err != nil {
+			return nodeExecutionResult{}, fmt.Errorf("read the generated SQL: %w", err)
+		}
+		_, err = r.runSinkDB(ctx, node, input, inputSchema, attempt)
+		return nodeExecutionResult{}, err
+	}
+	uri, cfg := sinkWriteConfig(node)
 	if err := refuseNativeDatabase(uri, "streaming writes"); err != nil {
 		return nodeExecutionResult{}, fmt.Errorf("sink_db: %w", err)
 	}
 	if err := RefuseUnearnedWrite(uri, cfg.Mode); err != nil {
 		return nodeExecutionResult{}, fmt.Errorf("sink_db: %w", err)
 	}
-	w, ok := bulkWriterFor(cfg)
-	if !ok {
-		return nodeExecutionResult{}, fmt.Errorf("no bulk writer for %q (dispatch bug: eligibility should have caught this)", cfg.Dialect)
-	}
-	if inputRef == nil {
-		return nodeExecutionResult{}, fmt.Errorf("sink_db streamed path requires a referenced input (dispatch bug)")
-	}
-
 	if inputRef.RowCount == 0 {
 		if err := r.writeNoRows(ctx, node.ID, uri, cfg); err != nil {
 			return nodeExecutionResult{}, fmt.Errorf("sink_db: %w", err)
 		}
 		return nodeExecutionResult{}, nil
 	}
-
-	batches, closer, err := outputs.OpenBatches(inputRef)
+	r.warnOfRepeatedAppend(node.ID, uri)
+	written, err := r.bulkSink(ctx, node.ID, uri, cfg, inputRef.Columns, inputSchema, attempt, func() (DatasetBatchReader, io.Closer, error) {
+		return outputs.OpenBatches(inputRef)
+	})
 	if err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("open streamed input: %w", err)
-	}
-	defer closer.Close()
-
-	r.recordBulkWrite(node.ID, attempt, cfg.Dialect, cfg.Table)
-	affected, err := w(ctx, uri, cfg, inputRef.Columns, batches.Next)
-	if err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("bulk write to %s: %w", cfg.Table, err)
+		return nodeExecutionResult{}, err
 	}
 	r.log(node.ID, models.LogLevelInfo,
-		"Streamed %d rows into %s by reference (never materialized)", affected, cfg.Table)
+		"Streamed %d rows into %s by reference (never materialized)", written, cfg.Table)
 	return nodeExecutionResult{}, nil
 }
 
@@ -1031,7 +784,7 @@ func (r *Runner) runSinkFileStreamed(ctx context.Context, node models.Node, inpu
 	var rows int64
 	out, err := r.writeFileOutput(ctx, node, path, func(w io.Writer) error {
 		var encErr error
-		rows, encErr = encodeSinkFile(w, format, inputRef.Columns, batches.Next)
+		rows, encErr = encodeSinkFile(w, format, inputRef.Columns, batches)
 		return encErr
 	})
 	if err != nil {
@@ -1156,14 +909,10 @@ func datasetRefFormatName(ref *artifact.DatasetRef) string {
 // quarantined records are excluded, and a breach or halt fails the node
 // after its evidence has been emitted. A halt stops the stream at the
 // record that caused it rather than reading the rest.
-func (r *Runner) runContractGateStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, outputs *nodeOutputs) (nodeExecutionResult, error) {
-	raw, ok := node.Config["contract"]
-	if !ok {
-		return nodeExecutionResult{}, fmt.Errorf("contract_gate node requires contract config")
-	}
-	c, err := contractgate.DecodeContract(raw)
+func (r *Runner) runContractGateStreamed(ctx context.Context, node models.Node, inputRef *artifact.DatasetRef, schema columnSchema, outputs *nodeOutputs) (nodeExecutionResult, error) {
+	c, err := contractOf(node)
 	if err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("decode contract_gate contract: %w", err)
+		return nodeExecutionResult{}, err
 	}
 
 	batches, closer, err := outputs.OpenBatches(inputRef)
@@ -1197,5 +946,5 @@ func (r *Runner) runContractGateStreamed(ctx context.Context, node models.Node, 
 	r.log(node.ID, models.LogLevelInfo,
 		"Streamed contract gate over %d row(s): %d cleared by reference as %s (never materialized)",
 		summary.Total, ref.RowCount, datasetRefFormatName(ref))
-	return nodeExecutionResult{outputRef: ref}, nil
+	return nodeExecutionResult{outputRef: ref, outputSchema: schema}, nil
 }

@@ -16,7 +16,7 @@ func TestTypeCheck_Int(t *testing.T) {
 		},
 	}
 	check := Check{Column: "id", Rule: RuleTypeCheck, Params: map[string]any{"expected_type": "int"}}
-	result := RunCheck(check, ds)
+	result := runCheck(check, ds)
 	if result.Passed {
 		t.Error("expected failure: 'abc' is not int")
 	}
@@ -35,7 +35,7 @@ func TestTypeCheck_Email(t *testing.T) {
 		},
 	}
 	check := Check{Column: "email", Rule: RuleTypeCheck, Params: map[string]any{"expected_type": "email"}}
-	result := RunCheck(check, ds)
+	result := runCheck(check, ds)
 	if result.Passed {
 		t.Error("expected failure: 'bad-email' is not valid email")
 	}
@@ -50,7 +50,7 @@ func TestTypeCheck_Date(t *testing.T) {
 		},
 	}
 	check := Check{Column: "date", Rule: RuleTypeCheck, Params: map[string]any{"expected_type": "date"}}
-	result := RunCheck(check, ds)
+	result := runCheck(check, ds)
 	if result.Passed {
 		t.Error("expected failure")
 	}
@@ -64,7 +64,7 @@ func TestFreshness_Pass(t *testing.T) {
 		},
 	}
 	check := Check{Column: "ts", Rule: RuleFreshness, Params: map[string]any{"max_hours": "999999"}}
-	result := RunCheck(check, ds)
+	result := runCheck(check, ds)
 	if !result.Passed {
 		t.Errorf("expected pass for future date: %s", result.Message)
 	}
@@ -78,7 +78,7 @@ func TestFreshness_Fail(t *testing.T) {
 		},
 	}
 	check := Check{Column: "ts", Rule: RuleFreshness, Params: map[string]any{"max_hours": "24"}}
-	result := RunCheck(check, ds)
+	result := runCheck(check, ds)
 	if result.Passed {
 		t.Error("expected failure: 2020 is definitely stale")
 	}
@@ -93,7 +93,7 @@ func TestNoBlank_Pass(t *testing.T) {
 		},
 	}
 	check := Check{Column: "name", Rule: RuleNoBlank}
-	result := RunCheck(check, ds)
+	result := runCheck(check, ds)
 	if !result.Passed {
 		t.Errorf("expected pass: %s", result.Message)
 	}
@@ -110,7 +110,7 @@ func TestNoBlank_Fail(t *testing.T) {
 		},
 	}
 	check := Check{Column: "name", Rule: RuleNoBlank}
-	result := RunCheck(check, ds)
+	result := runCheck(check, ds)
 	if result.Passed {
 		t.Error("expected failure: blanks and nil present")
 	}

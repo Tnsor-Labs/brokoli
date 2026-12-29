@@ -2,6 +2,7 @@ package engine
 
 import (
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
@@ -32,6 +33,36 @@ type TableRef struct {
 	// known until the consumer executes -- at which point every node here is
 	// credited with it, because the segment is one unit of work.
 	Absorbed []string
+
+	// Origin is the query without the work of the pipeline's transforms, and
+	// Steps is that work, in order. The engine does it when the database
+	// cannot (refusedBy).
+	Origin string
+	Steps  [][]TransformRule
+}
+
+// with is the reference after one more node, whose work is in the query now.
+func (t *TableRef) with(nodeID, query string, columns []string, rules []TransformRule) *TableRef {
+	next := *t
+	next.Query, next.Columns = query, columns
+	next.Absorbed = append(slices.Clone(t.Absorbed), nodeID)
+	if len(t.Steps) == 0 {
+		next.Origin = t.Query
+	}
+	next.Steps = append(slices.Clone(t.Steps), rules)
+	return &next
+}
+
+// refusedBy reports whether a statement failed for a number that the pipeline's
+// transforms computed and the database cannot hold. The engine makes such a
+// number null.
+func (t *TableRef) refusedBy(err error) bool {
+	if t == nil || err == nil || len(t.Steps) == 0 {
+		return false
+	}
+	d, _ := dbdialect.For(t.Dialect)
+	doubles, ok := d.(dbdialect.Doubles)
+	return ok && doubles.OutOfRange(err)
 }
 
 // dataPlaneInterpreted reports whether the operator has forced every edge onto

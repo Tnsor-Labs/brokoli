@@ -1,6 +1,7 @@
 package dbdialect
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -93,6 +94,44 @@ func (p postgres) ReadsCharsSQL(chars string) string {
 
 func (postgres) JoinTextSQL(parts []string) string {
 	return "(" + strings.Join(parts, " || ") + ")"
+}
+
+// OutOfRange matches numeric_value_out_of_range. PostgreSQL reports a result too
+// close to zero with it as well.
+func (postgres) OutOfRange(err error) bool {
+	failed, ok := errors.AsType[interface {
+		error
+		SQLState() string
+	}](err)
+	return ok && failed.SQLState() == "22003"
+}
+
+func (postgres) FiniteSQL(expr string) string {
+	return "ABS(" + expr + ") < CAST('Infinity' AS DOUBLE PRECISION)" // which NaN is above
+}
+
+func (postgres) NotNaNSQL(expr string) string {
+	return expr + " < CAST('NaN' AS DOUBLE PRECISION)"
+}
+
+func (postgres) TextLengthSQL(expr string) string { return "CHAR_LENGTH(" + expr + ")" }
+
+// RemainderSQL divides as NUMERIC, since PostgreSQL has no remainder for
+// doubles.
+func (p postgres) RemainderSQL(dividend, divisor string, wholeBits int) (string, bool) {
+	if wholeBits < 1 || wholeBits > 115 {
+		return "", false
+	}
+	exact := func(x string) string {
+		if wholeBits < 63 {
+			return "CAST(CAST(" + x + " AS BIGINT) AS NUMERIC)"
+		}
+		// A cast to NUMERIC keeps 15 digits, so each half goes through a BIGINT.
+		const half = "9007199254740992" // 2^53
+		high := "TRUNC(" + x + " / " + half + ")"
+		return "(CAST(CAST(" + high + " AS BIGINT) AS NUMERIC) * " + half + " + CAST(" + x + " - " + high + " * " + half + " AS BIGINT))"
+	}
+	return p.CastToFloat("MOD(" + exact(dividend) + ", NULLIF(" + exact(divisor) + ", 0))"), true
 }
 
 // DoubleToDecimal goes through text, since a cast of a double to NUMERIC keeps

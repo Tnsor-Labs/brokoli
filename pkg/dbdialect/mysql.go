@@ -1,6 +1,7 @@
 package dbdialect
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -115,6 +116,24 @@ func (mysqld) CastToFloat(expr string) string {
 // are in Go.
 func (mysqld) ByteOrderedText(expr string) string {
 	return "CAST(CONVERT(" + expr + " USING utf8mb4) AS BINARY)"
+}
+
+// OutOfRange matches ER_DATA_OUT_OF_RANGE.
+func (mysqld) OutOfRange(err error) bool {
+	failed, ok := errors.AsType[*gomysql.MySQLError](err)
+	return ok && failed.Number == 1690
+}
+
+// A MySQL double cannot be NaN or infinite.
+func (mysqld) FiniteSQL(string) string { return "" }
+func (mysqld) NotNaNSQL(string) string { return "" }
+
+func (mysqld) TextLengthSQL(expr string) string { return "CHAR_LENGTH(" + expr + ")" }
+
+// RemainderSQL adds 0 to make 0 of a -0. An INSERT fails on a division by
+// zero, where a SELECT gives null.
+func (mysqld) RemainderSQL(dividend, divisor string, _ int) (string, bool) {
+	return "(" + dividend + " % NULLIF(" + divisor + ", 0) + 0)", true
 }
 
 // SameServer reports whether two resolved mysql:// URIs address the same

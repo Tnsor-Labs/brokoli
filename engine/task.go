@@ -16,7 +16,7 @@ package engine
 // fields for local execution; ExecuteTaskWorkOrderContext supplies them
 // from an extensions.InstanceWorkOrder for remote execution — "how do I
 // actually run a task bundle" is answered once, not once per transport,
-// the same discipline ExecuteInstanceWorkOrderContext's own doc comment
+// the same discipline ExecuteInstanceWorkOrderResolving's own doc comment
 // states for code/source_api.
 //
 // Trusted isolation profile only, per this ADR's own OSS scoping
@@ -209,7 +209,11 @@ const executionProfile = "trusted@1"
 // fresh resolution every time (the pre-phase-2d behavior) on a store
 // that has not adopted the optional ResolvedExecutionRecordStore
 // capability yet.
-func resolveExecutionRecord(s store.Store, runID, nodeID, digest string, manifest *taskbundlev2.Manifest) (*taskbundlev2.Payload, *taskruntime.ResolvedExecutionRecord, error) {
+//
+// key is what the record is kept under, see executionRecordKey. The record of
+// a non_idempotent payload is returned and not pinned: pinning it is what
+// starts the task (claimOnlyStart), and finding it pinned means it was.
+func resolveExecutionRecord(s store.Store, runID, key, digest string, manifest *taskbundlev2.Manifest) (*taskbundlev2.Payload, *taskruntime.ResolvedExecutionRecord, error) {
 	rs, ok := s.(store.ResolvedExecutionRecordStore)
 	if !ok {
 		announceFallbackOnce(fmt.Sprintf("resolved-execution-record:%T", s),
@@ -221,7 +225,7 @@ func resolveExecutionRecord(s store.Store, runID, nodeID, digest string, manifes
 		return payload, nil, nil
 	}
 
-	pinned, err := rs.GetResolvedExecutionRecord(runID, nodeID)
+	pinned, err := rs.GetResolvedExecutionRecord(runID, key)
 	if err == nil {
 		payload, found := taskbundlev2.FindPayload(manifest, pinned.PayloadID)
 		if !found {
@@ -231,6 +235,9 @@ func resolveExecutionRecord(s store.Store, runID, nodeID, digest string, manifes
 			// back to a fresh selection, which would be exactly the
 			// determinism violation this phase exists to prevent.
 			return nil, nil, fmt.Errorf("task bundle %s: resolved execution record pins payload %q, which is not in this bundle's manifest", digest, pinned.PayloadID)
+		}
+		if payload.Effects == taskbundlev2.EffectNonIdempotent {
+			return nil, nil, fmt.Errorf("task bundle %s: %w", digest, errTaskAlreadyStarted)
 		}
 		if !taskbundlev2.PlatformMatches(payload.OS, payload.Arch) {
 			return nil, nil, fmt.Errorf(
@@ -261,7 +268,10 @@ func resolveExecutionRecord(s store.Store, runID, nodeID, digest string, manifes
 		InterfaceDigest:            manifest.InterfaceDigest,
 		ExecutionProfile:           executionProfile,
 	}
-	if _, err := rs.PutResolvedExecutionRecord(runID, nodeID, record); err != nil {
+	if payload.Effects == taskbundlev2.EffectNonIdempotent {
+		return payload, record, nil
+	}
+	if _, err := rs.PutResolvedExecutionRecord(runID, key, record); err != nil {
 		if errors.Is(err, store.ErrResolvedExecutionRecordConflict) {
 			return nil, nil, fmt.Errorf("task bundle %s: a different execution environment is already pinned for this run's node -- refusing to run (this should be impossible for one serialized attempt lineage; investigate a concurrency bug rather than retrying)", digest)
 		}
@@ -285,33 +295,7 @@ func resolveExecutionRecord(s store.Store, runID, nodeID, digest string, manifes
 // one environment digest -- exactly the distinction a pinned record
 // exists to preserve across retries.
 func computeExecutionEnvironmentDigest(payload *taskbundlev2.Payload, manifest *taskbundlev2.Manifest) (string, error) {
-	var adapter, adapterVersion, runtimeBin string
-	switch payload.Runtime {
-	case taskbundlev2.RuntimePython:
-		adapter, adapterVersion = pyharness.Adapter, pyharness.AdapterVersion
-		path, reason := plugins.ResolvePython("")
-		if reason != "" {
-			return "", fmt.Errorf("resolve python interpreter: %s", reason)
-		}
-		runtimeBin = path
-	case taskbundlev2.RuntimeNode:
-		adapter, adapterVersion = nodeharness.Adapter, nodeharness.AdapterVersion
-		path, reason := plugins.ResolveNode("")
-		if reason != "" {
-			return "", fmt.Errorf("resolve node runtime: %s", reason)
-		}
-		runtimeBin = path
-	case taskbundlev2.RuntimeJVM:
-		adapter, adapterVersion = jvmharness.Adapter, jvmharness.AdapterVersion
-		tc, err := jvmharness.Resolve()
-		if err != nil {
-			return "", fmt.Errorf("resolve jvm runtime: %w", err)
-		}
-		runtimeBin = tc.Java
-	default:
-		return "", fmt.Errorf("payload %q declares runtime %q, which this server has no adapter for (supported: %s)", payload.ID, payload.Runtime, strings.Join(supportedTaskRuntimes, ", "))
-	}
-	runtimeVersion, err := runtimeVersionString(runtimeBin)
+	rt, err := resolveTaskRuntime(payload)
 	if err != nil {
 		return "", err
 	}
@@ -324,11 +308,54 @@ func computeExecutionEnvironmentDigest(payload *taskbundlev2.Payload, manifest *
 			}
 		}
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf(
+	sum := sha256.Sum256(fmt.Appendf(nil,
 		"adapter=%s;adapter_version=%s;runtime=%s;runtime_version=%s;os=%s;arch=%s;dependency_lock_sha256=%s",
-		adapter, adapterVersion, payload.Runtime, runtimeVersion, runtime.GOOS, runtime.GOARCH, depLockDigest,
-	)))
+		rt.adapter, rt.adapterVersion, payload.Runtime, rt.fullVersion, runtime.GOOS, runtime.GOARCH, depLockDigest,
+	))
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+// TaskRuntime is a runtime of this machine that a payload can run on.
+type TaskRuntime struct {
+	Path    string // of its executable
+	Version string // the first line of what the executable reports
+
+	fullVersion             string
+	adapter, adapterVersion string
+}
+
+// resolveTaskRuntime finds the runtime that payload would run on here.
+func resolveTaskRuntime(payload *taskbundlev2.Payload) (TaskRuntime, error) {
+	var rt TaskRuntime
+	switch payload.Runtime {
+	case taskbundlev2.RuntimePython:
+		rt.adapter, rt.adapterVersion = pyharness.Adapter, pyharness.AdapterVersion
+		path, reason := plugins.ResolvePython("")
+		if reason != "" {
+			return rt, fmt.Errorf("resolve python interpreter: %s", reason)
+		}
+		rt.Path = path
+	case taskbundlev2.RuntimeNode:
+		rt.adapter, rt.adapterVersion = nodeharness.Adapter, nodeharness.AdapterVersion
+		path, reason := plugins.ResolveNode("")
+		if reason != "" {
+			return rt, fmt.Errorf("resolve node runtime: %s", reason)
+		}
+		rt.Path = path
+	case taskbundlev2.RuntimeJVM:
+		rt.adapter, rt.adapterVersion = jvmharness.Adapter, jvmharness.AdapterVersion
+		tc, err := jvmharness.Resolve()
+		if err != nil {
+			return rt, fmt.Errorf("resolve jvm runtime: %w", err)
+		}
+		rt.Path = tc.Java
+	default:
+		return rt, fmt.Errorf("payload %q declares runtime %q, which this server has no adapter for (supported: %s)", payload.ID, payload.Runtime, strings.Join(supportedTaskRuntimes, ", "))
+	}
+	var err error
+	rt.fullVersion, err = runtimeVersionString(rt.Path)
+	rt.Version, _, _ = strings.Cut(rt.fullVersion, "\n")
+	return rt, err
 }
 
 // runtimeVersionString runs "<binPath> --version" and returns its
@@ -383,82 +410,146 @@ func runtimeVersionString(binPath string) (string, error) {
 }
 
 // executeTaskBundle fetches+extracts digest, resolves (or reuses a
-// pinned) payload, and runs it through pkg/taskharness and that
-// payload's own reference adapter,
-// mapping the outcome into the DataSet contract every other node type
-// returns. Shared by Runner.runTask (local) and ExecuteTaskWorkOrderContext
+// pinned) payload, and runs it as a taskAttempt. Shared by Runner.runTask
+// (local) and ExecuteTaskWorkOrderContext
 // (remote) — see this file's own doc comment. runID/nodeID identify the
 // execution lineage a resolved execution record (ADR-033 section 4) is
 // pinned against.
-func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store, orgID, runID, nodeID, digest string, config, nodeInterface map[string]any, runParams map[string]string, typedParams map[string]any, input *common.DataSet, timeoutSec int, handlers taskharness.Handlers) (*common.DataSet, error) {
+func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store, orgID, runID, nodeID, instanceKey, digest string, config, nodeInterface map[string]any, runParams map[string]string, typedParams map[string]any, input *taskInput, timeoutSec int, handlers taskharness.Handlers) (*common.DataSet, error) {
 	manifest, bundleDir, err := materializeTaskBundleV2(s, orgID, digest)
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(bundleDir)
 
-	payload, _, err := resolveExecutionRecord(s, runID, nodeID, digest, manifest)
+	recordKey := executionRecordKey(manifest, nodeID, instanceKey)
+	payload, record, err := resolveExecutionRecord(s, runID, recordKey, digest, manifest)
 	if err != nil {
 		return nil, err
 	}
 
+	attempt := &taskAttempt{
+		digest:    digest,
+		manifest:  manifest,
+		payload:   payload,
+		bundleDir: bundleDir,
+
+		config:        config,
+		nodeInterface: nodeInterface,
+		// A task's keyword parameters come from the pipeline's run
+		// parameters -- the same "sugar for a pipeline-level parameter"
+		// mechanism ADR-032 step 3 already established for an inferred task
+		// keyword parameter (issue #439's own step-3 scoping note), since no
+		// typed per-node parameter binding exists yet.
+		kwargs:     taskKwargs(runParams, typedParams),
+		input:      input,
+		timeoutSec: timeoutSec,
+
+		effectKey: effectKey(runID, nodeID, instanceKey),
+		blobs:     blobs,
+		namespace: runID,
+		handlers:  handlers,
+	}
+	if payload.Effects != taskbundlev2.EffectNonIdempotent {
+		return attempt.run(ctx)
+	}
+
+	started := false
+	attempt.beforeStart = func() error {
+		if err := claimOnlyStart(s, runID, recordKey, record); err != nil {
+			return err
+		}
+		started = true
+		return nil
+	}
+	out, err := attempt.run(ctx)
+	if started {
+		// The result of a task that completes when the time of its attempt
+		// is over does not count, and its node must know that it ran.
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			return nil, &startedOnceError{err}
+		}
+	}
+	return out, err
+}
+
+// taskAttempt is one start of a payload of an extracted bundle.
+type taskAttempt struct {
+	digest    string
+	manifest  *taskbundlev2.Manifest
+	payload   *taskbundlev2.Payload
+	bundleDir string
+
+	config        map[string]any // the node's, for its limits
+	nodeInterface map[string]any
+	kwargs        map[string]any
+	input         *taskInput
+	timeoutSec    int // 0 is 30 seconds
+
+	effectKey string // for a task that is idempotent_with_key
+	// beforeStart is called when everything that can fail before the task
+	// starts has succeeded. Its error is the attempt's.
+	beforeStart func() error
+
+	blobs     artifact.Store // for what the task returns as a file; may be nil
+	namespace string         // in blobs
+	handlers  taskharness.Handlers
+}
+
+// run runs the payload through pkg/taskharness and its runtime's reference
+// adapter, and maps the outcome into the DataSet contract that every other
+// node type returns.
+func (a *taskAttempt) run(ctx context.Context) (*common.DataSet, error) {
 	// The attempt's folder, handed (with the bundle) to the user the task
 	// runs as just before it starts; see userCodeDir.
-	attempt, err := newUserCodeDir(ctx, "brokoli-task-attempt-")
+	dir, err := newUserCodeDir(ctx, "brokoli-task-attempt-")
 	if err != nil {
 		return nil, err
 	}
-	defer attempt.remove()
-	attemptDir := attempt.path
+	defer dir.remove()
 
-	outputStagingDir := filepath.Join(attemptDir, "out")
+	outputStagingDir := dir.join("out")
 	if err := os.MkdirAll(outputStagingDir, 0o750); err != nil {
 		return nil, err
 	}
-	resultPath := filepath.Join(attemptDir, "result.json")
-	invocationPath := filepath.Join(attemptDir, "invocation.json")
-
-	// A task's keyword parameters come from the pipeline's run
-	// parameters -- the same "sugar for a pipeline-level parameter"
-	// mechanism ADR-032 step 3 already established for an inferred task
-	// keyword parameter (issue #439's own step-3 scoping note), since no
-	// typed per-node parameter binding exists yet.
-	kwargs := taskKwargs(runParams, typedParams)
+	resultPath := dir.join("result.json")
+	invocationPath := dir.join("invocation.json")
 
 	// Trusted-profile resource baseline: reused, not reimplemented, from
 	// the same ADR-029 primitive a code node is bounded by.
-	limits := codeexec.Resolve(config)
+	limits := codeexec.Resolve(a.config)
 
 	// Only stage input for a node that actually declares an input port:
 	// handing rows to a task whose contract never mentioned them would
 	// invent a parameter the task author did not declare.
 	var inputPath string
-	if inPort, declaresInput := portValueFromInterface(nodeInterface, "inputs", "input"); declaresInput {
+	if inPort, declaresInput := portValueFromInterface(a.nodeInterface, "inputs", "input"); declaresInput {
 		// ADR-032 section 10: "Input validation occurs before user code
-		// observes a value." Checked here, before the rows are staged --
+		// observes a value." Checked here, as the rows are staged --
 		// a task that would receive data its own declared contract
 		// rejects should never be started at all, so the failure names
 		// the contract rather than surfacing later as a confusing error
 		// inside the task.
-		if err := validateTaskInputDataset(inPort, input); err != nil {
-			return nil, err
-		}
-		if inputPath, err = writeTaskInputDataset(attemptDir, input); err != nil {
+		if inputPath, err = a.input.stage(ctx, dir.path, inPort); err != nil {
 			return nil, err
 		}
 	}
 
-	command, err := prepareTaskHarness(payload, manifest, bundleDir, attemptDir, invocationPath, kwargs, nodeInterface, inputPath, limits, attempt.id.Enabled())
+	command, err := prepareTaskHarness(a.payload, a.manifest, a.bundleDir, dir.path, invocationPath, a.kwargs, a.nodeInterface, inputPath, limits, dir.id.Enabled())
 	if err != nil {
 		return nil, err
 	}
-	if err := attempt.id.Own(bundleDir); err != nil {
+	if err := dir.id.Own(a.bundleDir); err != nil {
 		return nil, err
 	}
-	if err := attempt.handOver(); err != nil {
+	if err := dir.handOver(); err != nil {
 		return nil, err
 	}
 
+	timeoutSec := a.timeoutSec
 	if timeoutSec <= 0 {
 		timeoutSec = 30
 	}
@@ -481,31 +572,49 @@ func executeTaskBundle(ctx context.Context, s store.Store, blobs artifact.Store,
 	// because "what may user code see" should not differ by which
 	// execution path happened to run it.
 	env := append(codeexec.WorkerEnv(), limits.Env()...)
+	if a.payload.Effects == taskbundlev2.EffectIdempotentWithKey {
+		env = append(env, effectKeyEnv+"="+a.effectKey)
+	}
+
+	if a.beforeStart != nil {
+		// Last, so that whatever failed before this may be tried again.
+		if err := runCtx.Err(); err != nil {
+			return nil, err
+		}
+		if err := a.beforeStart(); err != nil {
+			return nil, fmt.Errorf("task bundle %s: %w", a.digest, err)
+		}
+	}
 
 	start := taskharness.NewStartFrame(invocationPath, resultPath, outputStagingDir)
 	result, err := taskharness.Run(runCtx, start, taskharness.Options{
 		Command: command,
 		Env:     env,
-		Prepare: attempt.prepare,
+		Prepare: dir.prepare,
 		Rlimits: proctree.Rlimits{
 			CPUSeconds:    uint64(max(limits.CPUSeconds, 0)),
 			FileSizeBytes: uint64(max(limits.FileSizeMB, 0)) * 1024 * 1024,
 			OpenFiles:     uint64(max(limits.OpenFiles, 0)),
 		},
-	}, handlers)
+	}, a.handlers)
 	if err != nil {
-		return nil, fmt.Errorf("task bundle %s: run harness: %w", digest, err)
+		return nil, fmt.Errorf("task bundle %s: run harness: %w", a.digest, err)
 	}
-	if result.Failure != nil {
-		return nil, fmt.Errorf("task bundle %s: %s: %s", digest, result.Failure.Category, result.Failure.Message)
+	if failure := result.Failure; failure != nil {
+		if failure.Category == taskharness.FailureCancelled && ctx.Err() == nil {
+			// Nobody cancelled it: its own time is over.
+			failure.Category = taskharness.FailureDeadlineExceeded
+			failure.Message = fmt.Sprintf("the task did not finish within its timeout of %ds", timeoutSec)
+		}
+		return nil, fmt.Errorf("task bundle %s: %s: %s", a.digest, failure.Category, failure.Message)
 	}
 
-	claimedResult, err := attempt.claim(filepath.Base(resultPath))
+	claimedResult, err := dir.claim(filepath.Base(resultPath))
 	if err != nil {
 		return nil, fmt.Errorf("read task result: %w", err)
 	}
 	defer os.Remove(claimedResult)
-	return readTaskResult(ctx, blobs, runID, claimedResult, outputStagingDir, manifest.InterfaceDigest, nodeInterface)
+	return readTaskResult(ctx, a.blobs, a.namespace, claimedResult, outputStagingDir, a.manifest.InterfaceDigest, a.nodeInterface)
 }
 
 // declaredOutputMediaType is the first media type the node's output port
@@ -714,21 +823,21 @@ func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Ma
 // execution attempt (see runNodeLogic's own doc comment) -- meaningless
 // when there is no execution-attempt store, which is exactly when they
 // go unused below.
-func (r *Runner) runTask(ctx context.Context, node models.Node, input *common.DataSet, attempt int, execFencingGen int64) (*common.DataSet, error) {
+func (r *Runner) runTask(ctx context.Context, node models.Node, input *taskInput, attempt int, execFencingGen int64) (*common.DataSet, error) {
 	digest, err := taskBundleV2Reference(node.Config)
 	if err != nil {
 		return nil, err
 	}
 
-	timeoutSec := 30
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
+	timeoutSec := configTimeout(node, 30)
 
-	if _, ok := r.store.(store.ExecutionAttemptStore); ok && r.instanceJobQueue != nil {
-		return r.dispatchTaskInstanceRemotely(node, digest, input, timeoutSec, attempt, "", execFencingGen)
+	// A step of a group runs where its item does. It has no attempt of its
+	// own, which is what a worker reports to.
+	scope := itemScope(ctx)
+	if _, ok := r.store.(store.ExecutionAttemptStore); ok && r.instanceJobQueue != nil && scope == "" {
+		return r.dispatchTaskInstanceRemotely(ctx, node, digest, input, timeoutSec, attempt, "", execFencingGen)
 	}
-	return r.runTaskLocally(ctx, node, digest, input, timeoutSec)
+	return r.runTaskLocally(ctx, node, digest, input, timeoutSec, scope)
 }
 
 // taskKwargs is a task's keyword parameters: typed when the pipeline
@@ -772,11 +881,21 @@ func (r *Runner) taskParameters() (map[string]string, map[string]any) {
 }
 
 // runTaskLocally runs a task node's bundle in this process.
-func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest string, input *common.DataSet, timeoutSec int) (*common.DataSet, error) {
+func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest string, input *taskInput, timeoutSec int, instanceKey string) (*common.DataSet, error) {
 	runParams, typedParams := r.taskParameters()
 	limits := codeexec.Resolve(node.Config)
 	r.log(node.ID, models.LogLevelInfo, "task exec: bundle=%s %s", digest, limits)
-	return executeTaskBundle(ctx, r.store, r.taskBlobStore(), r.orgID, r.run.ID, node.ID, digest, node.Config, node.Interface, runParams, typedParams, input, timeoutSec, taskharness.Handlers{
+	handlers, done := r.taskHandlers(node.ID)
+	defer done()
+	return executeTaskBundle(ctx, r.store, r.taskBlobStore(), r.orgID, r.run.ID, node.ID, instanceKey, digest, node.Config, node.Interface, runParams, typedParams, input, timeoutSec, handlers)
+}
+
+// taskHandlers write what a task reports and prints to the run's log. done
+// writes what is left once the task has ended.
+func (r *Runner) taskHandlers(nodeID string) (handlers taskharness.Handlers, done func()) {
+	budget := &logBudget{remaining: maxOutputLogLines}
+	printed := &lineWriter{emit: func(line string) { r.logOutputLine(nodeID, models.LogLevelInfo, "task", line, budget) }}
+	handlers = taskharness.Handlers{
 		OnLog: func(l taskharness.Log) {
 			level := models.LogLevelInfo
 			switch l.Level {
@@ -785,12 +904,17 @@ func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest st
 			case "error":
 				level = models.LogLevelError
 			}
-			r.log(node.ID, level, "%s", l.Message)
+			r.log(nodeID, level, "%s", l.Message)
 		},
 		OnProgress: func(p taskharness.Progress) {
-			r.log(node.ID, models.LogLevelInfo, "progress: %v", p.Completed)
+			r.log(nodeID, models.LogLevelInfo, "progress: %v", p.Completed)
 		},
-	})
+		Stderr: printed,
+	}
+	return handlers, func() {
+		printed.flush()
+		r.logDroppedLines(nodeID, budget)
+	}
 }
 
 // maxInlineTaskInputRows bounds what dispatchTaskInstanceRemotely will
@@ -807,24 +931,28 @@ const maxInlineTaskInputRows = 10000
 // or nothing at all when the node declares no input port (a task that
 // consumes nothing must not have rows attached just because an edge
 // happens to feed it).
-func taskWorkOrderInput(node models.Node, input *common.DataSet) ([]string, []common.WireRow, error) {
+func taskWorkOrderInput(ctx context.Context, node models.Node, input *taskInput) ([]string, []common.WireRow, error) {
 	if _, declaresInput := portValueFromInterface(effectiveNodeInterface(node), "inputs", "input"); !declaresInput {
 		return nil, nil, nil
 	}
-	if input == nil || len(input.Rows) == 0 {
+	if input == nil {
 		return nil, nil, nil
 	}
-	if len(input.Rows) > maxInlineTaskInputRows {
+	if input.count > maxInlineTaskInputRows {
 		// Not an error any more: the caller spills it to the blob store
 		// and sends a reference. Reporting "too big to inline" separately
 		// from "broken" is what lets that happen.
 		return nil, nil, errTaskInputTooLargeToInline
 	}
-	rows := make([]common.WireRow, len(input.Rows))
-	for i, r := range input.Rows {
+	ds, err := input.collect(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows := make([]common.WireRow, len(ds.Rows))
+	for i, r := range ds.Rows {
 		rows[i] = common.WireRow(r)
 	}
-	return input.Columns, rows, nil
+	return input.columns, rows, nil
 }
 
 // dispatchTaskInstanceRemotely enqueues this task node as a single
@@ -850,9 +978,9 @@ func taskWorkOrderInput(node models.Node, input *common.DataSet) ([]string, []co
 //
 // instanceKey is "" for the whole node, or one item's key when the node is
 // mapped; execFencingGen is the generation of that instance's attempt.
-func (r *Runner) dispatchTaskInstanceRemotely(node models.Node, digest string, input *common.DataSet, timeoutSec, attempt int, instanceKey string, execFencingGen int64) (*common.DataSet, error) {
+func (r *Runner) dispatchTaskInstanceRemotely(ctx context.Context, node models.Node, digest string, input *taskInput, timeoutSec, attempt int, instanceKey string, execFencingGen int64) (*common.DataSet, error) {
 	runParams, typedParams := r.taskParameters()
-	inputColumns, inputRows, err := taskWorkOrderInput(node, input)
+	inputColumns, inputRows, err := taskWorkOrderInput(ctx, node, input)
 	var inputRef, inputCapability, planeURL string
 	if errors.Is(err, errTaskInputTooLargeToInline) {
 		// Too large to ride in the order, so it goes to the blob store
@@ -862,11 +990,11 @@ func (r *Runner) dispatchTaskInstanceRemotely(node models.Node, digest string, i
 		// minted -- either way the honest answer is the same named
 		// refusal this replaced, not a silent fallback to a truncated
 		// input.
-		inputRef, inputCapability, planeURL, err = r.stageTaskInputByReference(node, input, attempt, execFencingGen)
+		inputRef, inputCapability, planeURL, err = r.stageTaskInputByReference(ctx, node, input, attempt, execFencingGen)
 		if err != nil {
 			return nil, err
 		}
-		inputColumns = input.Columns
+		inputColumns = input.columns
 	} else if err != nil {
 		return nil, err
 	}
@@ -900,7 +1028,11 @@ func (r *Runner) dispatchTaskInstanceRemotely(node models.Node, digest string, i
 		TypedParams:        typedParams,
 		TimeoutSeconds:     timeoutSec,
 	}
-	return r.dispatchInstanceWorkOrderRemotely(node.ID, attempt, instanceKey, execFencingGen, workOrder, timeoutSec, r.taskJobCapabilities(digest))
+	output, err := r.dispatchInstanceWorkOrderRemotely(node.ID, attempt, instanceKey, execFencingGen, workOrder, timeoutSec, r.taskJobCapabilities(digest))
+	if err != nil && r.startedOnWorker(node.ID, instanceKey, digest) {
+		err = &startedOnceError{err}
+	}
+	return output, err
 }
 
 // taskJobCapabilities reads the bundle's manifest to learn which runtime
@@ -936,15 +1068,15 @@ func (r *Runner) taskJobCapabilities(digest string) []string {
 
 // ExecuteTaskWorkOrderContext runs a task-node WorkOrder's actual work --
 // the worker-side half of remote task-node dispatch. Unlike
-// ExecuteInstanceWorkOrderContext (code/source_api, which carry their
+// ExecuteInstanceWorkOrderResolving (code/source_api, which carry their
 // work inline and need no store), a task node's work is "go fetch this
 // bundle and run it," so this function takes an explicit store rather
-// than growing ExecuteInstanceWorkOrderContext's own signature -- doing
+// than growing ExecuteInstanceWorkOrderResolving's own signature -- doing
 // that would ripple to every existing caller of that function (the
 // enterprise WorkPool worker included) for a capability only the
 // shared-store worker path (engine/instance_worker.go's
 // executeInstanceJobContext) can support today. A caller without a
-// store-aware dispatch loop yet (calling ExecuteInstanceWorkOrderContext
+// store-aware dispatch loop yet (calling ExecuteInstanceWorkOrderResolving
 // directly) still gets today's "unsupported node type" refusal for task
 // nodes, exactly like task_bundle/1 code nodes already do on that same
 // path -- this function is the new, additional capability a dispatch
@@ -987,28 +1119,29 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 	if err != nil {
 		return nil, fmt.Errorf("execute task instance work order: %w", err)
 	}
-	// No log/progress handlers: this function has no Runner (and so no
-	// run-scoped log sink) to attribute them to, matching
-	// executeCodeWorkOrder's own documented choice to drop stderr here.
-	var input *common.DataSet
+	var input *taskInput
 	if wo.InputRef != "" {
 		// The order carries a reference instead of rows. Fetch it through
 		// the capability, which is the only thing that makes the digest
 		// usable -- a claimant holding the digest alone can do nothing
 		// with it.
-		fetched, ferr := fetchTaskInputByReference(ctx, wo, runID, nodeID)
-		if ferr != nil {
-			return nil, fmt.Errorf("execute task instance work order: %w", ferr)
+		if input, err = inputByReference(wo, runID, nodeID); err != nil {
+			return nil, fmt.Errorf("execute task instance work order: %w", err)
 		}
-		input = fetched
 	} else if len(wo.InputRows) > 0 {
 		rows := make([]common.DataRow, len(wo.InputRows))
 		for i, r := range wo.InputRows {
 			rows[i] = common.DataRow(r)
 		}
-		input = &common.DataSet{Columns: wo.InputColumns, Rows: rows}
+		input = inputInMemory(&common.DataSet{Columns: wo.InputColumns, Rows: rows})
 	}
-	return executeTaskBundle(ctx, s, taskOutputStore(artifacts, wo, runID, nodeID), wo.OrgID, runID, nodeID, digest, wo.Config, wo.NodeInterface, wo.RunParams, wo.TypedParams, input, wo.TimeoutSeconds, taskharness.Handlers{})
+	r := logRunner(s, runID, wo)
+	handlers, done := r.taskHandlers(nodeID)
+	defer func() {
+		done()
+		r.flushLogs() // before the run learns that the task has ended
+	}()
+	return executeTaskBundle(ctx, s, taskOutputStore(artifacts, wo, runID, nodeID), wo.OrgID, runID, nodeID, wo.CapabilityInstance, digest, wo.Config, wo.NodeInterface, wo.RunParams, wo.TypedParams, input, wo.TimeoutSeconds, handlers)
 }
 
 // taskOutputPort is one entry of a task-result-v1 candidate's outputs,

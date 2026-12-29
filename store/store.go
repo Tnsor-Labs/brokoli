@@ -71,6 +71,12 @@ type PendingRunCanceller interface {
 	CancelPendingRun(runID string, finishedAt time.Time) (cancelled bool, err error)
 }
 
+// ParkedWaitReader is an optional store capability (type-assert): what a
+// parked run waits for, or nil if it does not wait.
+type ParkedWaitReader interface {
+	GetParkedWait(runID string) (*models.ParkedWait, error)
+}
+
 // WaitingRunCanceller is an optional store capability (type-assert): cancel
 // a run parked at a wait node. A parked run has no Runner to deliver a
 // cancel to, and the cancel-intent flag is only honoured by a Runner, so
@@ -236,6 +242,12 @@ type ExecutionAttemptStore interface {
 	// no-op-on-duplicate and error-on-fencing-mismatch semantics as
 	// CompleteAttempt.
 	FailAttempt(runID, nodeID, instanceKey string, attempt int, fencingGeneration int64, errMsg string) error
+
+	// ReopenAttempts makes the attempts of a run's nodes and items claimable
+	// again, for a run that begins again from the start. Whoever held one
+	// before cannot change it any more. An attempt that is held now stays as
+	// it is.
+	ReopenAttempts(runID string) error
 
 	// GetExecutionAttempt returns the current durable state of one attempt.
 	GetExecutionAttempt(runID, nodeID, instanceKey string, attempt int) (*models.ExecutionAttempt, error)
@@ -570,9 +582,13 @@ type NodeRunStore interface {
 	// Parked waits (#399, deferrable waits): a run parked at a wait node,
 	// durable so it survives instance restarts. The leader's watcher owns
 	// this table; recovery deliberately leaves status "waiting" runs to it.
+	//
+	// Only its row wakes a waiting run, so a run never waits without one: the
+	// row is written before the run's status becomes waiting, and deleted after
+	// the status has changed again. CreateParkedWait replaces an earlier row of
+	// the run.
 	CreateParkedWait(w *models.ParkedWait) error
-	// DeleteParkedWait reports whether THIS caller removed the row -- the
-	// watcher's claim against double-waking.
+	// DeleteParkedWait reports whether there was a row.
 	DeleteParkedWait(runID string) (bool, error)
 	// ListDueParkedWaits returns parks whose next poll or expiry is due.
 	ListDueParkedWaits(now time.Time, limit int) ([]models.ParkedWait, error)
@@ -813,6 +829,20 @@ type CountStore interface {
 	// is busy, and a worker's own counters vanish when autoscaling
 	// removes the pod.
 	CountRunsByStatus() (map[string]int, error)
+
+	// CountWaitingRuns tells how the runs that have not begun are spread over
+	// the tenants of ADR-052, for the metrics endpoint.
+	CountWaitingRuns() (WaitingRuns, error)
+}
+
+// WaitingRuns is about the runs that have not begun. It names nobody, because
+// whoever reaches the server can read its metrics.
+type WaitingRuns struct {
+	// Tenants is how many organizations have one, or workspaces on a server
+	// without organizations, and Most how many one of them has.
+	Tenants, Most int
+	// Oldest is when the first of them was accepted, zero if none waits.
+	Oldest time.Time
 }
 
 // MaintenanceStore owns retention and size introspection. ADR-015 makes

@@ -23,6 +23,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/drivers"
 	"github.com/Tnsor-Labs/brokoli/pkg/identity"
@@ -158,6 +159,11 @@ var serveCmd = &cobra.Command{
 		if license.Company != "" {
 			log.Printf("Licensed to: %s", license.Company)
 		}
+
+		// After the store has closed (defers are LIFO), and so without a word
+		// about the runs that the engine could not wait for: they are
+		// interrupted, as recovery will find, and their scripts have not failed.
+		defer codeexec.CloseGlobalPool()
 
 		s, err := store.NewStore(dbPath)
 		if err != nil {
@@ -599,6 +605,13 @@ var serveCmd = &cobra.Command{
 			log.Println("Worker mode: waiting for jobs...")
 			_, workerCount := eng.GetQueueInfo()
 			workerSlots := make(chan struct{}, workerCount)
+
+			// Last, after the jobs in flight have settled.
+			defer func() {
+				if err := Extensions.JobQueue.Close(); err != nil {
+					log.Printf("Worker: close the job queue: %v", err)
+				}
+			}()
 
 			// Graceful shutdown: on SIGINT/SIGTERM,
 			// stop claiming new jobs and give in-flight jobs a bounded window

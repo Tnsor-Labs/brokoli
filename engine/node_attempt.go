@@ -149,12 +149,14 @@ func (r *Runner) beginAttempt(node preparedNode, number int, readyAt time.Time) 
 		}
 	}
 
-	if woken {
+	switch {
+	case woken && r.quietly():
+	case woken:
 		a.log(models.LogLevelInfo, nil, "Going on with node: %s (%s)", node.Name, node.Type)
-	} else if number == 0 {
+	case number == 0:
 		a.log(models.LogLevelInfo, map[string]string{"queue_ms": fmt.Sprint(a.record.QueueMs)},
 			"Starting node: %s (%s)", node.Name, node.Type)
-	} else {
+	default:
 		a.log(models.LogLevelInfo, nil, "Retry attempt %d for node: %s", number, node.Name)
 	}
 
@@ -304,8 +306,12 @@ func (a *nodeAttempt) runWithTimeout(in *nodeInputs, outputs *nodeOutputs, timeo
 	// waits until it has stopped.
 	grace := min(timeout, maxAttemptStopGrace)
 	select {
-	case <-done:
-		return nodeExecutionResult{}, fmt.Errorf("node timed out after %s", timeout)
+	case o := <-done:
+		err := fmt.Errorf("node timed out after %s", timeout)
+		if _, ok := errors.AsType[*startedOnceError](o.err); ok {
+			err = &startedOnceError{err}
+		}
+		return nodeExecutionResult{}, err
 	case <-time.After(grace):
 		return nodeExecutionResult{}, &stillRunningError{timeout, grace}
 	}
@@ -319,27 +325,39 @@ func (a *nodeAttempt) dispatch(ctx context.Context, in *nodeInputs, outputs *nod
 		return nodeExecutionResult{}, err
 	}
 	// Work that can stay in the database does (ADR-023).
-	if pushed, handled, err := r.tryPushdown(node, in.table, a.number); handled || err != nil {
+	pushed, handled, err := r.tryPushdown(node, in.table, a.number)
+	refused := in.table.refusedBy(err)
+	if !refused && (handled || err != nil) {
 		return pushed, err
 	}
+	if in.table == nil {
+		return a.runOn(ctx, in, outputs)
+	}
+	// This node cannot use the reference. Read the rows rather than run it
+	// against nothing, which would report success having written zero.
+	read, err := in.withRows(ctx, r, node, refused, outputs, a.number)
+	if err != nil {
+		return nodeExecutionResult{}, err
+	}
+	result, err := a.runOn(ctx, read, outputs)
+	result.inputRead = read
+	if refused {
+		result.pushedAbsorbed = in.table.Absorbed // whose work was done here
+		result.pushedRowCount = int64(nodeRowCount(result.output, result.outputRef, read.data, read.ref))
+	}
+	return result, err
+}
+
+// runOn runs the node on the rows it was given.
+func (a *nodeAttempt) runOn(ctx context.Context, in *nodeInputs, outputs *nodeOutputs) (nodeExecutionResult, error) {
+	r, node := a.r, a.node.Node
 	switch {
-	case in.table != nil:
-		// This node cannot use the reference. Read the rows rather than run
-		// it against nothing, which would report success having written zero.
-		ds, err := r.materializeTableRef(ctx, node.ID, in.table, a.number)
-		if err != nil {
-			return nodeExecutionResult{}, err
-		}
-		result, err := r.runNodeLogic(node, ds, in.schema, []*common.DataSet{ds}, []columnSchema{in.schema},
-			map[string]*common.DataSet{in.tableFrom: ds}, a.number, a.key, ctx, a.fence)
-		result.inputRead = ds
-		return result, err
 	case in.join != nil:
 		return r.runJoinStreamed(ctx, node, in.join, outputs)
 	case in.streamed:
-		return r.runNodeStreamed(ctx, node, in.ref, in.schema, outputs, a.number)
+		return r.runNodeStreamed(ctx, node, in.ref, in.schema, outputs, nodeTry{a.number, a.key, a.fence})
 	default:
-		return r.runNodeLogic(node, in.data, in.schema, in.all, in.allSchemas, in.byNode, a.number, a.key, ctx, a.fence)
+		return r.runNodeLogic(ctx, node, in, nodeTry{a.number, a.key, a.fence})
 	}
 }
 
@@ -399,11 +417,10 @@ func (a *nodeAttempt) succeed(result nodeExecutionResult, in *nodeInputs, output
 }
 
 func (a *nodeAttempt) countRows(result nodeExecutionResult, in *nodeInputs) {
-	input := in.data
 	if result.inputRead != nil {
-		input = result.inputRead
+		in = result.inputRead
 	}
-	rows := nodeRowCount(result.output, result.outputRef, input, in.ref)
+	rows := nodeRowCount(result.output, result.outputRef, in.data, in.ref)
 	if result.pushedRowCount > 0 || len(result.pushedAbsorbed) > 0 {
 		// Work done in the database has one count, the server's, and it is
 		// the count of every node that took part (ADR-023).
@@ -506,8 +523,10 @@ func (a *nodeAttempt) park(signal *WaitParkError) error {
 			r.log(a.node.ID, models.LogLevelWarning, "Failed to drop parked attempt lease (wake may wait out the expiry): %v", err)
 		}
 	}
-	a.log(models.LogLevelInfo, nil, "Waiting: condition %q not met; run parks (poll %s, deadline %s)",
-		signal.Condition.Type, signal.Poll, signal.Deadline.Format(time.RFC3339))
+	if !signal.Condition.forStep() && !r.quietly() {
+		a.log(models.LogLevelInfo, nil, "Waiting: condition %q not met; run parks (poll %s, deadline %s)",
+			signal.Condition.Type, signal.Poll, signal.Deadline.Format(time.RFC3339))
+	}
 	a.span.End()
 	return nil
 }
@@ -535,10 +554,10 @@ func (a *nodeAttempt) fail(cause error) error {
 	r.metrics.incrAttemptsFailed()
 	common.SLog().Warn("node attempt failed",
 		common.RunAttr(r.run.ID), common.NodeAttr(node.ID), common.AttemptAttr(a.number),
-		"error", cause, "duration_ms", rec.DurationMs)
+		"error", rec.Error, "duration_ms", rec.DurationMs)
 	if a.leases != nil {
 		// As in persistSuccess, the record above is what counts.
-		if err := a.leases.FailAttempt(r.run.ID, node.ID, "", a.number, a.fence, cause.Error()); err != nil {
+		if err := a.leases.FailAttempt(r.run.ID, node.ID, "", a.number, a.fence, rec.Error); err != nil {
 			r.log(node.ID, models.LogLevelWarning, "Failed to settle execution attempt %d as failed (node already marked failed; harmless — recovery reclaims it): %v", a.number, err)
 		}
 	}
@@ -550,6 +569,10 @@ func (a *nodeAttempt) fail(cause error) error {
 // time, so a retry only delays the message.
 func (a *nodeAttempt) mayRetry(cause error) bool {
 	if _, ok := errors.AsType[*stillRunningError](cause); ok {
+		return false
+	}
+	if _, ok := errors.AsType[*startedOnceError](cause); ok {
+		a.log(models.LogLevelWarning, nil, "Not retrying: the task has started, and its bundle says that it must not run twice (effects: non_idempotent)")
 		return false
 	}
 	if isNonRetryableDBError(cause) {
@@ -572,6 +595,7 @@ func (a *nodeAttempt) log(level models.LogLevel, metadata map[string]string, for
 
 func (a *nodeAttempt) endSpan(err error) {
 	if err != nil {
+		err = a.r.masked(err)
 		a.span.RecordError(err)
 		a.span.SetStatus(codes.Error, err.Error())
 	} else {

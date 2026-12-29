@@ -34,6 +34,11 @@ public final class Harness {
     private static final PrintStream OUT = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
 
     public static void main(String[] args) {
+        // stdout is for the frames. What the task prints goes to stderr. Java
+        // has no way to do the same for a child process that inherits stdout.
+        PrintStream err = new PrintStream(new FileOutputStream(FileDescriptor.err), true, StandardCharsets.UTF_8);
+        System.setOut(err);
+        System.setErr(err);
         try {
             run();
         } catch (Throwable fatal) {

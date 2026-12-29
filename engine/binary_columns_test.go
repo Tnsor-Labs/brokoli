@@ -75,7 +75,7 @@ func TestBinaryColumnsAreCopied(t *testing.T) {
 							}
 							values, column, read := textBytes, to.text, to.hex
 							if target == "bytes" {
-								values, column = append(values[:len(values):len(values)], binaryBytes...), to.bytes
+								values, column = append(slices.Clip(values), binaryBytes...), to.bytes
 							}
 							if to.name == "postgres" {
 								value := "v"
@@ -248,7 +248,7 @@ func TestBinaryKeepsItsTypeInJSON(t *testing.T) {
 		}
 	})
 	t.Run("without bytes it is plain JSON", func(t *testing.T) {
-		ref, err := PutDataset(t.Context(), disk.Blobs(), "run", &common.DataSet{Columns: []string{"v"}, Rows: []common.DataRow{{"v": nil}}})
+		ref, err := PutDataset(t.Context(), disk.Blobs(), "run", &common.DataSet{Columns: []string{"v"}, Rows: []common.DataRow{{"v": []any{"a list"}}}})
 		if err != nil || ref.Format != artifact.FormatNDJSON {
 			t.Errorf("format %q, %v", ref.Format, err)
 		}

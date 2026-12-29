@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ import (
 )
 
 // fakeInstanceJobQueue simulates a remote worker for
-// dispatchExpansionInstanceRemotely tests: Enqueue starts a goroutine that,
+// dispatchWorkOrder tests: Enqueue starts a goroutine that,
 // after a short delay, settles the job's execution attempt exactly the way
 // a real worker plus the enterprise instance-result endpoint would (write
 // the result through ArtifactStore, then CompleteAttempt/FailAttempt using
@@ -71,7 +72,7 @@ func (f *fakeInstanceJobQueue) Len() int                           { return 0 }
 func (f *fakeInstanceJobQueue) Close() error                       { return nil }
 
 // remoteDispatchTestPipeline is a one-item expansion pipeline — the
-// smallest shape that exercises dispatchExpansionInstanceRemotely without
+// smallest shape that exercises dispatchWorkOrder without
 // the local-vs-remote branch mattering for anything other than execution
 // itself.
 func remoteDispatchTestPipeline(id string) *models.Pipeline {
@@ -101,6 +102,7 @@ func TestPipeline_ExpandRemoteDispatch_Succeeds(t *testing.T) {
 	filesCSV := writeCSV(t, dir, "files.csv", "path\na.csv\n")
 	pipeline := remoteDispatchTestPipeline("expand-remote-ok-pipeline")
 	pipeline.Nodes[0].Config["path"] = filesCSV
+	pipeline.Nodes[1].Config["timeout"] = 3600.0
 	if err := real.CreatePipeline(pipeline); err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +116,11 @@ func TestPipeline_ExpandRemoteDispatch_Succeeds(t *testing.T) {
 				t.Errorf("enqueued job has no WorkOrder — remote dispatch must populate it")
 			} else if job.WorkOrder.NodeType != "code" {
 				t.Errorf("WorkOrder.NodeType = %q, want code", job.WorkOrder.NodeType)
+			}
+			// The lease is short and renewed. One for the whole hour would keep
+			// the item from being taken over if this server died.
+			if a, err := real.GetExecutionAttempt(job.RunID, job.NodeID, job.InstanceKey, job.Attempt); err != nil || time.Until(*a.LeaseExpiresAt) > store.DefaultLeaseDuration {
+				t.Errorf("lease of %+v, %v", a, err)
 			}
 			return []string{"path", "from"}, []common.DataRow{{"path": "a.csv", "from": "remote-worker"}}, ""
 		},
@@ -227,7 +234,7 @@ func TestPipeline_ExpandRemoteDispatch_WorkerFailureFailsTheRun(t *testing.T) {
 }
 
 // TestPipeline_ExpandRemoteDispatch_CancellationSettlesAsFailed exercises
-// dispatchExpansionInstanceRemotely's waitCtx.Done() branch via
+// dispatchWorkOrder's waitCtx.Done() branch via
 // cancellation rather than its own timeoutSec+remoteInstanceDispatchMargin
 // deadline elapsing. Both share one code path (the select's <-waitCtx.Done()
 // case), but the pure-timeout half of that path is not reachable through
@@ -282,8 +289,8 @@ func TestPipeline_ExpandRemoteDispatch_CancellationSettlesAsFailed(t *testing.T)
 		t.Fatal("run never appeared to cancel")
 	}
 	// Poll for the instance's own attempt to reach Started (claimed and
-	// acked — see executeExpansionInstance) rather than guessing at a fixed
-	// sleep: cancelling before dispatchExpansionInstanceRemotely has even
+	// acked — see runMappedItem) rather than guessing at a fixed
+	// sleep: cancelling before dispatchWorkOrder has even
 	// claimed the attempt means this function's own cancellation handling
 	// is never reached at all (some earlier point in the call stack notices
 	// r.ctx first instead), leaving the attempt claimed-but-never-settled —
@@ -325,7 +332,7 @@ func TestPipeline_ExpandRemoteDispatch_CancellationSettlesAsFailed(t *testing.T)
 	// runNodeLogic — pre-existing behavior, not something this change
 	// alters. On cancellation that outer select can return "pipeline
 	// cancelled" for the node before the inner goroutine (still inside
-	// dispatchExpansionInstanceRemotely) reaches its own waitCtx.Done()
+	// dispatchWorkOrder) reaches its own waitCtx.Done()
 	// case and calls FailAttempt — so settlement here is eventually
 	// consistent with the run's own reported failure, not synchronous
 	// with it. Poll instead of asserting immediately, and do so before
@@ -364,11 +371,12 @@ func TestPipeline_ExpandRemoteDispatch_InstancesDispatchConcurrently(t *testing.
 
 	dir := t.TempDir()
 	const itemCount = 8
-	csv := "path\n"
+	var csv strings.Builder
+	csv.WriteString("path\n")
 	for i := range itemCount {
-		csv += fmt.Sprintf("f%d.csv\n", i)
+		csv.WriteString(fmt.Sprintf("f%d.csv\n", i))
 	}
-	filesCSV := writeCSV(t, dir, "files.csv", csv)
+	filesCSV := writeCSV(t, dir, "files.csv", csv.String())
 	pipeline := remoteDispatchTestPipeline("expand-remote-concurrent-pipeline")
 	pipeline.Nodes[0].Config["path"] = filesCSV
 	if err := real.CreatePipeline(pipeline); err != nil {

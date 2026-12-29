@@ -88,7 +88,7 @@ func newClickHouseColumn(declared string, serverZone func() (*time.Location, err
 		return c
 	}
 	if rest != "" {
-		for _, a := range strings.Split(strings.TrimSuffix(rest, ")"), ",") {
+		for a := range strings.SplitSeq(strings.TrimSuffix(rest, ")"), ",") {
 			c.args = append(c.args, strings.TrimSpace(a))
 		}
 	}

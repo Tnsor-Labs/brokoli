@@ -3,9 +3,11 @@ package engine
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
 
@@ -215,9 +217,7 @@ func applyRuleToSchema(rule TransformRule, in columnSchema) columnSchema {
 			out[col] = ct
 		}
 		// A rename onto a name that is still occupied leaves the dataset
-		// with two columns of that name, and which value survives is a
-		// map-iteration detail. Rather than carry whichever type won,
-		// drop it: the answer is genuinely not knowable.
+		// with two columns of that name. Its type is not carried.
 		for from, to := range rule.Mapping {
 			if _, occupied := in[to]; !occupied || to == from {
 				continue
@@ -426,6 +426,36 @@ func applyRulesToSchema(rules []TransformRule, in columnSchema) columnSchema {
 	return out
 }
 
+// unionSchema is the types of the columns that a union of the inputs has: those
+// on which every input with the column agrees. A column can hold nulls when it
+// can in one of them, or when one does not have it.
+func unionSchema(columns []string, inputs []*common.DataSet, schemas []columnSchema) columnSchema {
+	out := columnSchema{}
+	for _, column := range columns {
+		var agreed dbdialect.ColumnType
+		found, agree, nullable := false, true, false
+		for i, input := range inputs {
+			if input == nil {
+				continue
+			}
+			if !slices.Contains(input.Columns, column) {
+				nullable = true
+				continue
+			}
+			typ, known := schemas[i].known(column)
+			nullable = nullable || typ.Nullable
+			typ.Nullable = false
+			agree = agree && known && (!found || typ == agreed)
+			agreed, found = typ, true
+		}
+		if agree {
+			agreed.Nullable = nullable
+			out[column] = agreed
+		}
+	}
+	return out
+}
+
 // schemaCarryWanted reports whether anything in this pipeline would use a
 // carried schema.
 //
@@ -439,7 +469,7 @@ func (r *Runner) schemaCarryWanted() bool {
 		return false
 	}
 	for _, n := range r.pipe.Nodes {
-		if n.Type == models.NodeTypeSinkDB && configBool(n.Config["create_table"]) {
+		if n.Type == models.NodeTypeSinkDB && boolConfig(n.Config["create_table"]) {
 			return true
 		}
 	}

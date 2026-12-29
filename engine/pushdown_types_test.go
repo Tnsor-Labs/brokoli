@@ -138,6 +138,9 @@ func runTypeCopies(t *testing.T, driver, uri, shown string, copies []typeCopy) {
 					}
 					values = append(values, v)
 				}
+				if err := rows.Err(); err != nil {
+					t.Fatal(err)
+				}
 				return values, slices.ContainsFunc(logs, func(l models.LogEntry) bool {
 					return strings.Contains(l.Message, "the engine moved no rows")
 				})

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -43,9 +44,7 @@ func TestSQLiteStoresBytesAsTheColumnSays(t *testing.T) {
 					nodes = append(nodes, models.Node{ID: "src", Name: "Read", Type: models.NodeTypeSourceDB, Config: map[string]any{"uri": uri, "query": query}})
 					edges = append(edges, models.Edge{From: "src", To: "dst"})
 				}
-				for k, v := range tc.config {
-					config[k] = v
-				}
+				maps.Copy(config, tc.config)
 				nodes = append(nodes, models.Node{ID: "dst", Name: "Write", Type: models.NodeType(kind), Config: config})
 				p := &models.Pipeline{ID: "bytes", Name: "bytes", Enabled: true, Nodes: nodes, Edges: edges}
 				st, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "meta.db"))

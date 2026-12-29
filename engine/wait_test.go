@@ -261,13 +261,13 @@ func TestParkedWaitSurvivesRestart(t *testing.T) {
 func TestParkedWaitTimesOutNamingTheCondition(t *testing.T) {
 	st, eng, dir := waitTestEngine(t)
 	mkWaitPipeline(t, st, dir, "tp", filepath.Join(dir, "never.flag"),
-		map[string]any{"timeout": "1ms", "poll_interval": "10ms"})
+		map[string]any{"timeout": "300ms", "poll_interval": "10ms"})
 
 	run, err := eng.RunPipeline("tp")
 	if err != nil || run.Status != models.RunStatusWaiting {
 		t.Fatalf("park failed: %v %v", run, err)
 	}
-	time.Sleep(5 * time.Millisecond) // let the 1ms deadline pass
+	time.Sleep(350 * time.Millisecond) // past the deadline
 	sched := NewScheduler(eng, st, &fakeLeaderElector{leader: true})
 	sched.pollParkedWaits()
 

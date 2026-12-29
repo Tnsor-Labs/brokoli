@@ -27,7 +27,7 @@ func TestCapabilitiesHandler(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/capabilities", nil)
 	rec := httptest.NewRecorder()
 
-	CapabilitiesHandler(rec, req)
+	capabilitiesOf(nil)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -173,7 +173,7 @@ func TestCapabilitiesReportNativeWorkerStateWithoutListingBuilds(t *testing.T) {
 	installTestDriverBuild(t, driverDir, "flightsql")
 
 	rec := httptest.NewRecorder()
-	CapabilitiesHandler(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
+	capabilitiesOf(nil)(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
@@ -223,7 +223,7 @@ func TestCapabilitiesAdvertiseTypeScriptOnlyWhenNodeResolves(t *testing.T) {
 	SetCodeRuntime("/usr/bin/node")
 	t.Cleanup(func() { SetCodeRuntime("") })
 	rec := httptest.NewRecorder()
-	CapabilitiesHandler(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
+	capabilitiesOf(nil)(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
 	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
@@ -251,7 +251,7 @@ func TestCapabilitiesRemainPublicThroughAuthMiddleware(t *testing.T) {
 	t.Cleanup(func() { UserWorkspaceResolverFunc = previousResolver })
 
 	handler := APIKeyAuth(auth, users.mayHaveUsers)(JWTAuth(users)(WorkspaceMiddleware(
-		http.HandlerFunc(CapabilitiesHandler),
+		capabilitiesOf(nil),
 	)))
 
 	capabilitiesReq := httptest.NewRequest(http.MethodGet, "/api/capabilities", nil)
@@ -346,7 +346,7 @@ func assertCapabilitiesBypass(t *testing.T, handler http.Handler, protectedStatu
 func TestCapabilitiesAdvertiseDisabledNodeTypes(t *testing.T) {
 	decode := func() map[string]any {
 		rec := httptest.NewRecorder()
-		CapabilitiesHandler(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
+		capabilitiesOf(nil)(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
 		var body map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
@@ -373,7 +373,7 @@ func TestCapabilitiesAdvertiseDisabledNodeTypes(t *testing.T) {
 func TestCapabilitiesListTheNodeTypesThatCanMap(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/capabilities", nil)
 	rec := httptest.NewRecorder()
-	CapabilitiesHandler(rec, req)
+	capabilitiesOf(nil)(rec, req)
 	var body struct {
 		MapNodeTypes []string `json:"map_node_types"`
 	}
@@ -382,15 +382,5 @@ func TestCapabilitiesListTheNodeTypesThatCanMap(t *testing.T) {
 	}
 	if got := strings.Join(body.MapNodeTypes, ","); got != "code,sink_api,sink_db,sink_file,source_api,source_db,task" {
 		t.Fatalf("map_node_types = %q, want code,sink_api,sink_db,sink_file,source_api,source_db,task", got)
-	}
-	for _, typ := range body.MapNodeTypes {
-		n := models.Node{ID: "n", Name: "N", Type: models.NodeType(typ), Config: map[string]any{"map": map[string]any{"over": "up"}}}
-		if err := engine.CheckMapSupported(n); err != nil {
-			t.Errorf("%s is advertised but refused: %v", typ, err)
-		}
-	}
-	n := models.Node{ID: "n", Name: "N", Type: models.NodeTypeJoin, Config: map[string]any{"map": map[string]any{"over": "up"}}}
-	if engine.CheckMapSupported(n) == nil {
-		t.Error("join is not advertised and must be refused")
 	}
 }

@@ -16,12 +16,14 @@ import (
 // runOnExecutor runs a node the engine does not run itself: a plugin's, or
 // one an extension places on Kubernetes or Docker.
 func (r *Runner) runOnExecutor(ctx context.Context, node models.Node, input *common.DataSet, exec extensions.NodeExecutor, attempt int, idempotencyKey string) (*common.DataSet, error) {
-	r.log(node.ID, models.LogLevelInfo, "Dispatching to %s executor", exec.Name())
+	if !r.stepWaits.has(itemScope(ctx) + node.ID) {
+		r.log(node.ID, models.LogLevelInfo, "Dispatching to %s executor", exec.Name())
+	}
 	call := r.executorCall(ctx, node, exec, input, attempt, idempotencyKey)
 	if reader, ok := exec.(extensions.UnitReader); ok && reader.PlansUnits(call.NodeType) {
 		return r.readInUnits(ctx, node, exec, reader, call)
 	}
-	result, err := exec.Execute(call)
+	result, err := r.executeStep(ctx, node, exec, call)
 	return executorOutput(call, node, exec, result, err)
 }
 
@@ -188,28 +190,26 @@ func (r *Runner) readInUnits(ctx context.Context, node models.Node, exec extensi
 	}
 	authored, capability := r.remoteUnits(ctx, node, exec, parallel)
 	remote := authored != nil
-	out, err := r.fanOut(ctx, node, cfg, items, call.Attempt, remote, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
-		return r.executeMappedInstance(ctx, node, call.Attempt, i, key, len(items), seconds(), remote, func(ctx context.Context, fencing int64, _ bool) (*common.DataSet, string, error) {
-			unit := plan.Units[i]
+	out, err := r.fanOut(ctx, node, cfg, items, call.Attempt, remote, func(ctx context.Context, item mappedItem) (*common.DataSet, error) {
+		return r.runMappedItem(ctx, item, seconds(), func(ctx context.Context, fencing int64) (*common.DataSet, error) {
+			unit := plan.Units[item.index]
 			if unit.Label != "" {
 				r.log(node.ID, models.LogLevelInfo, "unit %s: %s", unit.ID, unit.Label)
 			}
-			if remote {
-				ds, err := r.dispatchWorkOrder(r.unitJobQueue, node.ID, call.Attempt, key, fencing, &extensions.InstanceWorkOrder{
+			if item.remote {
+				return r.dispatchWorkOrder(r.unitJobQueue, node.ID, item.attempt, item.key, fencing, &extensions.InstanceWorkOrder{
 					NodeType: string(node.Type), Config: authored.Config, WorkspaceID: r.workspaceID(), TimeoutSeconds: seconds(), RunParams: r.varCtx.Params,
 					Unit: &extensions.UnitWorkOrder{
 						Unit: unit, State: plan.State, NextState: plan.NextState, NodeName: node.Name,
 						RunStartedAt: r.varCtx.StartedAt, IntervalStart: r.varCtx.IntervalStart, IntervalEnd: r.varCtx.IntervalEnd,
 					},
 				}, seconds(), []string{capability})
-				return ds, "", err
 			}
 			unitCall := forUnit(call, unit)
 			unitCall.Context = ctx
-			unitCall.IdempotencyKey += ":" + key
+			unitCall.IdempotencyKey += ":" + item.key
 			result, err := reader.ReadUnit(unitCall, plan, unit)
-			ds, err := executorOutput(unitCall, node, exec, result, err)
-			return ds, "", err
+			return executorOutput(unitCall, node, exec, result, err)
 		})
 	})
 	if err != nil {

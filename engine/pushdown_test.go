@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // A pipeline must produce the same rows whether the engine moved them or the
@@ -168,6 +170,28 @@ func TestPushdownWritesTheSameRowsAsTheEngine(t *testing.T) {
 			},
 			wantPushed:  true,
 			destColumns: "id bigint, amount numeric, total numeric",
+		},
+		{
+			name:  "with doubles and a numeric of any size",
+			query: "SELECT id, amount, amount::float8 / 3 AS part, CASE id % 9 WHEN 0 THEN 'NaN' WHEN 1 THEN '-Infinity' WHEN 2 THEN NULL ELSE id / 7.0 END::float8 AS odd FROM brokoli_pd_src",
+			rules: []TransformRule{
+				{Type: "add_column", Name: "total", Expression: "round(amount * part, 2) + odd * 2"},
+				{Type: "add_column", Name: "smaller", Expression: "if(odd < part, 1, 0)"},
+				{Type: "filter_rows", Condition: "smaller = 1"},
+			},
+			wantPushed:  true,
+			destColumns: "id bigint, amount numeric, part double precision, odd double precision, total double precision, smaller double precision",
+		},
+		{
+			// The statement fails, and nothing that it did stays.
+			name:  "a number past the largest double is done in the engine",
+			query: "SELECT id, city, id::float8 * 1e304 AS large FROM brokoli_pd_src",
+			rules: []TransformRule{
+				{Type: "add_column", Name: "larger", Expression: "large * 10"},
+				{Type: "filter_rows", Condition: "city != city3"},
+			},
+			wantPushed:  false,
+			destColumns: "id bigint, city text, large double precision, larger double precision",
 		},
 		{
 			// sum is refused by the compiler, so the segment must fall back
@@ -406,4 +430,103 @@ func toIfaceSlice(in []string) []any {
 		out = append(out, s)
 	}
 	return out
+}
+
+// A statement that fails on a computed number leaves the table as it was, and
+// the engine then does the work of the whole segment, in memory or from the
+// store.
+func TestTheEngineDoesWhatTheDatabaseRefuses(t *testing.T) {
+	for dialect, uri := range map[string]string{"postgres": os.Getenv("BROKOLI_TEST_POSTGRES_URL"), "mysql": os.Getenv("BROKOLI_TEST_MYSQL_URL")} {
+		for _, stored := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, stored is %v", dialect, stored), func(t *testing.T) {
+				if uri == "" {
+					t.Skip("no database")
+				}
+				driver, dsn, err := DetectDriver(uri)
+				if err != nil {
+					t.Fatal(err)
+				}
+				db, err := sql.Open(driver, dsn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = db.Close() })
+				for _, stmt := range []string{
+					"DROP TABLE IF EXISTS brokoli_refused_in", "DROP TABLE IF EXISTS brokoli_refused_out",
+					"CREATE TABLE brokoli_refused_in (id INT, f DOUBLE PRECISION)", "CREATE TABLE brokoli_refused_out (id INT, f DOUBLE PRECISION, x DOUBLE PRECISION, y DOUBLE PRECISION)",
+					"INSERT INTO brokoli_refused_in VALUES (1, 1.5), (2, 1e308), (3, NULL), (4, 4), (5, -1e308)", "INSERT INTO brokoli_refused_out VALUES (99, 9, 9, 9)",
+				} {
+					if _, err := db.Exec(stmt); err != nil {
+						t.Fatalf("%s: %v", stmt, err)
+					}
+				}
+				t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS brokoli_refused_in, brokoli_refused_out") })
+
+				eng, st := newExecCtxTestEngine(t)
+				eng.ArtifactStore = NewLocalDiskArtifactStore(filepath.Join(t.TempDir(), "artifacts"))
+				if !stored {
+					eng.StreamThresholdBytes = -1
+				}
+				add := func(id, name, expression string) models.Node {
+					return models.Node{ID: id, Type: models.NodeTypeTransform, Name: id, Config: map[string]any{"rules": []any{
+						map[string]any{"type": "add_column", "name": name, "expression": expression}}}}
+				}
+				p := &models.Pipeline{ID: common.NewID(), Name: "refused", Enabled: true,
+					Nodes: []models.Node{
+						{ID: "src", Type: models.NodeTypeSourceDB, Name: "src", Config: map[string]any{"uri": uri, "query": "SELECT id, f FROM brokoli_refused_in"}},
+						add("first", "x", "f * 10"),
+						{ID: "few", Type: models.NodeTypeFilter, Name: "few", Config: map[string]any{"expression_version": 1,
+							"predicate": map[string]any{"op": "lt", "left": nativeColumn("id"), "right": nativeLiteralExpr(5)}}},
+						add("second", "y", "(x + 1)"),
+						{ID: "dst", Type: models.NodeTypeSinkDB, Name: "dst", Config: map[string]any{"uri": uri, "table": "brokoli_refused_out", "mode": "overwrite"}},
+					},
+					Edges: []models.Edge{{From: "src", To: "first"}, {From: "first", To: "few"}, {From: "few", To: "second"}, {From: "second", To: "dst"}}}
+				if err := st.CreatePipeline(p); err != nil {
+					t.Fatal(err)
+				}
+				run, err := eng.RunPipeline(p.ID)
+				if err != nil || run.Status != models.RunStatusSuccess {
+					t.Fatalf("run: %+v, %v", run, err)
+				}
+
+				ds, err := QueryDatabase(uri, "SELECT id, f, x, y FROM brokoli_refused_out ORDER BY id")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, row := range ds.Rows {
+					got = append(got, fmt.Sprint(row["id"], row["f"], row["x"], row["y"]))
+				}
+				if want := []string{"1 1.5 15 16", "2 1e+308 <nil> <nil>", "3 <nil> <nil> <nil>", "4 4 40 41"}; !slices.Equal(got, want) {
+					t.Errorf("the table holds %q, want %q", got, want)
+				}
+				logs, err := st.GetLogs(run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				warned, streamed := 0, false
+				for _, l := range logs {
+					streamed = streamed || strings.HasPrefix(l.Message, "Streamed 4 rows into brokoli_refused_out")
+					if l.Level == models.LogLevelWarning && strings.Contains(l.Message, "the engine read 5 row(s) and did the work of src, first, few, second") {
+						warned++
+					}
+				}
+				if warned != 1 {
+					t.Errorf("%d lines say what happened, want one: %+v", warned, logs)
+				}
+				if streamed != stored {
+					t.Errorf("a batch at a time is %v, want %v", streamed, stored)
+				}
+				nodes, err := st.ListNodeRunsByRun(run.ID)
+				if err != nil || len(nodes) != 5 {
+					t.Fatalf("%d node runs, %v", len(nodes), err)
+				}
+				for _, n := range nodes {
+					if n.RowCount != 4 {
+						t.Errorf("%s reports %d rows, want 4", n.NodeID, n.RowCount)
+					}
+				}
+			})
+		}
+	}
 }

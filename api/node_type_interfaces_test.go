@@ -18,7 +18,7 @@ func TestCapabilitiesHandlerExposesNodeTypeInterfaces(t *testing.T) {
 	t.Cleanup(func() { SetCodeRuntime("") })
 	req := httptest.NewRequest(http.MethodGet, "/api/capabilities", nil)
 	rec := httptest.NewRecorder()
-	CapabilitiesHandler(rec, req)
+	capabilitiesOf(nil)(rec, req)
 
 	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {

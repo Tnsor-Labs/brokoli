@@ -60,9 +60,11 @@ func runTextExpressionDifferential(t *testing.T, db *sql.DB, uri, dialect, decim
 		if depth > 0 && random.IntN(4) == 0 {
 			return "(" + condition(depth-1) + ")" + oneOf(" and ", " or ") + "not (" + condition(depth-1) + ")"
 		}
-		switch random.IntN(4) {
+		switch random.IntN(5) {
 		case 0:
 			return text(depth) + oneOf(" = null", " != null")
+		case 3:
+			return "length(" + text(depth) + ")" + oneOf(" = ", " > ", " <= ") + oneOf("4", "length(note)", "i")
 		case 1:
 			return oneOf("i", "price") + oneOf(" > ", " = ", " != ") + oneOf("1", "10", "i", "'paid'")
 		case 2:
@@ -88,7 +90,7 @@ func runTextExpressionDifferential(t *testing.T, db *sql.DB, uri, dialect, decim
 		case 3:
 			return "(" + text(depth-1) + " + '-' + " + oneOf("i", "price", text(depth-1)) + ")"
 		}
-		return "concat(" + text(depth-1) + ", " + oneOf("i", "price", "code", "null", "5", "0.25", text(depth-1)) + ")"
+		return "concat(" + text(depth-1) + ", " + oneOf("i", "price", "code", "null", "5", "0.25", "length("+text(depth-1)+")", text(depth-1)) + ")"
 	}
 
 	query := "SELECT code, note, i, price FROM " + table
@@ -119,6 +121,8 @@ func runTextExpressionDifferential(t *testing.T, db *sql.DB, uri, dialect, decim
 			expr = oneOf("code", "i", "price") + oneOf("+", " + ") + oneOf("note", "' - '", "word", "7") + " + " + oneOf("i", "code", "''", "")
 		case 2, 3:
 			expr = "if(" + condition(2) + ", 1, 0)"
+		case 4:
+			expr = "length(" + oneOf("i", "price", text(1)) + ")" + oneOf("", " * 2", " % 3")
 		}
 		rule := TransformRule{Type: "add_column", Name: fmt.Sprintf("r%d", len(rules)), Expression: expr}
 		if _, ok := compilePrefixToSQLTyped([]TransformRule{rule}, query, columns, dialect, kinds); ok {
@@ -155,6 +159,9 @@ func runTextExpressionDifferential(t *testing.T, db *sql.DB, uri, dialect, decim
 			}
 			x, isNumber := a.(float64)
 			y, alsoNumber := b.(float64)
+			if length, ok := a.(int); ok {
+				a = int64(length) // what the driver has for any whole number
+			}
 			if a != b && !(isNumber && alsoNumber && x == y) {
 				t.Errorf("%s\n  on %q %q %v %v: engine %#v, database %#v", rule.Expression, want["code"], want["note"], want["i"], want["price"], a, b)
 			}
@@ -172,4 +179,67 @@ func runTextExpressionDifferential(t *testing.T, db *sql.DB, uri, dialect, decim
 		}
 	}
 	t.Logf("%d expressions of %d tried, %d with concat, %d values and %d nulls", len(rules), tried, joined, texts, nulls)
+}
+
+// The rules after it work on a length as on a column of whole numbers, and a
+// column of whole numbers can store it.
+func TestALengthIsAWholeNumber(t *testing.T) {
+	for dialect, uri := range map[string]string{"postgres": os.Getenv("BROKOLI_TEST_POSTGRES_URL"), "mysql": os.Getenv("BROKOLI_TEST_MYSQL_URL")} {
+		t.Run(dialect, func(t *testing.T) {
+			if uri == "" {
+				t.Skip("no database")
+			}
+			const query = "SELECT 'a' AS code, 'one' AS note, 3 AS i UNION ALL SELECT 'a', 'three', 9007199254740993 UNION ALL SELECT 'b', NULL, 2 UNION ALL SELECT 'b', 'fourteen', NULL"
+			d, _ := dbdialect.For(dialect)
+			kinds, err := describeQueryColumns(t.Context(), uri, query, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rules := []TransformRule{
+				{Type: "add_column", Name: "size", Expression: "length(note)"},
+				{Type: "add_column", Name: "same", Expression: "(i)"},
+				{Type: "filter_rows", Condition: "size != 3"},
+				{Type: "filter_rows", Condition: "same != 5"},
+				{Type: "aggregate", GroupBy: []string{"code"}, AggFields: []AggField{
+					{Column: "size", Function: "sum", Alias: "sizes"}, {Column: "size", Function: "max", Alias: "largest"}, {Column: "same", Function: "sum", Alias: "sum"},
+				}},
+			}
+			plan, ok := planTransformRules(rules)
+			if !ok {
+				t.Fatal("no plan")
+			}
+			compiled, ok := compilePlanToSQL(plan, query, []string{"code", "note", "i"}, dialect, kinds)
+			if !ok {
+				t.Fatal("the rules do not compile")
+			}
+			inSQL, err := QueryDatabase(uri, "SELECT * FROM ("+compiled.Query+") AS x ORDER BY code")
+			if err != nil {
+				t.Fatal(err)
+			}
+			inGo, err := QueryDatabase(uri, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ApplyTransforms(rules, inGo); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := fmt.Sprint(inSQL.Rows), fmt.Sprint(inGo.Rows); got != want {
+				t.Errorf("the database gave %s, the engine %s", got, want)
+			}
+
+			lengths, ok := compilePrefixToSQLTyped(rules[:2], query, []string{"code", "note", "i"}, dialect, kinds)
+			if !ok {
+				t.Fatal("the first rules do not compile")
+			}
+			types, err := queryColumnTypes(t.Context(), uri, lengths.Query, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range types[3:] {
+				if !keepsValue(d, c.DatabaseTypeName(), "BIGINT") {
+					t.Errorf("%s is a %s, which a BIGINT column does not take", c.Name(), c.DatabaseTypeName())
+				}
+			}
+		})
+	}
 }

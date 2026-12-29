@@ -161,31 +161,3 @@ func outcomeMessage(o dbtmanifest.Outcome) string {
 	}
 	return o.Result.Message
 }
-
-// recordDBTModelOutcomesFromProject reads a project's manifest and run
-// results and records what each model did. Reports false when the artifacts
-// are not both readable, in which case the caller reports what it always
-// did -- per-model history is an improvement on the run log, never a
-// precondition for it.
-//
-// Both paths resolve against the project directory, never the process
-// working directory. Reading an artifact relative to the engine's cwd is
-// the defect #348 shipped with.
-func (r *Runner) recordDBTModelOutcomesFromProject(
-	node models.Node,
-	projectDir string,
-) (dbtmanifest.Summary, bool) {
-	project, err := dbtmanifest.ParseProject(projectDir)
-	if err != nil {
-		r.log(node.ID, models.LogLevelInfo,
-			"per-model history unavailable (%v); the run log below is dbt's own output", err)
-		return dbtmanifest.Summary{}, false
-	}
-	results, err := dbtmanifest.ParseRunResultsForProject(projectDir)
-	if err != nil {
-		r.log(node.ID, models.LogLevelInfo,
-			"per-model history unavailable (%v); the run log below is dbt's own output", err)
-		return dbtmanifest.Summary{}, false
-	}
-	return r.recordDBTModelOutcomes(node, 0, project, results), true
-}

@@ -160,6 +160,18 @@ func (s sqlStore) settleAttempt(db execQuerier, k attemptKey, generation int64, 
 }
 
 // StartInstanceAttempt implements InstanceAttemptStore.
+func (s sqlStore) ReopenAttempts(runID string) error {
+	now := time.Now()
+	// The next claim raises the generation as well, but until then the holder
+	// of the old one could still end the attempt.
+	_, err := s.db.Exec(rewritePlaceholders(s.dialect, `UPDATE execution_attempts
+		SET status = ?, claimed_by = '', lease_expires_at = NULL, fencing_generation = fencing_generation + 1, error = '', updated_at = ?
+		WHERE run_id = ? AND node_id <> '' AND (status IN (?, ?) OR lease_expires_at < ?)`),
+		string(models.AttemptStatusQueued), s.at(now), runID,
+		string(models.AttemptStatusCompleted), string(models.AttemptStatusFailed), s.at(now))
+	return wrapStoreErr("ReopenAttempts", runID, err)
+}
+
 func (s sqlStore) StartInstanceAttempt(ei *models.ExpansionInstance, a *models.ExecutionAttempt, claimedBy string, lease time.Duration) (generation int64, claimed bool, err error) {
 	err = s.WithTx(func(tx *sql.Tx) error {
 		if err := s.createExpansionInstance(tx, ei); err != nil {

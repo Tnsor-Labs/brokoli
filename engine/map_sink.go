@@ -70,7 +70,7 @@ func mappedSinkErrors(n models.Node) []string {
 			add("a mapped sink_db needs \"mode\": \"upsert\": its items commit one by one, so a resumed run writes some of them again")
 		}
 		for _, setting := range []string{"create_table", "truncate"} {
-			if configBool(n.Config[setting]) {
+			if boolConfig(n.Config[setting]) {
 				add("'%s' cannot be used with 'map': every item would do it to the same table", setting)
 			}
 		}
@@ -211,18 +211,15 @@ func (r *Runner) runMappedSink(ctx context.Context, node models.Node, inputSchem
 		}
 	}
 
-	timeoutSec := int(defaultNodeTimeout.Seconds())
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
-	_, err = r.fanOut(ctx, node, cfg, items, nodeAttempt, false, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
-		return r.executeMappedInstance(ctx, node, nodeAttempt, i, key, len(items), timeoutSec, false, func(ctx context.Context, _ int64, _ bool) (*common.DataSet, string, error) {
-			if err := write(ctx, i); err != nil {
-				return nil, "", err
+	timeoutSec := configTimeout(node, int(defaultNodeTimeout.Seconds()))
+	_, err = r.fanOut(ctx, node, cfg, items, nodeAttempt, false, func(ctx context.Context, item mappedItem) (*common.DataSet, error) {
+		return r.runMappedItem(ctx, item, timeoutSec, func(ctx context.Context, _ int64) (*common.DataSet, error) {
+			if err := write(ctx, item.index); err != nil {
+				return nil, err
 			}
 			// Empty, and not nil: fanOut keeps a result, and a retry must
 			// not write this item again.
-			return &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}, "", nil
+			return emptyDataset(), nil
 		})
 	})
 	return err

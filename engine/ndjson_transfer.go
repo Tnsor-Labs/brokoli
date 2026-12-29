@@ -14,20 +14,9 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
-// TransferMode indicates the data transfer format: JSON over stdin for
-// small datasets, or CSV/NDJSON files for large ones.
-type TransferMode string
-
-const (
-	TransferJSON   TransferMode = "json"
-	TransferCSV    TransferMode = "csv"
-	TransferNDJSON TransferMode = "ndjson"
-)
-
-// WriteNDJSON writes data as NDJSON (newline-delimited JSON) — 2-3x faster than regular JSON
-// for large datasets because pyarrow/pandas can stream-parse it line by line.
-// Cells of bytes are marked (see common.MarkBytes); ReadNDJSON and the wrappers of the
-// code node know the mark.
+// WriteNDJSON writes data to a file, a JSON object per line. Cells of bytes are
+// marked (see common.MarkBytes); ReadNDJSON and the wrappers of the code node
+// know the mark.
 func WriteNDJSON(path string, ds *common.DataSet) error {
 	f, err := os.Create(path)
 	if err != nil {
@@ -126,6 +115,9 @@ type NDJSONBatchReader struct {
 
 	keptBytes bool // written by encodeNDJSON, which marks bytes
 }
+
+// FirstRows is ArrowBatchReader.FirstRows.
+func (b *NDJSONBatchReader) FirstRows(n int) { b.batchSize = min(b.batchSize, n) }
 
 // newKeptBytesReader is NewNDJSONBatchReader for what encodeNDJSON wrote.
 func newKeptBytesReader(r io.Reader, columns []string) *NDJSONBatchReader {

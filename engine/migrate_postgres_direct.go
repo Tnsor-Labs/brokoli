@@ -15,12 +15,12 @@ import (
 // exact same Postgres endpoint. The caller has already verified the endpoint
 // identity includes credentials, so executing the source query as the writer
 // cannot broaden its access.
-func migratePostgresSameServer(ctx context.Context, uri, query, table string, keyColumns []string, args []any, disjoint bool) (int64, error) {
+func migratePostgresSameServer(ctx context.Context, uri, query string, args []any, cfg SQLGenConfig) (int64, error) {
 	// The names the node's config gives get the check GenerateSQL applies
 	// to the same names on every other write path. The source columns
 	// come from the database and are only quoted: refusing an unusual
 	// name there would refuse a table that exists.
-	for _, id := range append([]string{table}, keyColumns...) {
+	for _, id := range append([]string{cfg.Table}, cfg.KeyColumns...) {
 		if err := validateIdentifier(id); err != nil {
 			return 0, fmt.Errorf("invalid identifier %q: %w", id, err)
 		}
@@ -53,12 +53,12 @@ func migratePostgresSameServer(ctx context.Context, uri, query, table string, ke
 		defer tx.Rollback(ctx) //nolint:errcheck // no-op once committed
 
 		d := getDialect("postgres")
-		if !disjoint {
-			if _, err := tx.Exec(ctx, "LOCK TABLE "+d.quoteIdent(table)+" IN EXCLUSIVE MODE"); err != nil {
+		if !cfg.Partitioned {
+			if _, err := tx.Exec(ctx, "LOCK TABLE "+d.quoteIdent(cfg.Table)+" IN EXCLUSIVE MODE"); err != nil {
 				return fmt.Errorf("lock table for upsert: %w", err)
 			}
 		}
-		if err := validatePostgresUpsertKey(ctx, tx, table, keyColumns); err != nil {
+		if err := validatePostgresUpsertKey(ctx, tx, cfg.Table, cfg.KeyColumns); err != nil {
 			return err
 		}
 		stage := d.quoteIdent(upsertStageName)
@@ -77,19 +77,8 @@ func migratePostgresSameServer(ctx context.Context, uri, query, table string, ke
 			return fmt.Errorf("source query returned no columns")
 		}
 		columns = columns[:len(columns)-1] // __brokoli_seq is staging metadata, not a target column.
-		if _, err := tx.Exec(ctx, d.upsertDedupSQL(keyColumns)); err != nil {
-			return fmt.Errorf("dedup upsert stage for %s: %w", table, err)
-		}
-		merge, err := d.upsertMergeSQL(table, columns, keyColumns)
-		if err != nil {
+		if affected, err = mergePostgresStage(ctx, tx, cfg, columns); err != nil {
 			return err
-		}
-		for _, statement := range merge {
-			tag, err := tx.Exec(ctx, statement)
-			if err != nil {
-				return fmt.Errorf("merge upsert stage into %s: %w", table, err)
-			}
-			affected += tag.RowsAffected()
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return fmt.Errorf("commit: %w", err)

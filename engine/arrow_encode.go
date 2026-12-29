@@ -26,6 +26,7 @@ package engine
 import (
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 
@@ -52,100 +53,130 @@ func arrowEncodableSchema(ds *common.DataSet) (*arrow.Schema, bool) {
 // and it was silent, so a dataset could miss Arrow on every run with
 // nobody knowing why (#529, #521).
 func arrowSchemaFor(ds *common.DataSet) (*arrow.Schema, string) {
+	types, reason := arrowTypesOf(ds)
+	if types == nil {
+		return nil, reason
+	}
+	return arrowSchemaOf(ds.Columns, types), ""
+}
+
+// arrowSchemaOf is the schema of columns with these types. A column without a
+// type has no values, and is one of text: every reader gives nulls for it, and
+// a text that comes later fits.
+func arrowSchemaOf(columns []string, types []arrow.DataType) *arrow.Schema {
+	fields := make([]arrow.Field, len(columns))
+	for i, column := range columns {
+		fields[i] = arrow.Field{Name: column, Type: types[i], Nullable: true}
+		if types[i] == nil {
+			fields[i].Type = arrow.BinaryTypes.String
+		}
+	}
+	return arrow.NewSchema(fields, nil)
+}
+
+// arrowTypesOf returns the type of each column, which is nil for one that is
+// null in every row. It returns no types and the reason when a column has
+// values that no type holds exactly.
+func arrowTypesOf(ds *common.DataSet) ([]arrow.DataType, string) {
 	if ds == nil || len(ds.Columns) == 0 || len(ds.Rows) == 0 {
 		return nil, ""
 	}
-	fields := make([]arrow.Field, 0, len(ds.Columns))
-	for _, col := range ds.Columns {
-		var dt arrow.DataType
-		// Set by an integer too large to survive a widening to Float64.
-		// Tracked per column rather than checked at the moment of
-		// widening, because the integer that breaks it may be seen before
-		// the float that forces the decision.
-		lossyIfWidened := false
-		widened := false
-		for _, row := range ds.Rows {
-			v, present := row[col]
-			if !present || v == nil {
-				continue
+	types := make([]arrow.DataType, len(ds.Columns))
+	for i, col := range ds.Columns {
+		var reason string
+		if types[i], reason = arrowTypeOf(ds.Rows, col); reason != "" {
+			return nil, reason
+		}
+	}
+	return types, ""
+}
+
+// arrowTypeOf is arrowTypesOf for one column.
+func arrowTypeOf(rows []common.DataRow, col string) (arrow.DataType, string) {
+	var dt arrow.DataType
+	// Set by an integer too large to survive a widening to Float64.
+	// Tracked per column rather than checked at the moment of
+	// widening, because the integer that breaks it may be seen before
+	// the float that forces the decision.
+	lossyIfWidened := false
+	widened := false
+	for _, row := range rows {
+		v, present := row[col]
+		if !present || v == nil {
+			continue
+		}
+		var this arrow.DataType
+		switch n := v.(type) {
+		case bool:
+			this = arrow.FixedWidthTypes.Boolean
+		case string, time.Time:
+			this = arrow.BinaryTypes.String // a time is text in JSON as well
+		case common.Binary:
+			this = arrow.BinaryTypes.Binary
+		case float64:
+			this = arrow.PrimitiveTypes.Float64
+		case int64, int:
+			var i int64
+			if v64, ok := n.(int64); ok {
+				i = v64
+			} else {
+				i = int64(n.(int))
 			}
-			var this arrow.DataType
-			switch n := v.(type) {
-			case bool:
-				this = arrow.FixedWidthTypes.Boolean
-			case string:
-				this = arrow.BinaryTypes.String
-			case common.Binary:
-				this = arrow.BinaryTypes.Binary
-			case float64:
-				this = arrow.PrimitiveTypes.Float64
-			case int64, int:
-				var i int64
-				if v64, ok := n.(int64); ok {
-					i = v64
-				} else {
-					i = int64(n.(int))
-				}
-				if !exactAsFloat64(i) {
-					lossyIfWidened = true
-				}
-				// Integers were excluded here on the grounds that mapping
-				// them back had not been decided. It has now: Arrow Int64
-				// holds every int64 exactly and the decoder returns int64
-				// for it, which is the same type the NDJSON path yields
-				// for a whole number.
-				//
-				// This exclusion was expensive. Essentially every real
-				// table has an integer id, one such column disqualified
-				// the whole dataset, and the fallback was silent, so
-				// Arrow almost never ran (#521). Measured on the columns
-				// it did accept: 6.8x faster to decode, 4.5x to encode.
-				this = arrow.PrimitiveTypes.Int64
-			default:
-				// json.Number, nested maps and slices still land here:
-				// representable in principle, not without deciding how
-				// they map back, so NDJSON keeps them.
-				return nil, fmt.Sprintf("column %q holds a %s, which has no exact Arrow type", col, arrowValueKind(v))
+			if !exactAsFloat64(i) {
+				lossyIfWidened = true
 			}
-			if dt == nil {
-				dt = this
-				continue
-			}
-			if dt.ID() == this.ID() {
-				continue
-			}
-			// A column holding both int64 and float64 is the one mixture
-			// that is exactly representable, and it is not exotic: it is
-			// what every decoded dataset looks like. numericValue returns
-			// int64 for any whole number and float64 otherwise, so a
-			// float column with some whole values comes back mixed from
-			// BOTH codecs, and re-encoding it was falling back to NDJSON
-			// forever after.
+			// Integers were excluded here on the grounds that mapping
+			// them back had not been decided. It has now: Arrow Int64
+			// holds every int64 exactly and the decoder returns int64
+			// for it, which is the same type the NDJSON path yields
+			// for a whole number.
 			//
-			// Float64 holds them all, and the decoder narrows the whole
-			// ones back to int64 on the way out, so a row that went in as
-			// int64(3) comes back as int64(3). Only integers past 2^53
-			// break that, and those are refused by checking every one of
-			// them rather than assuming.
-			if isNumericID(dt.ID()) && isNumericID(this.ID()) {
-				dt = arrow.PrimitiveTypes.Float64
-				widened = true
-				continue
-			}
-			return nil, fmt.Sprintf("column %q holds both %s and %s values", col, dt, this)
+			// This exclusion was expensive. Essentially every real
+			// table has an integer id, one such column disqualified
+			// the whole dataset, and the fallback was silent, so
+			// Arrow almost never ran (#521). Measured on the columns
+			// it did accept: 6.8x faster to decode, 4.5x to encode.
+			this = arrow.PrimitiveTypes.Int64
+		default:
+			// json.Number, nested maps and slices still land here:
+			// representable in principle, not without deciding how
+			// they map back, so NDJSON keeps them.
+			return nil, fmt.Sprintf("column %q holds a %s, which has no exact Arrow type", col, arrowValueKind(v))
 		}
 		if dt == nil {
-			return nil, fmt.Sprintf("column %q is null in every row, so it has no type", col)
+			dt = this
+			continue
 		}
-		// Re-checked after the whole column is scanned, not only where the
-		// widening was decided: the integer that cannot survive it may
-		// appear after the float that forces it.
-		if widened && lossyIfWidened {
-			return nil, fmt.Sprintf("column %q mixes whole and fractional numbers, and holds an integer beyond 2^53 that a float64 would round", col)
+		if dt.ID() == this.ID() {
+			continue
 		}
-		fields = append(fields, arrow.Field{Name: col, Type: dt, Nullable: true})
+		// A column holding both int64 and float64 is the one mixture
+		// that is exactly representable, and it is not exotic: it is
+		// what every decoded dataset looks like. numericValue returns
+		// int64 for any whole number and float64 otherwise, so a
+		// float column with some whole values comes back mixed from
+		// BOTH codecs, and re-encoding it was falling back to NDJSON
+		// forever after.
+		//
+		// Float64 holds them all, and the decoder narrows the whole
+		// ones back to int64 on the way out, so a row that went in as
+		// int64(3) comes back as int64(3). Only integers past 2^53
+		// break that, and those are refused by checking every one of
+		// them rather than assuming.
+		if isNumericID(dt.ID()) && isNumericID(this.ID()) {
+			dt = arrow.PrimitiveTypes.Float64
+			widened = true
+			continue
+		}
+		return nil, fmt.Sprintf("column %q holds both %s and %s values", col, dt, this)
 	}
-	return arrow.NewSchema(fields, nil), ""
+	// Re-checked after the whole column is scanned, not only where the
+	// widening was decided: the integer that cannot survive it may
+	// appear after the float that forces it.
+	if widened && lossyIfWidened {
+		return nil, fmt.Sprintf("column %q mixes whole and fractional numbers, and holds an integer beyond 2^53 that a float64 would round", col)
+	}
+	return dt, ""
 }
 
 // arrowValueKind names a value's kind for a refusal message, in the

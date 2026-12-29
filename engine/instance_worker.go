@@ -15,48 +15,51 @@ import (
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
-// ExecuteInstanceWorkOrder runs a WorkOrder's actual work — the worker-side
-// half of ADR-017's remote-instance dispatch. The dispatcher side is
-// engine/expansion.go's dispatchExpansionInstanceRemotely; this is the
-// shared primitive every dispatch-surface consumer of a WorkOrder-bearing
-// job calls to actually do the work, so "how do I run one of these" is
-// answered once, not once per transport. ExecuteInstanceJob below and the
-// Enterprise WorkPool worker both reach this same function rather than
-// re-implementing execution per transport.
+// ExecuteInstanceWorkOrderResolving does the work of a work order, until it is
+// done or ctx ends: the worker's half of ADR-017's remote dispatch, of which
+// dispatchWorkOrder is the server's. Every transport that brings a worker such
+// a job calls it. An order for a node type that is not dispatched is an error.
 //
-// Code expansion items and source_api pagination pages are dispatched
-// remotely today. Anything else is a named, explicit failure rather than a
-// silent mishandling, so a future WorkOrder producer that starts dispatching a
-// different node type finds out immediately rather than getting a wrong
-// result.
-func ExecuteInstanceWorkOrder(wo *extensions.InstanceWorkOrder) (*common.DataSet, error) {
-	return ExecuteInstanceWorkOrderContext(context.Background(), wo)
-}
-
-// ExecuteInstanceWorkOrderContext runs a WorkOrder until it completes or the
-// caller cancels it. Code nodes propagate the context to their subprocess;
-// other node types still observe cancellation before and after their fetch.
-func ExecuteInstanceWorkOrderContext(ctx context.Context, wo *extensions.InstanceWorkOrder) (*common.DataSet, error) {
-	return ExecuteInstanceWorkOrderResolving(ctx, wo, nil)
-}
-
-// ExecuteInstanceWorkOrderResolving is ExecuteInstanceWorkOrderContext on a
-// worker that can resolve connections. A source_api page names its
-// connection by conn_id and carries none of its credentials (#753), so the
-// worker resolves it here, with cr, in the work order's workspace. A page
-// that names a connection fails on a worker with no resolver, rather than
-// fetching without the credentials.
+// A source_api page names its connection by conn_id and carries none of its
+// credentials (#753), so the worker resolves it here, with cr, in the work
+// order's workspace. A page that names a connection fails on a worker with no
+// resolver, rather than fetching without the credentials.
+//
+// What a script prints is lost. ExecuteInstanceWorkOrderLogging keeps it.
 func ExecuteInstanceWorkOrderResolving(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (*common.DataSet, error) {
+	return executeInstanceWorkOrder(ctx, wo, cr, func(string) {})
+}
+
+// ExecuteInstanceWorkOrderLogging is ExecuteInstanceWorkOrderResolving on a
+// worker that can write to the run's log, through s. It returns when the
+// lines are stored, so they are there when the run learns of the result.
+func ExecuteInstanceWorkOrderLogging(ctx context.Context, s store.Store, runID, nodeID string, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (*common.DataSet, error) {
+	if wo == nil || wo.LogAs == "" {
+		return ExecuteInstanceWorkOrderResolving(ctx, wo, cr)
+	}
+	r := logRunner(s, runID, wo)
+	defer r.flushLogs()
+	return executeInstanceWorkOrder(ctx, wo, cr, func(printed string) { r.logStderr(nodeID, wo.LogAs, printed) })
+}
+
+// logRunner is a runner that only writes to the log of the run that wo is
+// from, without the secrets of wo.
+func logRunner(s store.Store, runID string, wo *extensions.InstanceWorkOrder) *Runner {
+	return &Runner{store: s, orgID: wo.OrgID, run: &models.Run{ID: runID}, redactions: orderSecrets(wo)}
+}
+
+func executeInstanceWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver, logPrinted func(string)) (_ *common.DataSet, err error) {
 	if wo == nil {
 		return nil, fmt.Errorf("execute instance work order: nil work order")
 	}
+	defer func() { err = orderSecrets(wo).maskError(err) }()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	ctx = workOrderTenant(ctx, wo)
 	switch wo.NodeType {
 	case string(models.NodeTypeCode):
-		return executeCodeWorkOrder(ctx, wo)
+		return executeCodeWorkOrder(ctx, wo, logPrinted)
 	case string(models.NodeTypeMigrate):
 		return executeMigrateWorkOrder(ctx, wo, cr)
 	case string(models.NodeTypeSourceAPI):
@@ -70,16 +73,31 @@ func ExecuteInstanceWorkOrderResolving(ctx context.Context, wo *extensions.Insta
 	}
 }
 
-func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (*common.DataSet, error) {
+// connectionScope is where a work order resolves its connections. It does that
+// outside any run's runner, and its error is settled into the store from here
+// (#782). So it gets a redaction set of its own, keyed by this call rather than
+// the run, of which several orders can be in flight on this worker. done masks
+// the error and forgets what was resolved.
+func connectionScope(wo *extensions.InstanceWorkOrder) (scope secrets.Scope, done func(err *error)) {
+	scope = secrets.Scope{WorkspaceID: wo.WorkspaceID, RunID: "workorder:" + common.NewID()}
+	return scope, func(err *error) {
+		*err = redactionsOf(scope.RunID).maskError(*err)
+		dropRunSecretState(scope.RunID)
+	}
+}
+
+func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (_ *common.DataSet, err error) {
 	if wo.Migrate == nil {
 		return nil, fmt.Errorf("execute migrate work order: migrate payload is required")
 	}
+	scope, done := connectionScope(wo)
+	defer func() { done(&err) }()
 	m := wo.Migrate
-	sourceURI, err := resolveMigrateWorkOrderURI(cr, wo.WorkspaceID, wo.RunID, m.SourceConnID, models.NodeTypeSourceDB)
+	sourceURI, err := resolveMigrateWorkOrderURI(cr, scope, m.SourceConnID, models.NodeTypeSourceDB)
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", err)
 	}
-	destURI, err := resolveMigrateWorkOrderURI(cr, wo.WorkspaceID, wo.RunID, m.DestConnID, models.NodeTypeSinkDB)
+	destURI, err := resolveMigrateWorkOrderURI(cr, scope, m.DestConnID, models.NodeTypeSinkDB)
 	if err != nil {
 		return nil, fmt.Errorf("destination: %w", err)
 	}
@@ -117,14 +135,14 @@ func executeMigrateWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrd
 	return runner.runMigrateSingle(ctx, models.Node{ID: wo.NodeType, Type: models.NodeTypeMigrate, Config: config}, 0)
 }
 
-func resolveMigrateWorkOrderURI(cr *ConnectionResolver, workspaceID, runID, connID string, nodeType models.NodeType) (string, error) {
+func resolveMigrateWorkOrderURI(cr *ConnectionResolver, scope secrets.Scope, connID string, nodeType models.NodeType) (string, error) {
 	if connID == "" {
 		return "", fmt.Errorf("connection reference is required")
 	}
 	if cr == nil {
 		return "", fmt.Errorf("connection resolver is required for %q", connID)
 	}
-	config, warnings, err := cr.ResolveWithWarningsScoped(map[string]any{"conn_id": connID}, nodeType, secrets.Scope{WorkspaceID: workspaceID, RunID: "workorder:" + runID})
+	config, warnings, err := cr.ResolveWithWarningsScoped(map[string]any{"conn_id": connID}, nodeType, scope)
 	if err != nil {
 		return "", err
 	}
@@ -138,7 +156,7 @@ func resolveMigrateWorkOrderURI(cr *ConnectionResolver, workspaceID, runID, conn
 	return uri, nil
 }
 
-func executeCodeWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder) (*common.DataSet, error) {
+func executeCodeWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, logPrinted func(string)) (*common.DataSet, error) {
 	itemDS := &common.DataSet{Columns: wo.ItemColumns}
 	if wo.ItemRow != nil {
 		itemDS.Rows = []common.DataRow{common.DataRow(wo.ItemRow)}
@@ -148,29 +166,14 @@ func executeCodeWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder)
 	} else if isBundle {
 		return nil, fmt.Errorf("execute code instance work order: task_bundle code nodes (%s) are not dispatched to remote instance workers in this version — the remote-instance path runs bare-script code nodes only", digest)
 	}
-	result, _, err := ExecuteCodeNodeContext(ctx, wo.Script, itemDS, wo.Config, wo.RunParams, wo.TypedParams, wo.TimeoutSeconds)
-	// wo's stderr is deliberately dropped here, not logged: this function
-	// has no Runner (and so no run-scoped log sink) to attribute it to —
-	// see ExecuteInstanceJob below, which is the layer that actually knows
-	// which run/node/instance this belongs to.
+	result, printed, err := ExecuteCodeNodeContext(ctx, wo.Script, itemDS, wo.Config, wo.RunParams, wo.TypedParams, wo.TimeoutSeconds)
+	logPrinted(printed)
 	return result, err
 }
 
 func executeSourceAPIPageWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (ds *common.DataSet, err error) {
-	// The page resolves its connection here, outside any run's runner, and
-	// its error is settled into the store from here (#782). So it gets a
-	// redaction set of its own, keyed by this call rather than the run --
-	// several pages of one run can be in flight on this worker -- and
-	// masks its error before returning it.
-	scope := secrets.Scope{WorkspaceID: wo.WorkspaceID, RunID: "workorder:" + common.NewID()}
-	defer dropRunSecretState(scope.RunID)
-	defer func() {
-		if err != nil {
-			if masked := redactRun(scope.RunID, err.Error()); masked != err.Error() {
-				err = errors.New(masked)
-			}
-		}
-	}()
+	scope, done := connectionScope(wo)
+	defer func() { done(&err) }()
 	source, config := wo.SourceURL, wo.Config
 	if connID, _ := config["conn_id"].(string); connID != "" {
 		if cr == nil {
@@ -204,10 +207,14 @@ func executeSourceAPIPageWorkOrder(ctx context.Context, wo *extensions.InstanceW
 	if !ok {
 		return nil, fmt.Errorf("execute source_api page work order: source type %q does not support page execution", sourceType)
 	}
-	if cancellable, ok := pageFetcher.(fetchers.ContextPageFetcher); ok {
-		return cancellable.FetchPageContext(ctx, source, config, wo.PageURL, wo.PageParams)
+	page, err := pageFetcher.FetchPage(ctx, source, config, fetchers.PageRequest{URL: wo.PageURL, Params: wo.PageParams, Number: wo.PageNumber})
+	if err != nil {
+		return nil, err
 	}
-	return pageFetcher.FetchPage(source, config, wo.PageURL, wo.PageParams)
+	if wo.PageNumber > 0 { // a runner that does not send it cannot take the count off
+		addPageCount(page.Data, page.Count)
+	}
+	return page.Data, nil
 }
 
 // ExecuteInstanceJob is the full worker-side handling of a WorkOrder-
@@ -228,7 +235,7 @@ func executeSourceAPIPageWorkOrder(ctx context.Context, wo *extensions.InstanceW
 // on this worker's own side (can't reach the store) is worth surfacing as
 // a job failure, so the caller can Fail the job and let another worker's
 // redelivery retry it — the underlying lease stays valid throughout
-// (dispatchExpansionInstanceRemotely's own renewal goroutine keeps
+// (dispatchWorkOrder's own renewal goroutine keeps
 // renewing it independently of job-queue redelivery), so a retry with the
 // same FencingGeneration the job already carries is safe and meaningful,
 // not a stale token.
@@ -269,7 +276,7 @@ func (e *Engine) executeInstanceJobContext(ctx context.Context, job extensions.R
 	case job.WorkOrder.Unit != nil:
 		result, execErr = e.readUnit(ctx, job)
 	default:
-		result, execErr = ExecuteInstanceWorkOrderResolving(ctx, job.WorkOrder, e.ConnResolver)
+		result, execErr = ExecuteInstanceWorkOrderLogging(ctx, e.store, job.RunID, job.NodeID, job.WorkOrder, e.ConnResolver)
 	}
 	if execErr != nil {
 		if failErr := attemptStore.FailAttempt(job.RunID, job.NodeID, job.InstanceKey, job.Attempt, job.FencingGeneration, execErr.Error()); failErr != nil {

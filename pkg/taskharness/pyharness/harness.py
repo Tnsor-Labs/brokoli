@@ -67,9 +67,23 @@ ADAPTER = "brokoli-python-taskharness"
 ADAPTER_VERSION = "0.1.0"
 
 
+_frames = None  # the harness's own output, once claim_output has run
+
+
+def claim_output():
+    """Keep stdout for the frames, and send what anything else writes to it
+    to stderr: the task, its libraries and the processes it starts."""
+    global _frames
+    _frames = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
+    os.dup2(2, 1)
+    # A line is written when it is printed, in the order of the frames, and one
+    # that the terminal's encoding cannot say does not fail the task.
+    sys.stdout.reconfigure(line_buffering=True, errors="backslashreplace")
+
+
 def emit(frame):
-    sys.stdout.write(json.dumps(frame) + "\n")
-    sys.stdout.flush()
+    _frames.write(json.dumps(frame) + "\n")
+    _frames.flush()
 
 
 def fail(category, code, message, retryable=False):
@@ -358,6 +372,7 @@ def write_collection_output(staging_dir, items, media_type):
 
 
 def main():
+    claim_output()
     start = load_start_frame()
     emit({
         "type": "ready",

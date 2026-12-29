@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"golang.org/x/text/encoding"
@@ -102,7 +101,7 @@ func (c sqlServerColumn) converter() func(any) (any, error) {
 	case "char", "varchar", "text":
 		convert = c.codePageText()
 	case "nchar", "nvarchar", "ntext", "xml":
-		convert = func(v any) (any, error) { return sqlServerText(v) }
+		convert = func(v any) (any, error) { return columnText("sqlserver", v) }
 	case "date", "datetime", "datetime2", "smalldatetime", "time":
 		convert = c.clock
 	case "datetimeoffset":
@@ -238,7 +237,7 @@ func (c sqlServerColumn) codePageText() func(any) (any, error) {
 		enc = codePageEncoding(c.codePage)
 	}
 	return func(v any) (any, error) {
-		text, err := sqlServerText(v)
+		text, err := columnText("sqlserver", v)
 		if err != nil || c.codePage == utf8Page || isASCII(text) {
 			return text, err
 		}
@@ -291,30 +290,6 @@ func codePageEncoding(page int) encoding.Encoding {
 		return charmap.Windows1258
 	}
 	return nil
-}
-
-// sqlServerText is a value as the text of a character column. Bytes that are
-// not text are refused, since they would be stored as other characters.
-func sqlServerText(v any) (string, error) {
-	switch t := v.(type) {
-	case string:
-		if !utf8.ValidString(t) {
-			return "", fmt.Errorf("the value has bytes that are not text; use a varbinary column")
-		}
-		return t, nil
-	case bool:
-		if t {
-			return "1", nil
-		}
-		return "0", nil
-	case int64:
-		return strconv.FormatInt(t, 10), nil
-	case float64:
-		return string(appendFloatText(nil, t)), nil
-	case time.Time:
-		return getDialect("sqlserver").timeText(t), nil
-	}
-	return valueText(v), nil
 }
 
 // sqlServerInstant converts for a datetimeoffset column.

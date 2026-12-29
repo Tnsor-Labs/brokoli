@@ -7,12 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -20,6 +24,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/plugins"
+	"github.com/Tnsor-Labs/brokoli/store"
 	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
@@ -153,6 +158,29 @@ func TestServeWorkerProcess(t *testing.T) {
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
+	if queue.db.Ping() == nil {
+		t.Error("the worker did not close its queue")
+	}
+}
+
+// A queue may have something to put in order for the workers that go on.
+func TestAStoppedWorkerClosesItsQueue(t *testing.T) {
+	port := freePort(t)
+	worker := startWorker(t, t.TempDir(), port)
+	waitFor(t, "the worker to start", func() bool {
+		conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err == nil
+	})
+	time.Sleep(200 * time.Millisecond) // its loop starts just after that
+	if err := worker.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.cmd.Wait(); err != nil {
+		t.Errorf("the worker ended with %v", err)
+	}
 }
 
 type workerProcess struct {
@@ -206,6 +234,92 @@ if name == "d":
 output_data = {"columns": ["name", "done"], "rows": [{"name": name, "done": 1}]}
 `
 
+// killedWorkerTest is a server that runs pipelines and two worker processes
+// that share its store and queue.
+type killedWorkerTest struct {
+	store     *store.SQLiteStore
+	queue     *fileQueue
+	artifacts engine.ArtifactStore
+	engine    *engine.Engine
+	workers   map[int]*workerProcess
+}
+
+func newKilledWorkerTest(t *testing.T, dir string, env ...string) *killedWorkerTest {
+	t.Helper()
+	s, err := storetest.NewSQLiteStore(filepath.Join(dir, "brokoli.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	queue, err := openFileQueue(filepath.Join(dir, "queue.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = queue.Close() })
+	artifacts, err := engine.NewSQLArtifactStore(s.RawDB().(*sql.DB), "sqlite", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.NewEngine(s)
+	eng.ArtifactStore = artifacts
+	eng.InstanceJobQueue = queue
+	workers := map[int]*workerProcess{}
+	for range 2 {
+		w := startWorker(t, dir, freePort(t), env...)
+		workers[w.cmd.Process.Pid] = w
+	}
+	return &killedWorkerTest{store: s, queue: queue, artifacts: artifacts, engine: eng, workers: workers}
+}
+
+// start runs the pipeline. The function it returns waits for the run, which has
+// to succeed.
+func (w *killedWorkerTest) start(t *testing.T, pipeline *models.Pipeline) (wait func() *models.Run) {
+	t.Helper()
+	pipeline.Enabled = true
+	pipeline.CreatedAt = time.Now().UTC()
+	pipeline.UpdatedAt = pipeline.CreatedAt
+	if err := w.store.CreatePipeline(pipeline); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		run *models.Run
+		err error
+	}
+	finished := make(chan result, 1)
+	go func() {
+		run, err := w.engine.RunPipeline(pipeline.ID)
+		finished <- result{run, err}
+	}()
+	return func() *models.Run {
+		t.Helper()
+		select {
+		case got := <-finished:
+			if got.err != nil || got.run.Status != models.RunStatusSuccess {
+				t.Fatalf("the run ended %+v, %v", got.run, got.err)
+			}
+			return got.run
+		case <-time.After(60 * time.Second):
+			t.Fatal("the run did not finish after its worker was killed")
+			return nil
+		}
+	}
+}
+
+// killHolder kills the worker that holds the only job that is left.
+func (w *killedWorkerTest) killHolder(t *testing.T) (pid int) {
+	t.Helper()
+	if err := w.queue.db.QueryRow(`SELECT claimed_by FROM jobs WHERE settled_by = 0`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if w.workers[pid] == nil {
+		t.Fatalf("the job is held by process %d, which is not a worker", pid)
+	}
+	if err := w.workers[pid].cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
 func TestAKilledWorkersItemIsFinishedByAnother(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("kills a process with SIGKILL")
@@ -226,20 +340,11 @@ func TestAKilledWorkersItemIsFinishedByAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, err := storetest.NewSQLiteStore(filepath.Join(dir, "brokoli.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	queue, err := openFileQueue(filepath.Join(dir, "queue.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer queue.Close()
+	w := newKilledWorkerTest(t, dir)
+	s, queue, workers := w.store, w.queue, w.workers
 
-	now := time.Now().UTC()
 	pipeline := &models.Pipeline{
-		ID: "killed-worker", Name: "Killed worker", Enabled: true, CreatedAt: now, UpdatedAt: now,
+		ID: "killed-worker", Name: "Killed worker",
 		Nodes: []models.Node{
 			{ID: "names", Type: models.NodeTypeSourceFile, Name: "Names", Config: map[string]any{"path": input, "format": "csv"}},
 			{ID: "work", Type: models.NodeTypeCode, Name: "Work", Config: map[string]any{
@@ -250,59 +355,15 @@ func TestAKilledWorkersItemIsFinishedByAnother(t *testing.T) {
 		},
 		Edges: []models.Edge{{From: "names", To: "work"}},
 	}
-	if err := s.CreatePipeline(pipeline); err != nil {
-		t.Fatal(err)
-	}
-
-	eng := engine.NewEngine(s)
-	artifacts, err := engine.NewSQLArtifactStore(s.RawDB().(*sql.DB), "sqlite", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	eng.ArtifactStore = artifacts
-	eng.InstanceJobQueue = queue
-
-	workers := map[int]*workerProcess{}
-	for range 2 {
-		w := startWorker(t, dir, freePort(t))
-		workers[w.cmd.Process.Pid] = w
-	}
-
-	type result struct {
-		run *models.Run
-		err error
-	}
-	finished := make(chan result, 1)
-	go func() {
-		run, err := eng.RunPipeline(pipeline.ID)
-		finished <- result{run, err}
-	}()
+	wait := w.start(t, pipeline)
 
 	// Everything but "b" is settled, and "b" has begun.
 	waitFor(t, "b to be the only item left, and running", func() bool {
 		_, err := os.Stat(filepath.Join(runsDir, "b"))
 		return err == nil && queue.Len() == 1 && len(settledJobs(t, queue)) == 3
 	})
-	var holder int
-	if err := queue.db.QueryRow(`SELECT claimed_by FROM jobs WHERE settled_by = 0`).Scan(&holder); err != nil {
-		t.Fatal(err)
-	}
-	if workers[holder] == nil {
-		t.Fatalf("b is held by process %d, which is not a worker", holder)
-	}
-	if err := workers[holder].cmd.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-
-	var got result
-	select {
-	case got = <-finished:
-	case <-time.After(60 * time.Second):
-		t.Fatal("the run did not finish after its worker was killed")
-	}
-	if got.err != nil || got.run.Status != models.RunStatusSuccess {
-		t.Fatalf("the run ended %+v, %v", got.run, got.err)
-	}
+	holder := w.killHolder(t)
+	run := wait()
 
 	for name, want := range map[string]int{"a": 1, "b": 2, "c": 1, "d": 1} {
 		text, err := os.ReadFile(filepath.Join(runsDir, name))
@@ -320,7 +381,7 @@ func TestAKilledWorkersItemIsFinishedByAnother(t *testing.T) {
 		}
 	}
 
-	attempts, err := s.ListExecutionAttemptsByRun(got.run.ID)
+	attempts, err := s.ListExecutionAttemptsByRun(run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,13 +394,69 @@ func TestAKilledWorkersItemIsFinishedByAnother(t *testing.T) {
 		if a.Status != models.AttemptStatusCompleted {
 			t.Errorf("item %s ended %s", a.InstanceKey, a.Status)
 		}
-		out, err := artifacts.ReadArtifact(got.run.ID, "work", a.InstanceKey)
+		out, err := w.artifacts.ReadArtifact(run.ID, "work", a.InstanceKey)
 		if err != nil || len(out.Rows) != 1 {
 			t.Errorf("item %s has no output: %v, %v", a.InstanceKey, out, err)
 		}
 	}
 	if items != 4 {
 		t.Errorf("%d items recorded, want 4", items)
+	}
+}
+
+// The same for a page of a paginated source (#143): the page that was being
+// read when its worker was killed is read again, and the others are not.
+func TestAKilledWorkersPageIsReadByAnother(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("kills a process with SIGKILL")
+	}
+	var mu sync.Mutex
+	requests := map[string]int{}
+	asked := func(page string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return requests[page]
+	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		mu.Lock()
+		requests[page]++
+		first := requests[page] == 1
+		mu.Unlock()
+		if page == "2" && first {
+			<-r.Context().Done() // until its worker is gone
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"rows":[{"page":%s}],"pages":4}`, page)
+	}))
+	t.Cleanup(api.Close)
+
+	w := newKilledWorkerTest(t, t.TempDir(), "BROKOLI_OUTBOUND_ALLOW_LOOPBACK=1")
+	wait := w.start(t, &models.Pipeline{
+		ID: "killed-page", Name: "Killed page",
+		Nodes: []models.Node{{ID: "api", Type: models.NodeTypeSourceAPI, Name: "API", Config: map[string]any{
+			"url": api.URL, "records": "rows", "timeout": 60,
+			"pagination": map[string]any{"strategy": "numbered", "total_pages_path": "pages"},
+			"execution":  map[string]any{"max_concurrency": 4},
+		}}},
+	})
+	waitFor(t, "page 2 to be the only one left, and being read", func() bool {
+		return asked("2") == 1 && w.queue.Len() == 1 && len(settledJobs(t, w.queue)) == 3
+	})
+	w.killHolder(t)
+	run := wait()
+
+	for page, want := range map[string]int{"1": 1, "2": 2, "3": 1, "4": 1, "5": 0} {
+		if n := asked(page); n != want {
+			t.Errorf("page %s was read %d times, want %d", page, n, want)
+		}
+	}
+	out, err := w.artifacts.ReadArtifact(run.ID, "api", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(out.Columns, out.Rows); got != "[page] [map[page:1] map[page:2] map[page:3] map[page:4]]" {
+		t.Errorf("the source read %s", got)
 	}
 }
 

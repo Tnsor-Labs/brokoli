@@ -259,8 +259,8 @@ func TestRingLogWrap(t *testing.T) {
 	r.push(DeltaEntry{Version: 3})
 	r.push(DeltaEntry{Version: 4}) // overwrites version 1
 
-	if r.len != 3 {
-		t.Errorf("len: got %d, want 3", r.len)
+	if len(r.buf) != 3 {
+		t.Errorf("len: got %d, want 3", len(r.buf))
 	}
 	if r.oldestVersion() != 2 {
 		t.Errorf("oldest: got %d, want 2", r.oldestVersion())

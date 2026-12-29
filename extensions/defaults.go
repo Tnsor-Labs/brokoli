@@ -1,11 +1,14 @@
 package extensions
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
 	"sync"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/fairqueue"
 )
 
 // ── Default implementations (open source / community edition) ──
@@ -170,7 +173,7 @@ const inMemoryJobQueueCapacity = 1000
 type inMemoryJobQueue struct {
 	mu         sync.Mutex
 	ready      *sync.Cond
-	pending    []RunJob
+	pending    *fairqueue.Queue[RunJob]
 	known      map[string]RunJob
 	processing map[string]RunJob
 	closed     bool
@@ -185,6 +188,7 @@ func (q *inMemoryJobQueue) ProcessLocal() {}
 
 func newInMemoryJobQueue() *inMemoryJobQueue {
 	q := &inMemoryJobQueue{
+		pending:    fairqueue.New[RunJob](fairqueue.TenantLimit()),
 		known:      make(map[string]RunJob),
 		processing: make(map[string]RunJob),
 	}
@@ -207,11 +211,11 @@ func (q *inMemoryJobQueue) Enqueue(job RunJob) error {
 		}
 		return fmt.Errorf("%w: %s", ErrJobConflict, job.ID)
 	}
-	if len(q.pending) >= inMemoryJobQueueCapacity {
+	if q.pending.Len() >= inMemoryJobQueueCapacity {
 		return fmt.Errorf("job queue full")
 	}
 	q.known[job.ID] = job
-	q.pending = append(q.pending, job)
+	q.pending.Push(job.tenant(), job)
 	// Broadcast, not Signal: a capability-aware waiter that cannot take
 	// this job would consume a single wake-up and leave a waiter that
 	// can asleep.
@@ -220,33 +224,26 @@ func (q *inMemoryJobQueue) Enqueue(job RunJob) error {
 }
 
 func (q *inMemoryJobQueue) Dequeue() (RunJob, error) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	for len(q.pending) == 0 && !q.closed {
-		q.ready.Wait()
-	}
-	if len(q.pending) == 0 {
-		return RunJob{}, ErrQueueClosed
-	}
-	job := q.pending[0]
-	q.pending = q.pending[1:]
-	q.processing[job.ID] = job
-	return job, nil
+	return q.claim(func() func(RunJob) bool { return nil })
 }
 
 func (q *inMemoryJobQueue) DequeueForCapabilities(advertised func() []string) (RunJob, error) {
+	return q.claim(func() func(RunJob) bool {
+		var available []string
+		if advertised != nil {
+			available = advertised()
+		}
+		return func(job RunJob) bool { return jobCapabilitiesMatch(job.RequiredCapabilities, available) }
+	})
+}
+
+// claim waits for a job that fits. fit is asked for each time the queue is
+// looked at, because a worker may have become able to do more.
+func (q *inMemoryJobQueue) claim(fit func() func(RunJob) bool) (RunJob, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for {
-		var workerCapabilities []string
-		if advertised != nil {
-			workerCapabilities = advertised()
-		}
-		for index, job := range q.pending {
-			if !jobCapabilitiesMatch(job.RequiredCapabilities, workerCapabilities) {
-				continue
-			}
-			q.pending = append(q.pending[:index], q.pending[index+1:]...)
+		if job, ok := q.pending.Take(fit()); ok {
 			q.processing[job.ID] = job
 			return job, nil
 		}
@@ -256,6 +253,8 @@ func (q *inMemoryJobQueue) DequeueForCapabilities(advertised func() []string) (R
 		q.ready.Wait()
 	}
 }
+
+func (j RunJob) tenant() string { return cmp.Or(j.Tenant, j.OrgID) }
 
 func jobCapabilitiesMatch(required, available []string) bool {
 	if len(required) == 0 {
@@ -274,10 +273,17 @@ func jobCapabilitiesMatch(required, available []string) bool {
 }
 
 func (q *inMemoryJobQueue) Ack(jobID string) error {
-	return q.settle(jobID)
+	return q.settle(jobID, false)
 }
 
 func (q *inMemoryJobQueue) Fail(jobID string, _ error) error {
+	return q.settle(jobID, true)
+}
+
+// settle ends the claim of a job, which waits again if it is to be retried: as
+// the last of its tenant, so that a worker that cannot do it does not get it
+// back at once.
+func (q *inMemoryJobQueue) settle(jobID string, retry bool) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	job, ok := q.processing[jobID]
@@ -285,28 +291,20 @@ func (q *inMemoryJobQueue) Fail(jobID string, _ error) error {
 		return fmt.Errorf("%w: %s", ErrJobNotClaimed, jobID)
 	}
 	delete(q.processing, jobID)
-	q.pending = append(q.pending, job)
-	// Broadcast, not Signal: a capability-aware waiter that cannot take
-	// this job would consume a single wake-up and leave a waiter that
-	// can asleep.
-	q.ready.Broadcast()
-	return nil
-}
-
-func (q *inMemoryJobQueue) settle(jobID string) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if _, ok := q.processing[jobID]; !ok {
-		return fmt.Errorf("%w: %s", ErrJobNotClaimed, jobID)
+	if retry {
+		q.pending.Push(job.tenant(), job)
 	}
-	delete(q.processing, jobID)
+	q.pending.Done(job.tenant())
+	// All of them: a waiter may be unable to do the job that is free now, or
+	// the tenant may be below its limit again.
+	q.ready.Broadcast()
 	return nil
 }
 
 func (q *inMemoryJobQueue) Len() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return len(q.pending)
+	return q.pending.Len()
 }
 
 func (q *inMemoryJobQueue) Close() error {

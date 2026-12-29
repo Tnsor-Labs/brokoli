@@ -219,15 +219,9 @@ var columnLineageByType = map[models.NodeType]ColumnLineageFunc{
 
 func dedicatedOperatorColumns(req ColumnLineageRequest) ColumnLineage {
 	synthetic := req.Node
-	originalType := req.Node.Type
-	synthetic.Type = models.NodeTypeTransform
-	synthetic.Config = map[string]any{"rules": []any{synthetic.Config}}
-	// The original node type selects the rule shape; preserve it before
-	// replacing the type for the shared lineage walker.
-	if originalType == models.NodeTypeProject {
-		synthetic.Config["rules"] = []any{map[string]any{"type": "project", "expression_version": req.Node.Config["expression_version"], "projections": req.Node.Config["projections"]}}
-	} else {
-		synthetic.Config["rules"] = []any{map[string]any{"type": "aggregate", "group_by": req.Node.Config["group_by"], "agg_fields": req.Node.Config["agg_fields"]}}
+	if rules, err := nodeTransformRules(req.Node); err == nil {
+		synthetic.Type = models.NodeTypeTransform
+		synthetic.Config = map[string]any{"rules": rules}
 	}
 	return transformColumns(ColumnLineageRequest{Node: synthetic, Inputs: req.Inputs})
 }
@@ -346,21 +340,32 @@ func transformColumns(req ColumnLineageRequest) ColumnLineage {
 	for _, r := range rules {
 		switch normaliseTransformType(r.Type) {
 		case "rename":
-			for from, to := range r.Mapping {
-				if from == to {
-					continue
+			// All at once, as renameColumns does it: columns may swap
+			// their names, or take one that another gives up.
+			was, wasRule, wasOrder := origin, rule, order
+			origin, rule, order = map[string][]ColumnRef{}, map[string]string{}, nil
+			for _, column := range wasOrder {
+				if to, ok := r.Mapping[column]; ok && to != column {
+					add(to, nil, "") // its place among the columns
+				} else {
+					add(column, was[column], wasRule[column])
 				}
-				src, known := origin[from]
-				if !known {
-					// Renaming a column this build has not seen. The
-					// mapping is still declared by the config, so the
-					// output column is recorded with no traceable
-					// origin rather than dropped: the pipeline says it
-					// exists.
-					src = nil
+			}
+			for _, column := range wasOrder {
+				if to, ok := r.Mapping[column]; ok && to != column {
+					add(to, was[column], "renamed from "+column)
 				}
-				add(to, src, "renamed from "+from)
-				drop(from)
+			}
+			// Renaming a column this build has not seen. The mapping is
+			// still declared by the config, so the output column is
+			// recorded with no traceable origin rather than dropped: the
+			// pipeline says it exists.
+			for _, column := range slices.Sorted(maps.Keys(r.Mapping)) {
+				to := r.Mapping[column]
+				_, known := was[column]
+				if _, taken := origin[to]; !known && !taken && to != column {
+					add(to, nil, "renamed from "+column)
+				}
 			}
 		case "add_column":
 			if r.Name == "" {
@@ -481,33 +486,43 @@ func normaliseTransformType(t string) string {
 
 func resolveNativeExpressionColumns(expr map[string]any, origin map[string][]ColumnRef) []ColumnRef {
 	var refs []ColumnRef
+	for _, name := range nativeExpressionReads(expr) {
+		refs = append(refs, origin[name]...)
+	}
+	return refs
+}
+
+// nativeExpressionReads returns the columns that a native expression or
+// predicate reads, each once and in the order of their names. It looks at every
+// part that is not a literal, so that it cannot miss one of a new operator.
+func nativeExpressionReads(expr map[string]any) []string {
 	seen := map[string]bool{}
-	var visit func(map[string]any)
-	visit = func(node map[string]any) {
-		if node["op"] == "column" {
-			path, _ := node["path"].([]any)
-			if len(path) > 0 {
-				if name, ok := path[0].(string); ok && !seen[name] {
-					seen[name] = true
-					refs = append(refs, origin[name]...)
-				}
-			}
-		}
-		for _, key := range []string{"left", "right"} {
-			if child, ok := node[key].(map[string]any); ok {
+	var visit func(any)
+	visit = func(node any) {
+		switch node := node.(type) {
+		case []any:
+			for _, child := range node {
 				visit(child)
 			}
-		}
-		if args, ok := node["args"].([]any); ok {
-			for _, raw := range args {
-				if child, ok := raw.(map[string]any); ok {
-					visit(child)
+		case map[string]any:
+			switch node["op"] {
+			case "literal":
+				return
+			case "column":
+				if path, _ := node["path"].([]any); len(path) > 0 {
+					if name, ok := path[0].(string); ok {
+						seen[name] = true
+					}
 				}
+				return
+			}
+			for _, child := range node {
+				visit(child)
 			}
 		}
 	}
 	visit(expr)
-	return refs
+	return slices.Sorted(maps.Keys(seen))
 }
 
 // aggFieldsOf returns the aggregation list under either of its names.
@@ -564,7 +579,7 @@ func resolveExpressionColumns(expr string, origin map[string][]ColumnRef) []Colu
 
 // joinColumns declares the join's output from its keys.
 //
-// JoinDatasets builds the output according to its explicit collision policy.
+// JoinDatasetsWithOptions builds the output according to its explicit collision policy.
 // This declarer delegates output naming to the same planner used by execution;
 // TestJoinColumnLineageMatchesTheJoin also compares the resulting schema to a
 // real join for the legacy policy.
@@ -615,7 +630,7 @@ func joinColumns(req ColumnLineageRequest) ColumnLineage {
 	}
 	for _, c := range right.Columns {
 		if c == rightKey && leftKey == rightKey {
-			continue // JoinDatasets drops the duplicate key column
+			continue // JoinDatasetsWithOptions drops the duplicate key column
 		}
 		out = append(out, ColumnDerivation{
 			Output: rightOutputNames[c], From: []ColumnRef{{Node: right.Node, Column: c}},

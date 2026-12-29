@@ -275,7 +275,25 @@ func (h *RunHandler) Get(w http.ResponseWriter, r *http.Request) {
 	} else {
 		log.Printf("run %s: could not read who started it: %v", run.ID, err)
 	}
+	if run.Status == models.RunStatusWaiting {
+		if err := h.addWaits(run); err != nil {
+			log.Printf("run %s: could not read what it waits for: %v", run.ID, err)
+		}
+	}
 	writeJSON(w, http.StatusOK, run)
+}
+
+func (h *RunHandler) addWaits(run *models.Run) error {
+	reader, ok := h.store.(store.ParkedWaitReader)
+	if !ok {
+		return nil
+	}
+	parked, err := reader.GetParkedWait(run.ID)
+	if err != nil || parked == nil {
+		return err
+	}
+	run.Waits, err = engine.RunWaits(parked)
+	return err
 }
 
 // GetPlan returns the physical execution plan that was persisted for a

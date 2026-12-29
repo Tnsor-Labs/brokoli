@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"maps"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -193,31 +192,6 @@ func (c *Connection) driverOptions() url.Values {
 	return opts
 }
 
-// encodeOptions renders driver options as a query string with keys in a
-// stable order. url.Values.Encode already sorts, but MySQL's DSN parser and
-// the SQL Server driver both accept keys containing spaces, so the encoding
-// goes through url.Values to keep escaping correct.
-func encodeOptions(opts url.Values) string {
-	if len(opts) == 0 {
-		return ""
-	}
-	keys := make([]string, 0, len(opts))
-	for k := range opts {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var b strings.Builder
-	for _, k := range keys {
-		if b.Len() > 0 {
-			b.WriteByte('&')
-		}
-		b.WriteString(url.QueryEscape(k))
-		b.WriteByte('=')
-		b.WriteString(url.QueryEscape(opts.Get(k)))
-	}
-	return b.String()
-}
-
 // userinfo builds the credential half of a URI, escaping the login and
 // password so a credential containing ":", "@", or "/" cannot alter which
 // host the URI points at.
@@ -283,181 +257,140 @@ func (c *Connection) IsDatabase() bool {
 // "prefer" is what an unconfigured connection gets, and an operator who needs
 // a guarantee sets sslmode explicitly.
 func (c *Connection) BuildURI() string {
-	opts := c.driverOptions()
-
 	switch c.Type {
-	case ConnTypePostgres, ConnTypeRedshift:
-		scheme, defPort := "postgres", 5432
-		if c.Type == ConnTypeRedshift {
-			scheme, defPort = "redshift", 5439
-		}
-		u := &url.URL{Scheme: scheme, User: c.userinfo(), Host: c.hostPort(defPort)}
-		if c.Schema != "" {
-			u.Path = "/" + c.Schema
-		}
-		u.RawQuery = encodeOptions(opts)
-		return u.String()
-
+	case ConnTypePostgres:
+		return c.uri("postgres", c.hostPort(5432), c.driverOptions())
+	case ConnTypeRedshift:
+		return c.uri("redshift", c.hostPort(5439), c.driverOptions())
 	case ConnTypeClickHouse:
 		// clickhouse-go parses its DSN with url.Parse and unescapes the
-		// userinfo, so the percent-encoding url.UserPassword applies is
-		// correct here -- the opposite of the MySQL case below, and the
-		// reason this uses the URL form (proven by the hostile-credential
-		// test against the live server).
-		u := &url.URL{Scheme: "clickhouse", User: c.userinfo(), Host: c.hostPort(9000)}
-		if c.Schema != "" {
-			u.Path = "/" + c.Schema
-		}
-		u.RawQuery = encodeOptions(opts)
-		return u.String()
-
+		// userinfo, so percent-encoding it is correct here, the opposite of
+		// mysqlURI (proven by the hostile-credential test against the live
+		// server).
+		return c.uri("clickhouse", c.hostPort(9000), c.driverOptions())
+	case ConnTypeSnowflake:
+		// The host is the account.
+		return c.uri("snowflake", c.Host, c.driverOptions())
+	case ConnTypeOracle:
+		// go-ora's path is the service name. SID and TLS settings remain
+		// explicit driver options in Extra.
+		return c.uri("oracle", c.hostPort(1521), c.driverOptions())
+	case ConnTypeSFTP:
+		return c.uri("sftp", c.hostPort(0), nil)
 	case ConnTypeMySQL:
-		// MySQL DSN format: user:password@tcp(host:port)/dbname
-		//
-		// Assembled by concatenation rather than through net/url, because
-		// go-sql-driver reads the user and password verbatim — it unescapes
-		// only the database name and the query parameters. Building this with
-		// url.URL percent-encoded the credentials, so an operator whose
-		// password contained "@" had "%40" sent to MySQL and authentication
-		// failed with nothing to suggest why.
-		//
-		// The driver's own parse is what makes raw credentials safe here: it
-		// takes the LAST "/" as the database separator, the LAST "@" before
-		// it as the credential separator, and the FIRST ":" as the
-		// user/password split. So a password may contain "@", "/", ":", "#",
-		// "%" or a space. A username containing ":" cannot be expressed in
-		// this DSN form by anyone, and is the one case this does not carry.
-		//
-		// The query string keeps its encoding, since the driver does unescape
-		// parameters.
-		var b strings.Builder
-		b.WriteString("mysql://")
-		if c.Login != "" {
-			b.WriteString(c.Login)
-			if c.Password != "" {
-				b.WriteString(":")
-				b.WriteString(c.Password)
-			}
-			b.WriteString("@")
-		}
-		b.WriteString("tcp(")
-		b.WriteString(c.hostPort(3306))
-		b.WriteString(")")
-		if c.Schema != "" {
-			b.WriteString("/")
-			b.WriteString(c.Schema)
-		}
-		if q := encodeOptions(opts); q != "" {
-			b.WriteString("?")
-			b.WriteString(q)
-		}
-		return b.String()
+		return c.mysqlURI()
+	case ConnTypeBigQuery:
+		return c.bigQueryURI()
 
 	case ConnTypeMSSQL:
-		u := &url.URL{Scheme: "sqlserver", User: c.userinfo(), Host: c.hostPort(1433)}
 		q := url.Values{}
-		maps.Copy(q, opts)
+		maps.Copy(q, c.driverOptions())
 		if c.Schema != "" {
 			q.Set("database", c.Schema)
 		}
-		u.RawQuery = encodeOptions(q)
+		u := url.URL{Scheme: "sqlserver", User: c.userinfo(), Host: c.hostPort(1433), RawQuery: q.Encode()}
 		return u.String()
-
-	case ConnTypeSnowflake:
-		// Snowflake DSN: user:password@account/database/schema?warehouse=X
-		u := &url.URL{Scheme: "snowflake", User: c.userinfo(), Host: c.Host}
-		if c.Schema != "" {
-			u.Path = "/" + c.Schema
-		}
-		u.RawQuery = encodeOptions(opts)
-		return u.String()
-
-	case ConnTypeOracle:
-		// go-ora uses oracle://user:password@host:port/service. The
-		// service name is the connection schema; SID and TLS settings
-		// remain explicit driver options in Extra.
-		u := &url.URL{Scheme: "oracle", User: c.userinfo(), Host: c.hostPort(1521)}
-		if c.Schema != "" {
-			u.Path = "/" + c.Schema
-		}
-		u.RawQuery = encodeOptions(opts)
-		return u.String()
-
 	case ConnTypeDatabricks:
 		// The Databricks driver expects token:<PAT>@host:port/http-path.
 		// Keep the public URI scheme distinct so the registry can select the
 		// driver while the claim strips it before database/sql opens the DSN.
-		u := &url.URL{Scheme: "databricks", User: url.UserPassword("token", c.Password), Host: c.hostPort(443)}
-		if c.Schema != "" {
-			u.Path = c.Schema
-			if !strings.HasPrefix(u.Path, "/") {
-				u.Path = "/" + u.Path
-			}
-		}
-		u.RawQuery = encodeOptions(opts)
-		return u.String()
-
-	case ConnTypeSQLite:
-		return c.Host // host is the file path
-
-	case ConnTypeBigQuery:
-		// BigQuery's URI names the project and dataset only. Credentials stay
-		// in Extra/ExtraRef and are resolved at execution time.
-		project, dataset := c.Host, c.Schema
-		if parts := strings.SplitN(c.Schema, ".", 2); len(parts) == 2 {
-			project, dataset = parts[0], parts[1]
-		}
-		u := &url.URL{Scheme: "bigquery", Host: project}
-		if dataset != "" {
-			u.Path = "/" + dataset
-		}
-		var extra map[string]any
-		if json.Unmarshal([]byte(c.Extra), &extra) == nil {
-			q := url.Values{}
-			for _, key := range []string{"location", "billing_project"} {
-				if value, ok := extra[key].(string); ok && value != "" {
-					q.Set(key, value)
-				}
-			}
-			u.RawQuery = q.Encode()
-		}
-		return u.String()
-
-	case ConnTypeFlightSQL:
-		// Flight SQL ADBC accepts gRPC URIs directly. It is intentionally not
-		// included in IsDatabase: this URI must never be sent to database/sql.
-		u := &url.URL{Scheme: "grpc+tcp", Host: c.hostPort(32010)}
+		u := url.URL{Scheme: "databricks", User: url.UserPassword("token", c.Password), Host: c.hostPort(443), RawQuery: c.driverOptions().Encode()}
 		if c.Schema != "" {
 			u.Path = "/" + strings.TrimPrefix(c.Schema, "/")
 		}
 		return u.String()
-
+	case ConnTypeFlightSQL:
+		// Flight SQL ADBC accepts gRPC URIs directly. It is intentionally not
+		// included in IsDatabase: this URI must never be sent to database/sql.
+		u := url.URL{Scheme: "grpc+tcp", Host: c.hostPort(32010)}
+		if c.Schema != "" {
+			u.Path = "/" + strings.TrimPrefix(c.Schema, "/")
+		}
+		return u.String()
 	case ConnTypeHTTP:
-		scheme := "https"
-		if c.Port == 80 {
-			scheme = "http"
-		}
-		u := &url.URL{Scheme: scheme, Host: c.Host}
-		if c.Port > 0 && c.Port != 80 && c.Port != 443 {
-			u.Host = c.Host + ":" + strconv.Itoa(c.Port)
-		}
-		return u.String()
-
-	case ConnTypeSFTP:
-		u := &url.URL{Scheme: "sftp", User: c.userinfo(), Host: c.hostPort(0)}
-		if c.Schema != "" {
-			u.Path = "/" + c.Schema
+		u := url.URL{Scheme: "https", Host: c.Host}
+		switch {
+		case c.Port == 80:
+			u.Scheme = "http"
+		case c.Port > 0 && c.Port != 443:
+			u.Host = c.hostPort(0)
 		}
 		return u.String()
-
 	case ConnTypeS3:
-		u := &url.URL{Scheme: "s3", Host: c.Host}
-		if c.Schema != "" {
-			u.Path = "/" + c.Schema
-		}
+		u := url.URL{Scheme: "s3", Host: c.Host, Path: c.schemaPath()}
 		return u.String()
-
-	default:
+	default: // of SQLite, the host is the path of the file
 		return c.Host
 	}
+}
+
+// uri is the form that most drivers take:
+// scheme://user:password@host/schema?options.
+func (c *Connection) uri(scheme, host string, options url.Values) string {
+	u := url.URL{Scheme: scheme, User: c.userinfo(), Host: host, Path: c.schemaPath(), RawQuery: options.Encode()}
+	return u.String()
+}
+
+func (c *Connection) schemaPath() string {
+	if c.Schema == "" {
+		return ""
+	}
+	return "/" + c.Schema
+}
+
+// mysqlURI is mysql:// and the driver's own user:password@tcp(host:port)/schema.
+//
+// Assembled by concatenation rather than through net/url, because
+// go-sql-driver reads the user and password verbatim: it unescapes
+// only the database name and the query parameters. Building this with
+// url.URL percent-encoded the credentials, so an operator whose
+// password contained "@" had "%40" sent to MySQL and authentication
+// failed with nothing to suggest why.
+//
+// The driver's own parse is what makes raw credentials safe here: it
+// takes the LAST "/" as the database separator, the LAST "@" before
+// it as the credential separator, and the FIRST ":" as the
+// user/password split. So a password may contain "@", "/", ":", "#",
+// "%" or a space. A username containing ":" cannot be expressed in
+// this DSN form by anyone, and is the one case this does not carry.
+//
+// The query string keeps its encoding, since the driver does unescape
+// parameters.
+func (c *Connection) mysqlURI() string {
+	credentials := c.Login
+	if c.Login != "" {
+		if c.Password != "" {
+			credentials += ":" + c.Password
+		}
+		credentials += "@"
+	}
+	dsn := "mysql://" + credentials + "tcp(" + c.hostPort(3306) + ")" + c.schemaPath()
+	if options := c.driverOptions().Encode(); options != "" {
+		dsn += "?" + options
+	}
+	return dsn
+}
+
+// bigQueryURI names the project and dataset only. Credentials stay in
+// Extra/ExtraRef and are resolved at execution time.
+func (c *Connection) bigQueryURI() string {
+	project, dataset, qualified := strings.Cut(c.Schema, ".")
+	if !qualified {
+		project, dataset = c.Host, c.Schema
+	}
+	u := url.URL{Scheme: "bigquery", Host: project}
+	if dataset != "" {
+		u.Path = "/" + dataset
+	}
+	var extra map[string]any
+	if json.Unmarshal([]byte(c.Extra), &extra) == nil {
+		q := url.Values{}
+		for _, key := range []string{"location", "billing_project"} {
+			if value, ok := extra[key].(string); ok && value != "" {
+				q.Set(key, value)
+			}
+		}
+		u.RawQuery = q.Encode()
+	}
+	return u.String()
 }

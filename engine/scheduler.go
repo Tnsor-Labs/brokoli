@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,6 +51,13 @@ type Scheduler struct {
 	syncDone    chan struct{}
 	waitDone    chan struct{}
 
+	// The waits that ask another server (askAside): which are being asked for,
+	// how many may be, and what ends them all when the scheduler stops.
+	asking    sync.Map // run ID
+	askSlots  chan struct{}
+	waitCtx   context.Context
+	stopWaits context.CancelFunc
+
 	// loopsStarted records that Start launched the three loops Stop waits
 	// for; stopOnce makes Stop safe to call more than once.
 	loopsStarted atomic.Bool
@@ -65,6 +73,7 @@ func NewScheduler(engine *Engine, s store.Store, leader store.LeaderElector) *Sc
 	if leader == nil {
 		leader = store.NewNoopLeaderElector()
 	}
+	waitCtx, stopWaits := context.WithCancel(context.Background())
 	return &Scheduler{
 		cron:        cron.New(cron.WithLocation(time.UTC)),
 		engine:      engine,
@@ -77,6 +86,9 @@ func NewScheduler(engine *Engine, s store.Store, leader store.LeaderElector) *Sc
 		reclaimDone: make(chan struct{}),
 		syncDone:    make(chan struct{}),
 		waitDone:    make(chan struct{}),
+		askSlots:    make(chan struct{}, waitAsksAtOnce),
+		waitCtx:     waitCtx,
+		stopWaits:   stopWaits,
 	}
 }
 
@@ -491,6 +503,7 @@ func (s *Scheduler) Stop() {
 
 func (s *Scheduler) stop() {
 	close(s.stopReclaim)
+	s.stopWaits()
 	if !s.loopsStarted.Load() {
 		<-s.cron.Stop().Done()
 		return
@@ -732,51 +745,104 @@ func (s *Scheduler) runWaitWatcher() {
 	}
 }
 
+const (
+	// waitsAtOnce is how many due waits one tick looks at.
+	waitsAtOnce = 1000
+	// waitAsksAtOnce is how many of them ask another server at the same time.
+	waitAsksAtOnce = 64
+)
+
 func (s *Scheduler) pollParkedWaits() {
 	now := time.Now().UTC()
-	due, err := s.store.ListDueParkedWaits(now, 100)
+	due, err := s.store.ListDueParkedWaits(now, waitsAtOnce)
 	if err != nil {
 		common.SLog().Error("wait watcher: list due parks", "error", err)
 		return
 	}
 	for _, w := range due {
-		run, err := s.store.GetRun(w.RunID)
-		if err != nil || run.Status != models.RunStatusWaiting {
-			// A park whose run is not waiting any more is stale -- the
-			// crash-ordering leftovers parkRun documents. Self-heal.
-			_, _ = s.store.DeleteParkedWait(w.RunID)
-			continue
+		s.pollParkedWait(w, now)
+	}
+}
+
+func (s *Scheduler) pollParkedWait(w models.ParkedWait, now time.Time) {
+	run, err := s.store.GetRun(w.RunID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows) || err == nil && isTerminalRunStatus(run.Status):
+		_, _ = s.store.DeleteParkedWait(w.RunID) // left over from a crash
+		return
+	case err != nil:
+		common.SLog().Warn("wait watcher: read the run", common.RunAttr(w.RunID), "error", err)
+		return
+	case run.Status != models.RunStatusWaiting:
+		// It has been woken, or is about to wait: parkRun writes the
+		// record first. Nothing else wakes it, so the record stays.
+		return
+	}
+	var cond waitCondition
+	if err := json.Unmarshal([]byte(w.Condition), &cond); err != nil {
+		s.engine.TimeoutParkedRun(w, now) // unparseable = unwakeable; fail it visibly
+		return
+	}
+	switch {
+	case now.After(w.ExpiresAt) && cond.Type != waitsForAny && cond.Type != waitsForTime:
+		s.engine.TimeoutParkedRun(w, now)
+	case run.CancelRequested:
+		s.wake(w.RunID) // so that its steps stop what they started
+	case cond.asksAServer():
+		s.askAside(w, run, cond, now)
+	case s.waitIsOver(run, cond):
+		s.wake(w.RunID)
+	default:
+		s.lookAgain(w, now.Add(time.Duration(w.PollInterval)*time.Millisecond))
+	}
+}
+
+// askAside checks a condition that another server answers, without holding up
+// the other waits: one that hangs takes 15 seconds. The wait is due again after
+// its interval, and is not asked for a second time while the first still runs.
+func (s *Scheduler) askAside(w models.ParkedWait, run *models.Run, cond waitCondition, now time.Time) {
+	again := time.Duration(w.PollInterval) * time.Millisecond
+	defer func() { s.lookAgain(w, now.Add(again)) }()
+	if _, asking := s.asking.LoadOrStore(w.RunID, nil); asking {
+		return
+	}
+	select {
+	case s.askSlots <- struct{}{}:
+	default: // as many are asked for as may be
+		s.asking.Delete(w.RunID)
+		again = waitWatchInterval
+		return
+	}
+	s.engine.goBG(func() {
+		defer func() {
+			<-s.askSlots
+			s.asking.Delete(w.RunID)
+		}()
+		if s.waitIsOver(run, cond) {
+			s.wake(w.RunID)
 		}
-		var cond waitCondition
-		if err := json.Unmarshal([]byte(w.Condition), &cond); err != nil {
-			s.engine.TimeoutParkedRun(w, now) // unparseable = unwakeable; fail it visibly
-			continue
+	})
+}
+
+func (s *Scheduler) waitIsOver(run *models.Run, cond waitCondition) bool {
+	met, err := waitConditionMet(s.waitCtx, s.store, run, cond)
+	if err != nil {
+		common.SLog().Warn("wait watcher: condition evaluation failed; treating as not met",
+			common.RunAttr(run.ID), "condition", cond.Type, "error", err)
+	}
+	return met
+}
+
+func (s *Scheduler) wake(runID string) {
+	s.engine.goBG(func() {
+		if _, err := s.engine.WakeParkedRun(runID); err != nil {
+			common.SLog().Error("wake parked run", common.RunAttr(runID), "error", err)
 		}
-		if now.After(w.ExpiresAt) && cond.Type != waitsForAny {
-			s.engine.TimeoutParkedRun(w, now)
-			continue
-		}
-		met, err := waitConditionMet(context.Background(), s.store, run, cond)
-		if err != nil {
-			common.SLog().Warn("wait watcher: condition evaluation failed; treating as not met",
-				common.RunAttr(w.RunID), "condition", cond.Type, "error", err)
-		}
-		if met {
-			claimed, err := s.store.DeleteParkedWait(w.RunID)
-			if err != nil || !claimed {
-				continue
-			}
-			s.engine.bg.Add(1)
-			go func(runID string) {
-				defer s.engine.bg.Done()
-				if _, err := s.engine.WakeParkedRun(runID); err != nil {
-					common.SLog().Error("wake parked run", common.RunAttr(runID), "error", err)
-				}
-			}(w.RunID)
-			continue
-		}
-		if err := s.store.BumpParkedWait(w.RunID, now.Add(time.Duration(w.PollInterval)*time.Millisecond)); err != nil {
-			common.SLog().Warn("wait watcher: bump next poll", common.RunAttr(w.RunID), "error", err)
-		}
+	})
+}
+
+func (s *Scheduler) lookAgain(w models.ParkedWait, at time.Time) {
+	if err := s.store.BumpParkedWait(w.RunID, at); err != nil {
+		common.SLog().Warn("wait watcher: bump next poll", common.RunAttr(w.RunID), "error", err)
 	}
 }

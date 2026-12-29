@@ -360,5 +360,22 @@ func Cases() []Case {
 				},
 			},
 		},
+		{
+			// The frames of the protocol go over stdout, so a task that printed
+			// a line broke it and failed.
+			Name: "a task can print",
+			Source: map[string]string{
+				Python: "import os, subprocess, sys\n\ndef run():\n    print('caf\\u00e9')\n    sys.stdout.write('no newline')\n    os.write(1, b'raw\\n')\n" +
+					"    subprocess.run(['echo', 'from a child'])\n    print('to stderr', file=sys.stderr)\n    return 1\n",
+				Node: "export function run() {\n  console.log('caf\\u00e9');\n  process.stdout.write('no newline');\n  console.error('to stderr');\n  return 1;\n}\n",
+				JVM: "public final class FixtureTask {\n    public static Object run() {\n        System.out.println(\"caf\\u00e9\");\n" +
+					"        System.out.print(\"no newline\");\n        System.err.println(\"to stderr\");\n        return 1;\n    }\n}\n",
+			},
+			Assert: func(t *testing.T, _ taskharness.Result, raw []byte) {
+				if p := port(t, raw); p["value"] != 1.0 {
+					t.Errorf("result = %v, want 1", p["value"])
+				}
+			},
+		},
 	}
 }

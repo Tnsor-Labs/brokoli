@@ -16,7 +16,6 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
-	"github.com/Tnsor-Labs/brokoli/store"
 )
 
 // mappedTaskErrors checks a task node's `map` block, when the pipeline is
@@ -40,7 +39,7 @@ func (r *Runner) runMappedTask(ctx context.Context, node models.Node, edgeInputs
 	if errs := mappedTaskErrors(node); len(errs) > 0 {
 		return nil, fmt.Errorf("%s", errs[0])
 	}
-	cfg, err := parseMapConfig(node)
+	cfg, rows, err := r.mapOver(node, edgeInputsByFrom)
 	if err != nil {
 		return nil, err
 	}
@@ -48,44 +47,27 @@ func (r *Runner) runMappedTask(ctx context.Context, node models.Node, edgeInputs
 	if err != nil {
 		return nil, err
 	}
-	items, _, err := resolveExpansionItems(node, cfg, edgeInputsByFrom)
-	if err != nil {
-		return nil, err
-	}
-	if r.dryRun && len(items) > dryRunMappedItems {
-		r.log(node.ID, models.LogLevelInfo, "dry run: mapping the first %d of %d item(s)", dryRunMappedItems, len(items))
-		items = items[:dryRunMappedItems]
-	}
-	timeoutSec := 30
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
+	timeoutSec := configTimeout(node, 30)
 	// The item's task sees the node's config without the fan-out block,
 	// which is the engine's to act on.
 	itemNode := node
-	itemNode.Config = make(map[string]any, len(node.Config))
-	for k, v := range node.Config {
-		if k != "map" {
-			itemNode.Config[k] = v
-		}
-	}
-	_, hasAttempts := r.store.(store.ExecutionAttemptStore)
-	remote := hasAttempts && r.instanceJobQueue != nil
+	itemNode.Config = maps.Clone(node.Config)
+	delete(itemNode.Config, "map")
 	storesOutput := taskNeedsOutputBlobStore(itemNode)
-	return r.fanOut(ctx, node, cfg, items, nodeAttempt, remote, func(ctx context.Context, i int, key string) (*common.DataSet, error) {
-		itemDS := &common.DataSet{Columns: columnsOf(items[i]), Rows: []common.DataRow{items[i]}}
-		return r.executeMappedInstance(ctx, node, nodeAttempt, i, key, len(items), timeoutSec, remote, func(ctx context.Context, fencingGen int64, dispatched bool) (*common.DataSet, string, error) {
+	return r.fanOut(ctx, node, cfg, rows, nodeAttempt, r.sendsItems(), func(ctx context.Context, item mappedItem) (*common.DataSet, error) {
+		input := inputInMemory(rowDataset(rows[item.index]))
+		return r.runMappedItem(ctx, item, timeoutSec, func(ctx context.Context, fencing int64) (*common.DataSet, error) {
 			var ds *common.DataSet
 			var err error
-			if dispatched {
-				ds, err = r.dispatchTaskInstanceRemotely(itemNode, digest, itemDS, timeoutSec, nodeAttempt, key, fencingGen)
+			if item.remote {
+				ds, err = r.dispatchTaskInstanceRemotely(ctx, itemNode, digest, input, timeoutSec, item.attempt, item.key, fencing)
 			} else {
-				ds, err = r.runTaskLocally(ctx, itemNode, digest, itemDS, timeoutSec)
+				ds, err = r.runTaskLocally(ctx, itemNode, digest, input, timeoutSec, item.key)
 			}
 			if err == nil && storesOutput {
-				ds = withMapKey(ds, key)
+				ds = withMapKey(ds, item.key)
 			}
-			return ds, "", err
+			return ds, err
 		})
 	})
 }

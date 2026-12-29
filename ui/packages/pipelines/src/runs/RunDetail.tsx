@@ -29,7 +29,7 @@ import { Provenance } from './Provenance'
 import { RunAgents } from './RunAgents'
 import { Queries } from './Queries'
 import { Timeline } from './Timeline'
-import { canRerunStatus, descendantClosure, isActive, nodeStatuses, primaryAttempts, runDuration, totalRows, triggeredByLabel } from './model'
+import { canRerunStatus, descendantClosure, isActive, nodeStatuses, primaryAttempts, runDuration, totalRows, triggeredByLabel, waitLabel } from './model'
 import './gantt.css'
 
 type Tab = 'timeline' | 'logs' | 'data' | 'sql' | 'events' | 'instances'
@@ -286,6 +286,15 @@ export function RunDetail({
                   }}
                 />
               </div>
+            )}
+            {r.status === 'waiting' && !!r.waits?.length && (
+              <ul className="bk-run-waits" aria-label="What this run waits for">
+                {r.waits.map((w) => (
+                  <li key={w.node_id}>
+                    <strong>{nodeNames[w.node_id] ?? w.node_id}</strong> {waitLabel(w)}
+                  </li>
+                ))}
+              </ul>
             )}
             <Timeline
               run={r}

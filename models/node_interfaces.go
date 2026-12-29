@@ -21,7 +21,7 @@ func mustParseInterface(doc string) map[string]any {
 // interface, for the built-in node types whose contract is genuinely
 // already known -- never a guess (ADR-032 section 6). This is a
 // reference/discovery table, exactly like nodeTypeCapabilities in
-// api/capabilities.go: api.CapabilitiesHandler exposes it for SDK/UI
+// api/capabilities.go: capabilitiesOf exposes it for SDK/UI
 // discovery, and engine/validate.go consults it (as the fallback when a
 // node carries no explicit Interface of its own) to run the
 // pkg/taskinterface assignability check across an edge -- both are

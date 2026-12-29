@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/datacap"
+	"github.com/Tnsor-Labs/brokoli/pkg/fairqueue"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 	"github.com/Tnsor-Labs/brokoli/pkg/tracing"
 	"github.com/Tnsor-Labs/brokoli/store"
@@ -43,7 +45,7 @@ type Engine struct {
 	mu            sync.RWMutex
 	active        map[string]*Runner
 	maxConcurrent int
-	runSem        chan struct{}
+	slots         *fairqueue.Slots    // for the runs of this process
 	VarStore      VariableStore       // for resolving ${var.key}
 	ConnResolver  *ConnectionResolver // for resolving conn_id → URI
 	// SecretStores resolves secret:// references (ADR-041); nil when the
@@ -299,11 +301,8 @@ type Engine struct {
 
 	// RunsQueueWaiting is a gauge: the number of RunPipeline/
 	// RunPipelineAsync/ExecuteQueuedRun callers currently blocked acquiring
-	// a concurrency slot from runSem — i.e. dispatch backlog depth, not
-	// currently exposed anywhere (brokoli_active_runs only reports runs
-	// that already acquired a slot and are executing). Incremented
-	// immediately before, decremented immediately after, each `e.runSem <-
-	// struct{}{}` send.
+	// a concurrency slot, i.e. dispatch backlog depth (brokoli_active_runs
+	// only reports runs that already have one). See takeSlot.
 	RunsQueueWaiting int64
 }
 
@@ -431,7 +430,7 @@ func NewEngine(s store.Store) *Engine {
 		eventCh:                       make(chan models.Event, eventBuf),
 		active:                        make(map[string]*Runner),
 		maxConcurrent:                 maxC,
-		runSem:                        make(chan struct{}, maxC),
+		slots:                         fairqueue.NewSlots(maxC, fairqueue.TenantLimit()),
 		ArtifactStore:                 NewLocalDiskArtifactStore(artifactDir),
 		SpillThresholdBytes:           spillThreshold,
 		StreamThresholdBytes:          streamThreshold,
@@ -507,9 +506,21 @@ func (e *Engine) SetMaxConcurrentRuns(n int) {
 	}
 	e.mu.Lock()
 	e.maxConcurrent = n
-	e.runSem = make(chan struct{}, n)
 	e.mu.Unlock()
+	e.slots.Resize(n)
 }
+
+// takeSlot waits until pipe may run one more time in this process, in its
+// tenant's turn, and returns what gives the slot back.
+func (e *Engine) takeSlot(pipe *models.Pipeline) (release func()) {
+	atomic.AddInt64(&e.RunsQueueWaiting, 1)
+	defer atomic.AddInt64(&e.RunsQueueWaiting, -1)
+	return e.slots.Acquire(tenantOf(pipe))
+}
+
+// tenantOf returns for whom the runs of pipe take turns with others (ADR-052):
+// its organization, or its workspace on a server without organizations.
+func tenantOf(pipe *models.Pipeline) string { return cmp.Or(pipe.OrgID, pipe.WorkspaceID) }
 
 // GetQueueInfo returns current active and queued run counts.
 func (e *Engine) GetQueueInfo() (active int, maxConcurrent int) {
@@ -585,18 +596,7 @@ func (e *Engine) CancelRun(runID string) error {
 				return fmt.Errorf("cancel pending run %s: %w", runID, cErr)
 			}
 			if cancelled {
-				e.appendEvent(&models.RunEvent{
-					RunID:     runID,
-					EventType: models.RunEventCancelled,
-					Payload: models.RunEventPayload{
-						Status:     models.RunStatusCancelled,
-						FinishedAt: &now,
-						Error:      "cancelled by user",
-					},
-				})
-				e.emitCancelledEvent(runID, run.PipelineID, "")
-				run.Status = models.RunStatusCancelled
-				e.endedWithoutRunner(run)
+				e.cancelledWithoutRunner(run, now)
 				return nil
 			}
 		}
@@ -608,6 +608,9 @@ func (e *Engine) CancelRun(runID string) error {
 	// a compare-and-swap against waiting, as the watcher's wake claims it;
 	// losing means it woke in between and is now running.
 	if run.Status == models.RunStatusWaiting {
+		if intentPersisted && e.wakeToStop(runID) {
+			return nil
+		}
 		if canceller, ok := e.store.(store.WaitingRunCanceller); ok {
 			now := time.Now().UTC()
 			cancelled, cErr := canceller.CancelWaitingRun(runID, now)
@@ -616,18 +619,7 @@ func (e *Engine) CancelRun(runID string) error {
 			}
 			if cancelled {
 				_, _ = e.store.DeleteParkedWait(runID) // the park is moot; a stale row is ignored by the watcher anyway
-				e.appendEvent(&models.RunEvent{
-					RunID:     runID,
-					EventType: models.RunEventCancelled,
-					Payload: models.RunEventPayload{
-						Status:     models.RunStatusCancelled,
-						FinishedAt: &now,
-						Error:      "cancelled by user",
-					},
-				})
-				e.emitCancelledEvent(runID, run.PipelineID, "")
-				run.Status = models.RunStatusCancelled
-				e.endedWithoutRunner(run)
+				e.cancelledWithoutRunner(run, now)
 				return nil
 			}
 			// It woke: record the intent now that it is running, so its
@@ -661,6 +653,23 @@ func (e *Engine) CancelRun(runID string) error {
 		return nil
 	}
 	return fmt.Errorf("run %s not found or already completed", runID)
+}
+
+// cancelledWithoutRunner tells of a run that was cancelled while no Runner had
+// it, and does what its Runner would have done at the end.
+func (e *Engine) cancelledWithoutRunner(run *models.Run, at time.Time) {
+	e.appendEvent(&models.RunEvent{
+		RunID:     run.ID,
+		EventType: models.RunEventCancelled,
+		Payload: models.RunEventPayload{
+			Status:     models.RunStatusCancelled,
+			FinishedAt: &at,
+			Error:      "cancelled by user",
+		},
+	})
+	e.emitCancelledEvent(run.ID, run.PipelineID, "")
+	run.Status = models.RunStatusCancelled
+	e.endedWithoutRunner(run)
 }
 
 // CancelRelayedRun delivers a broadcast cancellation request (see
@@ -991,11 +1000,7 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 	runner.intervalStart = opts.DataIntervalStart
 	runner.intervalEnd = opts.DataIntervalEnd
 
-	// Acquire concurrency slot (blocks if at max)
-	atomic.AddInt64(&e.RunsQueueWaiting, 1)
-	e.runSem <- struct{}{}
-	atomic.AddInt64(&e.RunsQueueWaiting, -1)
-
+	release := e.takeSlot(pipe)
 	atomic.AddInt64(&e.RunsTotal, 1)
 
 	// Pre-generate run ID so we can register the runner for cancellation
@@ -1007,7 +1012,7 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 
 	resultCh := make(chan runResult, 1)
 	e.bg.Go(func() {
-		defer func() { <-e.runSem }()
+		defer release()
 		defer func() {
 			e.mu.Lock()
 			delete(e.active, runID)
@@ -1235,7 +1240,7 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 		if runParams != nil {
 			accepted.Params = runParams
 		}
-		return e.enqueueRun(accepted, requiredCapabilities, opts.TriggeredBy)
+		return e.enqueueRun(pipe, accepted, requiredCapabilities, opts.TriggeredBy)
 	}
 
 	// Default: run in-process (current behavior)
@@ -1255,9 +1260,9 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 	return e.startInProcess(runner, runID)
 }
 
-// enqueueRun records a pending run and gives it to the queue, for a worker that
-// has capabilities. events are recorded together with it.
-func (e *Engine) enqueueRun(accepted *models.Run, capabilities []string, triggeredBy *models.RunAttribution, events ...*models.RunEvent) (string, error) {
+// enqueueRun records a pending run of pipe and gives it to the queue, for a
+// worker that has capabilities. events are recorded together with it.
+func (e *Engine) enqueueRun(pipe *models.Pipeline, accepted *models.Run, capabilities []string, triggeredBy *models.RunAttribution, events ...*models.RunEvent) (string, error) {
 	createdEvent := &models.RunEvent{
 		RunID:     accepted.ID,
 		EventType: models.RunEventCreated,
@@ -1317,7 +1322,7 @@ func (e *Engine) enqueueRun(accepted *models.Run, capabilities []string, trigger
 	// for a reporting gap.
 	recordRunAttribution(e.store, accepted.ID, triggeredBy)
 
-	job := pipelineRunJob(accepted, slices.Clone(capabilities))
+	job := pipelineRunJob(accepted, pipe, slices.Clone(capabilities))
 	if err := e.JobQueue.Enqueue(job); err != nil {
 		now := time.Now().UTC()
 		accepted.Status = models.RunStatusFailed
@@ -1357,16 +1362,13 @@ func (e *Engine) startInProcess(runner *Runner, runID string) (string, error) {
 	e.active[runID] = runner
 	e.mu.Unlock()
 
-	// Acquire concurrency slot
-	atomic.AddInt64(&e.RunsQueueWaiting, 1)
-	e.runSem <- struct{}{}
-	atomic.AddInt64(&e.RunsQueueWaiting, -1)
+	release := e.takeSlot(runner.pipe)
 
 	// The run is recorded before the id is handed out: the caller answers
 	// with it at once (202), and a client that asks for the run right away
 	// must find it, not a 404 while the goroutine has yet to write it.
 	if err := runner.startRun(time.Now().UTC()); err != nil {
-		<-e.runSem
+		release()
 		e.mu.Lock()
 		delete(e.active, runID)
 		e.mu.Unlock()
@@ -1375,7 +1377,7 @@ func (e *Engine) startInProcess(runner *Runner, runID string) (string, error) {
 	atomic.AddInt64(&e.RunsTotal, 1)
 
 	e.bg.Go(func() {
-		defer func() { <-e.runSem }()
+		defer release()
 		defer func() {
 			e.mu.Lock()
 			delete(e.active, runID)
@@ -1519,10 +1521,7 @@ func (e *Engine) ExecuteQueuedRun(runID, pipelineID string, params map[string]st
 		e.mu.Unlock()
 	}()
 
-	atomic.AddInt64(&e.RunsQueueWaiting, 1)
-	e.runSem <- struct{}{}
-	atomic.AddInt64(&e.RunsQueueWaiting, -1)
-	defer func() { <-e.runSem }()
+	defer e.takeSlot(runner.pipe)()
 	atomic.AddInt64(&e.RunsTotal, 1)
 
 	_, executeErr := runner.Execute()
@@ -1784,7 +1783,7 @@ func (e *Engine) ResumeRun(runID string, opts ResumeOptions) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("pipeline worker requirements: %w", err)
 		}
-		return e.enqueueRun(&models.Run{
+		return e.enqueueRun(runner.pipe, &models.Run{
 			ID:                id,
 			PipelineID:        runner.pipe.ID,
 			Status:            models.RunStatusPending,

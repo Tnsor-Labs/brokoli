@@ -1,5 +1,13 @@
-import type { LogEntry, NodeRun, PipelineEdge, Run, RunAttribution, RunNotice } from '@brokoli/api'
-import { toDate } from '@brokoli/ui'
+import type {
+  LogEntry,
+  NodeRun,
+  PipelineEdge,
+  Run,
+  RunAttribution,
+  RunNotice,
+  RunWait,
+} from '@brokoli/api'
+import { formatDateTime, toDate } from '@brokoli/ui'
 import { ACTIVE } from '../keys'
 
 export const isActive = (status: string | undefined | null) =>
@@ -42,6 +50,22 @@ export function descendantClosure(
     for (const next of adjacency.get(current) ?? []) if (!seen.has(next)) queue.push(next)
   }
   return seen
+}
+
+const WAIT_LABEL: Record<string, string> = {
+  file_exists: 'waits for a file',
+  http: 'waits for a web address to answer',
+  interval_elapsed: 'waits for its data interval to end',
+  pipeline: 'waits for another pipeline to succeed',
+  child_run: 'waits for the pipeline it called',
+}
+
+/** What a node waits for and until when, to be read after the node's name. */
+export function waitLabel(w: RunWait): string {
+  const items = w.items ? ` (${w.items} item${w.items === 1 ? '' : 's'})` : ''
+  const what = `${WAIT_LABEL[w.condition] ?? 'waits'}${items}${w.message ? `: ${w.message}` : ''}`
+  const next = w.next_look_at ? `Looks again at ${formatDateTime(w.next_look_at)}, gives` : 'Gives'
+  return `${what}. ${next} up at ${formatDateTime(w.gives_up_at)}.`
 }
 
 const TRIGGER_KIND_LABEL: Record<string, string> = {

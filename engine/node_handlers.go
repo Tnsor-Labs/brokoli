@@ -5,7 +5,6 @@ package engine
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,17 +19,16 @@ import (
 	"time"
 
 	actuallyfine "github.com/Tnsor-Labs/actually-fine/adapter/brokoli"
+	"github.com/Tnsor-Labs/actually-fine/contract"
 	actualfineresult "github.com/Tnsor-Labs/actually-fine/result"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
-	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 	"github.com/Tnsor-Labs/brokoli/pkg/fetchers"
 	"github.com/Tnsor-Labs/brokoli/pkg/identity"
 	"github.com/Tnsor-Labs/brokoli/pkg/loaders"
 	"github.com/Tnsor-Labs/brokoli/pkg/netguard"
-	"github.com/Tnsor-Labs/brokoli/quality"
 	"github.com/Tnsor-Labs/brokoli/quality/contractgate"
 )
 
@@ -50,7 +48,7 @@ func validateFilePath(path string) error {
 // plaintext password -- Redacted() is Go's own answer to exactly this
 // (net/url's doc comment: "for cases such as logging"). Uses of this
 // value are never for anything but display: the real, unredacted uri is
-// what QueryDatabase/GenerateSQL/ExecuteSQL actually connect with.
+// what QueryDatabaseContext/GenerateSQL/ExecuteSQLContext actually connect with.
 //
 // A uri that doesn't parse as a URL (SQLite's BuildURI returns a bare
 // file path, not a URL) has no userinfo component for Redacted() to
@@ -185,27 +183,12 @@ func (r *Runner) runSourceAPI(ctx context.Context, node models.Node) (*common.Da
 	paginationCfg, hasPagination := node.Config["pagination"].(map[string]any)
 	execCfg, _ := node.Config["execution"].(map[string]any)
 
-	// max_concurrency is implemented for the "offset" and "numbered"
-	// pagination strategies (fetchPaginated dispatches a bounded concurrent
-	// batch of pages for those two) but not for "cursor"/"next_link"/
-	// "link_header", which can only compute their next request from the
-	// current response and so stay sequential regardless of this setting.
-	// Warn rather than silently ignoring a setting that has no effect.
-	if v, ok := execCfg["max_concurrency"]; ok {
-		if !hasPagination {
-			if strictExecution(node.Config) {
-				return nil, fmt.Errorf("strict execution profile sets max_concurrency without pagination")
-			}
-			r.log(node.ID, models.LogLevelWarning, "source_api execution.max_concurrency=%v has no effect without a pagination config — ignoring", v)
-		} else {
-			switch strategy, _ := paginationCfg["strategy"].(string); strategy {
-			case "cursor", "next_link", "link_header":
-				if strictExecution(node.Config) {
-					return nil, fmt.Errorf("strict execution profile sets max_concurrency=%v for sequential pagination strategy %q", v, strategy)
-				}
-				r.log(node.ID, models.LogLevelWarning, "source_api execution.max_concurrency=%v is not applicable to pagination strategy %q — each page's request depends on the previous page's response, so pages run sequentially regardless of this setting", v, strategy)
-			}
+	// Say it rather than ignore a setting that has no effect.
+	if idle := idleConcurrency(node.Config); idle != "" {
+		if strictExecution(node.Config) {
+			return nil, fmt.Errorf("strict execution profile sets %s", idle)
 		}
+		r.log(node.ID, models.LogLevelWarning, "source_api execution sets %s: ignoring it", idle)
 	}
 
 	// retry_scope="page" (the only value documented for pagination — RFC
@@ -476,10 +459,7 @@ func (r *Runner) runCode(ctx context.Context, node models.Node, input *common.Da
 		}
 	}
 
-	timeoutSec := 30
-	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
-		timeoutSec = int(t)
-	}
+	timeoutSec := configTimeout(node, 30)
 
 	// Remove the script source from config before passing to the script
 	// (avoid circular ref).
@@ -517,14 +497,7 @@ func (r *Runner) runCode(ctx context.Context, node models.Node, input *common.Da
 				r.log(node.ID, models.LogLevelInfo, "progress %d%%: %s", percent, message)
 			})
 	}()
-	if stderr != "" {
-		// Log stderr as warnings (user print statements, warnings, etc.)
-		for _, line := range splitLines(stderr) {
-			if line != "" {
-				r.log(node.ID, models.LogLevelWarning, "%s: %s", language, line)
-			}
-		}
-	}
+	r.logStderr(node.ID, language, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -563,19 +536,21 @@ func truncateList(items []string, max int) string {
 	return result.String()
 }
 
-func splitLines(s string) []string {
-	var lines []string
-	start := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\n' {
-			lines = append(lines, s[start:i])
-			start = i + 1
+// logStderr logs each line of what a script printed.
+func (r *Runner) logStderr(nodeID, source, stderr string) {
+	for line := range strings.SplitSeq(stderr, "\n") {
+		if line != "" {
+			r.log(nodeID, models.LogLevelWarning, "%s: %s", source, line)
 		}
 	}
-	if start < len(s) {
-		lines = append(lines, s[start:])
+}
+
+// configTimeout is the node's own time limit in seconds, or fallback.
+func configTimeout(node models.Node, fallback int) int {
+	if t, ok := node.Config["timeout"].(float64); ok && t > 0 {
+		return int(t)
 	}
-	return lines
+	return fallback
 }
 
 // joinConfig is a join node's settings.
@@ -653,7 +628,7 @@ func (r *Runner) runJoin(node models.Node, inputs []*common.DataSet, inputSchema
 // edges into a union node UNLESS the sole upstream is a dynamic-expansion
 // node) — so a single input at runtime is a legitimate "identity union",
 // not a validation gap slipping through.
-func (r *Runner) runUnion(node models.Node, inputs []*common.DataSet) (*common.DataSet, error) {
+func (r *Runner) runUnion(node models.Node, inputs []*common.DataSet, schemas []columnSchema) (nodeExecutionResult, error) {
 	if len(inputs) == 1 {
 		result := inputs[0]
 		if result == nil {
@@ -661,16 +636,16 @@ func (r *Runner) runUnion(node models.Node, inputs []*common.DataSet) (*common.D
 		}
 		r.log(node.ID, models.LogLevelInfo, "union: single input (identity union — see #31, e.g. .collect(mode=\"union\") over a single .expand() node) — passing through %d rows (%d columns) unchanged",
 			len(result.Rows), len(result.Columns))
-		return result, nil
+		return nodeExecutionResult{output: result, outputSchema: schemas[0]}, nil
 	}
 
 	result, err := UnionDatasets(inputs)
 	if err != nil {
-		return nil, fmt.Errorf("union node: %w", err)
+		return nodeExecutionResult{}, fmt.Errorf("union node: %w", err)
 	}
 	r.log(node.ID, models.LogLevelInfo, "union: combined %d input dataset(s) into %d rows (%d columns)",
 		len(inputs), len(result.Rows), len(result.Columns))
-	return result, nil
+	return nodeExecutionResult{output: result, outputSchema: unionSchema(result.Columns, inputs, schemas)}, nil
 }
 
 // runDatasetMap applies a dataset_map node's referenced function to every
@@ -678,8 +653,8 @@ func (r *Runner) runUnion(node models.Node, inputs []*common.DataSet) (*common.D
 // (engine/partition_transform.go) for the exact config shape, the current
 // brokoli-sdk gap it works around, and why this is whole-dataset (not
 // per-partition) execution.
-func (r *Runner) runDatasetMap(node models.Node, input *common.DataSet) (*common.DataSet, error) {
-	return r.runPartitionTransform(node, input, "dataset_map")
+func (r *Runner) runDatasetMap(ctx context.Context, node models.Node, input *common.DataSet) (*common.DataSet, error) {
+	return r.runPartitionTransform(ctx, node, input, "dataset_map")
 }
 
 // runDatasetFilter applies a dataset_filter node's referenced predicate to
@@ -687,24 +662,18 @@ func (r *Runner) runDatasetMap(node models.Node, input *common.DataSet) (*common
 // (engine/partition_transform.go) for the exact config shape, the current
 // brokoli-sdk gap it works around, and why this is whole-dataset (not
 // per-partition) execution.
-func (r *Runner) runDatasetFilter(node models.Node, input *common.DataSet) (*common.DataSet, error) {
-	return r.runPartitionTransform(node, input, "dataset_filter")
+func (r *Runner) runDatasetFilter(ctx context.Context, node models.Node, input *common.DataSet) (*common.DataSet, error) {
+	return r.runPartitionTransform(ctx, node, input, "dataset_filter")
 }
 
-func (r *Runner) runPartitionTransform(node models.Node, input *common.DataSet, kind string) (*common.DataSet, error) {
+func (r *Runner) runPartitionTransform(ctx context.Context, node models.Node, input *common.DataSet, kind string) (*common.DataSet, error) {
 	var runParams map[string]string
 	if r.varCtx != nil {
 		runParams = r.varCtx.Params
 	}
 
-	result, fnName, stderr, err := ExecutePartitionTransform(node.Config, input, runParams, r.parameters, kind)
-	if stderr != "" {
-		for _, line := range splitLines(stderr) {
-			if line != "" {
-				r.log(node.ID, models.LogLevelWarning, "python: %s", line)
-			}
-		}
-	}
+	result, fnName, stderr, err := ExecutePartitionTransform(ctx, node.Config, input, runParams, r.parameters, kind)
+	r.logStderr(node.ID, "python", stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -737,6 +706,27 @@ func parseNodeTransformRules(node models.Node) ([]TransformRule, error) {
 		return nil, fmt.Errorf("parse transform rules: %w", err)
 	}
 	return rules, nil
+}
+
+// nodeTransformRules returns the rules of a node that does its work with them:
+// those of a transform, and the one that a dedicated relational node is.
+func nodeTransformRules(node models.Node) ([]TransformRule, error) {
+	if node.Type == models.NodeTypeTransform {
+		return parseNodeTransformRules(node)
+	}
+	config, err := json.Marshal(node.Config)
+	if err != nil {
+		return nil, fmt.Errorf("marshal %s config: %w", node.Type, err)
+	}
+	var rule TransformRule
+	if err := json.Unmarshal(config, &rule); err != nil {
+		return nil, fmt.Errorf("parse %s config: %w", node.Type, err)
+	}
+	rule.Type = string(node.Type)
+	if node.Type == models.NodeTypeFilter {
+		rule.Type = "filter_native"
+	}
+	return []TransformRule{rule}, nil
 }
 
 func (r *Runner) runTransform(node models.Node, input *common.DataSet, inputSchema columnSchema) (nodeExecutionResult, error) {
@@ -825,147 +815,24 @@ func (r *Runner) runTransform(node models.Node, input *common.DataSet, inputSche
 // runNativeOperator executes a dedicated relational node without passing
 // through a language runtime. The evaluator is shared with legacy transform
 // rules, but the node type makes planning and capability negotiation explicit.
-func (r *Runner) runNativeOperator(node models.Node, input *common.DataSet, inputSchema columnSchema, operator string) (nodeExecutionResult, error) {
+func (r *Runner) runNativeOperator(node models.Node, input *common.DataSet, inputSchema columnSchema) (nodeExecutionResult, error) {
 	if input == nil {
-		return nodeExecutionResult{}, fmt.Errorf("%s node requires input data", operator)
+		return nodeExecutionResult{}, fmt.Errorf("%s node requires input data", node.Type)
 	}
-	ruleJSON, err := json.Marshal(node.Config)
+	rules, err := nodeTransformRules(node)
 	if err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("marshal %s config: %w", operator, err)
-	}
-	var rule TransformRule
-	if err := json.Unmarshal(ruleJSON, &rule); err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("parse %s config: %w", operator, err)
-	}
-	rule.Type = operator
-	if operator == "filter" {
-		rule.Type = "filter_native"
+		return nodeExecutionResult{}, err
 	}
 	clone := &common.DataSet{Columns: append([]string(nil), input.Columns...), Rows: make([]common.DataRow, len(input.Rows))}
 	for i, row := range input.Rows {
 		clone.Rows[i] = make(common.DataRow, len(row))
 		maps.Copy(clone.Rows[i], row)
 	}
-	if err := ApplyTransforms([]TransformRule{rule}, clone); err != nil {
-		return nodeExecutionResult{}, fmt.Errorf("%s operator: %w", operator, err)
+	if err := ApplyTransforms(rules, clone); err != nil {
+		return nodeExecutionResult{}, fmt.Errorf("%s operator: %w", node.Type, err)
 	}
-	r.log(node.ID, models.LogLevelInfo, "Native %s: %d rows, %d -> %d columns", operator, len(clone.Rows), len(input.Columns), len(clone.Columns))
-	return nodeExecutionResult{output: clone, outputSchema: applyRuleToSchema(rule, inputSchema)}, nil
-}
-
-func (r *Runner) runQualityCheck(node models.Node, input *common.DataSet) (*common.DataSet, error) {
-	if input == nil {
-		return nil, fmt.Errorf("quality_check node requires input data")
-	}
-
-	// Parse checks from node config
-	checksRaw, _ := node.Config["rules"]
-	if checksRaw == nil {
-		checksRaw, _ = node.Config["checks"]
-	}
-	checksJSON, err := json.Marshal(checksRaw)
-	if err != nil {
-		return nil, fmt.Errorf("marshal checks config: %w", err)
-	}
-
-	var checks []quality.Check
-	if err := json.Unmarshal(checksJSON, &checks); err != nil {
-		return nil, fmt.Errorf("parse checks config: %w", err)
-	}
-
-	// Apply default on_failure from node config
-	defaultOnFailure, _ := node.Config["on_failure"].(string)
-	if defaultOnFailure == "" {
-		defaultOnFailure = "warn"
-	}
-	for i := range checks {
-		if checks[i].OnFailure == "" {
-			checks[i].OnFailure = defaultOnFailure
-		}
-	}
-
-	// Log input data context first — helps debugging when checks fail
-	r.log(node.ID, models.LogLevelInfo, "Input: %d rows, %d columns: [%s]",
-		len(input.Rows), len(input.Columns), truncateList(input.Columns, 10))
-	if len(input.Rows) > 0 && len(input.Rows) <= 3 {
-		// Show full rows if very small dataset (likely a parsing issue)
-		for i, row := range input.Rows {
-			keys := make([]string, 0, len(row))
-			for k := range row {
-				keys = append(keys, k)
-			}
-			r.log(node.ID, models.LogLevelInfo, "  Row %d keys: [%s]", i+1, truncateList(keys, 8))
-		}
-	} else if len(input.Rows) > 0 {
-		// Show sample of first row
-		row := input.Rows[0]
-		var sample strings.Builder
-		count := 0
-		for k, v := range row {
-			if count >= 4 {
-				sample.WriteString(", ...")
-				break
-			}
-			if count > 0 {
-				sample.WriteString(", ")
-			}
-			vs := fmt.Sprintf("%v", v)
-			if len(vs) > 40 {
-				vs = vs[:40] + "..."
-			}
-			fmt.Fprintf(&sample, "%s=%s", k, vs)
-			count++
-		}
-		r.log(node.ID, models.LogLevelInfo, "  Sample row: {%s}", sample.String())
-	}
-
-	checker := quality.NewChecker()
-	result, err := checker.Run(checks, input)
-	if err != nil {
-		return nil, err
-	}
-
-	// Log each check result with actionable details
-	passCount := 0
-	failCount := 0
-	for i, cr := range result.Results {
-		check := cr.Check
-		if cr.Passed {
-			passCount++
-			r.log(node.ID, models.LogLevelInfo, "Check %d/%d PASS: %s(%s)",
-				i+1, len(result.Results), check.Rule, check.Column)
-		} else {
-			failCount++
-			r.log(node.ID, models.LogLevelWarning, "Check %d/%d FAIL: %s(%s) [%s] — %s",
-				i+1, len(result.Results), check.Rule, check.Column, check.OnFailure, cr.Message)
-			// Show which column is missing if not_null fails
-			if check.Rule == "not_null" || check.Rule == "unique" {
-				found := slices.Contains(input.Columns, check.Column)
-				if !found {
-					r.log(node.ID, models.LogLevelWarning, "  Column %q not found in data. Available columns: [%s]",
-						check.Column, truncateList(input.Columns, 15))
-				}
-			}
-			if check.Rule == "row_count" {
-				r.log(node.ID, models.LogLevelWarning, "  Actual row count: %d", len(input.Rows))
-			}
-		}
-	}
-
-	r.log(node.ID, models.LogLevelInfo, "Quality summary: %d passed, %d failed out of %d checks on %d rows",
-		passCount, failCount, len(result.Results), len(input.Rows))
-
-	if blocking := result.Blocking(); len(blocking) > 0 {
-		var errMsg strings.Builder
-		fmt.Fprintf(&errMsg, "quality check failed: %d/%d checks failed on %d rows", len(blocking), len(result.Results), len(input.Rows))
-		for _, cr := range blocking {
-			fmt.Fprintf(&errMsg, "\n  FAIL: %s(%s): %s", cr.Check.Rule, cr.Check.Column, cr.Message)
-		}
-		return nil, errors.New(errMsg.String())
-	}
-
-	// Pass data through
-	return input, nil
+	r.log(node.ID, models.LogLevelInfo, "Native %s: %d rows, %d -> %d columns", node.Type, len(clone.Rows), len(input.Columns), len(clone.Columns))
+	return nodeExecutionResult{output: clone, outputSchema: applyRulesToSchema(rules, inputSchema)}, nil
 }
 
 // contractEvidenceSink turns one contract finding into a run log line.
@@ -992,22 +859,33 @@ func (r *Runner) contractSummaryLine(node models.Node, summary actuallyfine.Summ
 		summary.Total, summary.Cleared, summary.Warnings, summary.Quarantined, summary.Breached, summary.Halted)
 }
 
-func (r *Runner) runContractGate(node models.Node, input *common.DataSet) (*common.DataSet, error) {
+// contractOf returns the contract of a contract_gate node.
+func contractOf(node models.Node) (contract.Contract, error) {
 	raw, ok := node.Config["contract"]
 	if !ok {
-		return nil, fmt.Errorf("contract_gate node requires contract config")
+		return contract.Contract{}, errors.New("contract_gate node requires contract config")
 	}
 	c, err := contractgate.DecodeContract(raw)
 	if err != nil {
-		return nil, fmt.Errorf("decode contract_gate contract: %w", err)
+		return contract.Contract{}, fmt.Errorf("decode contract_gate contract: %w", err)
+	}
+	return c, nil
+}
+
+// runContractGate passes on the rows that the contract clears. It changes no
+// value, so the columns keep their types.
+func (r *Runner) runContractGate(node models.Node, input *common.DataSet, schema columnSchema) (nodeExecutionResult, error) {
+	c, err := contractOf(node)
+	if err != nil {
+		return nodeExecutionResult{}, err
 	}
 	evidence := r.contractEvidenceSink(node)
 	output, summary, err := contractgate.Run(r.ctx, c, input, evidence)
 	r.contractSummaryLine(node, summary)
 	if err != nil {
-		return nil, err
+		return nodeExecutionResult{}, err
 	}
-	return output, nil
+	return nodeExecutionResult{output: output, outputSchema: schema}, nil
 }
 
 func (r *Runner) runSQLGenerate(node models.Node, input *common.DataSet) (*common.DataSet, error) {
@@ -1125,7 +1003,7 @@ func sinkFileSQLConfig(node models.Node) SQLGenConfig {
 	cfg := SQLGenConfig{
 		Dialect:     getStr(node.Config, "dialect"),
 		Table:       getStr(node.Config, "table"),
-		CreateTable: configBool(node.Config["create_table"]),
+		CreateTable: boolConfig(node.Config["create_table"]),
 	}
 	if bs, ok := node.Config["batch_size"].(float64); ok {
 		cfg.BatchSize = int(bs)
@@ -1194,7 +1072,7 @@ func (r *Runner) runSinkFile(ctx context.Context, node models.Node, input *commo
 
 	switch format {
 	case "csv":
-		content, err = r.marshalCSV(input)
+		content = marshalCSV(input)
 	case "sql":
 		// A sql_generate node hands its rendered script down in a single
 		// cell; write that through untouched.
@@ -1270,26 +1148,6 @@ func (r *Runner) runSinkFile(ctx context.Context, node models.Node, input *commo
 	return nil, nil
 }
 
-func (r *Runner) marshalCSV(ds *common.DataSet) ([]byte, error) {
-	var buf strings.Builder
-	w := csv.NewWriter(&buf)
-
-	// Header
-	if err := w.Write(ds.Columns); err != nil {
-		return nil, err
-	}
-
-	// Rows
-	for _, row := range ds.Rows {
-		if err := w.Write(csvRecordFor(row, ds.Columns)); err != nil {
-			return nil, err
-		}
-	}
-
-	w.Flush()
-	return []byte(buf.String()), w.Error()
-}
-
 // runSinkDB writes under ctx, the attempt's context: when the attempt
 // times out or the run is cancelled, the write is cancelled with it. It
 // used to write under the run's context or a background one, so a write
@@ -1337,23 +1195,15 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 	if err := refuseNativeDatabase(uri, "writes"); err != nil {
 		return nil, fmt.Errorf("sink_db: %w", err)
 	}
-	// ADR-027's resume carve-out, surfaced in the run at risk rather than
-	// only in the ADR. ClickHouse has no transactions, so the failed
-	// attempt this run resumes from may have durably committed some of its
-	// batches -- re-running the append writes them again. The operator
-	// reading this run's log is exactly the person who needs to know.
-	if dialectForURI(uri) == "clickhouse" && r.run != nil && r.run.ResumedFromRunID != "" {
-		r.log(node.ID, models.LogLevelWarning,
-			"This resumed run re-runs a ClickHouse write. Batches the failed attempt already committed "+
-				"are still in the table (ClickHouse has no transaction to roll them back), so an append can "+
-				"duplicate rows. Use overwrite for idempotent re-runs, or deduplicate downstream "+
-				"(e.g. a ReplacingMergeTree table)")
-	}
+	r.warnOfRepeatedAppend(node.ID, uri)
 
 	// Path 1 (kept for back-compat): an upstream sql_generate node already
 	// produced ready-to-run SQL in a single sql_output row.
 	if len(input.Rows) == 1 {
 		if s, ok := input.Rows[0]["sql_output"].(string); ok && s != "" {
+			if bulkOnly(dialectForURI(uri)) {
+				return nil, errors.New("sink_db: Oracle does not run the SQL of a sql_generate node; give the sink the rows and a table instead")
+			}
 			// Author-written (#667): a person wrote this SQL in a
 			// sql_generate node and that node forwarded it here.
 			r.recordExecutedSQL(node.ID, attempt, s)
@@ -1364,21 +1214,9 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 	// Path 2: generate INSERT/UPSERT/overwrite SQL from table + mode + the
 	// input rows, so sink_db writes a dataset on its own — no sql_generate
 	// node required (brokoli-sdk#12).
-	table, _ := node.Config["table"].(string)
-	if table == "" {
+	_, cfg := sinkWriteConfig(node)
+	if cfg.Table == "" {
 		return nil, fmt.Errorf("sink_db requires a 'table' (or input from a sql_generate node providing sql_output)")
-	}
-	mode, _ := node.Config["mode"].(string)
-	tableEngine, _ := node.Config["table_engine"].(string)
-	cfg := SQLGenConfig{
-		Dialect:     dialectForURI(uri),
-		Table:       table,
-		Mode:        mode,
-		KeyColumns:  configStringSlice(node.Config["key_columns"]),
-		DedupPolicy: getStr(node.Config, "dedup_policy"),
-		CreateTable: configBool(node.Config["create_table"]),
-		Truncate:    configBool(node.Config["truncate"]),
-		TableEngine: tableEngine,
 	}
 	if len(input.Rows) == 0 {
 		if err := r.writeNoRows(ctx, node.ID, uri, cfg); err != nil {
@@ -1386,45 +1224,24 @@ func (r *Runner) runSinkDB(ctx context.Context, node models.Node, input *common.
 		}
 		return nil, nil
 	}
-	// #363: create the table from the columns' real types where an upstream
-	// could report them, rather than from a sample of the values. Per
-	// column -- anything the schema does not describe still falls back to
-	// inference, which is what every sink did before.
-	if cfg.CreateTable && inputSchema.anyKnown(input.Columns) {
-		cfg.ColumnTypes = inputSchema
-		r.log(node.ID, models.LogLevelInfo,
-			"Creating %s from %d of %d column types carried from upstream; the rest are inferred from values",
-			table, inputSchema.countKnown(input.Columns), len(input.Columns))
-	} else if cfg.CreateTable {
-		r.log(node.ID, models.LogLevelWarning,
-			"No column types reached this sink, so %s will be created from sampled values -- "+
-				"widths and precision may not match the source", table)
+	if canBulkWrite(cfg) {
+		// Appends and overwrites go through the dialect's bulk path where one
+		// exists -- Postgres COPY (measured at 3.3x on 25k rows, see
+		// copy_postgres.go), MySQL LOAD DATA LOCAL INFILE (see bulk_mysql.go)
+		// -- which carries the rows as data instead of rendering them into
+		// megabytes of SQL text for the server to parse back.
+		affected, err := r.bulkSink(ctx, node.ID, uri, cfg, input.Columns, inputSchema, attempt, func() (DatasetBatchReader, io.Closer, error) {
+			return &wholeDataset{ds: input}, io.NopCloser(nil), nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		r.log(node.ID, models.LogLevelInfo, "Bulk-loaded %d rows into %s", affected, cfg.Table)
+		return nil, nil
 	}
+	cfg = r.createWithCarriedTypes(node.ID, cfg, input.Columns, inputSchema)
 	if err := r.checkMySQLUpsertKey(ctx, node.ID, uri, cfg); err != nil {
 		return nil, fmt.Errorf("sink_db: %w", err)
-	}
-	// #376: a table that has to be created no longer costs the fast path.
-	// The DDL moves into the writer's own transaction instead of being
-	// rendered into the same SQL string as the rows, which used to pin the
-	// whole write to the statement path over one statement.
-	cfg, err := bulkCreateReady(cfg, input)
-	if err != nil {
-		return nil, fmt.Errorf("sink_db: %w", err)
-	}
-
-	// Appends and overwrites go through the dialect's bulk path where one
-	// exists -- Postgres COPY (measured at 3.3x on 25k rows, see
-	// copy_postgres.go), MySQL LOAD DATA LOCAL INFILE (see bulk_mysql.go)
-	// -- which carries the rows as data instead of rendering them into
-	// megabytes of SQL text for the server to parse back.
-	if w, ok := bulkWriterFor(cfg); ok {
-		r.recordBulkWrite(node.ID, attempt, cfg.Dialect, cfg.Table)
-		affected, err := bulkWriteRowsContext(ctx, w, uri, cfg, input)
-		if err != nil {
-			return nil, fmt.Errorf("bulk write to %s: %w", table, err)
-		}
-		r.log(node.ID, models.LogLevelInfo, "Bulk-loaded %d rows into %s", affected, table)
-		return nil, nil
 	}
 
 	cfg.BinaryColumns = binaryColumnsOf(ctx, uri, cfg, input)
@@ -1476,11 +1293,6 @@ func configStringSlice(v any) []string {
 func sinkMode(node models.Node) string {
 	m, _ := node.Config["mode"].(string)
 	return m
-}
-
-func configBool(v any) bool {
-	b, _ := v.(bool)
-	return b
 }
 
 // ── Sink API ────────────────────────────────────────────────
@@ -1686,509 +1498,6 @@ func (r *Runner) runSinkAPI(ctx context.Context, node models.Node, input *common
 	}
 	r.log(node.ID, models.LogLevelInfo, "API sink complete: %d rows sent in %d batches to %s", totalSent, batches, cfg.url)
 	return nil, nil
-}
-
-// migrateURI is the database at one side of a migrate node, "source" or
-// "dest": the connection it names, or else the URI written in it.
-func (r *Runner) migrateURI(node models.Node, side string, as models.NodeType) (string, error) {
-	uri := getStr(node.Config, side+"_uri")
-	connID := getStr(node.Config, side+"_conn_id")
-	if connID == "" || r.connResolver == nil {
-		return uri, nil
-	}
-	resolved, err := r.connResolver.ResolveScoped(map[string]any{"conn_id": connID}, as, r.credScope(node.ID))
-	if err != nil {
-		return "", err
-	}
-	if u, ok := resolved["uri"].(string); ok {
-		uri = u
-	}
-	return uri, nil
-}
-
-// ── DB-to-DB Migration ──────────────────────────────────────
-
-func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt int) (result *common.DataSet, retErr error) {
-	sourceURI, err := r.migrateURI(node, "source", models.NodeTypeSourceDB)
-	if err != nil {
-		return nil, fmt.Errorf("source: %w", err)
-	}
-	destURI, err := r.migrateURI(node, "dest", models.NodeTypeSinkDB)
-	if err != nil {
-		return nil, fmt.Errorf("destination: %w", err)
-	}
-
-	sourceQuery, _ := node.Config["source_query"].(string)
-	destTable, _ := node.Config["dest_table"].(string)
-	dialect, _ := node.Config["dialect"].(string)
-	mode, _ := node.Config["mode"].(string)
-	keyColumns := configStringSlice(node.Config["key_columns"])
-	if dialect == "" && destURI != "" {
-		dialect = dialectForURI(destURI)
-	}
-
-	// Soft delete: a full-refresh sync that, instead of dropping rows that
-	// have left the source, keeps them and stamps __brokoli_deleted_at. It
-	// loads the source as an UPSERT (so present rows merge and nothing is
-	// truncated), clears the stamp on rows that are back, and after the load
-	// marks the rows whose key is no longer in the source. It needs a key to
-	// tell rows apart, and the whole source each run to know what is gone, so
-	// it is full-refresh only; incremental (which reads only new rows) cannot
-	// see deletions and is refused.
-	softDelete := strings.EqualFold(strings.TrimSpace(getStr(node.Config, "delete_policy")), "soft_delete")
-	if softDelete {
-		if len(keyColumns) == 0 {
-			return nil, fmt.Errorf("migrate: soft delete needs key_columns to tell rows apart")
-		}
-		if boolConfig(node.Config["incremental"]) {
-			return nil, fmt.Errorf("migrate: soft delete needs the whole source each run to see deletions, so it cannot be used with an incremental cursor")
-		}
-		mode = ModeUpsert
-	}
-
-	// CDC writes its first copy and every change with an upsert, whatever the
-	// mode. A destination without one is refused below, before the capture
-	// creates a replication slot that would hold the source's log.
-	if boolConfig(node.Config["cdc"]) {
-		mode = ModeUpsert
-	}
-
-	if sourceURI == "" || sourceQuery == "" {
-		return nil, fmt.Errorf("migrate node requires source connection (source_conn_id or source_uri) and 'source_query'")
-	}
-	if destURI == "" || destTable == "" {
-		return nil, fmt.Errorf("migrate node requires dest connection (dest_conn_id or dest_uri) and 'dest_table'")
-	}
-	if err := RefuseUnearnedWrite(destURI, mode); err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
-	if dialect == "" {
-		dialect = "generic"
-	}
-
-	chunkSize := 5000
-	if cs := intConfig(node.Config["chunk_size"]); cs > 0 {
-		chunkSize = cs
-	}
-	createTable, _ := node.Config["create_table"].(bool)
-
-	// Log-based CDC: the near-real-time capture tier. It reads the source's
-	// change log from a stored position instead of re-querying the table, and
-	// its apply handles deletes, so it is a distinct run path. The first run
-	// snapshots through the ordinary migrate below (via a snapshot node), so
-	// this branch owns every later run and the position bookkeeping.
-	if boolConfig(node.Config["cdc"]) {
-		return r.runCDCMigrate(ctx, node, sourceURI, destURI, destTable, keyColumns, softDelete, attempt)
-	}
-
-	// Cursor-incremental read: filter the source to rows past the
-	// high-water mark of the last run, and advance that mark once this run
-	// has written. The write-back happens in a defer so it runs after any
-	// of the copy paths below, and only when they succeeded.
-	if boolConfig(node.Config["incremental"]) {
-		if cursorCol := getStr(node.Config, "cursor_column"); cursorCol != "" {
-			filtered, save, err := r.prepareIncrementalMigrate(ctx, node, sourceURI, sourceQuery, cursorCol)
-			if err != nil {
-				return nil, fmt.Errorf("migrate incremental: %w", err)
-			}
-			sourceQuery = filtered
-			defer func() {
-				if retErr == nil && save != nil {
-					save()
-				}
-			}()
-		}
-	}
-
-	redactedSourceURI := redactURI(sourceURI)
-	r.log(node.ID, models.LogLevelInfo, "Migration: %s → %s.%s (chunk size: %d)", redactedSourceURI[:min(40, len(redactedSourceURI))], destTable, dialect, chunkSize)
-
-	// Read all from source (for now — chunked read requires LIMIT/OFFSET rewriting)
-	r.log(node.ID, models.LogLevelInfo, "Reading from source...")
-	sourceQuery, sourceArgs, err := r.bindNodeSQL(ctx, sourceURI, sourceQuery)
-	if err != nil {
-		return nil, fmt.Errorf("source query: %w", err)
-	}
-	if partitionArgs, ok := node.Config["_partition_args"].([]any); ok {
-		sourceArgs = partitionArgs
-	}
-	r.recordExecutedSQL(node.ID, attempt, sourceQuery)
-	writeCfg := SQLGenConfig{
-		Dialect: dialect, Table: destTable, BatchSize: chunkSize, Mode: mode, KeyColumns: keyColumns,
-		Partitioned: boolConfig(node.Config["_partition_disjoint"]),
-		DedupPolicy: getStr(node.Config, "dedup_policy"),
-	}
-	// replay: the bulk write failed on a row, and the node wants the others.
-	replay := false
-	if !softDelete && !createTable {
-		summary, err := r.migrateUnread(ctx, node.ID, sourceURI, sourceQuery, sourceArgs, destURI, writeCfg)
-		if err == nil && summary != nil {
-			return summary, nil
-		}
-		if replay = r.replaysRows(node, destTable, err); err != nil && !replay {
-			return nil, bulkMigrateError(err, destTable, keyColumns)
-		}
-	}
-	sourceDS, err := QueryDatabaseContext(ctx, sourceURI, sourceQuery, sourceArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("source query: %w", err)
-	}
-	r.log(node.ID, models.LogLevelInfo, "Source: %d rows, %d columns", len(sourceDS.Rows), len(sourceDS.Columns))
-
-	// Soft delete: add the tombstone column to the rows being written, set to
-	// NULL, so a row that is back in the source is un-deleted when it merges.
-	// The rows that have actually left the source are found with a sentinel
-	// (markSoftDeletePending / finalizeSoftDeletes) around the load, with no
-	// key list to carry.
-	if softDelete {
-		addDeletedAtColumn(sourceDS)
-	}
-
-	if err := r.checkMySQLUpsertKey(ctx, node.ID, destURI, SQLGenConfig{
-		Dialect: dialect, Table: destTable, Mode: mode, KeyColumns: keyColumns, CreateTable: createTable,
-	}); err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
-
-	// #360: create the destination from the source's REAL column types
-	// rather than from a sample of its values. The source is already asked
-	// this question for pushdown; here the answer is kept. Falls back to
-	// value inference when the source cannot report types (a file source
-	// never could), which is what every migration did before.
-	//
-	// #376: the DDL is rendered here but no longer executed here. It is
-	// handed to the write path, which runs it inside the bulk writer's own
-	// transaction when a writer takes the load -- so creating the table
-	// stops costing the fast path, and on Postgres a failed load still
-	// rolls the creation back. Where no writer takes it, it is executed on
-	// its own below, exactly as before.
-	typedDDL := ""
-	if createTable {
-		srcTypes, _, haveTypes := sourceColumnTypes(ctx, sourceURI, sourceQuery, sourceArgs...)
-		// The soft-delete tombstone is injected into the rows, not read from the
-		// source, so the type reader never saw it. Give it a canonical type so a
-		// typed destination DDL can create it (a nullable timestamp; the markers
-		// are written as timestamp-literal strings, valid in such a column).
-		if softDelete && haveTypes && srcTypes != nil {
-			srcTypes[deletedAtColumn] = dbdialect.ColumnType{Class: dbdialect.TypeTimestamp, Nullable: true}
-		}
-		// Reconcile an existing destination before writing: add the columns
-		// the source has gained, and make sure an upsert has a unique key to
-		// merge on. A destination that is not there yet is a no-op here and
-		// is created by the DDL below.
-		inferred := inferTypes(sourceDS.Columns, sourceDS.Rows)
-		ignoredCols, rerr := r.reconcileDestSchema(ctx, node, destURI, getDialect(dialect), destTable, sourceDS.Columns, srcTypes, inferred, mode, keyColumns)
-		if rerr != nil {
-			return nil, fmt.Errorf("migrate: %w", rerr)
-		}
-		// "ignore" drift policy: the destination keeps its shape, so drop the
-		// source columns it does not have from the rows before they are written.
-		if len(ignoredCols) > 0 {
-			dropColumnsFromDataSet(sourceDS, ignoredCols)
-			delete(srcTypes, "")
-			for _, c := range ignoredCols {
-				delete(srcTypes, c)
-			}
-		}
-		if haveTypes && rendersColumnTypes(dialect) {
-			tableEngine, _ := node.Config["table_engine"].(string)
-			// Create the table with a key when the write upserts, so the
-			// merge has a PRIMARY KEY to conflict on.
-			var ddlKeys []string
-			if strings.EqualFold(mode, ModeUpsert) {
-				ddlKeys = keyColumns
-			}
-			ddl, err := createTableFromSourceTypes(dialect, tableEngine, destTable, sourceDS.Columns, srcTypes, ddlKeys)
-			if err != nil {
-				return nil, fmt.Errorf("migrate: %w", err)
-			}
-			typedDDL = ddl
-		} else {
-			r.log(node.ID, models.LogLevelWarning,
-				"%s is created with column types inferred from the values: the source's own types cannot be carried to %s, "+
-					"so widths and precision may not match", destTable, dialect)
-		}
-	}
-
-	// Soft delete, phase 1: before the load, stamp every currently-live row
-	// with the sentinel. The upsert below clears it on the rows that are in
-	// the source; whatever still carries the sentinel afterwards is a row that
-	// left the source. A no-op on the first run (the table is not there yet).
-	if softDelete {
-		if derr := r.markSoftDeletePending(ctx, destURI, getDialect(dialect), destTable); derr != nil {
-			return nil, fmt.Errorf("migrate: %w", derr)
-		}
-	}
-
-	// One config for the whole migration, so the write path is chosen once
-	// with full information rather than per chunk.
-	//
-	// A rendered DDL supersedes the flag: the statement path must not emit
-	// CREATE TABLE a second time.
-	writeCfg.CreateTable = createTable && typedDDL == ""
-	writeCfg.CreateDDL = typedDDL
-	if len(sourceDS.Rows) > 0 { // only rows tell what types to infer
-		if writeCfg, err = bulkCreateReady(writeCfg, sourceDS); err != nil {
-			return nil, fmt.Errorf("migrate: %w", err)
-		}
-	}
-
-	// #376: a migration is a bulk load, and used to be the one write path
-	// that never said so -- it rendered every row as SQL text even when the
-	// destination had COPY or LOAD DATA. Appends and overwrites now go
-	// through the same writer sink_db uses. Upsert has no bulk protocol and
-	// keeps the chunked statement path below.
-	if w, ok := bulkWriterFor(writeCfg); ok && !replay {
-		sent := 0
-		chunkNum := 0
-		next := func() (*common.DataSet, error) {
-			if ctx.Err() != nil {
-				return nil, fmt.Errorf("cancelled at chunk %d", chunkNum+1)
-			}
-			if sent >= len(sourceDS.Rows) {
-				return nil, io.EOF
-			}
-			end := min(sent+chunkSize, len(sourceDS.Rows))
-			chunk := &common.DataSet{Columns: sourceDS.Columns, Rows: sourceDS.Rows[sent:end]}
-			sent = end
-			chunkNum++
-			r.log(node.ID, models.LogLevelInfo, "Chunk %d/%d: %d rows handed to the bulk writer (%d total)",
-				chunkNum, totalChunksFor(len(sourceDS.Rows), chunkSize), len(chunk.Rows), sent)
-			return chunk, nil
-		}
-		affected, err := w(ctx, destURI, writeCfg, sourceDS.Columns, next)
-		if err == nil {
-			if writeCfg.CreateDDL != "" {
-				r.log(node.ID, models.LogLevelInfo, "Created %s from the source's column types, unless it was there", destTable)
-			}
-			r.log(node.ID, models.LogLevelInfo,
-				"Migration complete: %d rows migrated to %s in %d chunks (bulk)", affected, destTable, chunkNum)
-			if softDelete {
-				if derr := r.finalizeSoftDeletes(ctx, destURI, getDialect(dialect), destTable, node); derr != nil {
-					return nil, fmt.Errorf("migrate: %w", derr)
-				}
-			}
-			return migrateSummary(int(affected), destTable, chunkNum), nil
-		}
-		if !r.replaysRows(node, destTable, err) {
-			return nil, bulkMigrateError(err, destTable, keyColumns)
-		}
-		// fall through to the statement path, which routes rejects
-	}
-
-	// No bulk writer for this destination: the table is created on its own,
-	// before the chunked statement path. Its types come from the source or from
-	// all of the rows, since a later chunk may have what the first does not.
-	if writeCfg.CreateTable && len(sourceDS.Rows) > 0 {
-		if writeCfg.CreateDDL, err = createTableDDL(getDialect(dialect), writeCfg, sourceDS); err != nil {
-			return nil, fmt.Errorf("migrate: %w", err)
-		}
-	}
-	if writeCfg.CreateDDL != "" {
-		if err := writeCfg.validateIdentifiers(sourceDS.Columns); err != nil {
-			return nil, fmt.Errorf("migrate: %w", err)
-		}
-		if _, err := ExecuteSQLContext(ctx, destURI, writeCfg.CreateDDL); err != nil {
-			return nil, fmt.Errorf("migrate: create %s: %w", destTable, err)
-		}
-		r.log(node.ID, models.LogLevelInfo, "Created %s, unless it was there", destTable)
-	}
-
-	// The first chunk of an overwrite clears the table, so a source without
-	// rows needs the clear on its own. The bulk writers do it by themselves.
-	if len(sourceDS.Rows) == 0 && overwrites(mode) {
-		if err := r.writeNoRows(ctx, node.ID, destURI, writeCfg); err != nil {
-			return nil, fmt.Errorf("migrate: %w", err)
-		}
-	}
-
-	// Process in chunks
-	totalMigrated := 0
-	totalRejected := 0
-	totalChunks := (len(sourceDS.Rows) + chunkSize - 1) / chunkSize
-	binaryColumns := binaryColumnsOf(ctx, destURI, writeCfg, sourceDS)
-
-	for i := 0; i < len(sourceDS.Rows); i += chunkSize {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("cancelled at chunk %d", (i/chunkSize)+1)
-		}
-
-		end := min(i+chunkSize, len(sourceDS.Rows))
-
-		chunk := &common.DataSet{
-			Columns: sourceDS.Columns,
-			Rows:    sourceDS.Rows[i:end],
-		}
-
-		chunkNum := (i / chunkSize) + 1
-		// Overwrite clears the table exactly once — the first chunk does the
-		// DELETE; later chunks append, or they would wipe the rows the
-		// earlier chunks just wrote. Upsert and append apply to every chunk.
-		chunkMode := mode
-		if i > 0 && overwrites(mode) {
-			chunkMode = ModeAppend
-		}
-		cfg := SQLGenConfig{
-			Dialect:     dialect,
-			Table:       destTable,
-			BatchSize:   chunkSize,
-			Mode:        chunkMode,
-			KeyColumns:  keyColumns,
-			DedupPolicy: getStr(node.Config, "dedup_policy"),
-
-			BinaryColumns: binaryColumns,
-		}
-
-		// Bad-row routing: a managed sync keeps the rows the destination
-		// accepts and quarantines the ones it rejects, rather than failing
-		// the whole run on one poison row. Only on the failure path does
-		// this leave the batch speed of a clean chunk.
-		if rejectRoutingEnabled(node) {
-			written, rejected, werr := r.writeChunkWithRejects(ctx, node.ID, destURI, cfg, chunk, rejectsTableName(destTable))
-			if werr != nil {
-				return nil, humanizeOr(werr, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, fmt.Sprintf("execute chunk %d", chunkNum))
-			}
-			totalMigrated += written
-			totalRejected += rejected
-			if rejected > 0 {
-				r.log(node.ID, models.LogLevelWarning, "Chunk %d/%d: %d rows written, %d rejected to %s (%d written total)",
-					chunkNum, totalChunks, written, rejected, rejectsTableName(destTable), totalMigrated)
-			} else {
-				r.log(node.ID, models.LogLevelInfo, "Chunk %d/%d: %d rows written (%d total)", chunkNum, totalChunks, written, totalMigrated)
-			}
-			continue
-		}
-
-		sql, err := GenerateSQL(cfg, chunk)
-		if err != nil {
-			return nil, fmt.Errorf("generate SQL chunk %d: %w", chunkNum, err)
-		}
-
-		affected, err := ExecuteSQLContext(ctx, destURI, sql)
-		if err != nil {
-			return nil, humanizeOr(err, dbErrorHints{Role: "destination", Table: destTable, KeyCols: keyColumns}, fmt.Sprintf("execute chunk %d", chunkNum))
-		}
-
-		totalMigrated += int(affected)
-		r.log(node.ID, models.LogLevelInfo, "Chunk %d/%d: %d rows written (%d total)", chunkNum, totalChunks, affected, totalMigrated)
-	}
-
-	if totalRejected > 0 {
-		r.log(node.ID, models.LogLevelWarning, "Migration complete: %d rows migrated to %s in %d chunks, %d rejected to %s",
-			totalMigrated, destTable, totalChunks, totalRejected, rejectsTableName(destTable))
-	} else {
-		r.log(node.ID, models.LogLevelInfo, "Migration complete: %d rows migrated to %s in %d chunks", totalMigrated, destTable, totalChunks)
-	}
-
-	if softDelete {
-		if derr := r.finalizeSoftDeletes(ctx, destURI, getDialect(dialect), destTable, node); derr != nil {
-			return nil, fmt.Errorf("migrate: %w", derr)
-		}
-	}
-
-	return migrateSummaryWithRejects(totalMigrated, destTable, totalChunks, totalRejected), nil
-}
-
-// migrateUnread copies without holding the rows: inside PostgreSQL when both
-// sides are one server, else from the source's cursor into the bulk writer.
-// It returns nil when neither can take this copy.
-func (r *Runner) migrateUnread(ctx context.Context, nodeID, sourceURI, query string, args []any, destURI string, cfg SQLGenConfig) (*common.DataSet, error) {
-	if canMigratePostgresSameServer(sourceURI, destURI, cfg.Dialect, cfg.Mode, query) {
-		r.log(nodeID, models.LogLevelInfo, "Migration: staging the source query inside PostgreSQL")
-		affected, err := migratePostgresSameServer(ctx, destURI, query, cfg.Table, cfg.KeyColumns, args, cfg.Partitioned)
-		if err != nil {
-			return nil, err
-		}
-		return migrateSummary(int(affected), cfg.Table, 1), nil
-	}
-	writer, ok := bulkWriterFor(cfg)
-	if !ok || !strings.EqualFold(cfg.Dialect, "postgres") {
-		return nil, nil
-	}
-	r.log(nodeID, models.LogLevelInfo, "Migration: streaming source batches into the bulk writer")
-	affected, chunks, err := r.streamMigrateBulk(ctx, sourceURI, query, args, destURI, cfg, writer)
-	if err != nil {
-		return nil, err
-	}
-	r.log(nodeID, models.LogLevelInfo, "Migration complete: %d rows migrated to %s in %d streamed chunks", affected, cfg.Table, chunks)
-	return migrateSummary(int(affected), cfg.Table, chunks), nil
-}
-
-// bulkMigrateError words a failed bulk write for the person who reads the run.
-// A dedup policy that stopped it has said all there is to say.
-func bulkMigrateError(err error, table string, keyColumns []string) error {
-	if errors.Is(err, errDedupPolicyFail) {
-		return fmt.Errorf("migrate: %w", err)
-	}
-	return humanizeOr(err, dbErrorHints{Role: "destination", Table: table, KeyCols: keyColumns}, "migrate: bulk write to "+table)
-}
-
-// replaysRows reports whether a failed bulk write is repeated row by row, to
-// keep the rows the destination accepts and set the others aside. The bulk
-// write was one transaction, so the replay cannot write a row twice. A dropped
-// connection or a missing column is not one row's fault, and a dedup policy
-// of "fail" is a deliberate stop.
-func (r *Runner) replaysRows(node models.Node, table string, err error) bool {
-	if !rejectRoutingEnabled(node) || errors.Is(err, errDedupPolicyFail) || !isRowDataError(err) {
-		return false
-	}
-	r.log(node.ID, models.LogLevelWarning,
-		"the bulk write to %s was rejected by a row; re-running it row by row to keep the good rows and quarantine the bad ones", table)
-	return true
-}
-
-// totalChunksFor is how many chunks a row count divides into, for the
-// progress line both migrate paths log.
-func totalChunksFor(rows, chunkSize int) int {
-	if chunkSize <= 0 {
-		return 1
-	}
-	return (rows + chunkSize - 1) / chunkSize
-}
-
-// migrateSummary is the one-row dataset a migrate node reports, shared so
-// the bulk and statement paths cannot describe the same work differently.
-func migrateSummary(rows int, table string, chunks int) *common.DataSet {
-	return &common.DataSet{
-		Columns: []string{"migrated_rows", "table", "chunks"},
-		Rows: []common.DataRow{{
-			"migrated_rows": rows,
-			"table":         table,
-			"chunks":        chunks,
-		}},
-	}
-}
-
-// migrateSummaryWithRejects is migrateSummary plus the count of rows
-// quarantined to the rejects table, reported so a run that kept its good
-// rows still says how many it set aside and why a person should look.
-func migrateSummaryWithRejects(rows int, table string, chunks, rejected int) *common.DataSet {
-	ds := migrateSummary(rows, table, chunks)
-	ds.Columns = append(ds.Columns, "rejected_rows")
-	ds.Rows[0]["rejected_rows"] = rejected
-	return ds
-}
-
-// migratedRowsFromSummary reads the true count a migrate node moved from its
-// one-row summary dataset (migrateSummary / migrateSummaryWithRejects), so the
-// runner reports the rows moved rather than the summary's single row.
-func migratedRowsFromSummary(ds *common.DataSet) (int, bool) {
-	if ds == nil || len(ds.Rows) != 1 {
-		return 0, false
-	}
-	v, ok := ds.Rows[0]["migrated_rows"]
-	if !ok {
-		return 0, false
-	}
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case int64:
-		return int(n), true
-	case float64:
-		return int(n), true
-	}
-	return 0, false
 }
 
 func (r *Runner) nodeByID(id string) *models.Node {

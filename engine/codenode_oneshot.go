@@ -1,0 +1,204 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/proctree"
+)
+
+// oneShotScript is a Python script that gets an interpreter of its own, where
+// the warm pool is off (BROKOLI_CODE_POOL=0) or not available (Windows).
+type oneShotScript struct {
+	source     string
+	config     map[string]any
+	params     map[string]string
+	taskParams map[string]any
+	timeoutSec int
+
+	// The input: a few rows as a CodeNodeInput in stdin, or a file of NDJSON
+	// that stage puts into the script's folder. Neither for no input.
+	stdin   []byte
+	stage   func(dir *userCodeDir) (path string, err error)
+	columns []string // of the file, in order
+}
+
+// run runs the script. What it printed on stderr is in the result also when it
+// fails. The caller removes the output file.
+func (s *oneShotScript) run(parent context.Context) (*codeStreamResult, error) {
+	res := &codeStreamResult{}
+	dir, err := newUserCodeDir(parent, "brokoli-code-")
+	if err != nil {
+		return res, err
+	}
+	defer dir.remove() // the output is claimed out of it
+	limits := codeexec.Resolve(s.config)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(s.timeoutSec)*time.Second)
+	defer cancel()
+	cmd, err := s.command(ctx, dir, limits)
+	if err != nil {
+		return res, err
+	}
+	if res.stdout, res.stderr, err = runScript(ctx, cmd, limits, s.timeoutSec); err != nil {
+		return res, err
+	}
+	return res, res.claim(dir)
+}
+
+// The files a script writes in its folder.
+const (
+	scriptOutputFile  = "out.ndjson"
+	scriptColumnsFile = "columns.json"
+)
+
+// command writes what the script needs into dir, hands dir over to the user it
+// runs as, and prepares its interpreter.
+//
+// The wrapper (ADR-029) runs the script, which is a file of its own, so a
+// traceback has the script's own line numbers.
+func (s *oneShotScript) command(ctx context.Context, dir *userCodeDir, limits codeexec.Limits) (*exec.Cmd, error) {
+	wrapper, err := dir.wrapper()
+	if err != nil {
+		return nil, fmt.Errorf("materialize code wrapper: %w", err)
+	}
+	scriptFile := dir.join("script.py")
+	if err := os.WriteFile(scriptFile, []byte(s.source), 0o600); err != nil {
+		return nil, fmt.Errorf("write script file: %w", err)
+	}
+	config, err := json.Marshal(s.config)
+	if err != nil {
+		return nil, fmt.Errorf("encode the node's settings: %w", err)
+	}
+	params, err := json.Marshal(s.params)
+	if err != nil {
+		return nil, fmt.Errorf("encode the run's params: %w", err)
+	}
+
+	interpreter := "python3"
+	if path, ok := s.config["python_path"].(string); ok && path != "" {
+		interpreter = path
+	}
+	cmd := exec.CommandContext(ctx, interpreter, wrapper) // #nosec G204 -- a code node exists to run its author's code, and python_path grants nothing that the script does not have
+	// WorkerEnv and not os.Environ: the server's environment holds its database
+	// URL, signing secret and encryption key, and this is the code of whoever
+	// writes a pipeline. BROKOLI_CODE_PASS_ENV names what may pass.
+	cmd.Env = append(codeexec.WorkerEnv(),
+		"BROKED_SCRIPT="+scriptFile,
+		"BROKED_CONFIG="+string(config),
+		"BROKED_PARAMS="+string(params),
+		// Never merged into the params above (see models.Pipeline.Parameters).
+		"BROKED_TASK_PARAMS="+string(marshalTaskParams(s.taskParams)),
+		"BROKED_OUTPUT_NDJSON="+dir.join(scriptOutputFile),
+		"BROKED_OUTPUT_COLUMNS="+dir.join(scriptColumnsFile),
+	)
+	cmd.Env = append(cmd.Env, limits.Env()...)
+	cmd.Stdin = bytes.NewReader(s.stdin)
+	if s.stage != nil {
+		path, err := s.stage(dir)
+		if err != nil {
+			return nil, fmt.Errorf("stage code input: %w", err)
+		}
+		cmd.Env = append(cmd.Env, "BROKED_INPUT_NDJSON="+path)
+		if len(s.columns) > 0 {
+			columns, err := json.Marshal(s.columns)
+			if err != nil {
+				return nil, fmt.Errorf("encode the input's columns: %w", err)
+			}
+			cmd.Env = append(cmd.Env, "BROKED_INPUT_COLUMNS="+string(columns))
+		}
+	}
+	if err := dir.handOver(); err != nil {
+		return nil, err
+	}
+	dir.prepare(cmd)
+	return cmd, nil
+}
+
+// claim takes the script's output out of its folder. The folder is the
+// script's by now (see userCodeDir), so what is in it is checked. A script that
+// returned no rows has written no file.
+func (res *codeStreamResult) claim(dir *userCodeDir) error {
+	if _, err := os.Lstat(dir.join(scriptOutputFile)); err != nil {
+		return nil
+	}
+	path, err := dir.claim(scriptOutputFile)
+	if err != nil {
+		return fmt.Errorf("read code output: %w", err)
+	}
+	res.outputPath = path
+	if _, err := os.Lstat(dir.join(scriptColumnsFile)); err != nil {
+		return nil
+	}
+	if path, err = dir.claim(scriptColumnsFile); err != nil {
+		return nil // the rows have the names, in no order
+	}
+	defer os.Remove(path)
+	encoded, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return nil
+	}
+	var columns []string
+	if json.Unmarshal(encoded, &columns) == nil {
+		res.columns = columns
+	}
+	return nil
+}
+
+// runScript runs the interpreter of a script that has a process of its own, and
+// returns what it printed. ctx carries the script's timeout.
+func runScript(ctx context.Context, cmd *exec.Cmd, limits codeexec.Limits, timeoutSec int) (stdout []byte, stderr string, err error) {
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	proctree.StopGently(cmd, childGrace)
+	err = proctree.Run(cmd)
+
+	var lines []string
+	for line := range strings.Lines(errOut.String()) {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#PROGRESS:") {
+			lines = append(lines, line)
+		}
+	}
+	stderr = strings.Join(lines, "\n")
+	if err == nil {
+		return out.Bytes(), stderr, nil
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, stderr, fmt.Errorf("script timed out after %ds", timeoutSec)
+	}
+	if ctx.Err() == nil {
+		if breach := limitBreachError(err, stderr, limits); breach != nil {
+			return nil, stderr, breach
+		}
+	}
+	return nil, stderr, fmt.Errorf("script failed: %w\nstderr: %s", err, stderr)
+}
+
+// dataset reads the output into memory and removes its file.
+func (res *codeStreamResult) dataset() (*common.DataSet, error) {
+	if res.outputPath == "" {
+		ds, err := parseCodeOutput(res.stdout)
+		if err != nil {
+			return nil, fmt.Errorf("%w\nstdout: %s", err, res.stdout)
+		}
+		return ds, nil
+	}
+	defer os.Remove(res.outputPath)
+	ds, err := ReadNDJSON(res.outputPath)
+	if err != nil {
+		return nil, fmt.Errorf("read code output: %w", err)
+	}
+	if len(res.columns) > 0 {
+		ds.Columns = res.columns
+	}
+	return ds, nil
+}

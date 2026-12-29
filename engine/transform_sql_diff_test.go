@@ -151,7 +151,43 @@ var prefixDiffCorpus = []prefixDiffCase{
 		name:     "rename onto an existing column is refused",
 		rules:    []TransformRule{{Type: "rename_columns", Mapping: map[string]string{"name": "city"}}},
 		compiled: no(),
-		why:      because("the Go executor's surviving value depends on map iteration order"),
+		why:      because("a row has one value for the name, and the query both columns"),
+	},
+	{
+		name:     "rename of two columns to one name is refused",
+		rules:    []TransformRule{{Type: "rename_columns", Mapping: map[string]string{"name": "text", "city": "text"}}},
+		compiled: no(),
+		why:      because("a row has one value for the name, and the query both columns"),
+	},
+	{
+		name:     "rename onto a name that differs in case is refused",
+		rules:    []TransformRule{{Type: "rename_columns", Mapping: map[string]string{"name": "City"}}},
+		compiled: no(),
+		why:      because("MySQL refuses a subquery with both"),
+	},
+	{
+		name:     "rename that changes only the case",
+		rules:    []TransformRule{{Type: "rename_columns", Mapping: map[string]string{"name": "Name"}}},
+		compiled: yes(),
+	},
+	{
+		name: "two columns swap their names, and a filter reads one",
+		rules: []TransformRule{
+			{Type: "rename_columns", Mapping: map[string]string{"id": "amount", "amount": "id"}},
+			{Type: "filter_rows", Condition: "amount > 4"},
+		},
+		compiled: yes(),
+	},
+	{
+		name:     "a column takes the name that another gives up",
+		rules:    []TransformRule{{Type: "rename_columns", Mapping: map[string]string{"name": "city", "city": "town"}}},
+		compiled: yes(),
+	},
+	{
+		name:     "add_column under a name that differs in case is refused",
+		rules:    []TransformRule{{Type: "add_column", Name: "ID", Expression: "id * 2"}},
+		compiled: no(),
+		why:      because("MySQL refuses a subquery with both"),
 	},
 	{
 		name:     "filter numeric",
@@ -254,8 +290,7 @@ var prefixDiffCorpus = []prefixDiffCase{
 	{
 		name:     "add_column on a decimal",
 		rules:    []TransformRule{{Type: "add_column", Name: "n", Expression: "amount * 2 + id"}},
-		compiled: map[string]bool{"default": true, "postgres": false},
-		why:      because("this numeric has no declared precision, so it can hold a number no double can, on which the cast fails"),
+		compiled: yes(),
 	},
 	{name: "add_column, renames, filters and a drop in turn", rules: []TransformRule{
 		{Type: "rename_columns", Mapping: map[string]string{"id": "n"}},
@@ -691,7 +726,7 @@ func TestATrimTheDatabaseWouldMisreadRunsInTheEngine(t *testing.T) {
 			Nodes: []models.Node{transform, {ID: "save", Type: models.NodeTypeSinkDB}},
 			Edges: []models.Edge{{From: "clean", To: "save"}},
 		}}
-		_, ok := r.composeTransformOntoTableRef(transform, &TableRef{
+		_, ok := r.composeOntoTableRef(transform, &TableRef{
 			ConnURI: uri, Query: `SELECT 'x'::text AS v`, Columns: []string{"v"}, Dialect: "postgres",
 		})
 		return ok
@@ -822,5 +857,28 @@ func TestAFilterOnTheOneByteCharIsNotCompiled(t *testing.T) {
 	if compiled, ok := compilePrefixToSQLTyped(filter, src, []string{"v"}, "postgres", kinds); ok {
 		_, err := QueryDatabase(uri, compiled.Query)
 		t.Errorf("compiled to %s, which gives %v", compiled.Query, err)
+	}
+}
+
+// A rule that lacks a part is left to the engine, which says what is missing.
+func TestAnIncompleteRuleIsNotCompiled(t *testing.T) {
+	text := map[string]sqlColumnKind{"a": kindText, "b": kindText}
+	predicate := map[string]any{"op": "is_null", "arg": nativeColumn("a")}
+	for name, c := range map[string]struct{ whole, lacking TransformRule }{
+		"drop":    {TransformRule{Type: "drop_columns", Columns: []string{"a"}}, TransformRule{Type: "drop_columns"}},
+		"all":     {TransformRule{Type: "drop_columns", Columns: []string{"a"}}, TransformRule{Type: "drop_columns", Columns: []string{"a", "b"}}},
+		"rename":  {TransformRule{Type: "rename_columns", Mapping: map[string]string{"a": "c"}}, TransformRule{Type: "rename_columns"}},
+		"replace": {TransformRule{Type: "replace_values", Column: "a", Mapping: map[string]string{"x": "y"}}, TransformRule{Type: "replace_values", Column: "a"}},
+		"add":     {TransformRule{Type: "add_column", Name: "c", Expression: "concat(a, b)"}, TransformRule{Type: "add_column", Expression: "concat(a, b)"}},
+		"filter":  {TransformRule{Type: "filter_rows", Condition: "a = x"}, TransformRule{Type: "filter_rows"}},
+		"native": {TransformRule{Type: "filter_native", ExpressionVersion: 1, Predicate: predicate},
+			TransformRule{Type: "filter_native", ExpressionVersion: 2, Predicate: predicate}},
+		"function": {TransformRule{Type: "apply_function", Column: "a", Function: "trim"}, TransformRule{Type: "apply_function", Column: "a"}},
+	} {
+		for i, rule := range []TransformRule{c.whole, c.lacking} {
+			if q, ok := compilePrefixToSQLTyped([]TransformRule{rule}, "SELECT a, b FROM t", []string{"a", "b"}, "postgres", text); ok != (i == 0) {
+				t.Errorf("%s: %+v is compiled: %v, %s", name, rule, ok, q.Query)
+			}
+		}
 	}
 }

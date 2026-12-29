@@ -291,7 +291,7 @@ func TestConnectionPoolNeverExceedsBudgetOnLivePostgres(t *testing.T) {
 	// together.
 	engines := []*Engine{drainEngineOnCleanup(t, NewEngine(st)), drainEngineOnCleanup(t, NewEngine(st))}
 	for _, eng := range engines {
-		eng.SetMaxConcurrentRuns(8) // the pool must do the limiting, not runSem
+		eng.SetMaxConcurrentRuns(8) // the pool must do the limiting, not the slots
 	}
 
 	if err := st.CreateConnection(&models.Connection{

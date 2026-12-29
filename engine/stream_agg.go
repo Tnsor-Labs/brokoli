@@ -9,53 +9,9 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
-// ADR-019 Milestone 2: streaming hash aggregation. An aggregate rule used
-// to be a hard barrier — one `aggregate` anywhere in a transform's rule
-// list forced the whole node onto the batch path, materializing its full
-// input. But aggregation state is small (one accumulator per group per
-// field), so the common ETL shape — row-local filtering/derivation into a
-// group-by — streams naturally: the row-local prefix runs per batch, the
-// aggregate folds each batch into group state, and everything AFTER the
-// aggregate (even sort) runs on the grouped output, which is small by
-// construction.
-
-// transformStreamPlan is how a transform node's rule list executes under
-// streaming: prefix rules stream per batch; agg (if any) folds batches
-// into group state; suffix rules apply to the materialized aggregate
-// output.
-type transformStreamPlan struct {
-	prefix []TransformRule
-	agg    *TransformRule
-	suffix []TransformRule
-}
-
-// planTransformRules classifies a rule list for streaming. ok is false
-// when the list cannot stream: a blocking rule (sort/dedup) appearing
-// BEFORE any aggregation still needs the whole dataset at once and keeps
-// the batch path, exactly as before. Rules after the aggregate may be
-// anything — including sort — because they operate on the grouped output.
-func planTransformRules(rules []TransformRule) (transformStreamPlan, bool) {
-	var plan transformStreamPlan
-	for i, rule := range rules {
-		switch rule.Type {
-		case "rename_columns", "rename",
-			"add_column",
-			"filter_rows", "filter", "filter_native",
-			"apply_function", "function",
-			"replace_values", "replace",
-			"drop_columns", "drop":
-			plan.prefix = append(plan.prefix, rule)
-		case "aggregate", "agg":
-			r := rule
-			plan.agg = &r
-			plan.suffix = append(plan.suffix, rules[i+1:]...)
-			return plan, true
-		default:
-			return transformStreamPlan{}, false
-		}
-	}
-	return plan, true
-}
+// ADR-019 Milestone 2: streaming hash aggregation. The state of an aggregation
+// is small, one accumulator per group and field, so batches are folded into it
+// and the input is never held.
 
 // aggregator folds one column of one group into one value.
 type aggregator interface {
@@ -189,8 +145,8 @@ type streamAggState struct {
 }
 
 type streamAggGroup struct {
-	keyRow common.DataRow
-	aggs   []aggregator // one per field, same index order as fields
+	key  []any        // its values of the group_by columns
+	aggs []aggregator // one per field, same index order as fields
 }
 
 func newStreamAggState(rule TransformRule) (*streamAggState, error) {
@@ -216,7 +172,10 @@ func (s *streamAggState) fold(batch *common.DataSet) {
 		key := groupKey(row, s.rule.GroupBy)
 		g, ok := s.groups[key]
 		if !ok {
-			g = &streamAggGroup{keyRow: row, aggs: make([]aggregator, len(s.fields))}
+			g = &streamAggGroup{key: make([]any, len(s.rule.GroupBy)), aggs: make([]aggregator, len(s.fields))}
+			for i, col := range s.rule.GroupBy {
+				g.key[i] = row[col]
+			}
 			for i, af := range s.fields {
 				g.aggs[i] = newAggregator(af.Function)
 			}
@@ -256,8 +215,8 @@ func (s *streamAggState) finalize() *common.DataSet {
 	for _, key := range s.order {
 		g := s.groups[key]
 		row := make(common.DataRow)
-		for _, col := range s.rule.GroupBy {
-			row[col] = g.keyRow[col]
+		for i, col := range s.rule.GroupBy {
+			row[col] = g.key[i]
 		}
 		for i, af := range s.fields {
 			name := af.Alias

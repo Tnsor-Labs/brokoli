@@ -89,6 +89,56 @@ func TestCancelRun_PendingRunCancelledAtomically(t *testing.T) {
 	}
 }
 
+// Nothing executes a pending or a waiting run, so whoever cancels it has to say
+// so: in the run's history, to the people watching, and to the pipelines that
+// start once it ended.
+func TestACancelledRunThatNobodyExecutesIsReported(t *testing.T) {
+	for _, status := range []models.RunStatus{models.RunStatusPending, models.RunStatusWaiting} {
+		t.Run(string(status), func(t *testing.T) {
+			eng, s := newExecCtxTestEngine(t)
+			seedCancelTestPipeline(t, s, "up")
+			after := &models.Pipeline{ID: "after", Name: "after", Enabled: true,
+				Nodes:           []models.Node{{ID: "n", Name: "N", Type: models.NodeTypeCode, Capabilities: []string{models.CapabilitySource, models.CapabilityDatasetOutput}, Config: map[string]any{"script": `output_data = {"columns": ["n"], "rows": []}`}}},
+				DependencyRules: []models.DependencyRule{{PipelineID: "up", Mode: models.DepModeTrigger, State: models.DepStateCompleted}}}
+			if err := s.CreatePipeline(after); err != nil {
+				t.Fatal(err)
+			}
+			run := &models.Run{ID: "r", PipelineID: "up", Status: status}
+			if err := s.CreateRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.CancelRun("r"); err != nil {
+				t.Fatal(err)
+			}
+
+			select {
+			case event := <-eng.Events():
+				if event.RunID != "r" || event.Type != models.EventRunFailed || event.PipelineID != "up" {
+					t.Errorf("the first event is %+v", event)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("no event")
+			}
+			events, err := s.ScanRunEvents(0, time.Time{}, []models.RunEventType{models.RunEventCancelled}, 10)
+			if err != nil || len(events) != 1 || events[0].RunID != "r" {
+				t.Errorf("history: %+v, %v", events, err)
+			}
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				runs, err := s.ListRunsByPipeline("after", 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(runs) == 1 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the pipeline that depends on it did not start")
+				}
+			}
+		})
+	}
+}
+
 // TestCancelRun_RunningElsewhere_Broadcasts proves the distributed path: a
 // run that the store says is running but that has no Runner in this
 // process (it executes on another instance) is broadcast through the

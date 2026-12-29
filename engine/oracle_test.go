@@ -1,90 +1,74 @@
 package engine
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
-// The Oracle write refusal at validation time, where the editor shows it,
-// for a sink with an explicit uri. A conn_id resolves at run time, and
-// RefuseUnearnedWrite catches it there (the test below).
-func TestOracleSinkRefusedAtValidation(t *testing.T) {
-	pipeline := func(sinkURI string) *models.Pipeline {
-		return &models.Pipeline{
-			ID: "oraval", Name: "oraval",
-			Nodes: []models.Node{
-				{ID: "src", Type: models.NodeTypeSourceDB, Name: "S",
-					Config: map[string]any{"uri": "oracle://u:p@h:1521/svc", "query": "SELECT 1 FROM dual"}},
-				{ID: "sink", Type: models.NodeTypeSinkDB, Name: "K",
-					Config: map[string]any{"uri": sinkURI, "table": "t", "mode": "append"}},
-			},
-			Edges: []models.Edge{{From: "src", To: "sink"}},
+// What a write to Oracle cannot do is refused before anything connects: the
+// host here does not exist, so any other error would be about that.
+func TestOracleRefusals(t *testing.T) {
+	source := "sqlite://" + filepath.Join(t.TempDir(), "source.db")
+	mustExec(t, openFor(t, source), "CREATE TABLE src (id INTEGER)")
+	const oracle = "oracle://etl:pw@oracle.invalid:1521/ORCL"
+	for name, c := range map[string]struct {
+		kind, query string
+		config      map[string]any
+		want        string
+	}{
+		"soft delete":  {"migrate", "SELECT * FROM src", map[string]any{"delete_policy": "soft_delete", "key_columns": []any{"id"}}, "not supported into Oracle"},
+		"cdc":          {"migrate", "SELECT * FROM src", map[string]any{"cdc": true, "key_columns": []any{"id"}}, "not supported into Oracle"},
+		"no key":       {"migrate", "SELECT 1 AS id", map[string]any{"mode": "upsert"}, "key_columns"},
+		"sql_generate": {"sink_db", "SELECT 'DROP TABLE t' AS sql_output", nil, "does not run the SQL"},
+		"mode":         {"sink_db", "SELECT 1 AS id", map[string]any{"mode": "merge"}, "not supported"},
+	} {
+		run := runCreate(t, c.kind, source, c.query, oracle, "dst", c.config)
+		if run.Status != models.RunStatusFailed || !strings.Contains(run.Error, c.want) {
+			t.Errorf("%s: the run is %s: %s", name, run.Status, run.Error)
 		}
-	}
-	ve := ValidatePipeline(pipeline("oracle://u:p@h:1521/svc"))
-	if !ve.HasErrors() || !strings.Contains(ve.Error(), "read-only") {
-		t.Fatalf("an Oracle sink must fail validation by name, got: %v", ve)
-	}
-	// Reading from Oracle into another backend validates clean.
-	if ve := ValidatePipeline(pipeline("postgres://u:p@h/db")); ve.HasErrors() {
-		t.Errorf("an Oracle source must validate: %v", ve)
 	}
 }
 
-// A sink_db through a saved Oracle connection is refused at run time, before
-// anything connects: the host here does not exist, so any other failure
-// would name the connection attempt instead.
-func TestOracleSinkThroughConnectionIsRefusedInTheRun(t *testing.T) {
-	dir := t.TempDir()
-	csv := filepath.Join(dir, "in.csv")
-	if err := os.WriteFile(csv, []byte("id,city\n1,lisbon\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	st, err := storetest.NewSQLiteStore(filepath.Join(dir, "meta.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	if err := st.CreateConnection(&models.Connection{
-		ConnID: "ora", Type: models.ConnTypeOracle,
-		Host: "oracle.invalid", Port: 1521, Schema: "ORCL", Login: "etl", Password: "pw",
-		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	eng := drainEngineOnCleanup(t, NewEngine(st))
-	eng.ConnResolver = NewConnectionResolver(st, nil)
-	p := &models.Pipeline{
-		ID: "ora-write", Name: "oracle write", Enabled: true,
-		Nodes: []models.Node{
-			{ID: "src", Type: models.NodeTypeSourceFile, Name: "Read", Config: map[string]any{"path": csv, "format": "csv"}},
-			{ID: "sink", Type: models.NodeTypeSinkDB, Name: "Write", Config: map[string]any{
-				"conn_id": "ora", "table": "cities", "mode": "overwrite"}},
-		},
-		Edges:     []models.Edge{{From: "src", To: "sink"}},
-		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}
-	if err := st.CreatePipeline(p); err != nil {
-		t.Fatal(err)
-	}
-	run, err := eng.RunPipeline(p.ID)
-	reason := ""
-	if run != nil {
-		if run.Status == models.RunStatusSuccess {
-			t.Fatal("a write to Oracle succeeded")
+// Statements are no way to write to Oracle, so the switch that turns the bulk
+// writers off does not apply, nor does a dialect that the node names.
+func TestOracleIsOnlyWrittenInBulk(t *testing.T) {
+	t.Setenv("BROKOLI_SINK_COPY", "false")
+	for _, mode := range []string{"", ModeAppend, ModeOverwrite, ModeUpsert} {
+		if _, ok := bulkWriterFor(SQLGenConfig{Dialect: "oracle", Mode: mode, KeyColumns: []string{"id"}}); !ok {
+			t.Errorf("mode %q has no bulk writer", mode)
 		}
-		reason = run.Error
 	}
-	if err != nil {
-		reason += " " + err.Error()
+	sink := models.Node{Config: map[string]any{"uri": "oracle://u:p@h/s", "table": "t"}}
+	if !sinkCanStream(sink) {
+		t.Error("a sink to Oracle does not stream")
 	}
-	if !strings.Contains(reason, "Oracle connections are read-only") {
-		t.Fatalf("the run must fail with the read-only refusal, got: %q", reason)
+	m, err := (&Runner{}).newMigration(models.Node{Config: map[string]any{
+		"source_uri": "a.db", "source_query": "SELECT 1", "dest_uri": "oracle://u:p@h/s", "dest_table": "t", "dialect": "postgres",
+	}})
+	if err != nil || m.write.Dialect != "oracle" {
+		t.Errorf("the migration writes %q, %v", m.write.Dialect, err)
+	}
+}
+
+func TestOracleCreateTable(t *testing.T) {
+	d := getDialect("oracle")
+	got := d.createTableFrom(d.createTableHead("sales.orders"), []columnDef{
+		{name: "id", sqlType: d.typeMap["TEXT"], notNull: true},
+		{name: "n", sqlType: "NUMBER(10)", notNull: true},
+		{name: "name", sqlType: "VARCHAR2(5 CHAR)", notNull: true},
+		{name: "unit price", sqlType: "NUMBER"},
+	}, []string{"id"})
+	want := `CREATE TABLE "SALES"."ORDERS" (
+  "ID" VARCHAR2(255 CHAR),
+  "N" NUMBER(10) NOT NULL,
+  "NAME" VARCHAR2(5 CHAR),
+  "unit price" NUMBER,
+  PRIMARY KEY ("ID")
+);`
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }

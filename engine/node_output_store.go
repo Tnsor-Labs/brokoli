@@ -364,6 +364,18 @@ func (o *nodeOutputs) GetRef(nodeID string) (*artifact.DatasetRef, bool) {
 	return ref, ok
 }
 
+// has reports whether the output of a node is here in any form.
+func (o *nodeOutputs) has(nodeID string) bool {
+	if _, ok := o.inlineOutput(nodeID); ok {
+		return true
+	}
+	if _, ok := o.GetRef(nodeID); ok {
+		return true
+	}
+	_, ok := o.GetTable(nodeID)
+	return ok
+}
+
 // inlineOutput returns a node's output if it is held in memory.
 func (o *nodeOutputs) inlineOutput(nodeID string) (*common.DataSet, bool) {
 	o.mu.Lock()

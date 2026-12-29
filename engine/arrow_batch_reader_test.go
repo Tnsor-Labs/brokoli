@@ -6,7 +6,9 @@ package engine
 
 import (
 	"bytes"
+	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -101,5 +103,48 @@ func TestArrowBatchReaderUsesSchemaOrderWhenCallerGivesNone(t *testing.T) {
 func TestArrowBatchReaderRejectsGarbage(t *testing.T) {
 	if _, err := NewArrowBatchReader(bytes.NewReader([]byte("not arrow at all")), nil); err == nil {
 		t.Fatal("a non-arrow stream was accepted")
+	}
+}
+
+// Whatever the caller did to the rows of one batch, the next has its own.
+func TestReusedRowsHaveOnlyTheirOwnBatch(t *testing.T) {
+	ds := &common.DataSet{Columns: []string{"id", "note"}}
+	for i := range 3*arrowRecordRows - 7 {
+		row := common.DataRow{"id": int64(i), "note": nil}
+		if i%3 == 0 {
+			row["note"] = fmt.Sprint("n", i)
+		}
+		ds.Rows = append(ds.Rows, row)
+	}
+	var stream bytes.Buffer
+	if err := EncodeArrowIPC(&stream, ds); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewArrowBatchReader(&stream, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ReuseRows()
+	read := 0
+	for {
+		batch, err := r.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range batch.Rows {
+			if !reflect.DeepEqual(row, ds.Rows[read]) {
+				t.Fatalf("row %d is %v, want %v", read, row, ds.Rows[read])
+			}
+			row["added"], row["note"] = "x", "changed"
+			delete(row, "id")
+			read++
+		}
+		batch.Rows = batch.Rows[:1]
+	}
+	if read != len(ds.Rows) {
+		t.Errorf("read %d rows, want %d", read, len(ds.Rows))
 	}
 }

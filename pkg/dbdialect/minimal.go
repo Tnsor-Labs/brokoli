@@ -92,11 +92,9 @@ func (snowflake) QuoteLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-// oracle reads only: the write vocabulary it inherits from generic is never
-// reached, because the engine refuses Oracle writes by name
-// (refuseUnearnedWrite). Oracle needs its own write syntax -- no multi-row
-// VALUES before 23ai, no BOOLEAN or TEXT type before 23ai, TRUNCATE that
-// commits -- and that has to come with tests against a server.
+// oracle reads and writes. The engine writes its rows with array binding and
+// never as text (writeBatchesToOracle), so this vocabulary makes tables and is
+// what sql_generate renders.
 type oracle struct{ generic }
 
 func (oracle) Name() string { return "oracle" }

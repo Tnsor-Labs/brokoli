@@ -45,7 +45,7 @@ that does not serve its type is refused.
 | Dry run (preview) | Supported; the query is stopped once the sample has arrived |
 | **Test connection** | Supported: runs `SELECT 1` (`SELECT 1 FROM dual` for Oracle) through the pinned driver, in the same isolated worker a run uses |
 | Run parameters (`${param.x}`) in the query | Refused with an error; see [below](#run-parameters) |
-| `sink_db`, `migrate`, and other nodes | A pinned PostgreSQL, SQLite, MySQL or ClickHouse connection uses its built-in Go driver there, and so does a pinned Oracle connection, so writes to Oracle stay refused (see [Reading from Oracle](oracle.md#why-writes-are-refused)). A Flight SQL connection is refused by any node but `source_db`. |
+| `sink_db`, `migrate`, and other nodes | A pinned PostgreSQL, SQLite, MySQL or ClickHouse connection uses its built-in Go driver there, and so does a pinned Oracle connection, so writes to Oracle go through go-ora (see [Writing to Oracle](oracle.md#writing-to-oracle)). A Flight SQL connection is refused by any node but `source_db`. |
 
 ## Builds that can run native drivers
 
@@ -365,7 +365,7 @@ Oracle Database built on Oracle's Rust driver. It needs no Oracle Instant
 Client. It is in beta: its type mapping may change before its 1.0 release,
 and pinning a connection to it is a choice to accept that. An unpinned Oracle
 connection keeps the built-in driver described in
-[Reading from Oracle](oracle.md).
+[Oracle](oracle.md).
 
 A pinned Oracle connection is given to it as:
 
@@ -384,7 +384,7 @@ What the native driver changes compared with the built-in one:
 | `NUMBER` with no precision, `COUNT(*)`, `SUM(...)` | Integer or double when exact, otherwise text | Exact decimal text (`"42"`, `"1.5"`) |
 | `TIMESTAMP WITH TIME ZONE` | Timestamp with its original offset | The same instant in UTC; the offset is not kept |
 | `RAW` | The bytes, as a text value | Not supported yet: the node fails naming the column. Convert it in the query (`RAWTOHEX(col)`) |
-| `BLOB`, `INTERVAL`, `VECTOR` | See [Reading from Oracle](oracle.md#how-values-come-back) | Not supported yet: the node fails naming the column. Convert it in the query (`TO_CHAR(col)` for an interval) |
+| `BLOB`, `INTERVAL`, `VECTOR` | See [How values come back](oracle.md#how-values-come-back) | Not supported yet: the node fails naming the column. Convert it in the query (`TO_CHAR(col)` for an interval) |
 | Empty strings | Null, as Oracle stores them | Null |
 
 A `NUMBER` declared without a precision, and every computed number, carries

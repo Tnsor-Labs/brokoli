@@ -1,8 +1,10 @@
 package sodp
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -51,14 +53,14 @@ type BridgeEvent struct {
 //	dashboard.{org}              → aggregated dashboard snapshot the UI watches
 //
 // The dashboard.{org} key is the per-org snapshot the Dashboard, RunIndicator,
-// and similar pages subscribe to. It's recomputed on every terminal event
-// (run/node started/completed/failed) by scanning the runs.* state and
-// rolling up the aggregates. The recompute is O(active runs) which is fine
-// for OSS workloads — typical state stores hold thousands, not millions.
+// and similar pages subscribe to. It's recomputed when a run starts or ends, by
+// scanning the runs.* state and rolling up the aggregates.
 //
-// We do NOT recompute on log events: they're high-frequency and don't change
-// any aggregate counter. The Dashboard watches dashboard.{org}, the per-run
+// No aggregate depends on a node, so a node event only moves the snapshot's
+// updated_at: pages take any change of the key as the sign to fetch what they
+// show. A log event does not touch it: they're high-frequency, and the per-run
 // detail page watches runs.{run_id}.logs directly.
+//
 // Bridge forwards events onto the server's state until events is closed.
 //
 // The returned channel is closed once the last event has been applied, so
@@ -186,13 +188,17 @@ func bridgeEvent(srv *Server, ev BridgeEvent) {
 		return // skip dashboard recompute
 	}
 
-	// Recompute the dashboard snapshot for the org this event belongs to.
+	// Update the dashboard snapshot for the org this event belongs to.
 	// We pass the latest event timestamp as a hint for the "today" / "24h"
 	// windows so the snapshot uses the engine's clock, not wall-clock — this
 	// matters in tests that fix the time.
-	recomputeDashboard(srv, ev.OrgID, "", ev.Timestamp)
+	update := recomputeDashboard
+	if strings.HasPrefix(ev.Type, "node.") {
+		update = touchDashboard
+	}
+	update(srv, ev.OrgID, "", ev.Timestamp)
 	if ws := pipelineWorkspace(srv, ev.PipelineID); ws != "" {
-		recomputeDashboard(srv, ev.OrgID, ws, ev.Timestamp)
+		update(srv, ev.OrgID, ws, ev.Timestamp)
 	}
 }
 
@@ -214,13 +220,41 @@ func dashboardKey(orgID string) string {
 	return "dashboard." + orgID
 }
 
+// workspaceDashboardKey is the key of one workspace's snapshot, or of the
+// organization's without a workspace.
+func workspaceDashboardKey(orgID, workspaceID string) string {
+	if workspaceID == "" {
+		return dashboardKey(orgID)
+	}
+	return dashboardKey(orgID) + "." + workspaceID
+}
+
+// touchDashboard gives a snapshot a new time, and computes one where there is
+// none.
+func touchDashboard(srv *Server, orgID, workspaceID string, asOf time.Time) {
+	key := workspaceDashboardKey(orgID, workspaceID)
+	value, _ := srv.State.Get(key)
+	current, ok := value.(map[string]any)
+	if !ok {
+		recomputeDashboard(srv, orgID, workspaceID, asOf)
+		return
+	}
+	if asOf.IsZero() {
+		asOf = time.Now().UTC()
+	}
+	touched := maps.Clone(current)
+	touched["updated_at"] = asOf.Format(time.RFC3339)
+	srv.Mutate(key, touched)
+}
+
 // recomputeDashboard scans the runs.* namespace and writes a fresh aggregate
 // snapshot to dashboard.{org}. This is the source of truth the UI watches.
 //
 // We compute everything from the current state store rather than maintaining
 // running counters because:
 //  1. Snapshots are always correct — no drift from missed events.
-//  2. Cost is O(active runs) which is bounded by maxKeys.
+//  2. Runs start and end far less often than their nodes do, and the state
+//     holds at most maxKeys.
 //  3. The state store's diff machinery (StateStore.Apply) sends only the
 //     changed fields on the wire, so a snapshot rewrite is cheap to broadcast.
 //
@@ -256,172 +290,116 @@ func recomputeDashboard(srv *Server, orgID, workspaceID string, asOf time.Time) 
 	if asOf.IsZero() {
 		asOf = time.Now().UTC()
 	}
-	todayStr := asOf.Format("2006-01-02")
-	yesterdayStr := asOf.AddDate(0, 0, -1).Format("2006-01-02")
-	last24hCutoff := asOf.Add(-24 * time.Hour)
+	srv.Mutate(workspaceDashboardKey(orgID, workspaceID), dashboardOf(liveRuns(srv, orgID, workspaceID), asOf))
+}
 
-	type runRow struct {
-		RunID        string
-		PipelineID   string
-		PipelineName string
-		Status       string
-		StartedAt    string
-		FinishedAt   string
-		Error        string
+// liveRun is a run as the state holds it.
+type liveRun struct {
+	RunID        string
+	PipelineID   string
+	PipelineName string
+	Status       string
+	StartedAt    string
+	FinishedAt   string
+	Error        string
+}
+
+func (r liveRun) succeeded() bool { return r.Status == "success" || r.Status == "completed" }
+
+// day is the date that the run started on, or "".
+func (r liveRun) day() string {
+	if len(r.StartedAt) < len(time.DateOnly) {
+		return ""
 	}
+	return r.StartedAt[:len(time.DateOnly)]
+}
 
-	// Snapshot all runs.* keys (the snapshot is read-locked, no contention).
-	all := srv.State.Snapshot("runs")
-	rows := make([]runRow, 0, len(all))
-	for k, entry := range all {
-		// Only top-level run keys: "runs.{id}" — skip "runs.{id}.nodes.{n}" etc.
-		// A top-level run has exactly one dot and no further segments.
-		if !strings.HasPrefix(k, "runs.") {
-			continue
-		}
-		rest := k[len("runs."):]
-		if strings.Contains(rest, ".") {
-			continue
-		}
-		m, ok := entry.Value.(map[string]any)
+// liveRuns are the runs of an organization, or of one of its workspaces, the
+// newest first.
+func liveRuns(srv *Server, orgID, workspaceID string) []liveRun {
+	var runs []liveRun
+	srv.State.eachChild("runs", func(id string, value any) {
+		m, ok := value.(map[string]any)
 		if !ok {
-			continue
+			return
 		}
 		// Per-org filter. Runs without an org_id stamp are visible only to
 		// the default snapshot (community mode + legacy data).
 		runOrg, _ := m["org_id"].(string)
-		if orgID == "" || orgID == "default" {
-			if runOrg != "" && runOrg != "default" {
-				continue
-			}
-		} else if runOrg != orgID {
-			continue
+		if dashboardKey(runOrg) != dashboardKey(orgID) {
+			return
 		}
 		if runWS, _ := m["workspace_id"].(string); workspaceID != "" && runWS != workspaceID {
-			continue
+			return
 		}
-		row := runRow{RunID: rest}
-		row.PipelineID, _ = m["pipeline_id"].(string)
-		row.PipelineName, _ = m["pipeline_name"].(string)
-		row.Status, _ = m["status"].(string)
-		row.StartedAt, _ = m["started_at"].(string)
-		row.FinishedAt, _ = m["finished_at"].(string)
-		row.Error, _ = m["error"].(string)
-		rows = append(rows, row)
-	}
+		run := liveRun{RunID: id}
+		run.PipelineID, _ = m["pipeline_id"].(string)
+		run.PipelineName, _ = m["pipeline_name"].(string)
+		run.Status, _ = m["status"].(string)
+		run.StartedAt, _ = m["started_at"].(string)
+		run.FinishedAt, _ = m["finished_at"].(string)
+		run.Error, _ = m["error"].(string)
+		runs = append(runs, run)
+	})
+	slices.SortFunc(runs, func(a, b liveRun) int {
+		return cmp.Or(cmp.Compare(b.StartedAt, a.StartedAt), cmp.Compare(a.RunID, b.RunID))
+	})
+	return runs
+}
 
-	// Sort newest-first by started_at so the recent_runs slice is the head.
-	sort.Slice(rows, func(i, j int) bool { return rows[i].StartedAt > rows[j].StartedAt })
-
-	// Roll up aggregates.
-	var runsToday, runsYesterday int
-	var runs24hTotal, runs24hSuccess, runs24hFailed int
-	var runsRunning int
-	runningIDs := make([]string, 0, 4)
-	failCounts := make(map[string]int)
-	failNames := make(map[string]string)
-	failPipelineIDs := make([]string, 0)
-
-	// 7-day trend buckets (most recent 7 days inclusive of today).
-	// We store these as map[string]any rather than a Go struct so the
-	// msgpack-encoded keys are exactly the lowercase field names the JS UI
-	// reads. A struct here would need explicit `msgpack:` tags — without them
-	// vmihailenco/msgpack uses the Go field name (capitalized), and the
-	// JS-side `day.date` would be undefined.
-	type trendBucket = map[string]any
-	trendByDay := make(map[string]trendBucket, 7)
-	trendOrder := make([]string, 0, 7)
-	for i := 6; i >= 0; i-- {
-		d := asOf.AddDate(0, 0, -i).Format("2006-01-02")
-		trendByDay[d] = trendBucket{
-			"date":    d,
-			"success": 0,
-			"failed":  0,
-			"total":   0,
-		}
-		trendOrder = append(trendOrder, d)
-	}
-
-	for _, r := range rows {
-		if len(r.StartedAt) >= 10 {
-			day := r.StartedAt[:10]
-			if day == todayStr {
-				runsToday++
-			} else if day == yesterdayStr {
-				runsYesterday++
-			}
-		}
-		if r.StartedAt != "" {
-			if t, err := time.Parse(time.RFC3339, r.StartedAt); err == nil && !t.Before(last24hCutoff) {
-				runs24hTotal++
-				switch r.Status {
-				case "success", "completed":
-					runs24hSuccess++
-				case "failed":
-					runs24hFailed++
-				}
-			}
+// dashboardOf rolls runs up into a snapshot. Its parts are maps rather than Go
+// structs so the msgpack-encoded keys are exactly the lowercase field names the
+// JS UI reads: vmihailenco/msgpack uses the Go field name (capitalized) of a
+// struct without `msgpack:` tags.
+func dashboardOf(runs []liveRun, asOf time.Time) map[string]any {
+	today, yesterday := asOf.Format(time.DateOnly), asOf.AddDate(0, 0, -1).Format(time.DateOnly)
+	last24h := asOf.Add(-24 * time.Hour)
+	var runsToday, runsYesterday, total, succeeded, failed int
+	running := make([]string, 0, 4)
+	for _, r := range runs {
+		switch r.day() {
+		case today:
+			runsToday++
+		case yesterday:
+			runsYesterday++
 		}
 		if r.Status == "running" {
-			runsRunning++
-			runningIDs = append(runningIDs, r.RunID)
+			running = append(running, r.RunID)
 		}
-		if r.Status == "failed" && r.PipelineID != "" {
-			if _, seen := failCounts[r.PipelineID]; !seen {
-				failPipelineIDs = append(failPipelineIDs, r.PipelineID)
-			}
-			failCounts[r.PipelineID]++
-			if r.PipelineName != "" {
-				failNames[r.PipelineID] = r.PipelineName
-			}
+		if t, err := time.Parse(time.RFC3339, r.StartedAt); err != nil || t.Before(last24h) {
+			continue
 		}
-		// Bucket by day for the 7-day trend chart
-		if len(r.StartedAt) >= 10 {
-			day := r.StartedAt[:10]
-			if t, ok := trendByDay[day]; ok {
-				t["total"] = t["total"].(int) + 1
-				switch r.Status {
-				case "success", "completed":
-					t["success"] = t["success"].(int) + 1
-				case "failed":
-					t["failed"] = t["failed"].(int) + 1
-				}
-			}
+		total++
+		if r.succeeded() {
+			succeeded++
+		} else if r.Status == "failed" {
+			failed++
 		}
 	}
-
-	// Materialize the trend slice in calendar order
-	trends := make([]map[string]any, 0, len(trendOrder))
-	for _, d := range trendOrder {
-		trends = append(trends, trendByDay[d])
+	successRate := 100
+	if total > 0 {
+		successRate = int(float64(succeeded) / float64(total) * 100)
 	}
-
-	successRate24h := 100
-	if runs24hTotal > 0 {
-		successRate24h = int((float64(runs24hSuccess) / float64(runs24hTotal)) * 100)
+	return map[string]any{
+		"updated_at":       asOf.Format(time.RFC3339),
+		"runs_today":       runsToday,
+		"runs_yesterday":   runsYesterday,
+		"runs_running":     len(running),
+		"running_run_ids":  running,
+		"runs_24h_total":   total,
+		"runs_24h_success": succeeded,
+		"runs_24h_failed":  failed,
+		"success_rate_24h": successRate,
+		"recent_runs":      recentRuns(runs),
+		"top_failing":      topFailing(runs),
+		"trends":           trends(runs, asOf),
 	}
+}
 
-	// Top failing pipelines, descending by fail count.
-	sort.Slice(failPipelineIDs, func(i, j int) bool {
-		return failCounts[failPipelineIDs[i]] > failCounts[failPipelineIDs[j]]
-	})
-	if len(failPipelineIDs) > maxTopFailing {
-		failPipelineIDs = failPipelineIDs[:maxTopFailing]
-	}
-	topFailing := make([]map[string]any, 0, len(failPipelineIDs))
-	for _, pid := range failPipelineIDs {
-		topFailing = append(topFailing, map[string]any{
-			"pipeline_id": pid,
-			"name":        failNames[pid],
-			"fail_count":  failCounts[pid],
-		})
-	}
-
-	// Recent runs slice (head of newest-first list, no error bodies — those
-	// live on runs.{id} for the per-run detail page to fetch).
-	limit := min(len(rows), maxRecentRuns)
-	recent := make([]map[string]any, 0, limit)
-	for _, r := range rows[:limit] {
+// recentRuns is the head of the newest-first list.
+func recentRuns(runs []liveRun) []map[string]any {
+	recent := make([]map[string]any, 0, maxRecentRuns)
+	for _, r := range runs[:min(len(runs), maxRecentRuns)] {
 		recent = append(recent, map[string]any{
 			"run_id":        r.RunID,
 			"pipeline_id":   r.PipelineID,
@@ -432,24 +410,58 @@ func recomputeDashboard(srv *Server, orgID, workspaceID string, asOf time.Time) 
 			"error":         r.Error,
 		})
 	}
+	return recent
+}
 
-	snapshot := map[string]any{
-		"updated_at":       asOf.Format(time.RFC3339),
-		"runs_today":       runsToday,
-		"runs_yesterday":   runsYesterday,
-		"runs_running":     runsRunning,
-		"running_run_ids":  runningIDs,
-		"runs_24h_total":   runs24hTotal,
-		"runs_24h_success": runs24hSuccess,
-		"runs_24h_failed":  runs24hFailed,
-		"success_rate_24h": successRate24h,
-		"recent_runs":      recent,
-		"top_failing":      topFailing,
-		"trends":           trends,
+// topFailing are the pipelines with the most failed runs.
+func topFailing(runs []liveRun) []map[string]any {
+	type pipeline struct {
+		id, name string
+		failed   int
 	}
-	key := dashboardKey(orgID)
-	if workspaceID != "" {
-		key += "." + workspaceID
+	byID := make(map[string]*pipeline)
+	for _, r := range runs {
+		if r.Status != "failed" || r.PipelineID == "" {
+			continue
+		}
+		p := byID[r.PipelineID]
+		if p == nil {
+			p = &pipeline{id: r.PipelineID}
+			byID[r.PipelineID] = p
+		}
+		p.failed++
+		p.name = cmp.Or(p.name, r.PipelineName) // the one of its newest run
 	}
-	srv.Mutate(key, snapshot)
+	pipelines := slices.SortedFunc(maps.Values(byID), func(a, b *pipeline) int {
+		return cmp.Or(cmp.Compare(b.failed, a.failed), cmp.Compare(a.id, b.id))
+	})
+	top := make([]map[string]any, 0, maxTopFailing)
+	for _, p := range pipelines[:min(len(pipelines), maxTopFailing)] {
+		top = append(top, map[string]any{"pipeline_id": p.id, "name": p.name, "fail_count": p.failed})
+	}
+	return top
+}
+
+// trends counts the runs of each of the last seven days, the oldest day first.
+func trends(runs []liveRun, asOf time.Time) []map[string]any {
+	const days = 7
+	type count struct{ success, failed, total int }
+	byDay := make(map[string]count, days)
+	for _, r := range runs {
+		c := byDay[r.day()]
+		c.total++
+		if r.succeeded() {
+			c.success++
+		} else if r.Status == "failed" {
+			c.failed++
+		}
+		byDay[r.day()] = c
+	}
+	out := make([]map[string]any, 0, days)
+	for ago := days - 1; ago >= 0; ago-- {
+		date := asOf.AddDate(0, 0, -ago).Format(time.DateOnly)
+		c := byDay[date]
+		out = append(out, map[string]any{"date": date, "success": c.success, "failed": c.failed, "total": c.total})
+	}
+	return out
 }

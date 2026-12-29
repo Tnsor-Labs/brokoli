@@ -4,7 +4,7 @@
 //
 // The protocol is deliberately tiny, modeled on Airbyte's connector
 // protocol: a plugin is an executable that supports a handful of
-// subcommands (`spec`, `check`, `discover`, `read`, `write`, `transform`, `run`) and
+// subcommands (`spec`, `check`, `discover`, `read`, `write`, `transform`, `run`, `stop`) and
 // communicates with the host over stdin/stdout as newline-delimited
 // JSON ("JSONL"). Plugins can be written in any language; a shell
 // script is enough to satisfy the protocol, which is how the
@@ -38,6 +38,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
@@ -96,6 +97,11 @@ const (
 	// CmdRun does what an action is for. Its input is that of CmdTransform,
 	// with no records for a node that has no input, and so is its output.
 	CmdRun Command = "run"
+
+	// CmdStop ends the wait of an action that asked for one with MsgWait and
+	// is not run again. Its input is RunParams with a Reason. The plugin stops
+	// what it started elsewhere, and has nothing to answer.
+	CmdStop Command = "stop"
 )
 
 // MessageType identifies a JSONL line emitted by a plugin.
@@ -147,6 +153,12 @@ const (
 	// emits this; every plugin that only implements read-the-whole-
 	// stream is unaffected.
 	MsgWorkUnit MessageType = "work_unit"
+
+	// MsgWait is how an action says that it is not done: the host is to run
+	// it again after Seconds, and to give it State then. The plugin ends
+	// after it, with no records. Only a host that sent RunInfo.CanWait knows
+	// it; an older one takes the end of the plugin for success.
+	MsgWait MessageType = "wait"
 )
 
 // Message is a single JSONL line on a plugin's stdout stream. The
@@ -160,13 +172,34 @@ type Message struct {
 	Value      map[string]any `json:"value,omitempty"`      // MsgState: cursor value
 	Stream     *Stream        `json:"stream,omitempty"`     // MsgStream: the declared stream
 	Level      LogLevel       `json:"level,omitempty"`      // MsgLog: severity
-	Message    string         `json:"message,omitempty"`    // MsgLog, MsgError, MsgStatus
+	Message    string         `json:"message,omitempty"`    // MsgLog, MsgError, MsgStatus, MsgWait
 	StatusCode string         `json:"status,omitempty"`     // MsgStatus: "ok" or "error"
 	Progress   *Progress      `json:"progress,omitempty"`   // MsgProgress: the progress report
 	WorkUnit   *WorkUnit      `json:"work_unit,omitempty"`  // MsgWorkUnit: the declared unit
 
+	Seconds   float64         `json:"seconds,omitempty"` // MsgWait: how long to wait
+	WaitState json.RawMessage `json:"state,omitempty"`   // MsgWait: what to give the next run
+
 	// line is what a decoded message was read from, while its handler runs.
 	line []byte
+}
+
+// longestWait keeps a wait far from the limit of a time.Duration. The timeout
+// of the node ends it long before.
+const longestWait = 365 * 24 * time.Hour
+
+// wait reads a MsgWait that came in answer to cmd.
+func (m Message) wait(cmd Command) (*extensions.Wait, error) {
+	if cmd != CmdRun {
+		return nil, fmt.Errorf("it asked to wait, which only an action can (command %s)", CmdRun)
+	}
+	if m.Seconds <= 0 {
+		return nil, fmt.Errorf("it asked to wait for %v seconds: more than 0 are needed", m.Seconds)
+	}
+	seconds := min(m.Seconds, longestWait.Seconds())
+	return &extensions.Wait{
+		For: time.Duration(seconds * float64(time.Second)), State: m.WaitState, Message: m.Message,
+	}, nil
 }
 
 // newColumns returns the columns of a record that seen lacks, in the order the
@@ -338,6 +371,17 @@ type RunParams struct {
 	Config      Config      `json:"config"`
 	Connections Connections `json:"connections,omitempty"`
 	Run         RunInfo     `json:"run"`
+	// Waited is set when the plugin asked to wait and this call goes on. The
+	// records of the input do not follow then: it had them in the first call.
+	Waited *WaitedInfo `json:"waited,omitempty"`
+	// Reason is for `stop`: "cancelled", "timeout" or "failed".
+	Reason string `json:"reason,omitempty"`
+}
+
+// WaitedInfo is what a plugin left when it asked to wait.
+type WaitedInfo struct {
+	State json.RawMessage `json:"state,omitempty"`
+	Since time.Time       `json:"since"` // when the attempt began
 }
 
 // RunInfo says for which attempt of which node a `run` is.
@@ -349,6 +393,9 @@ type RunInfo struct {
 	// IdempotencyKey is the same when the same attempt is made again, for a
 	// system that takes one with a request.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	// CanWait says that the host takes a MsgWait. Without it the plugin has
+	// to wait in its own process.
+	CanWait bool `json:"can_wait,omitempty"`
 }
 
 // CheckParams is the stdin payload for `check`. Just the config; the

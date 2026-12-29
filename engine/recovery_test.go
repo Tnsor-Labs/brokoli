@@ -877,3 +877,143 @@ func TestRecoveryFailedRunIsDeadLetteredAndAlertedOnce(t *testing.T) {
 		t.Fatalf("%d alerts for the run, want 1 (all: %+v)", n, alerts)
 	}
 }
+
+// Every step that was in progress is closed, not only the one the run names as
+// the reason: a step cannot run on in a run that has ended.
+func TestRecoveryClosesEveryStepThatWasInProgress(t *testing.T) {
+	eng, s := newRecoveryTestEngine(t)
+	seedRecoveryPipeline(t, s, "pipe-parallel")
+	run := seedOrphanedRun(t, s, "pipe-parallel", "run-parallel", models.RunStatusRunning)
+	appendRecoveryEvent(t, s, &models.RunEvent{
+		RunID: run.ID, EventType: models.RunEventCreated,
+		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: run.PipelineID, StartedAt: run.StartedAt},
+	})
+	for _, node := range []string{"source", "sink"} {
+		nr := &models.NodeRun{ID: node + "-nr", RunID: run.ID, NodeID: node, Status: models.RunStatusRunning, StartedAt: run.StartedAt}
+		if err := s.CreateNodeRun(nr); err != nil {
+			t.Fatal(err)
+		}
+		appendRecoveryEvent(t, s, &models.RunEvent{
+			RunID: run.ID, NodeID: node, Attempt: new(0), EventType: models.AttemptStarted,
+			Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: nr.ID},
+		})
+	}
+
+	if summary, err := eng.RecoverNonTerminalRuns(); err != nil || summary.RunsFailed != 1 {
+		t.Fatalf("recovered %+v, %v, want one failed run", summary, err)
+	}
+	nodeRuns, err := s.ListNodeRunsByRun(run.ID)
+	if err != nil || len(nodeRuns) != 2 {
+		t.Fatalf("steps %+v, %v, want two", nodeRuns, err)
+	}
+	for _, nr := range nodeRuns {
+		if nr.Status != models.RunStatusFailed || nr.Error == "" {
+			t.Errorf("step %s is %s with error %q, want failed with the reason", nr.NodeID, nr.Status, nr.Error)
+		}
+	}
+	events, err := s.ListEventsByRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, nr := range ProjectRun(run.ID, events).NodeRuns {
+		if nr.Status != models.RunStatusFailed {
+			t.Errorf("the events say step %s is %s, want failed", nr.NodeID, nr.Status)
+		}
+	}
+}
+
+// A step that failed does not say how one beside it ended that was in progress.
+func TestRecoveryOfAFailedStepBesideOneInProgress(t *testing.T) {
+	eng, s := newRecoveryTestEngine(t)
+	seedRecoveryPipeline(t, s, "pipe-mixed")
+	run := seedOrphanedRun(t, s, "pipe-mixed", "run-mixed", models.RunStatusRunning)
+	appendRecoveryEvent(t, s, &models.RunEvent{
+		RunID: run.ID, EventType: models.RunEventCreated,
+		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: run.PipelineID, StartedAt: run.StartedAt},
+	})
+	for _, node := range []string{"source", "sink"} {
+		if err := s.CreateNodeRun(&models.NodeRun{ID: node + "-nr", RunID: run.ID, NodeID: node, Status: models.RunStatusRunning, StartedAt: run.StartedAt}); err != nil {
+			t.Fatal(err)
+		}
+		appendRecoveryEvent(t, s, &models.RunEvent{
+			RunID: run.ID, NodeID: node, Attempt: new(0), EventType: models.AttemptStarted,
+			Payload: models.RunEventPayload{Status: models.RunStatusRunning, NodeRunID: node + "-nr"},
+		})
+	}
+	appendRecoveryEvent(t, s, &models.RunEvent{
+		RunID: run.ID, NodeID: "source", Attempt: new(0), EventType: models.AttemptFailed,
+		Payload: models.RunEventPayload{Status: models.RunStatusFailed, NodeRunID: "source-nr", Error: "no such file"},
+	})
+
+	if _, err := eng.RecoverNonTerminalRuns(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetRun(run.ID)
+	if err != nil || got.Status != models.RunStatusFailed || !strings.Contains(got.Error, "sink (attempt in progress") {
+		t.Errorf("run is %s with error %q, %v, want it to name the step that was in progress", got.Status, got.Error, err)
+	}
+	nodeRuns, err := s.ListNodeRunsByRun(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, nr := range nodeRuns {
+		if nr.NodeID == "sink" && nr.Status != models.RunStatusFailed {
+			t.Errorf("the step in progress is %s, want failed", nr.Status)
+		}
+	}
+}
+
+// The events say the run has ended and its row does not: the row follows, and
+// no second end is written.
+func TestRecoveryOfARunWhoseEventsSayItEnded(t *testing.T) {
+	eng, s := newRecoveryTestEngine(t)
+	seedRecoveryPipeline(t, s, "pipe-ended")
+	run := seedOrphanedRun(t, s, "pipe-ended", "run-ended", models.RunStatusRunning)
+	appendRecoveryEvent(t, s, &models.RunEvent{
+		RunID: run.ID, EventType: models.RunEventCreated,
+		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: run.PipelineID, StartedAt: run.StartedAt},
+	})
+	appendRecoveryEvent(t, s, &models.RunEvent{
+		RunID: run.ID, EventType: models.RunEventTerminal,
+		Payload: models.RunEventPayload{Status: models.RunStatusSuccess, FinishedAt: run.StartedAt},
+	})
+
+	if summary, err := eng.RecoverNonTerminalRuns(); err != nil || summary.RunsReconciled != 1 {
+		t.Fatalf("recovered %+v, %v, want one reconciled", summary, err)
+	}
+	if got, err := s.GetRun(run.ID); err != nil || got.Status != models.RunStatusSuccess {
+		t.Errorf("run is %+v, %v, want success", got, err)
+	}
+	ends := 0
+	for _, e := range eventTypes(t, s, run.ID) {
+		if e == models.RunEventTerminal || e == models.RunEventRecoveryFailed {
+			ends++
+		}
+	}
+	if ends != 1 {
+		t.Errorf("the run ended %d times", ends)
+	}
+}
+
+// All steps ended and two failed: the run failed, with the error of the first.
+func TestRecoveryOfARunWithTwoFailedSteps(t *testing.T) {
+	eng, s := newRecoveryTestEngine(t)
+	seedRecoveryPipeline(t, s, "pipe-two-failed")
+	run := seedOrphanedRun(t, s, "pipe-two-failed", "run-two-failed", models.RunStatusRunning)
+	appendRecoveryEvent(t, s, &models.RunEvent{
+		RunID: run.ID, EventType: models.RunEventCreated,
+		Payload: models.RunEventPayload{Status: models.RunStatusRunning, PipelineID: run.PipelineID, StartedAt: run.StartedAt},
+	})
+	for _, node := range []string{"source", "sink"} {
+		appendRecoveryEvent(t, s, &models.RunEvent{
+			RunID: run.ID, NodeID: node, Attempt: new(0), EventType: models.AttemptFailed,
+			Payload: models.RunEventPayload{Status: models.RunStatusFailed, NodeRunID: node + "-nr", Error: node + " broke"},
+		})
+	}
+	if _, err := eng.RecoverNonTerminalRuns(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetRun(run.ID); err != nil || got.Status != models.RunStatusFailed || got.Error != "source broke" {
+		t.Errorf("run is %s with error %q, %v, want failed with that of the source", got.Status, got.Error, err)
+	}
+}

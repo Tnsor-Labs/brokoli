@@ -22,6 +22,7 @@ import (
 type workerQueue struct {
 	extensions.JobQueue
 	worker *Engine
+	change func(*extensions.InstanceWorkOrder) // to an order on its way, if set
 
 	mu   sync.Mutex
 	jobs []extensions.RunJob
@@ -39,6 +40,9 @@ func (q *workerQueue) Enqueue(job extensions.RunJob) error {
 	var received extensions.RunJob
 	if err := json.Unmarshal(wire, &received); err != nil {
 		return err
+	}
+	if q.change != nil {
+		q.change(received.WorkOrder)
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()

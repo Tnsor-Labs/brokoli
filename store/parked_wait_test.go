@@ -1,6 +1,7 @@
 package store
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -9,7 +10,7 @@ import (
 )
 
 // #399: parked waits round-trip, due-listing respects next_poll_at and
-// expiry, the delete is a claim, and the waiting->running/failed flips
+// expiry, and the waiting->running/failed flips
 // are conditional -- on both stores.
 func TestParkedWaitLifecycle(t *testing.T) {
 	for name, s := range intervalTestStores(t) {
@@ -28,8 +29,18 @@ func TestParkedWaitLifecycle(t *testing.T) {
 				Condition: `{"condition":"file_exists","path":"/x"}`, PollInterval: 30000,
 				NextPollAt: now.Add(30 * time.Second), ExpiresAt: now.Add(6 * time.Hour), CreatedAt: now,
 			}
+			// What a crash left behind is replaced.
+			if err := s.CreateParkedWait(&models.ParkedWait{
+				RunID: runID, PipelineID: pid, NodeID: "old", Condition: `{}`, PollInterval: 1,
+				NextPollAt: now.Add(-time.Hour), ExpiresAt: now.Add(-time.Hour), CreatedAt: now.Add(-time.Hour),
+			}); err != nil {
+				t.Fatal(err)
+			}
 			if err := s.CreateParkedWait(w); err != nil {
 				t.Fatal(err)
+			}
+			if got, err := s.(ParkedWaitReader).GetParkedWait(runID); err != nil || !reflect.DeepEqual(got, w) {
+				t.Fatalf("stored %+v, %v, want %+v", got, err, w)
 			}
 			t.Cleanup(func() { _, _ = s.DeleteParkedWait(runID) })
 

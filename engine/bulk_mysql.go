@@ -101,6 +101,10 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 	d := getDialect("mysql")
 	mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
 	upsert := mode == ModeUpsert
+	policy, err := cfg.dedup()
+	if err != nil && upsert {
+		return 0, err
+	}
 
 	// #376: create the table here rather than in a separate statement
 	// before the load, so a create-and-load can use LOAD DATA. Unlike
@@ -116,30 +120,8 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 	}
 
 	if upsert {
-		for _, k := range cfg.KeyColumns {
-			if err := validateIdentifier(k); err != nil {
-				return 0, fmt.Errorf("invalid key column %q: %w", k, err)
-			}
-		}
-		// The same assertion the statement path makes, in the one place
-		// every caller passes through -- the streamed sink reaches this
-		// writer without going through runSinkDB's check.
-		if others, err := validateMySQLUpsertKey(ctx, uri, cfg.Table, cfg.KeyColumns); err != nil {
+		if err := createMySQLStage(ctx, conn, uri, cfg); err != nil {
 			return 0, err
-		} else if len(others) > 0 {
-			// The warning the handlers log; here there is no node logger,
-			// and the behaviour it warns about is unchanged.
-			_ = others
-		}
-		// The stage is created OUTSIDE the transaction, deliberately.
-		// CREATE TEMPORARY TABLE inside a transaction is forbidden under
-		// some binlog configurations, and being inside buys nothing on
-		// MySQL -- DDL commits implicitly, and a temp table dies with
-		// this pinned session (conn.Close below) regardless.
-		for _, ddl := range d.upsertStageDDL(cfg.Table) {
-			if _, err := conn.ExecContext(ctx, ddl); err != nil {
-				return 0, fmt.Errorf("create upsert stage for %s: %w", cfg.Table, err)
-			}
 		}
 	}
 
@@ -147,12 +129,7 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 	if err != nil {
 		return 0, fmt.Errorf("begin: %w", err)
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			tx.Rollback() //nolint:errcheck // best-effort on the error path
-		}
-	}()
+	defer tx.Rollback() //nolint:errcheck // no-op once committed
 
 	if mode == ModeOverwrite || mode == "replace" {
 		// Serialize concurrent overwrites of the same table, as the
@@ -196,34 +173,75 @@ func loadBatchesToMySQL(ctx context.Context, uri string, cfg SQLGenConfig, colum
 	}
 
 	if upsert {
-		// One ordered merge moves the staged rows on. ORDER BY the
-		// staging sequence is what carries last-write-wins: rows merge
-		// in dataset order, so a later duplicate updates the earlier
-		// row -- the same behaviour the statement path's VALUES form
-		// always had, now guaranteed rather than left to select order.
-		merge, err := d.upsertMergeSQL(cfg.Table, columns, cfg.KeyColumns)
-		if err != nil {
+		if affected, err = mergeMySQLStage(ctx, tx, cfg, columns, policy); err != nil {
 			return 0, err
-		}
-		affected = 0
-		for _, stmt := range merge {
-			res, err := tx.ExecContext(ctx, stmt)
-			if err != nil {
-				return 0, fmt.Errorf("merge upsert stage into %s: %w", cfg.Table, err)
-			}
-			// MySQL counts 1 for an inserted row and 2 for an updated
-			// one, exactly as the statement path's ON DUPLICATE KEY
-			// always reported. Kept, not corrected: the number means
-			// the same thing on both paths.
-			n, _ := res.RowsAffected()
-			affected += n
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit: %w", err)
 	}
-	committed = true
+	return affected, nil
+}
+
+// createMySQLStage makes the temporary table that an upsert loads.
+//
+// It is created OUTSIDE the transaction, deliberately. CREATE TEMPORARY TABLE
+// inside a transaction is forbidden under some binlog configurations, and
+// being inside buys nothing on MySQL -- DDL commits implicitly, and a temp
+// table dies with conn regardless.
+func createMySQLStage(ctx context.Context, conn *sql.Conn, uri string, cfg SQLGenConfig) error {
+	for _, k := range cfg.KeyColumns {
+		if err := validateIdentifier(k); err != nil {
+			return fmt.Errorf("invalid key column %q: %w", k, err)
+		}
+	}
+	// Every upsert passes here, so the key is checked here too. The callers
+	// that write for a node have warned of the table's other unique keys.
+	if _, err := validateMySQLUpsertKey(ctx, uri, cfg.Table, cfg.KeyColumns); err != nil {
+		return err
+	}
+	for _, ddl := range getDialect("mysql").upsertStageDDL(cfg.Table) {
+		if _, err := conn.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("create upsert stage for %s: %w", cfg.Table, err)
+		}
+	}
+	return nil
+}
+
+// mergeMySQLStage moves the staged rows on in one ordered merge. ORDER BY the
+// staging sequence is what carries last-write-wins: rows merge in dataset
+// order, so a later duplicate updates the earlier row -- the same behaviour
+// the statement path's VALUES form always had, now guaranteed rather than
+// left to select order.
+//
+// MySQL counts 1 for an inserted row and 2 for an updated one, exactly as the
+// statement path's ON DUPLICATE KEY always reported. Kept, not corrected: the
+// number means the same thing on both paths.
+func mergeMySQLStage(ctx context.Context, tx *sql.Tx, cfg SQLGenConfig, columns []string, policy string) (int64, error) {
+	d := getDialect("mysql")
+	if policy == dedupFail {
+		var rows int64
+		if err := tx.QueryRowContext(ctx, upsertDuplicateCountSQL(d.quoteIdent(upsertStageName), d.quoteIdents(cfg.KeyColumns))).Scan(&rows); err != nil {
+			return 0, fmt.Errorf("check for duplicate keys in %s: %w", cfg.Table, err)
+		}
+		if rows > 0 {
+			return 0, duplicateKeysError(rows, cfg.Table)
+		}
+	}
+	merge, err := d.upsertMergeSQL(cfg.Table, columns, cfg.KeyColumns, policy)
+	if err != nil {
+		return 0, err
+	}
+	var affected int64
+	for _, stmt := range merge {
+		res, err := tx.ExecContext(ctx, stmt)
+		if err != nil {
+			return 0, fmt.Errorf("merge upsert stage into %s: %w", cfg.Table, err)
+		}
+		n, _ := res.RowsAffected()
+		affected += n
+	}
 	return affected, nil
 }
 
@@ -286,8 +304,8 @@ func execLoadData(ctx context.Context, tx *sql.Tx, d dialect, table string, colu
 // hexadecimal and converted by the server, which checks everything else it
 // reads as utf8mb4.
 //
-// Reading the types takes the right to SELECT, which a load does not. Without
-// it every column is sent as text.
+// See mysqlColumnTypes for a user who may not read the types: every column is
+// then sent as text.
 func mysqlLoadColumns(ctx context.Context, tx *sql.Tx, d dialect, table string, columns []string) (targets []string, conversions string, fields []fieldWriter) {
 	targets = make([]string, len(columns))
 	fields = make([]fieldWriter, len(columns))
@@ -295,28 +313,58 @@ func mysqlLoadColumns(ctx context.Context, tx *sql.Tx, d dialect, table string, 
 		targets[i] = d.quoteIdent(c)
 		fields[i] = appendMySQLLoadField
 	}
-	// #nosec G202 -- the names were validated by the caller and are quoted.
-	rows, err := tx.QueryContext(ctx, "SELECT "+strings.Join(targets, ", ")+" FROM "+d.quoteIdent(table)+" LIMIT 0")
-	if err != nil {
-		return targets, "", fields
-	}
-	defer rows.Close()
-	types, err := rows.ColumnTypes()
-	if err != nil {
-		return targets, "", fields
-	}
 	var sets []string
-	for i, t := range types {
-		if isBinaryType(t.DatabaseTypeName()) {
+	for i, name := range mysqlColumnTypes(ctx, tx, d, table, columns) {
+		switch {
+		case isBinaryType(name):
 			variable := fmt.Sprintf("@b%d", i)
 			sets = append(sets, targets[i]+" = UNHEX("+variable+")")
 			targets[i], fields[i] = variable, appendMySQLHexField
+		case name == mysqlBoolean:
+			fields[i] = func(dst []byte, v any) []byte { return appendMySQLLoadField(dst, textAsBool(v)) }
 		}
 	}
 	if len(sets) > 0 {
 		conversions = " SET " + strings.Join(sets, ", ")
 	}
 	return targets, conversions, fields
+}
+
+// mysqlBoolean is the type that MySQL makes of BOOLEAN.
+const mysqlBoolean = "TINYINT"
+
+// textAsBool returns the boolean that v spells as text, and v if it does not.
+// A file has only text, and MySQL does not read true or false in a number.
+func textAsBool(v any) any {
+	if s, ok := v.(string); ok {
+		switch {
+		case strings.EqualFold(s, "true"):
+			return true
+		case strings.EqualFold(s, "false"):
+			return false
+		}
+	}
+	return v
+}
+
+// mysqlColumnTypes returns the names of the columns' types. Reading them takes
+// the right to SELECT, which a write does not. Without it there are none.
+func mysqlColumnTypes(ctx context.Context, tx *sql.Tx, d dialect, table string, columns []string) []string {
+	// #nosec G202 -- the names were validated by the caller and are quoted.
+	rows, err := tx.QueryContext(ctx, "SELECT "+strings.Join(d.quoteIdents(columns), ", ")+" FROM "+d.quoteIdent(table)+" LIMIT 0")
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil
+	}
+	names := make([]string, len(types))
+	for i, t := range types {
+		names[i] = t.DatabaseTypeName()
+	}
+	return names
 }
 
 // firstMySQLWarning returns the first warning of the statement that ran
@@ -338,6 +386,10 @@ func firstMySQLWarning(ctx context.Context, tx *sql.Tx) (*mysql.MySQLError, erro
 // LOCAL: each batch becomes one multi-row INSERT inside the transaction.
 // Memory stays bounded by a batch; only the round trips multiply.
 func execInsertBatches(ctx context.Context, tx *sql.Tx, d dialect, table string, columns []string, next func() (*common.DataSet, error)) (int64, error) {
+	d.booleanColumns = make(map[string]bool)
+	for i, name := range mysqlColumnTypes(ctx, tx, d, table, columns) {
+		d.booleanColumns[columns[i]] = name == mysqlBoolean
+	}
 	var affected int64
 	for {
 		batch, err := next()

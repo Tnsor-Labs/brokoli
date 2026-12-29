@@ -195,14 +195,14 @@ func TestAStatusIsTakenOnce(t *testing.T) {
 		if taken, err := s.ClaimPendingRun(id, prefix+"q", at, ""); taken || err != nil {
 			t.Errorf("claimed for another pipeline: %v, %v", taken, err)
 		}
-		for _, status := range []models.RunStatus{models.RunStatusPending, models.RunStatusRunning, models.RunStatusWaiting} {
+		for _, status := range []models.RunStatus{models.RunStatusPending, models.RunStatusRunning, models.RunStatusWaiting, models.RunStatusSuccess, models.RunStatusCancelled} {
 			run := &models.Run{ID: common.NewID(), PipelineID: prefix + "p", Status: status}
 			must(t, s.CreateRun(run))
 			asked, err := s.RequestRunCancel(run.ID)
 			must(t, err)
 			seen, err := s.RunCancelRequested(run.ID)
 			must(t, err)
-			if want := status != models.RunStatusWaiting; asked != want || seen != want {
+			if want := status != models.RunStatusSuccess && status != models.RunStatusCancelled; asked != want || seen != want {
 				t.Errorf("asked to cancel a run that is %s: %v, seen: %v", status, asked, seen)
 			}
 		}

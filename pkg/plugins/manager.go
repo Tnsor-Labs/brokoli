@@ -413,18 +413,47 @@ func (m *Manager) Execute(ctx extensions.ExecutionContext) (*extensions.Executio
 
 	case KindAction:
 		input, _ := ctx.InputData.(*common.DataSet)
-		res, err := inv.runner.Action(inv.ctx, inv.cfg, RunInfo{
-			ID: ctx.RunID, PipelineID: ctx.PipelineID, NodeID: ctx.NodeID,
-			Attempt: ctx.Attempt, IdempotencyKey: ctx.IdempotencyKey,
-		}, input)
+		res, err := inv.runner.Action(inv.ctx, inv.runParams(ctx), input)
 		if err != nil {
 			return &extensions.ExecutionResult{Logs: inv.logs}, err
+		}
+		if res.Wait != nil {
+			return &extensions.ExecutionResult{Logs: inv.logs, Wait: res.Wait}, nil
 		}
 		return inv.result(res), nil
 
 	default:
 		return nil, fmt.Errorf("plugin %s: unknown node kind %q", inv.man.Name, inv.kind)
 	}
+}
+
+// runParams is the first line that an action gets.
+func (inv *invocation) runParams(ctx extensions.ExecutionContext) RunParams {
+	params := RunParams{
+		Config: inv.cfg, Connections: inv.runner.connections,
+		Run: RunInfo{
+			ID: ctx.RunID, PipelineID: ctx.PipelineID, NodeID: ctx.NodeID,
+			Attempt: ctx.Attempt, IdempotencyKey: ctx.IdempotencyKey, CanWait: ctx.CanWait,
+		},
+	}
+	if w := ctx.Waited; w != nil {
+		params.Waited = &WaitedInfo{State: w.State, Since: w.Since}
+	}
+	return params
+}
+
+// StopWaiting implements extensions.WaitStopper.
+func (m *Manager) StopWaiting(ctx extensions.ExecutionContext, reason extensions.StopReason) error {
+	inv, err := m.invocation(ctx)
+	if err != nil {
+		return err
+	}
+	if err := inv.connect(ctx); err != nil {
+		return err
+	}
+	params := inv.runParams(ctx)
+	params.Reason = string(reason)
+	return inv.runner.Stop(inv.ctx, params)
 }
 
 // DeclaredCapabilities implements extensions.NodeKindDeclarer, translating

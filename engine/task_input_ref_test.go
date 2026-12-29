@@ -35,6 +35,16 @@ func bigInput(rows int) *common.DataSet {
 	return ds
 }
 
+// fetchTaskRows reads the input that a work order refers to.
+func fetchTaskRows(t *testing.T, wo *extensions.InstanceWorkOrder, runID, nodeID string) (*common.DataSet, error) {
+	t.Helper()
+	input, err := inputByReference(wo, runID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	return input.collect(t.Context())
+}
+
 // Above the inline cap, a task's input is staged in the blob store and
 // the order carries a digest -- not rows, and not a refusal.
 //
@@ -44,7 +54,7 @@ func TestTaskInputOverTheCapIsStagedByReference(t *testing.T) {
 	blobs := artifact.NewLocalDiskStore(t.TempDir())
 	input := bigInput(maxInlineTaskInputRows + 1)
 
-	digest, err := spillTaskInput(context.Background(), blobs, "run-1", input)
+	digest, err := spillTaskInput(context.Background(), blobs, "run-1", inputInMemory(input))
 	if err != nil {
 		t.Fatalf("spillTaskInput: %v", err)
 	}
@@ -126,7 +136,7 @@ func TestInputCapabilityIsBoundToItsAttempt(t *testing.T) {
 // digest alone grants nothing, which is the property that makes it safe
 // to put in a work order at all.
 func TestFetchTaskInputRefusesAReferenceWithNoCapability(t *testing.T) {
-	_, err := fetchTaskInputByReference(context.Background(), &extensions.InstanceWorkOrder{
+	_, err := fetchTaskRows(t, &extensions.InstanceWorkOrder{
 		InputRef:        "sha256:" + strings.Repeat("b", 64),
 		ControlPlaneURL: "http://127.0.0.1:1",
 	}, "run-1", "task")
@@ -145,19 +155,19 @@ func TestStagingRefusesByNameWithoutItsPrerequisites(t *testing.T) {
 	r := &Runner{run: &models.Run{ID: "run-1"}, orgID: "org-1"}
 	node := models.Node{ID: "task"}
 
-	_, _, _, err := r.stageTaskInputByReference(node, bigInput(3), 0, 7)
+	_, _, _, err := r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
 	if err == nil || !strings.Contains(err.Error(), "blob store") {
 		t.Fatalf("err = %v, want a named refusal about the missing blob store", err)
 	}
 
 	r.artifactStore = NewLocalDiskArtifactStore(t.TempDir())
-	_, _, _, err = r.stageTaskInputByReference(node, bigInput(3), 0, 7)
+	_, _, _, err = r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
 	if err == nil || !strings.Contains(err.Error(), "capabilities") {
 		t.Fatalf("err = %v, want a named refusal about the missing issuer", err)
 	}
 
 	r.dataCapIssuer = testIssuer(t)
-	ref, tok, plane, err := r.stageTaskInputByReference(node, bigInput(3), 0, 7)
+	ref, tok, plane, err := r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
 	if err != nil {
 		t.Fatalf("staging failed with both prerequisites present: %v", err)
 	}
@@ -190,7 +200,7 @@ func TestFetchTaskInputAddressesTheCapabilityAttempt(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ds, err := fetchTaskInputByReference(context.Background(), &extensions.InstanceWorkOrder{
+	ds, err := fetchTaskRows(t, &extensions.InstanceWorkOrder{
 		InputRef:          digest,
 		InputCapability:   "the-capability",
 		ControlPlaneURL:   srv.URL,
@@ -229,7 +239,7 @@ func TestFetchTaskInputDetectsAlteredContent(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := fetchTaskInputByReference(context.Background(), &extensions.InstanceWorkOrder{
+	_, err := fetchTaskRows(t, &extensions.InstanceWorkOrder{
 		InputRef: digest, InputCapability: "cap", ControlPlaneURL: srv.URL,
 	}, "run-1", "task")
 	if err == nil {
@@ -241,7 +251,7 @@ func TestFetchTaskInputDetectsAlteredContent(t *testing.T) {
 func TestStagingATaskInputReportsARowItCannotWrite(t *testing.T) {
 	input := bigInput(3)
 	input.Rows[2]["id"] = func() {}
-	digest, err := spillTaskInput(t.Context(), artifact.NewLocalDiskStore(t.TempDir()), "run", input)
+	digest, err := spillTaskInput(t.Context(), artifact.NewLocalDiskStore(t.TempDir()), "run", inputInMemory(input))
 	if err == nil || !strings.Contains(err.Error(), "row 2") {
 		t.Errorf("digest %q, error %v", digest, err)
 	}
