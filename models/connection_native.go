@@ -148,10 +148,7 @@ func (c *Connection) NativeADBCEndpoint() (NativeADBCEndpoint, error) {
 	opts := c.driverOptions()
 	switch c.Type {
 	case ConnTypeMySQL:
-		u := &url.URL{Scheme: "mysql", Host: c.hostPort(3306), RawQuery: encodeOptions(opts)}
-		if c.Schema != "" {
-			u.Path = "/" + c.Schema
-		}
+		u := &url.URL{Scheme: "mysql", Host: c.hostPort(3306), Path: c.schemaPath(), RawQuery: opts.Encode()}
 		return NativeADBCEndpoint{URI: u.String(), Username: c.Login, Password: c.Password}, nil
 	case ConnTypeClickHouse:
 		secure := false
