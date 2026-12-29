@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -191,5 +192,43 @@ func TestRemotePageErrorsAreRedacted(t *testing.T) {
 	runRedactions.Range(func(_, _ any) bool { after++; return true })
 	if after != before {
 		t.Errorf("the page's redaction set outlived the call (%d sets before, %d after)", before, after)
+	}
+}
+
+// A partition of a migration resolves its connections on the worker too. The
+// worker lives on after it, and kept what it had resolved for every run.
+func TestARemotePartitionForgetsItsSecrets(t *testing.T) {
+	const password = "hunter2_of_the_warehouse"
+	st, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "partition.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	key := testKey(4)
+	sealed, err := key.Encrypt(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateConnection(&models.Connection{ID: "c-part", ConnID: "warehouse", Type: models.ConnTypeSQLite,
+		Host: filepath.Join(t.TempDir(), "warehouse.db"), Password: sealed, PasswordRef: "encrypted://" + sealed,
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	enc := secrets.NewEncryptedResolver(key)
+	_, err = ExecuteInstanceWorkOrderResolving(t.Context(), &extensions.InstanceWorkOrder{
+		NodeType: string(models.NodeTypeMigrate), RunID: "partition-run",
+		Migrate: &extensions.MigrateWorkOrder{SourceConnID: "warehouse", DestConnID: "warehouse", Query: "SELECT id FROM " + password, DestTable: "t",
+			Partition: map[string]any{"strategy": "numeric", "column": "id", "boundaries": []any{float64(0), float64(10)}}},
+	}, NewConnectionResolver(st, secrets.NewChain(enc, enc)))
+	if err == nil || !strings.Contains(err.Error(), "no such table: "+recordedSecretMask) || strings.Contains(err.Error(), password) {
+		t.Errorf("the error does not name the table with a mask: %v", err)
+	}
+	for name, kept := range map[string]*sync.Map{"redactions": &runRedactions, "values": &runSecretCaches} {
+		kept.Range(func(key, _ any) bool {
+			if strings.HasPrefix(key.(string), "workorder:") {
+				t.Errorf("the worker still holds the %s of %v", name, key)
+			}
+			return true
+		})
 	}
 }
