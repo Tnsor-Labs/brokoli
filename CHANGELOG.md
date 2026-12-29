@@ -84,6 +84,11 @@ reconstruct from git archaeology.
 - **A busy server on SQLite no longer fails runs with `database is locked`.** Writers wait for each other in line, except for
   those that read back what they wrote: the claim of a step, a run event, a data key and a new password. Any of them could wait
   for five seconds without getting its turn, and a claim that failed ended the run. They wait in line too now. _hc12r_
+- **A task bundle runs only on a version that it supports.** The `requires` of a payload, such as `>=3.11,<3.14`, was shown and
+  not checked, so a task started on any version and failed somewhere in its code. A payload that does not run on what the machine
+  has is passed over now, also when its runtime is not installed: a bundle for Node or Python failed on a worker with only Python
+  when Node came first. If none runs, the step fails before it starts and says what is missing. A bundle whose range cannot be
+  read is refused. _hc12r_
 - **An API token that was never used has no `last_used_at`.** Its JSON said that it was used in the year 1. _hc12r_
 - **A filter that drops the first thousand rows no longer makes the rest slow.** The format of a step's output was chosen from
   its first batch, also when no row was left in it, and all rows after it were stored as JSON instead of Arrow. _hc12r_

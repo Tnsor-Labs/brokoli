@@ -218,7 +218,7 @@ func resolveExecutionRecord(s store.Store, runID, key, digest string, manifest *
 	if !ok {
 		announceFallbackOnce(fmt.Sprintf("resolved-execution-record:%T", s),
 			"task nodes: store %T cannot pin a resolved execution record, so each attempt selects its payload afresh and a retry may run a different payload than the attempt it replaces", s)
-		payload, err := taskbundlev2.SelectPayload(manifest, supportedTaskRuntimes)
+		payload, err := taskbundlev2.SelectPayload(manifest, checkRunsHere)
 		if err != nil {
 			return nil, nil, fmt.Errorf("task bundle %s: %w", digest, err)
 		}
@@ -245,13 +245,16 @@ func resolveExecutionRecord(s store.Store, runID, key, digest string, manifest *
 				digest, payload.ID, payload.OS, payload.Arch, runtime.GOOS, runtime.GOARCH,
 			)
 		}
+		if err := checkRunsHere(payload); err != nil {
+			return nil, nil, fmt.Errorf("task bundle %s: payload %q, which an earlier attempt of this step ran, does not run here: %w", digest, payload.ID, err)
+		}
 		return payload, pinned, nil
 	}
 	if !errors.Is(err, store.ErrResolvedExecutionRecordNotFound) {
 		return nil, nil, fmt.Errorf("task bundle %s: read resolved execution record: %w", digest, err)
 	}
 
-	payload, err := taskbundlev2.SelectPayload(manifest, supportedTaskRuntimes)
+	payload, err := taskbundlev2.SelectPayload(manifest, checkRunsHere)
 	if err != nil {
 		return nil, nil, fmt.Errorf("task bundle %s: %w", digest, err)
 	}
@@ -350,12 +353,22 @@ func resolveTaskRuntime(payload *taskbundlev2.Payload) (TaskRuntime, error) {
 		}
 		rt.Path = tc.Java
 	default:
-		return rt, fmt.Errorf("payload %q declares runtime %q, which this server has no adapter for (supported: %s)", payload.ID, payload.Runtime, strings.Join(supportedTaskRuntimes, ", "))
+		return rt, fmt.Errorf("runtime %q is not one this server can run (%s)", payload.Runtime, strings.Join(supportedTaskRuntimes, ", "))
 	}
 	var err error
 	rt.fullVersion, err = runtimeVersionString(rt.Path)
 	rt.Version, _, _ = strings.Cut(rt.fullVersion, "\n")
 	return rt, err
+}
+
+// checkRunsHere returns why this machine cannot run payload, or nil: its runtime
+// is not installed, or has a version that the payload does not run on.
+func checkRunsHere(payload *taskbundlev2.Payload) error {
+	rt, err := resolveTaskRuntime(payload)
+	if err != nil {
+		return err
+	}
+	return payload.CheckVersion(rt.Version)
 }
 
 // runtimeVersionString runs "<binPath> --version" and returns its
@@ -719,8 +732,8 @@ func (r *Runner) taskSharedBlobStore() artifact.Store {
 // supportedTaskRuntimes are the runtime classes this build has a
 // reference adapter for (ADR-033 section 3's required two). Order here
 // does not express a preference -- taskbundlev2.SelectPayload takes the
-// first payload in MANIFEST order whose runtime is in this set, so a
-// bundle author picks between equivalent payloads, not this list.
+// first payload in MANIFEST order that runs here, so a bundle author
+// picks between equivalent payloads, not this list.
 var supportedTaskRuntimes = []string{taskbundlev2.RuntimePython, taskbundlev2.RuntimeNode, taskbundlev2.RuntimeJVM}
 
 // prepareTaskHarness materializes the reference adapter for payload's

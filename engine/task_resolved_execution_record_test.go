@@ -7,6 +7,9 @@ package engine
 // since a real bundle's manifest never mutates mid-run.
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -169,5 +172,54 @@ func TestResolveExecutionRecord_DegradesGracefullyWithoutTheStoreCapability(t *t
 	}
 	if record != nil {
 		t.Errorf("record = %+v, want nil (nothing to pin without the capability)", record)
+	}
+}
+
+// The payload has to run on what this machine has: a bundle with a choice gets
+// one that does, and one without is refused before anything runs.
+func TestAPayloadThatDoesNotRunHereIsNotChosen(t *testing.T) {
+	skipIfNoPython3(t)
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	only := t.TempDir()
+	if err := os.Symlink(python, filepath.Join(only, "python3")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", only) // so there is no node
+
+	digest := "sha256:" + strings.Repeat("0", 62) + "aa"
+	payload := func(id, runtime, requires string) taskbundlev2.Payload {
+		p := resolveTestManifest(digest).Payloads[0]
+		p.ID, p.Runtime, p.Requires = id, runtime, requires
+		return p
+	}
+	future := payload("future", taskbundlev2.RuntimePython, ">=99")
+	node := payload("node", taskbundlev2.RuntimeNode, "")
+	today := payload("today", taskbundlev2.RuntimePython, ">=3.0,<99")
+	resolve := func(s store.Store, payloads ...taskbundlev2.Payload) (string, error) {
+		manifest := resolveTestManifest(digest)
+		manifest.Payloads = payloads
+		got, _, err := resolveExecutionRecord(s, "run-1", "task", digest, manifest)
+		if err != nil {
+			return "", err
+		}
+		return got.ID, nil
+	}
+
+	s := newExpansionTestStore(t, "requires")
+	if _, err := resolve(s, future, node); err == nil ||
+		!strings.Contains(err.Error(), "requires python >=99, and this machine has 3.") || !strings.Contains(err.Error(), `payload "node": resolve node runtime`) {
+		t.Errorf("no payload runs here: %v", err)
+	}
+	if got, err := resolve(s, future, node, today); err != nil || got != "today" {
+		t.Errorf("chose %q, %v", got, err)
+	}
+
+	// A retry on a machine with another version.
+	today.Requires = ">=99"
+	if _, err := resolve(s, today); err == nil || !strings.Contains(err.Error(), `payload "today", which an earlier attempt of this step ran, does not run here: requires python >=99`) {
+		t.Errorf("a pinned payload that does not run here: %v", err)
 	}
 }

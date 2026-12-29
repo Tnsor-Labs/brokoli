@@ -54,7 +54,7 @@
         },
         "requires": {
           "type": "string",
-          "description": "Runtime version range this payload requires, e.g. '>=3.11,<3.14'. Absent for runtime classes with no interpreter version (native, container)."
+          "description": "Runtime version range this payload requires, e.g. '>=3.11,<3.14': bounds with '>=' and '<', all of which must hold. A payload is not run on another version. Absent for runtime classes with no interpreter version (native, container)."
         },
         "os": { "type": "string", "minLength": 1, "description": "'any' or a specific OS name (ADR-033 section 2 rule 10)." },
         "arch": { "type": "string", "minLength": 1, "description": "'any' or a specific architecture name (ADR-033 section 2 rule 10)." },
