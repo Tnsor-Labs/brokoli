@@ -145,6 +145,8 @@ func checkNode(n models.Node) *nodeCheck {
 		if text := codeScriptParamError(n.Config); text != "" {
 			c.add(text)
 		}
+		_, err := codeInputAs(n.Config)
+		c.addNamedError(err)
 		c.schema("output_schema")
 		if nodeHasExpansion(n) {
 			_, err := parseExpansionConfig(n)
@@ -153,6 +155,8 @@ func checkNode(n models.Node) *nodeCheck {
 	case models.NodeTypeTask:
 		_, err := taskBundleV2Reference(n.Config)
 		c.addError(err)
+		_, err = taskInputAs(n.Config)
+		c.addNamedError(err)
 		c.addNamed(mappedTaskErrors(n)...)
 	case models.NodeTypeBash:
 		c.add(bashConfigErrors(n.Config)...)

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/pytables"
 )
 
 // Materialization: the embedded wrapper written once per content to a
@@ -59,13 +61,16 @@ func removeJSWrapper() {
 }
 
 func materialize() (string, error) {
-	files := []string{"wrapper.py", "version.py", "protocol.py", "worker_main.py"}
+	files := []string{"wrapper.py", "version.py", "protocol.py", "worker_main.py", pytables.Filename}
 	sum := sha256.New()
 	contents := make(map[string][]byte, len(files))
 	for _, name := range files {
-		raw, err := pywrapperFS.ReadFile("pywrapper/" + name)
-		if err != nil {
-			return "", fmt.Errorf("embedded %s unreadable: %w", name, err)
+		raw := pytables.Source
+		if name != pytables.Filename {
+			var err error
+			if raw, err = pywrapperFS.ReadFile("pywrapper/" + name); err != nil {
+				return "", fmt.Errorf("embedded %s unreadable: %w", name, err)
+			}
 		}
 		contents[name] = raw
 		sum.Write([]byte(name))

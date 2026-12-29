@@ -26,8 +26,8 @@ import (
 )
 
 // A task gets the same rows from memory, from the store a batch at a time, and
-// on a worker that fetches them. A row that its contract refuses stops it in
-// each case before it has started.
+// on a worker that fetches them, as a list or as a table. A row that its
+// contract refuses stops it in each case before it has started.
 func TestATaskGetsTheSameRowsWhereverTheyAre(t *testing.T) {
 	skipIfNoPython3(t)
 	const rows = maxInlineTaskInputRows + 2000
@@ -48,13 +48,17 @@ func TestATaskGetsTheSameRowsWhereverTheyAre(t *testing.T) {
 import hashlib, json
 def run(input):
     open(%q, "w").close()
+    if type(input).__name__ == "Table":
+        input = input.select(["id", "city"]).to_pylist()
+    elif %q == "table":
+        raise TypeError("not a table: %%s" %% type(input))
     text = json.dumps(input, sort_keys=True)
     return [{"rows": len(input), "last": input[-1]["id"], "digest": hashlib.sha256(text.encode()).hexdigest()}]
 `
 	field := func(name, kind string) map[string]any {
 		return map[string]any{"name": name, "required": true, "type": map[string]any{"kind": kind}}
 	}
-	run := func(t *testing.T, where, cityType string) (*models.Run, []common.DataRow) {
+	run := func(t *testing.T, where, as, cityType string) (*models.Run, []common.DataRow) {
 		t.Helper()
 		e := newTaskEngine(t)
 		e.eng.StreamThresholdBytes = 1
@@ -106,8 +110,8 @@ def run(input):
 			Nodes: []models.Node{
 				{ID: "src", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": source}},
 				{ID: "task", Type: models.NodeTypeTask, Config: map[string]any{
-					"max_retries": retries, "retry_delay": 1.0,
-					"task_bundle": map[string]any{"digest": e.bundle(t, fmt.Sprintf(task, started)), "format": taskbundlev2.Format},
+					"max_retries": retries, "retry_delay": 1.0, "input_as": as,
+					"task_bundle": map[string]any{"digest": e.bundle(t, fmt.Sprintf(task, started, as)), "format": taskbundlev2.Format},
 				}, Interface: map[string]any{
 					"contract": "brokoli.task-interface/v1",
 					"inputs": map[string]any{"input": map[string]any{"value": map[string]any{"kind": "dataset",
@@ -132,9 +136,16 @@ def run(input):
 	}
 
 	var inMemory []common.DataRow
-	for _, where := range []string{"in memory", "in the store", "on a worker"} {
-		t.Run(where, func(t *testing.T) {
-			finished, got := run(t, where, "string")
+	for _, c := range [][2]string{
+		{"in memory", "rows"}, {"in the store", "rows"}, {"on a worker", "rows"},
+		{"in memory", "table"}, {"in the store", "table"}, {"on a worker", "table"},
+	} {
+		where, as := c[0], c[1]
+		t.Run(where+" as "+as, func(t *testing.T) {
+			if as == "table" {
+				needPyarrow(t)
+			}
+			finished, got := run(t, where, as, "string")
 			if finished.Status != models.RunStatusSuccess {
 				t.Fatalf("the run failed: %s", finished.Error)
 			}
@@ -147,7 +158,7 @@ def run(input):
 			if err := os.Remove(started); err != nil {
 				t.Fatal(err)
 			}
-			finished, _ = run(t, where, "int64")
+			finished, _ = run(t, where, as, "int64")
 			if !strings.Contains(finished.Error, ErrTaskInputContractViolation.Error()) || !strings.Contains(finished.Error, "$[0]") {
 				t.Errorf("rows that the contract refuses: %s, %q", finished.Status, finished.Error)
 			}

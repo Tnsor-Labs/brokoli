@@ -84,6 +84,13 @@ func ExecuteCodeNodeProgress(parent context.Context, script string, input *commo
 	if _, err := validateCodeRuntimeConstraint(nodeConfig); err != nil {
 		return nil, "", err
 	}
+	as, err := codeInputAs(nodeConfig)
+	if err != nil {
+		return nil, "", err
+	}
+	if as == inputAsTable {
+		return executeCodeNodeOnTable(parent, script, input, nodeConfig, runParams, taskParams, timeoutSec, progress)
+	}
 	if codeexec.PoolEnabled() {
 		return executeCodeNodePooled(parent, script, nil, input, nodeConfig, runParams, taskParams, timeoutSec, progress)
 	}
@@ -92,16 +99,16 @@ func ExecuteCodeNodeProgress(parent context.Context, script string, input *commo
 	switch {
 	case input == nil:
 	case len(input.Rows) < fileModeThreshold:
-		var err error
 		if s.stdin, err = json.Marshal(CodeNodeInput{Columns: input.Columns, Rows: markedRows(input)}); err != nil {
 			return nil, "", fmt.Errorf("marshal input: %w", err)
 		}
 	default:
-		s.columns = input.Columns
-		s.stage = func(dir *userCodeDir) (string, error) {
-			path := dir.join("in.ndjson")
-			return path, WriteNDJSON(path, input)
+		path, err := stageRowsFile(input)
+		if err != nil {
+			return nil, "", err
 		}
+		s.input = codeInput{path: path, columns: input.Columns}
+		defer s.input.remove()
 	}
 	res, err := s.run(parent)
 	if err != nil {

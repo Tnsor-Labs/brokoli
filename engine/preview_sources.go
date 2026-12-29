@@ -207,23 +207,16 @@ func (r *Runner) previewCode(ctx context.Context, node models.Node, input *commo
 		runParams = r.varCtx.Params
 	}
 
-	inputPath := ""
-	var inputCols []string
-	if input != nil && len(input.Rows) > 0 {
-		f, err := os.CreateTemp("", "brokoli_preview_in_*.ndjson")
-		if err != nil {
-			return nodeExecutionResult{}, true, err
-		}
-		inputPath = f.Name()
-		f.Close()
-		defer os.Remove(inputPath)
-		if err := WriteNDJSON(inputPath, input); err != nil {
-			return nodeExecutionResult{}, true, fmt.Errorf("stage preview input: %w", err)
-		}
-		inputCols = input.Columns
+	if input != nil && len(input.Rows) == 0 {
+		input = nil
 	}
+	staged, err := stageCodeInput(ctx, node.Config, inputInMemory(input), func() (string, error) { return stageRowsFile(input) })
+	if err != nil {
+		return nodeExecutionResult{}, true, err
+	}
+	defer staged.remove()
 
-	out, err := executeCodeNodeStreamed(ctx, script, bundle, inputPath, inputCols, configForScript, runParams, r.parameters, timeoutSec, nil)
+	out, err := executeCodeNodeStreamed(ctx, script, bundle, staged, configForScript, runParams, r.parameters, timeoutSec, nil)
 	if out != nil {
 		r.logStderr(node.ID, "python", out.stderr)
 	}
@@ -243,7 +236,7 @@ func (r *Runner) previewCode(ctx context.Context, node models.Node, input *commo
 		return nodeExecutionResult{output: ds, outputSchema: schema}, true, nil
 	}
 	defer os.Remove(out.outputPath)
-	ds, err := readNDJSONHead(out.outputPath, r.dryRunMaxRows)
+	ds, err := out.head(r.dryRunMaxRows)
 	if err != nil {
 		return nodeExecutionResult{}, true, fmt.Errorf("read script output: %w", err)
 	}

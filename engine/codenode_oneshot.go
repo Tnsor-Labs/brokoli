@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,10 +28,9 @@ type oneShotScript struct {
 	timeoutSec int
 
 	// The input: a few rows as a CodeNodeInput in stdin, or a file of NDJSON
-	// that stage puts into the script's folder. Neither for no input.
-	stdin   []byte
-	stage   func(dir *userCodeDir) (path string, err error)
-	columns []string // of the file, in order
+	// that is moved into the script's folder. Neither for no input.
+	stdin []byte
+	input codeInput
 }
 
 // run runs the script. What it printed on stderr is in the result also when it
@@ -59,6 +59,7 @@ func (s *oneShotScript) run(parent context.Context) (*codeStreamResult, error) {
 const (
 	scriptOutputFile  = "out.ndjson"
 	scriptColumnsFile = "columns.json"
+	scriptTableFile   = "out.arrow"
 )
 
 // command writes what the script needs into dir, hands dir over to the user it
@@ -100,17 +101,20 @@ func (s *oneShotScript) command(ctx context.Context, dir *userCodeDir, limits co
 		"BROKED_TASK_PARAMS="+string(marshalTaskParams(s.taskParams)),
 		"BROKED_OUTPUT_NDJSON="+dir.join(scriptOutputFile),
 		"BROKED_OUTPUT_COLUMNS="+dir.join(scriptColumnsFile),
+		"BROKED_OUTPUT_TABLE="+dir.join(scriptTableFile),
+		"BROKED_INPUT_AS="+s.input.as,
 	)
 	cmd.Env = append(cmd.Env, limits.Env()...)
 	cmd.Stdin = bytes.NewReader(s.stdin)
-	if s.stage != nil {
-		path, err := s.stage(dir)
-		if err != nil {
-			return nil, fmt.Errorf("stage code input: %w", err)
-		}
-		cmd.Env = append(cmd.Env, "BROKED_INPUT_NDJSON="+path)
-		if len(s.columns) > 0 {
-			columns, err := json.Marshal(s.columns)
+	if err := s.input.moveInto(dir); err != nil {
+		return nil, err
+	}
+	if s.input.arrow {
+		cmd.Env = append(cmd.Env, "BROKED_INPUT_TABLE="+s.input.path)
+	} else if s.input.path != "" {
+		cmd.Env = append(cmd.Env, "BROKED_INPUT_NDJSON="+s.input.path)
+		if len(s.input.columns) > 0 {
+			columns, err := json.Marshal(s.input.columns)
 			if err != nil {
 				return nil, fmt.Errorf("encode the input's columns: %w", err)
 			}
@@ -128,6 +132,14 @@ func (s *oneShotScript) command(ctx context.Context, dir *userCodeDir, limits co
 // script's by now (see userCodeDir), so what is in it is checked. A script that
 // returned no rows has written no file.
 func (res *codeStreamResult) claim(dir *userCodeDir) error {
+	if _, err := os.Lstat(dir.join(scriptTableFile)); err == nil {
+		path, err := dir.claim(scriptTableFile)
+		if err != nil {
+			return fmt.Errorf("read code output: %w", err)
+		}
+		res.outputPath, res.table = path, true
+		return nil
+	}
 	if _, err := os.Lstat(dir.join(scriptOutputFile)); err != nil {
 		return nil
 	}
@@ -193,6 +205,9 @@ func (res *codeStreamResult) dataset() (*common.DataSet, error) {
 		return ds, nil
 	}
 	defer os.Remove(res.outputPath)
+	if res.table {
+		return res.head(math.MaxInt)
+	}
 	ds, err := ReadNDJSON(res.outputPath)
 	if err != nil {
 		return nil, fmt.Errorf("read code output: %w", err)

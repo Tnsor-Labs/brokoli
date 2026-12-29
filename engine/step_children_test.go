@@ -49,7 +49,7 @@ output_data = {"columns": ["n"], "rows": [{"n": 1}]}
 			return err
 		},
 		"streamed script": func(ctx context.Context, pidfile, then string) error {
-			out, err := executeCodeNodeStreamed(ctx, python(pidfile, then), nil, "", nil, nil, nil, nil, 60, nil)
+			out, err := executeCodeNodeStreamed(ctx, python(pidfile, then), nil, codeInput{}, nil, nil, nil, 60, nil)
 			if err == nil {
 				t.Cleanup(func() { _ = os.Remove(out.outputPath) })
 			}

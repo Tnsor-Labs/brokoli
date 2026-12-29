@@ -446,10 +446,16 @@ jobs:
         with:
           node-version: "20"
 
+      # Tasks that take or return a table.
+      - name: Install pyarrow
+        run: pip install --quiet "pyarrow==27.0.0" "polars==2.2.0" "pandas==3.1.2"
+
       - name: Test engine
         # Coverage comes from this run, as in the Test job: a second pass
         # only for the total cost about 190-250s of a 30-minute job that
         # was finishing in 27-28 minutes (#329).
+        env:
+          BROKOLI_TEST_PYARROW: "1"
         run: go test -v -race -timeout 25m -coverprofile=coverage-engine.out ./engine/
 
       # ADR-029 dual-mode leg: the pool is the default; this keeps the
