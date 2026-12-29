@@ -44,107 +44,97 @@ type CheckResult struct {
 	Value   any    `json:"value,omitempty"` // actual measured value
 }
 
-// RunCheck evaluates a single check against a dataset.
-func RunCheck(check Check, dataset *common.DataSet) CheckResult {
+// measure is a check under way.
+type measure struct {
+	check Check
+	// violates reports whether a value of the column breaks the rule. It is
+	// nil for a check that looks at no values.
+	violates   func(value any) (bool, error)
+	violations int
+	// message describes the outcome. Set it on every measure.
+	message func(violations, rows int) string
+	// invalid is a check that cannot run, and so does not pass.
+	invalid bool
+}
+
+func (m *measure) result(rows int) CheckResult {
+	result := CheckResult{Check: m.check, Message: m.message(m.violations, rows)}
+	switch {
+	case m.invalid:
+	case m.check.Rule == RuleRowCount:
+		result.Passed, result.Value = rowCountPasses(m.check, rows), rows
+	default:
+		result.Passed, result.Value = m.violations == 0, m.violations
+	}
+	return result
+}
+
+// newMeasure starts a check. See NewChecker for keyMemory.
+func newMeasure(check Check, keyMemory int64) *measure {
 	switch check.Rule {
 	case RuleNotNull:
-		return checkNotNull(check, dataset)
+		return counted(check, "null values found", func(v any) bool { return v == nil || v == "" })
 	case RuleUnique:
-		return checkUnique(check, dataset)
+		return checkUnique(check, keyMemory)
 	case RuleMin:
-		return checkMin(check, dataset)
+		low := getParamFloat(check.Params, "min", 0)
+		return counted(check, fmt.Sprintf("values below min %.2f", low), func(v any) bool {
+			f, ok := toFloat(v)
+			return ok && f < low
+		})
 	case RuleMax:
-		return checkMax(check, dataset)
+		high := getParamFloat(check.Params, "max", 0)
+		return counted(check, fmt.Sprintf("values above max %.2f", high), func(v any) bool {
+			f, ok := toFloat(v)
+			return ok && f > high
+		})
 	case RuleRange:
-		return checkRange(check, dataset)
+		return checkRange(check)
 	case RuleRegex:
-		return checkRegex(check, dataset)
+		return checkRegex(check)
 	case RuleRowCount:
-		return checkRowCount(check, dataset)
+		return &measure{check: check, message: func(_, rows int) string { return rowCountMessage(check, rows) }}
 	case RuleTypeCheck:
-		return checkTypeCheck(check, dataset)
+		return checkTypeCheck(check)
 	case RuleFreshness:
-		return checkFreshness(check, dataset)
+		return checkFreshness(check)
 	case RuleNoBlank:
-		return checkNoBlank(check, dataset)
+		return checkNoBlank(check)
 	default:
-		return CheckResult{Check: check, Passed: false, Message: fmt.Sprintf("unknown rule: %s", check.Rule)}
+		return invalid(check, "unknown rule: %s", check.Rule)
 	}
 }
 
-func checkNotNull(check Check, ds *common.DataSet) CheckResult {
-	nullCount := 0
-	for _, row := range ds.Rows {
-		v, exists := row[check.Column]
-		if !exists || v == nil || v == "" {
-			nullCount++
-		}
-	}
-	passed := nullCount == 0
-	return CheckResult{
-		Check:   check,
-		Passed:  passed,
-		Message: fmt.Sprintf("column %q: %d null values found", check.Column, nullCount),
-		Value:   nullCount,
+// invalid is a check that cannot run. A gate that can never fail is a mistake
+// in the check and not a pass.
+func invalid(check Check, format string, args ...any) *measure {
+	message := fmt.Sprintf(format, args...)
+	return &measure{check: check, invalid: true, message: func(int, int) string { return message }}
+}
+
+// counted is a check that no value breaks the rule. what is said of those that
+// do.
+func counted(check Check, what string, violates func(any) bool) *measure {
+	return &measure{
+		check:    check,
+		violates: func(v any) (bool, error) { return violates(v), nil },
+		message: func(violations, _ int) string {
+			return fmt.Sprintf("column %q: %d %s", check.Column, violations, what)
+		},
 	}
 }
 
-func checkUnique(check Check, ds *common.DataSet) CheckResult {
-	seen := make(map[string]int)
-	for _, row := range ds.Rows {
-		v := fmt.Sprintf("%v", row[check.Column])
-		seen[v]++
+func checkUnique(check Check, keyMemory int64) *measure {
+	m := counted(check, "duplicate values found", nil)
+	seen := common.NewKeySet(keyMemory)
+	m.violates = func(v any) (bool, error) {
+		added, err := seen.Add(fmt.Sprintf("%v", v))
+		return !added, err
 	}
-	dupes := 0
-	for _, count := range seen {
-		if count > 1 {
-			dupes += count - 1
-		}
-	}
-	passed := dupes == 0
-	return CheckResult{
-		Check:   check,
-		Passed:  passed,
-		Message: fmt.Sprintf("column %q: %d duplicate values found", check.Column, dupes),
-		Value:   dupes,
-	}
+	return m
 }
 
-func checkMin(check Check, ds *common.DataSet) CheckResult {
-	minVal := getParamFloat(check.Params, "min", 0)
-	violations := 0
-	for _, row := range ds.Rows {
-		if f, ok := toFloat(row[check.Column]); ok && f < minVal {
-			violations++
-		}
-	}
-	passed := violations == 0
-	return CheckResult{
-		Check:   check,
-		Passed:  passed,
-		Message: fmt.Sprintf("column %q: %d values below min %.2f", check.Column, violations, minVal),
-		Value:   violations,
-	}
-}
-
-func checkMax(check Check, ds *common.DataSet) CheckResult {
-	maxVal := getParamFloat(check.Params, "max", 0)
-	violations := 0
-	for _, row := range ds.Rows {
-		if f, ok := toFloat(row[check.Column]); ok && f > maxVal {
-			violations++
-		}
-	}
-	passed := violations == 0
-	return CheckResult{
-		Check:   check,
-		Passed:  passed,
-		Message: fmt.Sprintf("column %q: %d values above max %.2f", check.Column, violations, maxVal),
-		Value:   violations,
-	}
-}
-
-func checkRange(check Check, ds *common.DataSet) CheckResult {
+func checkRange(check Check) *measure {
 	// An omitted bound means "unbounded on that side", not zero. Both
 	// used to default to 0, which quietly inverted every one-sided
 	// check: {"rule":"range","params":{"min":0}} on a revenue column
@@ -154,26 +144,14 @@ func checkRange(check Check, ds *common.DataSet) CheckResult {
 	_, hasMin := check.Params["min"]
 	_, hasMax := check.Params["max"]
 	if !hasMin && !hasMax {
-		// Neither bound: the check can never fail, which is a
-		// misconfiguration rather than a pass.
-		return CheckResult{Check: check, Passed: false, Message: "range check requires a 'min' and/or 'max' param"}
+		return invalid(check, "range check requires a 'min' and/or 'max' param")
 	}
-	minVal := getParamFloat(check.Params, "min", math.Inf(-1))
-	maxVal := getParamFloat(check.Params, "max", math.Inf(1))
-	violations := 0
-	for _, row := range ds.Rows {
-		if f, ok := toFloat(row[check.Column]); ok {
-			if f < minVal || f > maxVal {
-				violations++
-			}
-		}
-	}
-	return CheckResult{
-		Check:   check,
-		Passed:  violations == 0,
-		Message: fmt.Sprintf("column %q: %d values outside range %s", check.Column, violations, describeBounds(minVal, maxVal)),
-		Value:   violations,
-	}
+	low := getParamFloat(check.Params, "min", math.Inf(-1))
+	high := getParamFloat(check.Params, "max", math.Inf(1))
+	return counted(check, "values outside range "+describeBounds(low, high), func(v any) bool {
+		f, ok := toFloat(v)
+		return ok && (f < low || f > high)
+	})
 }
 
 // describeBounds renders a range for humans, leaving an unbounded side
@@ -191,55 +169,134 @@ func describeBounds(minVal, maxVal float64) string {
 	}
 }
 
-func checkRegex(check Check, ds *common.DataSet) CheckResult {
+func checkRegex(check Check) *measure {
 	pattern, _ := check.Params["pattern"].(string)
 	if pattern == "" {
-		return CheckResult{Check: check, Passed: false, Message: "regex check requires 'pattern' param"}
+		return invalid(check, "regex check requires 'pattern' param")
 	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
-		return CheckResult{Check: check, Passed: false, Message: fmt.Sprintf("invalid regex: %v", err)}
+		return invalid(check, "invalid regex: %v", err)
 	}
-	violations := 0
-	for _, row := range ds.Rows {
-		v := fmt.Sprintf("%v", row[check.Column])
-		if !re.MatchString(v) {
-			violations++
+	return counted(check, fmt.Sprintf("values don't match pattern %q", pattern), func(v any) bool {
+		return !re.MatchString(fmt.Sprintf("%v", v))
+	})
+}
+
+// rowCountBounds are the bounds of a row_count check. 0 is no bound.
+func rowCountBounds(check Check) (low, high int) {
+	return int(getParamFloat(check.Params, "min", 0)), int(getParamFloat(check.Params, "max", 0))
+}
+
+func rowCountPasses(check Check, rows int) bool {
+	low, high := rowCountBounds(check)
+	return rows >= low && (high <= 0 || rows <= high)
+}
+
+func rowCountMessage(check Check, rows int) string {
+	low, high := rowCountBounds(check)
+	switch {
+	case high > 0 && rows > high:
+		return fmt.Sprintf("row count %d exceeds maximum %d", rows, high)
+	case rows < low:
+		return fmt.Sprintf("row count %d below minimum %d", rows, low)
+	default:
+		return fmt.Sprintf("row count: %d", rows)
+	}
+}
+
+// checkTypeCheck checks that the values of a column parse as the type in the
+// param "expected_type": "int", "float", "date" or "email". Nulls and empty
+// values pass: not_null is there for those.
+func checkTypeCheck(check Check) *measure {
+	expected, _ := check.Params["expected_type"].(string)
+	if expected == "" {
+		expected = "int"
+	}
+	m := counted(check, "", func(v any) bool {
+		if v == nil {
+			return false
+		}
+		s := fmt.Sprintf("%v", v)
+		if s == "" {
+			return false
+		}
+		var err error
+		switch expected {
+		case "int", "integer":
+			_, err = strconv.Atoi(s)
+		case "float", "number":
+			_, err = strconv.ParseFloat(s, 64)
+		case "date":
+			_, ok := parseTime(s, dateLayouts)
+			return !ok
+		case "email":
+			_, err = mail.ParseAddress(s)
+		}
+		return err != nil
+	})
+	m.message = func(violations, rows int) string {
+		return fmt.Sprintf("type_check(%s) on %q: %d/%d values are valid %s", expected, check.Column, rows-violations, rows, expected)
+	}
+	return m
+}
+
+var (
+	dateLayouts      = []string{time.RFC3339, "2006-01-02", "2006-01-02T15:04:05", "01/02/2006", "02-Jan-2006"}
+	freshnessLayouts = []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02", "2006-01-02 15:04:05"}
+)
+
+func parseTime(s string, layouts []string) (time.Time, bool) {
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
 		}
 	}
-	passed := violations == 0
-	return CheckResult{
-		Check:   check,
-		Passed:  passed,
-		Message: fmt.Sprintf("column %q: %d values don't match pattern %q", check.Column, violations, pattern),
-		Value:   violations,
-	}
+	return time.Time{}, false
 }
 
-func checkRowCount(check Check, ds *common.DataSet) CheckResult {
-	count := len(ds.Rows)
-	minRows := int(getParamFloat(check.Params, "min", 0))
-	maxRows := int(getParamFloat(check.Params, "max", 0))
-
-	passed := true
-	msg := fmt.Sprintf("row count: %d", count)
-	if minRows > 0 && count < minRows {
-		passed = false
-		msg = fmt.Sprintf("row count %d below minimum %d", count, minRows)
+// checkFreshness checks that no date of a column is older than the param
+// "max_hours", which is 24 when it is not given.
+func checkFreshness(check Check) *measure {
+	maxHours := getParamFloat(check.Params, "max_hours", 24)
+	if !(maxHours > 0) {
+		maxHours = 24
 	}
-	if maxRows > 0 && count > maxRows {
-		passed = false
-		msg = fmt.Sprintf("row count %d exceeds maximum %d", count, maxRows)
+	now, latest := time.Now(), time.Time{}
+	m := counted(check, "", func(v any) bool {
+		if v == nil {
+			return false
+		}
+		t, ok := parseTime(fmt.Sprintf("%v", v), freshnessLayouts)
+		if !ok {
+			return false
+		}
+		if t.After(latest) {
+			latest = t
+		}
+		return now.Sub(t).Hours() > maxHours
+	})
+	m.message = func(stale, _ int) string {
+		newest := "none"
+		if !latest.IsZero() {
+			newest = latest.Format(time.RFC3339)
+		}
+		return fmt.Sprintf("freshness(%s, max %.0fh) on %q: %d stale values, latest=%s", check.Column, maxHours, check.Column, stale, newest)
 	}
-	return CheckResult{
-		Check:   check,
-		Passed:  passed,
-		Message: msg,
-		Value:   count,
-	}
+	return m
 }
 
-// Helpers
+// checkNoBlank checks that no value is null or only spaces, which is stricter
+// than not_null.
+func checkNoBlank(check Check) *measure {
+	m := counted(check, "", func(v any) bool {
+		return v == nil || strings.TrimSpace(fmt.Sprintf("%v", v)) == ""
+	})
+	m.message = func(blank, rows int) string {
+		return fmt.Sprintf("no_blank on %q: %d/%d values are non-blank", check.Column, rows-blank, rows)
+	}
+	return m
+}
 
 func getParamFloat(params map[string]any, key string, defaultVal float64) float64 {
 	if v, ok := params[key]; ok {
@@ -256,125 +313,4 @@ func toFloat(v any) (float64, bool) {
 		return f, err == nil
 	}
 	return common.Float64(v)
-}
-
-// ── New quality rules ────────────────────────────────────────
-
-// checkTypeCheck verifies values in a column parse as the expected type.
-// Params: "expected_type" = "int", "float", "date", "email"
-func checkTypeCheck(check Check, ds *common.DataSet) CheckResult {
-	expectedType, _ := check.Params["expected_type"].(string)
-	if expectedType == "" {
-		expectedType = "int"
-	}
-
-	violations := 0
-	for _, row := range ds.Rows {
-		v := row[check.Column]
-		if v == nil {
-			continue // nulls are ok, use not_null to catch those
-		}
-		s := fmt.Sprintf("%v", v)
-		if s == "" {
-			continue
-		}
-
-		valid := false
-		switch expectedType {
-		case "int", "integer":
-			_, err := strconv.Atoi(s)
-			valid = err == nil
-		case "float", "number":
-			_, err := strconv.ParseFloat(s, 64)
-			valid = err == nil
-		case "date":
-			for _, layout := range []string{time.RFC3339, "2006-01-02", "2006-01-02T15:04:05", "01/02/2006", "02-Jan-2006"} {
-				if _, err := time.Parse(layout, s); err == nil {
-					valid = true
-					break
-				}
-			}
-		case "email":
-			_, err := mail.ParseAddress(s)
-			valid = err == nil
-		default:
-			valid = true // unknown type, pass
-		}
-
-		if !valid {
-			violations++
-		}
-	}
-
-	passed := violations == 0
-	msg := fmt.Sprintf("type_check(%s) on %q: %d/%d values are valid %s", expectedType, check.Column, len(ds.Rows)-violations, len(ds.Rows), expectedType)
-	return CheckResult{Check: check, Passed: passed, Message: msg, Value: violations}
-}
-
-// checkFreshness verifies a date column has values within N hours of now.
-// Params: "max_hours" = "24"
-func checkFreshness(check Check, ds *common.DataSet) CheckResult {
-	maxHoursStr, _ := check.Params["max_hours"].(string)
-	maxHours := 24.0
-	if h, err := strconv.ParseFloat(maxHoursStr, 64); err == nil && h > 0 {
-		maxHours = h
-	}
-
-	now := time.Now()
-	staleCount := 0
-	latestTime := time.Time{}
-
-	for _, row := range ds.Rows {
-		v := row[check.Column]
-		if v == nil {
-			continue
-		}
-		s := fmt.Sprintf("%v", v)
-		var t time.Time
-		var parsed bool
-		for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02", "2006-01-02 15:04:05"} {
-			if pt, err := time.Parse(layout, s); err == nil {
-				t = pt
-				parsed = true
-				break
-			}
-		}
-		if !parsed {
-			continue
-		}
-		if t.After(latestTime) {
-			latestTime = t
-		}
-		if now.Sub(t).Hours() > maxHours {
-			staleCount++
-		}
-	}
-
-	passed := staleCount == 0
-	latestStr := "none"
-	if !latestTime.IsZero() {
-		latestStr = latestTime.Format(time.RFC3339)
-	}
-	msg := fmt.Sprintf("freshness(%s, max %.0fh) on %q: %d stale values, latest=%s", check.Column, maxHours, check.Column, staleCount, latestStr)
-	return CheckResult{Check: check, Passed: passed, Message: msg, Value: staleCount}
-}
-
-// checkNoBlank checks that no values are empty strings (stricter than not_null).
-func checkNoBlank(check Check, ds *common.DataSet) CheckResult {
-	blankCount := 0
-	for _, row := range ds.Rows {
-		v := row[check.Column]
-		if v == nil {
-			blankCount++
-			continue
-		}
-		s := strings.TrimSpace(fmt.Sprintf("%v", v))
-		if s == "" {
-			blankCount++
-		}
-	}
-
-	passed := blankCount == 0
-	msg := fmt.Sprintf("no_blank on %q: %d/%d values are non-blank", check.Column, len(ds.Rows)-blankCount, len(ds.Rows))
-	return CheckResult{Check: check, Passed: passed, Message: msg, Value: blankCount}
 }

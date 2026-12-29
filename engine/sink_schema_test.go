@@ -33,6 +33,18 @@ func runSourceToSink(
 	rules []map[string]any,
 ) *models.Run {
 	t.Helper()
+	if rules == nil {
+		return runThrough(t, srcURI, srcQuery, destURI, destTable)
+	}
+	return runThrough(t, srcURI, srcQuery, destURI, destTable, models.Node{
+		ID: "xf", Type: models.NodeTypeTransform, Name: "Transform",
+		Config: map[string]any{"rules": rules},
+	})
+}
+
+// runThrough copies a query to a new table, through the nodes between.
+func runThrough(t *testing.T, srcURI, srcQuery, destURI, destTable string, between ...models.Node) *models.Run {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := storetest.NewSQLiteStore(filepath.Join(dir, "s.db"))
 	if err != nil {
@@ -47,13 +59,16 @@ func runSourceToSink(
 	}}
 	edges := []models.Edge{}
 	last := "src"
-	if rules != nil {
-		nodes = append(nodes, models.Node{
-			ID: "xf", Type: models.NodeTypeTransform, Name: "Transform",
-			Config: map[string]any{"rules": rules},
-		})
-		edges = append(edges, models.Edge{From: "src", To: "xf"})
-		last = "xf"
+	for _, node := range between {
+		nodes = append(nodes, node)
+		edges = append(edges, models.Edge{From: last, To: node.ID})
+		if node.Type == models.NodeTypeUnion { // of the query with itself
+			again := nodes[0]
+			again.ID = "again"
+			nodes = append(nodes, again)
+			edges = append(edges, models.Edge{From: again.ID, To: node.ID})
+		}
+		last = node.ID
 	}
 	nodes = append(nodes, models.Node{
 		ID: "sink", Type: models.NodeTypeSinkDB, Name: "Sink",
@@ -582,4 +597,42 @@ func benchSourceToSink(b *testing.B, srcURI, srcQuery, destURI, destTable string
 		b.Fatal(err)
 	}
 	return run
+}
+
+// A node that passes its rows on passes their types on too. The table after it
+// got types that were guessed from the values.
+func TestTypesGoThroughNodesThatChangeNoValue(t *testing.T) {
+	pg, _ := bothBackends(t)
+	db := openFor(t, pg)
+	drop := func() { _, _ = db.Exec("DROP TABLE IF EXISTS passed_src, passed_dst") }
+	drop()
+	t.Cleanup(drop)
+	if _, err := db.Exec(`CREATE TABLE passed_src AS SELECT g::bigint AS id, 'c' || g AS city,
+		(g::numeric(12,2)) / 4 AS part, g::numeric(12,2) AS amount, date '2026-12-01' + g::int AS day, now() AS seen_at
+		FROM generate_series(1, 300) g`); err != nil {
+		t.Fatal(err)
+	}
+	want := pgColumns(t, pg, "passed_src")
+	for name, node := range map[string]models.Node{
+		"quality check": {Type: models.NodeTypeQualityCheck, Config: map[string]any{"rules": []any{map[string]any{"rule": "not_null", "column": "id"}}}},
+		"condition":     {Type: models.NodeTypeCondition, Config: map[string]any{}},
+		"union":         {Type: models.NodeTypeUnion, Config: map[string]any{}},
+		"contract gate": {Type: models.NodeTypeContractGate, Config: map[string]any{"contract": idAtMostFive()}},
+	} {
+		for _, threshold := range []string{"-1", "1"} {
+			t.Run(name+" "+threshold, func(t *testing.T) {
+				t.Setenv("BROKOLI_STREAM_THRESHOLD_BYTES", threshold)
+				if _, err := db.Exec("DROP TABLE IF EXISTS passed_dst"); err != nil {
+					t.Fatal(err)
+				}
+				node.ID, node.Name = "between", "Between"
+				if run := runThrough(t, pg, "SELECT * FROM passed_src", pg, "passed_dst", node); run.Status != models.RunStatusSuccess {
+					t.Fatalf("run failed: %s", run.Error)
+				}
+				if got := pgColumns(t, pg, "passed_dst"); got != want {
+					t.Errorf("the table has\n%s\nwant\n%s", got, want)
+				}
+			})
+		}
+	}
 }

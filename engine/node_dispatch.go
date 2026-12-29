@@ -44,7 +44,7 @@ func (r *Runner) runNodeLogic(ctx context.Context, node models.Node, in *nodeInp
 	// Branch selection is control-plane behavior owned by the Go engine.
 	// External executors return data only and cannot replace this decision.
 	if node.Type == models.NodeTypeCondition {
-		return r.runBranch(node, in.data)
+		return r.runBranch(node, in.data, in.schema)
 	}
 	if exec := r.executorFor(node.Type); exec != nil {
 		return outputExecutionResult(r.runOnExecutor(ctx, node, in.data, exec, try.number, try.key))
@@ -84,15 +84,15 @@ func (r *Runner) runMappedNode(ctx context.Context, node models.Node, in *nodeIn
 	return res, true, err
 }
 
-func (r *Runner) runBranch(node models.Node, input *common.DataSet) (nodeExecutionResult, error) {
+func (r *Runner) runBranch(node models.Node, input *common.DataSet, schema columnSchema) (nodeExecutionResult, error) {
 	output, selected, err := r.runCondition(node, input)
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}
 	if !models.IRVersionAtLeast(r.pipe.IRVersion, models.ConditionalEdgesIRVersion) && !selected {
-		output = &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}
+		output, schema = &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}, nil
 	}
-	return nodeExecutionResult{output: output, condition: &selected}, nil
+	return nodeExecutionResult{output: output, outputSchema: schema, condition: &selected}, nil
 }
 
 // previewBuiltInNode runs a node whose handler would do more than a preview
@@ -142,9 +142,9 @@ func (r *Runner) runBuiltInNode(ctx context.Context, node models.Node, in *nodeI
 	case models.NodeTypeProject, models.NodeTypeAggregate, models.NodeTypeFilter:
 		return r.runNativeOperator(node, in.data, in.schema)
 	case models.NodeTypeQualityCheck:
-		return outputExecutionResult(r.runQualityCheck(node, in.data))
+		return r.runQualityCheck(node, in.data, in.schema)
 	case models.NodeTypeContractGate:
-		return outputExecutionResult(r.runContractGate(node, in.data))
+		return r.runContractGate(node, in.data, in.schema)
 	case models.NodeTypeCode:
 		return r.runCodeNode(ctx, node, in, try.number)
 	case models.NodeTypeTask:
@@ -178,7 +178,7 @@ func (r *Runner) runBuiltInNode(ctx context.Context, node models.Node, in *nodeI
 	case models.NodeTypeApplyPipelines:
 		return outputExecutionResult(r.runApplyPipelines(ctx, node, in.data))
 	case models.NodeTypeUnion:
-		return outputExecutionResult(r.runUnion(node, in.all))
+		return r.runUnion(node, in.all, in.allSchemas)
 	case models.NodeTypeDatasetMap:
 		return outputExecutionResult(r.runDatasetMap(ctx, node, in.data))
 	case models.NodeTypeDatasetFilter:

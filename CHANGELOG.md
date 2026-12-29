@@ -40,6 +40,9 @@ reconstruct from git archaeology.
 - **Transforms take half the time.** The engine made a row of all columns for every rule, and read it again to write the result.
   It takes only the columns that the rules read now, and copies the others as they are. With 200,000 rows of eight columns a
   rename and a filter take half as long, a calculation 40% less and an aggregate a third less. #330. _hc12r_
+- **A quality check no longer reads its input into memory.** It works on a batch at a time, reads only the columns that have a
+  check, and passes the stored rows on without storing them again. A `unique` check needs memory for the values it has seen,
+  which is about 40 bytes each. _hc12r_
 - **A task that runs too long says so.** Its error is "did not finish within its timeout of 30s". It said that the harness did
   not exit within a grace period. _hc12r_
 - **A busy server needs far less memory and time to keep the pages live.** For each step of a run it reserved room for a thousand
@@ -59,6 +62,11 @@ reconstruct from git archaeology.
   `is_null`. _hc12r_
 - **A CSV with one column keeps its empty rows.** A row whose only value was null or empty text became a blank line, which readers
   skip: of four rows written, two could come back. It is written as `""` now. _hc12r_
+- **A table that is created after a `quality_check`, a `contract_gate`, a `condition` or a `union` has the types of the source.**
+  Those steps lost them, and the types were guessed from the values: `numeric(12,2)` became `double precision`, `bigint` became
+  `integer` and `date` became text. A union keeps the types on which its inputs agree. _hc12r_
+- **`max_hours` of a `freshness` check can be a number.** It had to be text, and a number was ignored: the limit was 24 hours.
+  _hc12r_
 - **A receiver that does not answer no longer holds up other agents' triggers.** The server posted deliveries one after another,
   with up to 10 seconds for each, so one receiver that hung delayed those of everyone else by minutes. It posts up to 64 at the
   same time now. _hc12r_

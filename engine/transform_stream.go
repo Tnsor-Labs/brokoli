@@ -117,8 +117,7 @@ func newTransformStage(plan transformStreamPlan, write func(*common.DataSet) err
 	s := &transformStage{plan: plan, write: write, seen: map[int]*deduplicator{}}
 	for i, rule := range plan.prefix {
 		if rule.Type == "deduplicate" || rule.Type == "dedup" {
-			s.seen[i] = newDeduplicator(rule)
-			s.seen[i].budget = datasetMemoryBudget()
+			s.seen[i] = newDeduplicator(rule, datasetMemoryBudget())
 		}
 	}
 	var err error

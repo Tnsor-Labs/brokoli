@@ -19,6 +19,7 @@ import (
 	"time"
 
 	actuallyfine "github.com/Tnsor-Labs/actually-fine/adapter/brokoli"
+	"github.com/Tnsor-Labs/actually-fine/contract"
 	actualfineresult "github.com/Tnsor-Labs/actually-fine/result"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
@@ -28,7 +29,6 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/identity"
 	"github.com/Tnsor-Labs/brokoli/pkg/loaders"
 	"github.com/Tnsor-Labs/brokoli/pkg/netguard"
-	"github.com/Tnsor-Labs/brokoli/quality"
 	"github.com/Tnsor-Labs/brokoli/quality/contractgate"
 )
 
@@ -628,7 +628,7 @@ func (r *Runner) runJoin(node models.Node, inputs []*common.DataSet, inputSchema
 // edges into a union node UNLESS the sole upstream is a dynamic-expansion
 // node) — so a single input at runtime is a legitimate "identity union",
 // not a validation gap slipping through.
-func (r *Runner) runUnion(node models.Node, inputs []*common.DataSet) (*common.DataSet, error) {
+func (r *Runner) runUnion(node models.Node, inputs []*common.DataSet, schemas []columnSchema) (nodeExecutionResult, error) {
 	if len(inputs) == 1 {
 		result := inputs[0]
 		if result == nil {
@@ -636,16 +636,16 @@ func (r *Runner) runUnion(node models.Node, inputs []*common.DataSet) (*common.D
 		}
 		r.log(node.ID, models.LogLevelInfo, "union: single input (identity union — see #31, e.g. .collect(mode=\"union\") over a single .expand() node) — passing through %d rows (%d columns) unchanged",
 			len(result.Rows), len(result.Columns))
-		return result, nil
+		return nodeExecutionResult{output: result, outputSchema: schemas[0]}, nil
 	}
 
 	result, err := UnionDatasets(inputs)
 	if err != nil {
-		return nil, fmt.Errorf("union node: %w", err)
+		return nodeExecutionResult{}, fmt.Errorf("union node: %w", err)
 	}
 	r.log(node.ID, models.LogLevelInfo, "union: combined %d input dataset(s) into %d rows (%d columns)",
 		len(inputs), len(result.Rows), len(result.Columns))
-	return result, nil
+	return nodeExecutionResult{output: result, outputSchema: unionSchema(result.Columns, inputs, schemas)}, nil
 }
 
 // runDatasetMap applies a dataset_map node's referenced function to every
@@ -835,121 +835,6 @@ func (r *Runner) runNativeOperator(node models.Node, input *common.DataSet, inpu
 	return nodeExecutionResult{output: clone, outputSchema: applyRulesToSchema(rules, inputSchema)}, nil
 }
 
-func (r *Runner) runQualityCheck(node models.Node, input *common.DataSet) (*common.DataSet, error) {
-	if input == nil {
-		return nil, fmt.Errorf("quality_check node requires input data")
-	}
-
-	// Parse checks from node config
-	checksRaw, _ := node.Config["rules"]
-	if checksRaw == nil {
-		checksRaw, _ = node.Config["checks"]
-	}
-	checksJSON, err := json.Marshal(checksRaw)
-	if err != nil {
-		return nil, fmt.Errorf("marshal checks config: %w", err)
-	}
-
-	var checks []quality.Check
-	if err := json.Unmarshal(checksJSON, &checks); err != nil {
-		return nil, fmt.Errorf("parse checks config: %w", err)
-	}
-
-	// Apply default on_failure from node config
-	defaultOnFailure, _ := node.Config["on_failure"].(string)
-	if defaultOnFailure == "" {
-		defaultOnFailure = "warn"
-	}
-	for i := range checks {
-		if checks[i].OnFailure == "" {
-			checks[i].OnFailure = defaultOnFailure
-		}
-	}
-
-	// Log input data context first — helps debugging when checks fail
-	r.log(node.ID, models.LogLevelInfo, "Input: %d rows, %d columns: [%s]",
-		len(input.Rows), len(input.Columns), truncateList(input.Columns, 10))
-	if len(input.Rows) > 0 && len(input.Rows) <= 3 {
-		// Show full rows if very small dataset (likely a parsing issue)
-		for i, row := range input.Rows {
-			keys := make([]string, 0, len(row))
-			for k := range row {
-				keys = append(keys, k)
-			}
-			r.log(node.ID, models.LogLevelInfo, "  Row %d keys: [%s]", i+1, truncateList(keys, 8))
-		}
-	} else if len(input.Rows) > 0 {
-		// Show sample of first row
-		row := input.Rows[0]
-		var sample strings.Builder
-		count := 0
-		for k, v := range row {
-			if count >= 4 {
-				sample.WriteString(", ...")
-				break
-			}
-			if count > 0 {
-				sample.WriteString(", ")
-			}
-			vs := fmt.Sprintf("%v", v)
-			if len(vs) > 40 {
-				vs = vs[:40] + "..."
-			}
-			fmt.Fprintf(&sample, "%s=%s", k, vs)
-			count++
-		}
-		r.log(node.ID, models.LogLevelInfo, "  Sample row: {%s}", sample.String())
-	}
-
-	checker := quality.NewChecker()
-	result, err := checker.Run(checks, input)
-	if err != nil {
-		return nil, err
-	}
-
-	// Log each check result with actionable details
-	passCount := 0
-	failCount := 0
-	for i, cr := range result.Results {
-		check := cr.Check
-		if cr.Passed {
-			passCount++
-			r.log(node.ID, models.LogLevelInfo, "Check %d/%d PASS: %s(%s)",
-				i+1, len(result.Results), check.Rule, check.Column)
-		} else {
-			failCount++
-			r.log(node.ID, models.LogLevelWarning, "Check %d/%d FAIL: %s(%s) [%s] — %s",
-				i+1, len(result.Results), check.Rule, check.Column, check.OnFailure, cr.Message)
-			// Show which column is missing if not_null fails
-			if check.Rule == "not_null" || check.Rule == "unique" {
-				found := slices.Contains(input.Columns, check.Column)
-				if !found {
-					r.log(node.ID, models.LogLevelWarning, "  Column %q not found in data. Available columns: [%s]",
-						check.Column, truncateList(input.Columns, 15))
-				}
-			}
-			if check.Rule == "row_count" {
-				r.log(node.ID, models.LogLevelWarning, "  Actual row count: %d", len(input.Rows))
-			}
-		}
-	}
-
-	r.log(node.ID, models.LogLevelInfo, "Quality summary: %d passed, %d failed out of %d checks on %d rows",
-		passCount, failCount, len(result.Results), len(input.Rows))
-
-	if blocking := result.Blocking(); len(blocking) > 0 {
-		var errMsg strings.Builder
-		fmt.Fprintf(&errMsg, "quality check failed: %d/%d checks failed on %d rows", len(blocking), len(result.Results), len(input.Rows))
-		for _, cr := range blocking {
-			fmt.Fprintf(&errMsg, "\n  FAIL: %s(%s): %s", cr.Check.Rule, cr.Check.Column, cr.Message)
-		}
-		return nil, errors.New(errMsg.String())
-	}
-
-	// Pass data through
-	return input, nil
-}
-
 // contractEvidenceSink turns one contract finding into a run log line.
 // Shared by the batch and streamed gates so a finding reads identically
 // whichever path produced it -- the point of the gate is the evidence,
@@ -974,22 +859,33 @@ func (r *Runner) contractSummaryLine(node models.Node, summary actuallyfine.Summ
 		summary.Total, summary.Cleared, summary.Warnings, summary.Quarantined, summary.Breached, summary.Halted)
 }
 
-func (r *Runner) runContractGate(node models.Node, input *common.DataSet) (*common.DataSet, error) {
+// contractOf returns the contract of a contract_gate node.
+func contractOf(node models.Node) (contract.Contract, error) {
 	raw, ok := node.Config["contract"]
 	if !ok {
-		return nil, fmt.Errorf("contract_gate node requires contract config")
+		return contract.Contract{}, errors.New("contract_gate node requires contract config")
 	}
 	c, err := contractgate.DecodeContract(raw)
 	if err != nil {
-		return nil, fmt.Errorf("decode contract_gate contract: %w", err)
+		return contract.Contract{}, fmt.Errorf("decode contract_gate contract: %w", err)
+	}
+	return c, nil
+}
+
+// runContractGate passes on the rows that the contract clears. It changes no
+// value, so the columns keep their types.
+func (r *Runner) runContractGate(node models.Node, input *common.DataSet, schema columnSchema) (nodeExecutionResult, error) {
+	c, err := contractOf(node)
+	if err != nil {
+		return nodeExecutionResult{}, err
 	}
 	evidence := r.contractEvidenceSink(node)
 	output, summary, err := contractgate.Run(r.ctx, c, input, evidence)
 	r.contractSummaryLine(node, summary)
 	if err != nil {
-		return nil, err
+		return nodeExecutionResult{}, err
 	}
-	return output, nil
+	return nodeExecutionResult{output: output, outputSchema: schema}, nil
 }
 
 func (r *Runner) runSQLGenerate(node models.Node, input *common.DataSet) (*common.DataSet, error) {

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -482,5 +483,26 @@ func TestEveryTransformRuleHasASchemaRule(t *testing.T) {
 	// nothing.
 	if applyRuleToSchema(TransformRule{Type: "definitely_not_a_rule"}, srcSchema()) != nil {
 		t.Error("an unrecognised rule must invalidate the schema")
+	}
+}
+
+func TestUnionSchema(t *testing.T) {
+	big := dbdialect.ColumnType{Class: dbdialect.TypeInt, Bits: 64}
+	nullable := big
+	nullable.Nullable = true
+	small := dbdialect.ColumnType{Class: dbdialect.TypeInt, Bits: 32}
+	left := &common.DataSet{Columns: []string{"same", "maybe", "differs", "unknown", "left"}}
+	right := &common.DataSet{Columns: []string{"right", "unknown", "differs", "maybe", "same"}}
+	got := unionSchema([]string{"same", "maybe", "differs", "unknown", "left", "right"},
+		[]*common.DataSet{left, nil, right}, []columnSchema{
+			{"same": big, "maybe": nullable, "differs": big, "unknown": big, "left": big},
+			nil,
+			{"same": big, "maybe": big, "differs": small, "right": nullable},
+		})
+	if want := (columnSchema{"same": big, "maybe": nullable, "left": nullable, "right": nullable}); !reflect.DeepEqual(got, want) {
+		t.Errorf("types %v, want %v", got, want)
+	}
+	if got := unionSchema([]string{"a"}, []*common.DataSet{{Columns: []string{"a"}}, {Columns: []string{"a"}}}, []columnSchema{nil, nil}); len(got) != 0 {
+		t.Errorf("types %v of inputs without any", got)
 	}
 }
