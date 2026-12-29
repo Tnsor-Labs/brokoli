@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,7 +96,12 @@ func TestJVMBundleIsAValidRunnableBundle(t *testing.T) {
 	if _, statErr := os.Stat(filepath.Join(dest, "com", "example", "Rollup.class")); statErr != nil {
 		t.Fatalf("extracted bundle lost the package structure: %v", statErr)
 	}
-	payload, err := taskbundlev2.SelectPayload(extracted, []string{taskbundlev2.RuntimeJVM})
+	payload, err := taskbundlev2.SelectPayload(extracted, func(p *taskbundlev2.Payload) error {
+		if p.Runtime != taskbundlev2.RuntimeJVM {
+			return fmt.Errorf("runtime %q", p.Runtime)
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatalf("no jvm payload selectable from this bundle: %v", err)
 	}

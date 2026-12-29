@@ -17,11 +17,17 @@ import (
 // bundleFile writes a bundle with one payload whose module is source.
 func bundleFile(t *testing.T, runtime, source string) string {
 	t.Helper()
+	return bundleFileFor(t, runtime, "", source)
+}
+
+// bundleFileFor is bundleFile for a payload that requires some versions.
+func bundleFileFor(t *testing.T, runtime, requires, source string) string {
+	t.Helper()
 	digest := "sha256:" + strings.Repeat("0", 62) + "aa"
 	archive, err := taskbundlev2.Assemble(map[string]string{"job.py": source}, &taskbundlev2.Manifest{
 		Format: taskbundlev2.Format, Name: "job", InterfaceDigest: digest, SourceDigest: digest,
 		Payloads: []taskbundlev2.Payload{{
-			ID: runtime + "-any", Runtime: runtime, OS: "any", Arch: "any", Effects: taskbundlev2.EffectIdempotentWithKey,
+			ID: runtime + "-any", Runtime: runtime, Requires: requires, OS: "any", Arch: "any", Effects: taskbundlev2.EffectIdempotentWithKey,
 			Entrypoint: taskbundlev2.Entrypoint{Module: "job", Symbol: "run"}, PayloadDigest: digest,
 		}},
 	})
@@ -87,6 +93,16 @@ func TestBundleInspect(t *testing.T) {
 	out, _, err = execute(t, newBundleInspectCmd(), "", bundleFile(t, taskbundlev2.RuntimeWASI, ""))
 	if err != nil || !strings.Contains(out, `This machine cannot run it: `) || !strings.Contains(out, `runtime "wasi"`) {
 		t.Errorf("a runtime that is not supported: %v\n%s", err, out)
+	}
+
+	const why = "requires python >=99, and this machine has 3."
+	future := bundleFileFor(t, taskbundlev2.RuntimePython, ">=99", "def run(): return 1\n")
+	out, _, err = execute(t, newBundleInspectCmd(), "", future)
+	if err != nil || !strings.Contains(out, "python >=99 ") || !strings.Contains(out, why) {
+		t.Errorf("a version that is not here: %v\n%s", err, out)
+	}
+	if _, _, err := execute(t, newBundleRunCmd(), "", future); err == nil || !strings.Contains(err.Error(), why) {
+		t.Errorf("ran it: %v", err)
 	}
 
 	cut := tempFile(t, "cut.tar.gz", string(archive[:len(archive)/2]))

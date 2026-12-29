@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"os"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -75,13 +74,10 @@ func (t BundleTrial) Run(ctx context.Context) (*common.DataSet, error) {
 // SelectTaskPayload returns the payload of a bundle that a run on this machine
 // would use, and the runtime it would use for it.
 func SelectTaskPayload(manifest *taskbundlev2.Manifest) (*taskbundlev2.Payload, TaskRuntime, error) {
-	payload, err := taskbundlev2.SelectPayload(manifest, supportedTaskRuntimes)
+	payload, err := taskbundlev2.SelectPayload(manifest, checkRunsHere)
 	if err != nil {
 		return nil, TaskRuntime{}, err
 	}
 	rt, err := resolveTaskRuntime(payload)
-	if err != nil {
-		return nil, TaskRuntime{}, fmt.Errorf("payload %q: %w", payload.ID, err)
-	}
-	return payload, rt, nil
+	return payload, rt, err
 }

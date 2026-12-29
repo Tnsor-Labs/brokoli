@@ -27,7 +27,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/archiveextract"
@@ -198,6 +197,9 @@ func (p *Payload) validate() error {
 	if strings.TrimSpace(p.Arch) == "" {
 		return fmt.Errorf("arch must not be empty (use \"any\" for platform-independent payloads)")
 	}
+	if _, err := parseRequires(p.Requires); err != nil {
+		return err
+	}
 	switch p.Effects {
 	case EffectPure, EffectIdempotentWithKey, EffectNonIdempotent:
 	default:
@@ -251,29 +253,24 @@ func cleanRelativePath(name string) (string, bool) {
 }
 
 // SelectPayload returns the first payload, in manifest order, whose
-// runtime class is one the caller supports and whose OS/arch matches
-// this host (or is declared "any") -- or an error naming why every
-// payload was rejected.
+// OS/arch matches this host (or is declared "any") and for which check
+// returns no error -- or an error naming why every payload was rejected.
 //
 // Manifest order is the tie-breaker on purpose: it is digest-covered and
 // immutable, so selection is deterministic (ADR-033 section 4) and a
 // bundle author controls preference between equivalent payloads by
-// ordering them. Runtime support is a property of the caller (which
-// adapters it has), not of this package -- hence the parameter rather
-// than a package-level list.
-func SelectPayload(m *Manifest, runtimes []string) (*Payload, error) {
-	supported := func(r string) bool {
-		return slices.Contains(runtimes, r)
-	}
+// ordering them. Which runtimes there are is a property of the caller (its
+// adapters, and what is installed), not of this package -- hence check.
+func SelectPayload(m *Manifest, check func(*Payload) error) (*Payload, error) {
 	var reasons []string
 	for i := range m.Payloads {
 		p := &m.Payloads[i]
-		if !supported(p.Runtime) {
-			reasons = append(reasons, fmt.Sprintf("payload %q: runtime %q is not one this server can run (%s)", p.ID, p.Runtime, strings.Join(runtimes, ", ")))
-			continue
-		}
 		if !PlatformMatches(p.OS, p.Arch) {
 			reasons = append(reasons, fmt.Sprintf("payload %q: built for %s/%s, host is %s/%s", p.ID, p.OS, p.Arch, runtime.GOOS, runtime.GOARCH))
+			continue
+		}
+		if err := check(p); err != nil {
+			reasons = append(reasons, fmt.Sprintf("payload %q: %v", p.ID, err))
 			continue
 		}
 		return p, nil

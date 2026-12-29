@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -113,9 +115,19 @@ func TestValidateRejectsPathTraversalFileEntry(t *testing.T) {
 	}
 }
 
+// runtimes accepts payloads of these runtime classes.
+func runtimes(have ...string) func(*Payload) error {
+	return func(p *Payload) error {
+		if !slices.Contains(have, p.Runtime) {
+			return fmt.Errorf("no %s here", p.Runtime)
+		}
+		return nil
+	}
+}
+
 func TestSelectPayloadPrefersMatchingHost(t *testing.T) {
 	m := validManifest()
-	got, err := SelectPayload(m, []string{RuntimePython})
+	got, err := SelectPayload(m, runtimes(RuntimePython))
 	if err != nil {
 		t.Fatalf("SelectPayload: %v", err)
 	}
@@ -128,7 +140,7 @@ func TestSelectPayloadSkipsUnsupportedRuntime(t *testing.T) {
 	m := validManifest()
 	m.Payloads[0].Runtime = RuntimeNode
 	m.Payloads[0].Entrypoint = Entrypoint{Executable: "index.js"}
-	if _, err := SelectPayload(m, []string{RuntimePython}); err == nil {
+	if _, err := SelectPayload(m, runtimes(RuntimePython)); err == nil {
 		t.Fatal("expected no python payload to be selectable")
 	}
 }
@@ -145,7 +157,7 @@ func TestSelectPayloadHonorsManifestOrderAcrossRuntimes(t *testing.T) {
 		PayloadDigest: m.Payloads[0].PayloadDigest,
 	}
 	m.Payloads = append([]Payload{nodeFirst}, m.Payloads...)
-	got, err := SelectPayload(m, []string{RuntimePython, RuntimeNode})
+	got, err := SelectPayload(m, runtimes(RuntimePython, RuntimeNode))
 	if err != nil {
 		t.Fatalf("SelectPayload: %v", err)
 	}
@@ -158,7 +170,7 @@ func TestSelectPayloadRejectsWrongPlatform(t *testing.T) {
 	m := validManifest()
 	m.Payloads[0].OS = "plan9"
 	m.Payloads[0].Arch = "mips"
-	if _, err := SelectPayload(m, []string{RuntimePython}); err == nil {
+	if _, err := SelectPayload(m, runtimes(RuntimePython)); err == nil {
 		t.Fatal("expected a platform-mismatched payload to be rejected")
 	}
 }
