@@ -1,10 +1,6 @@
 package engine
 
-import (
-	"time"
-
-	"github.com/Tnsor-Labs/brokoli/models"
-)
+import "github.com/Tnsor-Labs/brokoli/models"
 
 // The assets a pipeline reads and writes, named the same way the lineage
 // graph names them.
@@ -14,7 +10,7 @@ import (
 // datasets a run touched. The graph endpoint already computes exactly
 // this and then keeps it to itself.
 //
-// Deliberately the same extractors buildLineageGraph uses. Two functions
+// Deliberately the same assets as in the lineage graph. Two functions
 // that each decide what "the asset behind this node" means would drift,
 // and the first symptom would be a catalogue and a lineage page naming
 // the same table differently, which is worse than either being wrong
@@ -41,59 +37,18 @@ func PipelineAssets(p *models.Pipeline) (inputs, outputs []PipelineAsset) {
 	if p == nil {
 		return nil, nil
 	}
-	// Variables are resolved first, for the same reason the graph
-	// resolves them: an unresolved "${env.DATA_DIR}/x.csv" is not an
-	// asset identity, it is a template, and two pipelines pointing at the
-	// same file through different variables must land on the same asset.
-	varCtx := NewVariableContext(p.Params, "lineage", time.Now())
-
-	nodes := make(map[string]models.Node, len(p.Nodes))
+	lp := resolveForLineage(p)
 	for _, n := range p.Nodes {
-		resolved := n
-		resolved.Config = varCtx.ResolveConfig(n.Config)
-		nodes[n.ID] = resolved
-	}
-
-	// assetNodes is the extractors' output parameter; the display
-	// metadata they record there is what gives an asset its name.
-	assetNodes := make(map[string]LineageNode)
-
-	for _, n := range p.Nodes {
-		resolved := nodes[n.ID]
-		var id string
-		var isInput bool
-
-		switch n.Type {
-		case models.NodeTypeSourceFile:
-			id, isInput = extractFileAsset(resolved.Config, assetNodes), true
-		case models.NodeTypeSourceAPI:
-			id, isInput = extractAPIAsset(resolved.Config, assetNodes), true
-		case models.NodeTypeSourceDB:
-			id, isInput = extractSourceDBAsset(resolved.Config, assetNodes), true
-		case models.NodeTypeSinkFile:
-			id, isInput = extractFileAsset(resolved.Config, assetNodes), false
-		case models.NodeTypeSinkDB:
-			table := findUpstreamTableName(n.ID, nodes, p.Edges)
-			id, isInput = extractSinkDBAsset(resolved.Config, table, assetNodes), false
-		default:
-			// Processing nodes are not external assets. A code node reads
-			// and writes datasets inside the run, which is the graph's
-			// business and not a catalogue's.
+		node, input, _ := lp.asset(lp.resolved[n.ID])
+		if node.ID == "" {
+			// Not an asset, or one that the node does not name: a
+			// source_file with no path. Skipped rather than emitted as an
+			// empty identity, which would merge every unnamed asset in the
+			// catalogue into one.
 			continue
 		}
-		if id == "" {
-			// The extractor could not name an asset: a source_file with no
-			// path, a sink_db with no table. Skipped rather than emitted
-			// as an empty identity, which would merge every unnamed asset
-			// in the catalogue into one.
-			continue
-		}
-
-		asset := PipelineAsset{ID: id, Type: "file", Name: id}
-		if node, ok := assetNodes[id]; ok {
-			asset.Type, asset.Name = node.Type, node.Name
-		}
-		if isInput {
+		asset := PipelineAsset{ID: node.ID, Type: node.Type, Name: node.Name}
+		if input {
 			inputs = append(inputs, asset)
 		} else {
 			outputs = append(outputs, asset)
