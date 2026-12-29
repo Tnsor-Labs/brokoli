@@ -35,6 +35,13 @@ func TerminateProcessTree(p *os.Process) error {
 	return signalTree(p, syscall.SIGTERM)
 }
 
+// InterruptProcessTree sends the process group what Ctrl-C sends. Many command
+// line tools clean up on that, and only on that: Python makes it an exception,
+// where SIGTERM just ends the process.
+func InterruptProcessTree(p *os.Process) error {
+	return signalTree(p, syscall.SIGINT)
+}
+
 // KillProcessTree stops the plugin's process group unconditionally.
 // Used to sweep up anything still alive after the grace period.
 func KillProcessTree(p *os.Process) error {

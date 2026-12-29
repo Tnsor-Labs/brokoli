@@ -53,7 +53,7 @@ esac
 	}
 	run := func(command string) (string, error) {
 		t.Helper()
-		res, err := r.runDBT(t.Context(), dbtNode(map[string]any{"command": command, "project_dir": dir}))
+		res, err := r.runDBT(t.Context(), dbtNode(map[string]any{"command": command, "project_dir": dir}), 0)
 		if err != nil {
 			return "", err
 		}

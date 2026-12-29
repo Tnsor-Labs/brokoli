@@ -166,7 +166,7 @@ func (r *Runner) runBuiltInNode(ctx context.Context, node models.Node, in *nodeI
 	case models.NodeTypeDBT:
 		// dbt can hand downstream a reference rather than rows (#353
 		// Phase 3), so it returns a full result rather than a dataset.
-		return r.runDBT(ctx, node)
+		return r.runDBT(ctx, node, try.number)
 	case models.NodeTypeNotify:
 		return outputExecutionResult(r.runNotify(ctx, node, in.data))
 	case models.NodeTypeBash:
