@@ -8,10 +8,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 
+	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
@@ -41,6 +43,14 @@ func taskInputAs(config map[string]any) (string, error) {
 	default:
 		return "", fmt.Errorf("%s is %v, and has to be %q or %q", inputAsKey, as, inputAsRows, inputAsTable)
 	}
+}
+
+// takesTable reports whether one of nodes, or of the nodes of a group, takes a
+// table.
+func takesTable(nodes []models.Node) bool {
+	return slices.ContainsFunc(nodes, func(n models.Node) bool {
+		return n.Config[inputAsKey] == inputAsTable || takesTable(n.Nodes)
+	})
 }
 
 // requireTables is an error for a payload whose harness has no Arrow.
@@ -79,13 +89,13 @@ func (in *taskInput) stageTable(ctx context.Context, dir string, port taskinterf
 	if err != nil {
 		return stagedInput{}, fmt.Errorf("write task input: %w", err)
 	}
-	done, err := in.writeTable(ctx, f, func() *rowContract {
+	format, err := in.writeTable(ctx, f, func() *rowContract {
 		return newRowContract(port, in.count, taskinterface.DirectionInput, "input", ErrTaskInputContractViolation)
 	})
 	if err = errors.Join(err, f.Close()); err != nil {
 		return stagedInput{}, err
 	}
-	if done {
+	if format != "" {
 		return stagedInput{path, CodecArrowIPC, inputAsTable}, nil
 	}
 	// Its own file: the first one is left as it is, with some of the rows.
@@ -97,17 +107,21 @@ func (in *taskInput) stageTable(ctx context.Context, dir string, port taskinterf
 }
 
 // writeTable writes the rows to f as Arrow streams, one after the other: a new
-// one starts where a column has wider values than before. It reports false when
-// some have no Arrow type, and what is in f is then of no use.
+// one starts where a column has wider values than before. It returns the format
+// of the file as an artifact.DatasetRef names it, or "" when some rows have no
+// Arrow type, and what is in f is then of no use.
 //
 // An input without rows is a table without rows, since the task has to get one.
-func (in *taskInput) writeTable(ctx context.Context, f *os.File, contract func() *rowContract) (bool, error) {
+func (in *taskInput) writeTable(ctx context.Context, f *os.File, contract func() *rowContract) (string, error) {
 	done, err := in.copyArrow(ctx, f, contract())
-	if err != nil || done {
-		return done, err
+	if err != nil {
+		return "", err
+	}
+	if done {
+		return artifact.FormatArrowIPC, nil
 	}
 	if err := startAgain(f); err != nil {
-		return false, err
+		return "", err
 	}
 	return in.encodeArrow(ctx, f, contract())
 }
@@ -127,21 +141,18 @@ func startAgain(f *os.File) error {
 // type: a time of a database is a text there, and must not depend on where the
 // rows were.
 func (in *taskInput) copyArrow(ctx context.Context, w io.Writer, contract *rowContract) (bool, error) {
-	if in.stored == nil {
+	if in.stored == nil || in.stored.Format != artifact.FormatArrowIPC {
 		return false, nil
 	}
-	ref, blob, err := in.stored()
+	blob, err := in.open(ctx)
 	if err != nil {
 		return false, fmt.Errorf("read task input: %w", err)
 	}
 	defer blob.Close()
-	if ref.Format != artifact.FormatArrowIPC {
-		return false, nil
-	}
 	// Whatever the reader takes is written, up to the last byte of the blob,
 	// where the store has checked all of it.
 	copied := io.TeeReader(blob, w)
-	batches, err := NewArrowBatchReader(copied, ref.Columns)
+	batches, err := NewArrowBatchReader(copied, in.stored.Columns)
 	if err != nil {
 		return false, fmt.Errorf("read task input: %w", err)
 	}
@@ -205,8 +216,8 @@ func (c contextReader) Read(p []byte) (int, error) {
 }
 
 // encodeArrow writes the rows as Arrow once contract has accepted them. It
-// reports false when some have no Arrow type.
-func (in *taskInput) encodeArrow(ctx context.Context, w io.Writer, contract *rowContract) (bool, error) {
+// returns what writeTable does.
+func (in *taskInput) encodeArrow(ctx context.Context, w io.Writer, contract *rowContract) (string, error) {
 	out := newDatasetStreamWriter(w, streamCodecAuto)
 	batch := &common.DataSet{Columns: in.columns, Rows: make([]common.DataRow, 0, streamBatchRows)}
 	flush := func() error {
@@ -225,32 +236,35 @@ func (in *taskInput) encodeArrow(ctx context.Context, w io.Writer, contract *row
 	var n int64
 	for row, err := range in.rows(ctx) {
 		if err != nil {
-			return false, fmt.Errorf("read task input: %w", err)
+			return "", fmt.Errorf("read task input: %w", err)
 		}
 		if err := contract.check(n, row); err != nil {
-			return false, err
+			return "", err
 		}
 		n++
 		batch.Rows = append(batch.Rows, maps.Clone(row))
 		if len(batch.Rows) == streamBatchRows {
 			if err := flush(); err != nil {
-				return false, fmt.Errorf("write task input: %w", err)
+				return "", fmt.Errorf("write task input: %w", err)
 			}
 			if out.ndjson != nil {
-				return false, nil
+				return "", nil
 			}
 		}
 	}
 	if n == 0 {
-		return true, writeEmptyTable(w, in.columns)
+		return artifact.FormatArrowIPC, writeEmptyTable(w, in.columns)
 	}
 	if err := flush(); err != nil {
-		return false, fmt.Errorf("write task input: %w", err)
+		return "", fmt.Errorf("write task input: %w", err)
 	}
 	if _, err := out.Close(); err != nil {
-		return false, fmt.Errorf("write task input: %w", err)
+		return "", fmt.Errorf("write task input: %w", err)
 	}
-	return out.ndjson == nil, nil
+	if out.ndjson != nil {
+		return "", nil
+	}
+	return out.Format(), nil
 }
 
 func writeEmptyTable(w io.Writer, columns []string) error {

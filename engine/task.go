@@ -1017,7 +1017,7 @@ func taskWorkOrderInput(ctx context.Context, node models.Node, input *taskInput)
 func (r *Runner) dispatchTaskInstanceRemotely(ctx context.Context, node models.Node, digest string, input *taskInput, timeoutSec, attempt int, instanceKey string, execFencingGen int64) (*common.DataSet, error) {
 	runParams, typedParams := r.taskParameters()
 	inputColumns, inputRows, err := taskWorkOrderInput(ctx, node, input)
-	var inputRef, inputCapability, planeURL string
+	var stored inputReference
 	if errors.Is(err, errTaskInputTooLargeToInline) {
 		// Too large to ride in the order, so it goes to the blob store
 		// once and the order carries a digest plus a read capability.
@@ -1026,10 +1026,11 @@ func (r *Runner) dispatchTaskInstanceRemotely(ctx context.Context, node models.N
 		// minted -- either way the honest answer is the same named
 		// refusal this replaced, not a silent fallback to a truncated
 		// input.
-		inputRef, inputCapability, planeURL, err = r.stageTaskInputByReference(ctx, node, input, attempt, execFencingGen)
+		ref, err := r.stageTaskInputByReference(ctx, node, input, attempt, execFencingGen)
 		if err != nil {
 			return nil, err
 		}
+		stored = *ref
 		inputColumns = input.columns
 	} else if err != nil {
 		return nil, err
@@ -1037,6 +1038,7 @@ func (r *Runner) dispatchTaskInstanceRemotely(ctx context.Context, node models.N
 	// A declared artifact or collection output needs somewhere to put its
 	// bytes, and a remote claimant holds no blob store -- so the order
 	// carries a write grant it can present instead.
+	planeURL := stored.planeURL
 	var outputCapability string
 	if taskNeedsOutputBlobStore(node) {
 		var outURL string
@@ -1054,8 +1056,9 @@ func (r *Runner) dispatchTaskInstanceRemotely(ctx context.Context, node models.N
 		NodeInterface:      node.Interface,
 		InputColumns:       inputColumns,
 		InputRows:          inputRows,
-		InputRef:           inputRef,
-		InputCapability:    inputCapability,
+		InputRef:           stored.digest,
+		InputFormat:        stored.format,
+		InputCapability:    stored.capability,
 		OutputCapability:   outputCapability,
 		ControlPlaneURL:    planeURL,
 		CapabilityAttempt:  attempt,

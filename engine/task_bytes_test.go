@@ -158,7 +158,7 @@ func TestARemoteTaskGetsBytes(t *testing.T) {
 	})
 	t.Run("in the blob store", func(t *testing.T) {
 		blobs := artifact.NewLocalDiskStore(t.TempDir())
-		digest, err := spillTaskInput(t.Context(), blobs, "run", inputInMemory(input))
+		digest, _, err := spillTaskInput(t.Context(), blobs, "run", inputInMemory(input), inputAsRows)
 		if err != nil {
 			t.Fatal(err)
 		}

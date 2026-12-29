@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -328,6 +329,32 @@ func TestPipelineRequiredCapabilitiesNeedNoLocalDriver(t *testing.T) {
 	resolver = NewConnectionResolver(&oneConnStore{conn: &models.Connection{ConnID: "flight", Type: models.ConnTypeFlightSQL, Host: "x"}}, nil)
 	if _, err := resolver.PipelineRequiredCapabilities(nativeSourcePipeline("p", "flight", "SELECT 1")); !errors.Is(err, ErrNativeDriverNotPinned) {
 		t.Fatalf("unpinned Flight SQL error = %v, want ErrNativeDriverNotPinned", err)
+	}
+}
+
+// A worker from before tables would give the code a list.
+func TestAPipelineWithATableNeedsAWorkerThatHasThem(t *testing.T) {
+	node := func(as any) models.Node {
+		return models.Node{ID: "n", Type: models.NodeTypeCode, Config: map[string]any{"script": "pass", "input_as": as}}
+	}
+	group := func(n models.Node) models.Node {
+		return models.Node{ID: "g", Type: models.NodeTypeGroup, Nodes: []models.Node{n}}
+	}
+	for name, c := range map[string]struct {
+		node models.Node
+		want bool
+	}{
+		"a list":             {node("rows"), false},
+		"not said":           {node(nil), false},
+		"a table":            {node("table"), true},
+		"a table in a group": {group(node("table")), true},
+		"a list in a group":  {group(node("rows")), false},
+	} {
+		var none *ConnectionResolver
+		got, err := none.PipelineRequiredCapabilities(&models.Pipeline{Nodes: []models.Node{{ID: "a"}, c.node}})
+		if err != nil || slices.Contains(got, models.FeatureTaskTables) != c.want {
+			t.Errorf("%s needs %q, %v", name, got, err)
+		}
 	}
 }
 

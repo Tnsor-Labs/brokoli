@@ -26,7 +26,8 @@ reconstruct from git archaeology.
 
 - **A Python step can take its rows as one table, and return one.** With `input_as: "table"` a `code` or `task` step gets a
   `pyarrow.Table` over the stored file instead of a dict for every row. It may return a table of pyarrow, polars or pandas, which
-  is stored as it is. A step that computes with columns is about 15 times faster on 200,000 rows. See
+  is stored as it is. A step that computes with columns is about 15 times faster on 200,000 rows. A `task` step on a worker is
+  sent the table too, which is about half the bytes of its rows, and only a worker that has tables gets such a step. See
   [the guide](docs/tables.md). #581. _hc12r_
 - **A plugin can say what is wrong with its steps before a run.** With `validates` in its node type it is asked when a pipeline is
   validated, with all of its steps in one call. The answer of the validate endpoints has `warnings` next to `errors`.

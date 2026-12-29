@@ -978,7 +978,7 @@ func (n *nativeCapabilitySource) advertised() []string {
 // workerCapabilities is what a worker running eng tells the queue it can run,
 // given its native drivers.
 func workerCapabilities(eng *engine.Engine, native []string) []string {
-	caps := slices.Clone(native)
+	caps := append(slices.Clone(native), models.FeatureTaskTables)
 	if eng.PipelineApplier != nil {
 		caps = append(caps, models.FeatureGenerators)
 	}

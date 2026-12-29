@@ -86,13 +86,17 @@ func (r *Runner) dispatchWorkOrder(queue extensions.JobQueue, nodeID string, nod
 	if workOrder.Secrets, err = r.secretsIn(workOrder); err != nil {
 		return nil, fmt.Errorf("prepare the work order for %s: %w", instanceKey, err)
 	}
+	needs := slices.Concat(r.requiredCapabilities, extraCapabilities)
+	if workOrder.Config[inputAsKey] == inputAsTable { // which not every start of a run looks for
+		needs = appendUniqueCapabilities(needs, []string{models.FeatureTaskTables})
+	}
 	idempotencyKey := fmt.Sprintf("%s:%s:%s:%d", r.run.ID, nodeID, instanceKey, nodeAttempt)
 	job := extensions.RunJob{
 		ID: common.NewID(), PipelineID: r.pipe.ID, RunID: r.run.ID, OrgID: r.pipe.OrgID, Tenant: tenantOf(r.pipe),
 		NodeID: nodeID, InstanceKey: instanceKey, Attempt: nodeAttempt,
 		IdempotencyKey: idempotencyKey, FencingGeneration: execFencingGen,
 		EnqueuedAt:           time.Now().UTC(),
-		RequiredCapabilities: slices.Concat(r.requiredCapabilities, extraCapabilities),
+		RequiredCapabilities: needs,
 		WorkOrder:            workOrder,
 	}
 	if err := queue.Enqueue(job); err != nil {
