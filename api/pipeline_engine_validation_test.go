@@ -514,6 +514,16 @@ func TestPipelineUpdateValidatesScheduleOnGraphUnchangedSave(t *testing.T) {
 		t.Fatalf("the invalid schedule was stored despite the 400")
 	}
 
+	// The same goes for whether its runs may overlap.
+	for overlap, want := range map[string]int{"sometimes": http.StatusBadRequest, "wait": http.StatusOK} {
+		change := *stored
+		change.Overlap = overlap
+		rec := servePipelineHandler(t, http.MethodPut, "/pipelines/{id}", "/pipelines/sched-pipe", mustMarshalPipeline(&change), h.Update)
+		if after, _ := s.GetPipeline(p.ID); rec.Code != want || after.Overlap == "sometimes" {
+			t.Fatalf("overlap %q: status=%d stored=%q body=%s", overlap, rec.Code, after.Overlap, rec.Body)
+		}
+	}
+
 	// A valid cron on the same graph-unchanged save is accepted.
 	good := *stored
 	good.Schedule = "0 2 * * *"

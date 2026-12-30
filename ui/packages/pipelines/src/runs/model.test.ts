@@ -73,6 +73,14 @@ describe('waitLabel', () => {
   })
 })
 
+describe('waitLabel of a run that waits for its turn', () => {
+  it('has no end to speak of', () => {
+    expect(waitLabel({ node_id: '', condition: 'turn', run_id: 'r1' })).toBe(
+      'waits for the runs before it to end.',
+    )
+  })
+})
+
 describe('triggeredByLabel', () => {
   it('names an agent, and the person it acted for', () => {
     expect(triggeredByLabel({ kind: 'agent', user_name: 'triage-bot', on_behalf_of: 'Ada' })).toBe(

@@ -121,7 +121,7 @@ IR) must also agree on the emitted key sets, not just the rendering:
 - Top level, always: `pipeline_id`, `name`, `description`, `schedule`,
   `enabled: true`, `ir_version` (`"2.1"` when any edge carries
   `condition`, else `"2.0"`), `nodes`, `edges`, `tags`, `depends_on`.
-- Top level, only when set: `schedule_timezone`, `catchup: true`,
+- Top level, only when set: `schedule_timezone`, `catchup: true`, `overlap`,
   `sla_deadline` + `sla_timezone` (defaulting the timezone to `"UTC"`),
   `hooks`, `webhook_token: ""`.
 - Edges: `{"from", "to"}` plus `condition` only on branch edges.
