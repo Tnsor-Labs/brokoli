@@ -72,6 +72,7 @@ func (r *Runner) resolveInputs(node models.Node, outputs *nodeOutputs, edgeState
 		if in.table == nil {
 			r.noteGeneratorInput(node, in.all, in.ref)
 		}
+		r.warnOfUnusedRows(node, in, upstreams)
 	}
 
 	in.streamed = mayStream && in.canStream(node.Type)
@@ -116,6 +117,28 @@ func (r *Runner) resolvePorts(in *nodeInputs, node models.Node, outputs *nodeOut
 		}
 	}
 	return nil
+}
+
+// warnOfUnusedRows says in the log of a step that reads one input which rows it
+// does not get. More than one edge into such a step is no mistake by itself: the
+// branches of a condition may meet there, and an edge may only say what runs
+// first.
+func (r *Runner) warnOfUnusedRows(node models.Node, in *nodeInputs, upstreams []string) {
+	if _, mapped := node.Config["map"]; mapped || nodeHasExpansion(node) || !readsOneInput(node.Type) {
+		return
+	}
+	used := ""
+	for _, from := range upstreams {
+		ds, step := in.byNode[from], r.nodeByID(from)
+		switch {
+		case ds == nil || step == nil:
+		case used == "":
+			used = step.Name
+		case len(ds.Rows) > 0 && givesRows(step.Type):
+			r.log(node.ID, models.LogLevelWarning, "This step reads one input, the rows of %q. It does not get the %d rows of %q: a union or a join before it would combine them",
+				used, len(ds.Rows), step.Name)
+		}
+	}
 }
 
 // takeInput adds the output of one upstream node, in the form that costs
@@ -218,6 +241,29 @@ func (in *nodeInputs) rows(outputs *nodeOutputs) *taskInput {
 
 func isSource(t models.NodeType) bool {
 	return t == models.NodeTypeSourceFile || t == models.NodeTypeSourceAPI || t == models.NodeTypeSourceDB
+}
+
+// readsOneInput reports whether a node reads the rows of one step, the first
+// that an edge leads from.
+func readsOneInput(t models.NodeType) bool {
+	switch t {
+	case models.NodeTypeJoin, models.NodeTypeUnion, models.NodeTypeWait, models.NodeTypeNotify, models.NodeTypeBash:
+		return false
+	default:
+		return usesInput(t)
+	}
+}
+
+// givesRows reports whether a node is there for the rows it returns. What the
+// others return only says what they did.
+func givesRows(t models.NodeType) bool {
+	switch t {
+	case models.NodeTypeMigrate, models.NodeTypeDBT, models.NodeTypeCall, models.NodeTypeApplyPipelines,
+		models.NodeTypeWait, models.NodeTypeNotify, models.NodeTypeBash:
+		return false
+	default:
+		return true
+	}
 }
 
 // usesInput reports whether a node does anything with the rows an edge
