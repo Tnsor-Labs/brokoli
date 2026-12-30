@@ -28,6 +28,10 @@ import (
 var (
 	// ErrUserExists is returned when the username is already taken.
 	ErrUserExists = errors.New("user already exists")
+
+	// errInvalidCredentials is the same for a wrong password and an unknown
+	// user, so that nobody can find out which users there are.
+	errInvalidCredentials = errors.New("invalid credentials")
 	// ErrInvalidPassword wraps the underlying password validation error.
 	// The wrapped error carries the human-readable reason (length, mixed case,
 	// digit requirement, etc.) which the handler surfaces to the caller.
@@ -222,22 +226,18 @@ func (us *UserStore) RecordLoginAttempt(username, ip string, success bool) {
 // IsLocked reports whether the account has 5+ failed attempts in the last
 // 15 minutes.
 //
-// A failed count reports locked, not unlocked. This is a rate limiter, so
-// the instinct is to fail open and let people in — but the count only
-// fails when the database is unreachable, and authentication needs the
-// same database, so nobody was logging in either way. Failing open costs
-// nothing during an outage and removes brute-force protection whenever
-// one can be induced.
-func (us *UserStore) IsLocked(username string) bool {
+// It returns an error when it cannot count them, and then nobody may sign in:
+// going on would remove the protection whenever somebody can make the count
+// fail.
+func (us *UserStore) IsLocked(username string) (bool, error) {
 	if us.attempts == nil {
-		return false // already warned at construction; no lockout available
+		return false, nil // already warned at construction; no lockout available
 	}
 	count, err := us.attempts.GetRecentFailedAttempts(username, time.Now().Add(-lockoutWindow))
 	if err != nil {
-		log.Printf("WARNING: could not check lockout state for %q, treating as locked: %v", username, err)
-		return true
+		return false, fmt.Errorf("count failed sign-ins: %w", err)
 	}
-	return count >= lockoutThreshold
+	return count >= lockoutThreshold, nil
 }
 
 // ClearAttempts removes all login attempts for a user, which unlocks the account.
@@ -299,12 +299,15 @@ func (us *UserStore) Authenticate(username, password string) (*User, error) {
 	err := us.db.QueryRow(
 		us.q(`SELECT id, username, display_name, email, avatar_url, password_hash, role, created_at FROM users WHERE username = ? AND kind <> 'agent'`), username,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.AvatarURL, &hash, &u.Role, &createdAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errInvalidCredentials
+	}
 	if err != nil {
-		return nil, fmt.Errorf("invalid credentials")
+		return nil, fmt.Errorf("read user: %w", err)
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)); err != nil {
-		return nil, fmt.Errorf("invalid credentials")
+		return nil, errInvalidCredentials
 	}
 
 	u.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
@@ -674,6 +677,13 @@ func ParseToken(tokenStr string) (*jwt.MapClaims, error) {
 
 // --- HTTP Handlers ---
 
+// signInUnchecked answers a sign-in that failed because of err, not because of
+// what the person typed. It is no failed attempt: those lock the account.
+func signInUnchecked(w http.ResponseWriter, username string, err error) {
+	log.Printf("ERROR: could not check the sign-in of %q: %v", username, err)
+	writeError(w, http.StatusServiceUnavailable, "cannot check the sign-in now; try again")
+}
+
 func LoginHandler(us *UserStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !passwordLoginEnabled() {
@@ -691,7 +701,12 @@ func LoginHandler(us *UserStore) http.HandlerFunc {
 		}
 
 		// Check account lockout
-		if us.IsLocked(req.Username) {
+		locked, err := us.IsLocked(req.Username)
+		if err != nil {
+			signInUnchecked(w, req.Username, err)
+			return
+		}
+		if locked {
 			// Audit the blocked attempt too: a login that keeps arriving
 			// against an already-locked account is the signature of an ongoing
 			// brute force, exactly what an incident responder needs to see. It
@@ -703,6 +718,10 @@ func LoginHandler(us *UserStore) http.HandlerFunc {
 		}
 
 		user, err := us.Authenticate(req.Username, req.Password)
+		if err != nil && !errors.Is(err, errInvalidCredentials) {
+			signInUnchecked(w, req.Username, err)
+			return
+		}
 		if err != nil {
 			us.RecordLoginAttempt(req.Username, CallerIP(r), false)
 			writeError(w, http.StatusUnauthorized, "invalid credentials")
