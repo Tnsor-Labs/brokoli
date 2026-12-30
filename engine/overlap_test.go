@@ -425,3 +425,41 @@ func TestABackfillWaitsForItsOwnRuns(t *testing.T) {
 		}
 	})
 }
+
+// A run that has yet to start will read what has just been written.
+func TestAnInputTriggerCountsOnAWaitingRun(t *testing.T) {
+	onEachStore(t, func(t *testing.T, s store.Store) {
+		x := newTurns(t, s, models.OverlapWait)
+		x.start(RunOptions{})
+		x.e.runInputWatcher(x.id, common.NewID())
+		if n := len(x.runs()); n != 2 {
+			t.Fatalf("%d runs, want the one at work and one that waits", n)
+		}
+		x.e.runInputWatcher(x.id, common.NewID())
+		if n := len(x.runs()); n != 2 {
+			t.Errorf("%d runs: one more was put in line", n)
+		}
+	})
+}
+
+// The tick of a skipped run was not missed.
+func TestASkippedTickIsNotCaughtUp(t *testing.T) {
+	onEachStore(t, func(t *testing.T, s store.Store) {
+		x := newTurns(t, s, models.OverlapSkip)
+		openGate(t, x.gate)
+		now := time.Now().UTC()
+		before := now.Add(-3 * time.Hour)
+		done := &models.Run{ID: common.NewID(), PipelineID: x.id, Status: models.RunStatusSuccess, StartedAt: &before, FinishedAt: &now}
+		skipped := &models.Run{ID: common.NewID(), PipelineID: x.id, Status: models.RunStatusBlocked, StartedAt: &now, FinishedAt: &now, BlockedByRunID: done.ID}
+		for _, r := range []*models.Run{done, skipped} {
+			if err := s.CreateRun(r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		x.sched.catchUpMissedRuns([]store.PipelineOutline{{ID: x.id, Enabled: true, Schedule: "0 * * * *"}})
+		time.Sleep(200 * time.Millisecond)
+		if n := len(x.runs()); n != 2 {
+			t.Errorf("%d runs: a tick was run again", n)
+		}
+	})
+}
