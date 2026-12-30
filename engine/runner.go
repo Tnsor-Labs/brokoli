@@ -397,6 +397,7 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 	case r.acceptedRun != nil:
 		r.run = r.acceptedRun
 		r.traceID = r.run.TraceID
+		r.parameters = r.run.Parameters
 		if r.run.StartedAt != nil {
 			now = *r.run.StartedAt
 		}
