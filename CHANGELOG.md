@@ -48,6 +48,9 @@ reconstruct from git archaeology.
 - **A task after a step that found no rows.** It was called without its input, so a Python task ended the run with `missing 1 required
   positional argument: 'input'`. It now gets an input without rows: an empty list. A task that no step feeds is called without one, as
   its default asks, and that no longer depends on where it runs. _hc12r_
+- **A run keeps its declared parameters through the queue and through a wait.** The steps of a run that a worker took
+  from the queue, or that went on after a `wait`, a `call` or a step that asked to be called again, got `parameters`
+  without the values the run was started with. The run ended as a success. _hc12r_
 
 ## [0.36.0] - 2026-12-29
 
