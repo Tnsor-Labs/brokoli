@@ -16,10 +16,10 @@ func (r *Runner) singleStoredInputFormat(node models.Node, outputs *nodeOutputs,
 		if e.To != node.ID || i >= len(edgeStates) || edgeStates[i] != edgeActive {
 			continue
 		}
-		if from != "" && from != e.From {
+		if from != "" && from != sourceKey(e) {
 			return ""
 		}
-		from = e.From
+		from = sourceKey(e)
 	}
 	if from == "" {
 		return ""

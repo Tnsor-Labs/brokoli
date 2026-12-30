@@ -83,9 +83,7 @@ public final class Harness {
         }
 
         try {
-            writeResult(str(start.get("result_path")), str(inv.get("interface_digest")), value,
-                str(inv.get("output_kind")), str(inv.get("output_media_type")),
-                str(start.get("output_staging_dir")));
+            writeResult(inv, str(start.get("result_path")), value, str(start.get("output_staging_dir")));
         } catch (IllegalArgumentException contract) {
             // The task returned something its DECLARED port cannot carry.
             // contract_violation, not user_code: the task ran fine, it
@@ -397,14 +395,80 @@ public final class Harness {
         return o == null ? "null" : o.getClass().getSimpleName();
     }
 
-    /** Writes a task-result-v1 candidate in the DECLARED output kind.
+    /** Writes a task-result-v1 candidate with the outputs of the task: its one
+     * result, or a value for each output when the task names them. */
+    private static void writeResult(Map<String, Object> inv, String resultPath, Object value, String stagingDir)
+            throws Exception {
+        Map<String, Object> outputs = new LinkedHashMap<>();
+        if (inv.get("outputs") instanceof List) {
+            writeNamedOutputs(outputs, (List<?>) inv.get("outputs"), value, stagingDir);
+        } else {
+            outputs.put("result", writeOutput(str(inv.get("output_kind")), str(inv.get("output_media_type")), value, stagingDir));
+        }
+        String digest = str(inv.get("interface_digest"));
+        Map<String, Object> doc = new LinkedHashMap<>();
+        doc.put("contract", "brokoli.task-result/v1");
+        doc.put("interface_digest", digest == null ? "" : digest);
+        doc.put("outputs", outputs);
+        Files.write(Paths.get(resultPath), Json.write(doc).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Writes the value of each output that the task names. Each has a folder of
+     * its own, so two of a kind do not take the same file name. An output that
+     * the task may leave out and does is not in the result. */
+    private static void writeNamedOutputs(Map<String, Object> outputs, List<?> ports, Object value, String stagingDir)
+            throws Exception {
+        List<String> names = new ArrayList<>();
+        for (Object port : ports) names.add(str(((Map<?, ?>) port).get("port")));
+        String declared = String.join(", ", names);
+        if (!(value instanceof Map)) {
+            throw new IllegalArgumentException("the task declares the outputs " + declared + " and returned "
+                + typeName(value) + "; expected a Map with a value for each");
+        }
+        Map<?, ?> values = (Map<?, ?>) value;
+        for (Object name : values.keySet()) {
+            if (!names.contains(String.valueOf(name))) {
+                throw new IllegalArgumentException("the task returned " + name
+                    + ", which is not an output that it declares (" + declared + ")");
+            }
+        }
+        for (Object declaration : ports) {
+            Map<?, ?> port = (Map<?, ?>) declaration;
+            String name = str(port.get("port"));
+            if (!values.containsKey(name)) {
+                if (Boolean.TRUE.equals(port.get("optional"))) continue;
+                throw new IllegalArgumentException("the task returned no value for its output '" + name + "'");
+            }
+            Map<String, Object> written;
+            try {
+                written = writeOutput(str(port.get("kind")), str(port.get("media_type")), values.get(name),
+                    Paths.get(stagingDir, name).toString());
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("output '" + name + "': " + e.getMessage(), e);
+            }
+            moveBelow(name, written);
+            if (written.get("items") instanceof List) {
+                for (Object item : (List<?>) written.get("items")) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> file = (Map<String, Object>) item;
+                    moveBelow(name, file);
+                }
+            }
+            outputs.put(name, written);
+        }
+    }
+
+    private static void moveBelow(String folder, Map<String, Object> file) {
+        file.computeIfPresent("path", (key, path) -> folder + "/" + path);
+    }
+
+    /** Writes a value in the DECLARED output kind.
      *
      * The interface is authoritative, never the returned value's runtime
      * shape: a task declaring a dataset that returns a String is a
      * contract violation, not an artifact. */
-    private static void writeResult(String resultPath, String interfaceDigest, Object value,
-                                    String outputKind, String mediaType, String stagingDir) throws Exception {
-        Map<String, Object> out;
+    private static Map<String, Object> writeOutput(String outputKind, String mediaType, Object value, String stagingDir)
+            throws Exception {
         String kind = outputKind == null || outputKind.isEmpty() ? "scalar" : outputKind;
         // The harness creates its own staging directory, as both other
         // reference adapters do: the worker names it in the start frame
@@ -414,29 +478,19 @@ public final class Harness {
         }
         switch (kind) {
             case "dataset":
-                out = writeDatasetOutput(stagingDir, value);
-                break;
+                return writeDatasetOutput(stagingDir, value);
             case "artifact":
-                out = writeArtifactOutput(stagingDir, value, mediaType);
-                break;
+                return writeArtifactOutput(stagingDir, value, mediaType);
             case "collection":
-                out = writeCollectionOutput(stagingDir, value, mediaType);
-                break;
+                return writeCollectionOutput(stagingDir, value, mediaType);
             case "scalar":
-                out = new LinkedHashMap<>();
+                Map<String, Object> out = new LinkedHashMap<>();
                 out.put("kind", "scalar");
                 out.put("value", normalize(value));
-                break;
+                return out;
             default:
                 throw new IllegalArgumentException("unrecognized declared output kind '" + kind + "'");
         }
-        Map<String, Object> outputs = new LinkedHashMap<>();
-        outputs.put("result", out);
-        Map<String, Object> doc = new LinkedHashMap<>();
-        doc.put("contract", "brokoli.task-result/v1");
-        doc.put("interface_digest", interfaceDigest == null ? "" : interfaceDigest);
-        doc.put("outputs", outputs);
-        Files.write(Paths.get(resultPath), Json.write(doc).getBytes(StandardCharsets.UTF_8));
     }
 
     /** Narrows a returned value to what JSON can carry, refusing rather

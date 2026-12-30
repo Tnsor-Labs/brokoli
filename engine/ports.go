@@ -28,6 +28,68 @@ func edgePorts(e models.Edge) (from, to string) {
 	return from, to
 }
 
+// outputKey is the name under which the rows of an output port of a step are
+// kept while a run goes on. The rows of "result" are under the ID of the step,
+// as those of every step without ports of its own.
+func outputKey(stepID, port string) string {
+	if port == defaultOutputPort {
+		return stepID
+	}
+	return stepID + "\x00" + port
+}
+
+// sourceKey is the outputKey of the rows that e brings.
+func sourceKey(e models.Edge) string {
+	port, _ := edgePorts(e)
+	return outputKey(e.From, port)
+}
+
+// splitOutputKey returns what an outputKey was made of.
+func splitOutputKey(key string) (stepID, port string) {
+	stepID, port, named := strings.Cut(key, "\x00")
+	if !named {
+		port = defaultOutputPort
+	}
+	return stepID, port
+}
+
+// outputName is an outputKey for a person.
+func outputName(key string) string {
+	step, port := splitOutputKey(key)
+	if port == defaultOutputPort {
+		return step
+	}
+	return fmt.Sprintf("%s, output %q", step, port)
+}
+
+// namedOutputs returns the outputs of a step that has other ones than the one
+// result that every step has, and nil for a step that does not. Such a task
+// returns one value for each.
+func namedOutputs(n models.Node) map[string]string {
+	ports := declaredPorts(n, "outputs")
+	if len(ports) == 0 || len(ports) == 1 && hasPort(ports, defaultOutputPort) {
+		return nil
+	}
+	return ports
+}
+
+// outputPortsOf returns the names of the outputs of a step, in order.
+func outputPortsOf(n models.Node) []string {
+	if named := namedOutputs(n); named != nil {
+		return slices.Sorted(maps.Keys(named))
+	}
+	return []string{defaultOutputPort}
+}
+
+// artifactKey is the key of an output port in the artifact store. Only a step
+// that is not mapped has ports, so it is never the key of an item.
+func artifactKey(port string) string {
+	if port == defaultOutputPort {
+		return ""
+	}
+	return "port:" + port
+}
+
 func namesPorts(e models.Edge) bool { return e.FromPort != "" || e.ToPort != "" }
 
 // unroutableEdge refuses an edge that names ports. Without it the data of the
@@ -65,9 +127,9 @@ func portProblems(nodes []models.Node, edges []models.Edge) []string {
 				problems = append(problems, fmt.Sprintf("Edge %s -> %s names ports, but %s", e.From, e.To, problem))
 				continue
 			}
-			if outputs := declaredPorts(from, "outputs"); !hasPort(outputs, fromPort) {
-				problems = append(problems, unknownPort(e, from, "output", fromPort, outputs))
-			}
+		}
+		if outputs := declaredPorts(from, "outputs"); !hasPort(outputs, fromPort) && (namesPorts(e) || namedOutputs(from) != nil) {
+			problems = append(problems, unknownPort(e, from, "output", fromPort, outputs))
 		}
 		inputs := declaredPorts(to, "inputs")
 		if !namesPorts(e) && !namedInput[to.ID] && (len(inputs) == 0 || hasPort(inputs, defaultInputPort)) {
@@ -84,6 +146,10 @@ func portProblems(nodes []models.Node, edges []models.Edge) []string {
 	}
 
 	for _, n := range nodes {
+		if _, mapped := n.Config["map"]; mapped && namedOutputs(n) != nil {
+			problems = append(problems, fmt.Sprintf("Node %q is mapped, and a mapped step has one result, not the outputs %s",
+				n.Name, strings.Join(outputPortsOf(n), ", ")))
+		}
 		if feeds[n.ID] == nil {
 			continue
 		}

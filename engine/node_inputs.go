@@ -53,7 +53,7 @@ func (r *Runner) resolveInputs(node models.Node, outputs *nodeOutputs, edgeState
 	var upstreams []string
 	for i, edge := range r.pipe.Edges {
 		if edge.To == node.ID && edgeStates[i] == edgeActive {
-			upstreams = append(upstreams, edge.From)
+			upstreams = append(upstreams, sourceKey(edge))
 		}
 	}
 	in.active = len(upstreams)
@@ -66,7 +66,7 @@ func (r *Runner) resolveInputs(node models.Node, outputs *nodeOutputs, edgeState
 	if in.join == nil {
 		for _, from := range upstreams {
 			if err := r.takeInput(in, node, from, outputs, mayStream); err != nil {
-				return nil, fmt.Errorf("resolve input from node %s: %w", from, err)
+				return nil, fmt.Errorf("resolve input from node %s: %w", outputName(from), err)
 			}
 		}
 		if in.table == nil {
@@ -102,7 +102,7 @@ func (r *Runner) resolvePorts(in *nodeInputs, node models.Node, outputs *nodeOut
 		}
 		_, port := edgePorts(edge)
 		one := &nodeInputs{active: 1, byNode: make(map[string]*common.DataSet)}
-		err := r.takeInput(one, node, edge.From, outputs, in.streamed)
+		err := r.takeInput(one, node, sourceKey(edge), outputs, in.streamed)
 		if err == nil && one.table != nil {
 			one, err = one.withRows(r.ctx, r, node, false, outputs, 0)
 		}
@@ -129,20 +129,28 @@ func (r *Runner) warnOfUnusedRows(node models.Node, in *nodeInputs, upstreams []
 	}
 	used := ""
 	for _, from := range upstreams {
-		ds, step := in.byNode[from], r.nodeByID(from)
-		switch {
-		case ds == nil || step == nil:
-		case used == "":
-			used = step.Name
-		case len(ds.Rows) > 0 && givesRows(step.Type):
-			r.log(node.ID, models.LogLevelWarning, "This step reads one input, the rows of %q. It does not get the %d rows of %q: a union or a join before it would combine them",
-				used, len(ds.Rows), step.Name)
+		id, port := splitOutputKey(from)
+		ds, step := in.byNode[from], r.nodeByID(id)
+		if ds == nil || step == nil {
+			continue
+		}
+		name := fmt.Sprintf("%q", step.Name)
+		if port != defaultOutputPort {
+			name += fmt.Sprintf(", output %q", port)
+		}
+		if used == "" {
+			used = name
+			continue
+		}
+		if len(ds.Rows) > 0 && givesRows(step.Type) {
+			r.log(node.ID, models.LogLevelWarning, "This step reads one input, the rows of %s. It does not get the %d rows of %s: a union or a join before it would combine them",
+				used, len(ds.Rows), name)
 		}
 	}
 }
 
 // takeInput adds the output of one upstream node, in the form that costs
-// least for this node.
+// least for this node. from is its outputKey.
 func (r *Runner) takeInput(in *nodeInputs, node models.Node, from string, outputs *nodeOutputs, mayStream bool) error {
 	schema := outputs.Schema(from)
 	table, isTable := outputs.GetTable(from)

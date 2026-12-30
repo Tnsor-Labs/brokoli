@@ -11,7 +11,20 @@ import (
 // keepOutput hands a node's output to the nodes after it, and stores the
 // preview the run page shows and the artifact a resume reads.
 func (a *nodeAttempt) keepOutput(result nodeExecutionResult, in *nodeInputs, outputs *nodeOutputs) error {
-	r, id := a.r, a.node.ID
+	if result.ports == nil {
+		return a.keepPort(defaultOutputPort, true, result, in, outputs)
+	}
+	for i, port := range outputPortsOf(a.node.Node) {
+		// The page has room for the preview of one output.
+		if err := a.keepPort(port, i == 0, result.ports[port], in, outputs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *nodeAttempt) keepPort(port string, shown bool, result nodeExecutionResult, in *nodeInputs, outputs *nodeOutputs) error {
+	r, id := a.r, outputKey(a.node.ID, port)
 	if !r.dryRun {
 		// Rows that stayed in their database have no preview and no
 		// artifact: the engine never held them (ADR-023).
@@ -23,14 +36,16 @@ func (a *nodeAttempt) keepOutput(result nodeExecutionResult, in *nodeInputs, out
 		}
 		if result.outputRef != nil {
 			outputs.PutRef(id, result.outputRef)
-			preview, err := previewFromRef(outputs, result.outputRef, store.NodePreviewRowLimit)
-			if err != nil {
-				return a.previewError(err)
+			if shown {
+				preview, err := previewFromRef(outputs, result.outputRef, store.NodePreviewRowLimit)
+				if err != nil {
+					return a.previewError(err)
+				}
+				if err := a.savePreview(preview, result.outputRef.RowCount); err != nil {
+					return err
+				}
 			}
-			if err := a.savePreview(preview, result.outputRef.RowCount); err != nil {
-				return err
-			}
-			r.saveOutputArtifact(a.node.Node, nil, outputs)
+			r.saveOutputArtifact(a.node.Node, port, nil, outputs)
 		}
 	}
 
@@ -42,20 +57,25 @@ func (a *nodeAttempt) keepOutput(result nodeExecutionResult, in *nodeInputs, out
 		output.Rows = output.Rows[:r.dryRunMaxRows]
 	}
 	if err := outputs.PutPreferring(id, output, r.singleStoredInputFormat(a.node.Node, outputs, in.edges)); err != nil {
-		r.log(id, models.LogLevelWarning, "Could not spill output, keeping it in memory: %v", err)
+		r.log(a.node.ID, models.LogLevelWarning, "Could not spill output, keeping it in memory: %v", err)
 	}
 	if r.dryRun {
+		if !shown {
+			return nil
+		}
 		rows := make([]map[string]any, len(output.Rows))
 		for i, row := range output.Rows {
 			rows[i] = map[string]any(common.FloatsAsText(row).(common.DataRow))
 		}
-		r.recordDryRun(&DryRunNodeResult{NodeID: id, Name: a.node.Name, Status: "success", Columns: output.Columns, Rows: rows})
+		r.recordDryRun(&DryRunNodeResult{NodeID: a.node.ID, Name: a.node.Name, Status: "success", Columns: output.Columns, Rows: rows})
 		return nil
 	}
-	if err := a.savePreview(output, int64(len(output.Rows))); err != nil {
-		return err
+	if shown {
+		if err := a.savePreview(output, int64(len(output.Rows))); err != nil {
+			return err
+		}
 	}
-	r.saveOutputArtifact(a.node.Node, output, outputs)
+	r.saveOutputArtifact(a.node.Node, port, output, outputs)
 	return nil
 }
 
@@ -79,11 +99,11 @@ func (a *nodeAttempt) previewError(err error) error {
 // saveOutputArtifact stores the output a resume needs. The preview is not
 // enough for that: it has 50 rows. A failure is logged and does not fail the
 // node, since a resume that misses the artifact says so and stops.
-func (r *Runner) saveOutputArtifact(node models.Node, ds *common.DataSet, outputs *nodeOutputs) {
+func (r *Runner) saveOutputArtifact(node models.Node, port string, ds *common.DataSet, outputs *nodeOutputs) {
 	if r.artifactStore == nil || nonResumableNodeTypes[node.Type] {
 		return
 	}
-	if err := r.writeOutputArtifact(node.ID, ds, outputs); err != nil {
+	if err := r.writeOutputArtifact(node.ID, port, ds, outputs); err != nil {
 		r.log(node.ID, models.LogLevelWarning, "Failed to persist durable artifact for node %s (a future resume needing its output will fail loudly): %v", node.Name, err)
 	}
 }
@@ -93,17 +113,17 @@ func (r *Runner) saveOutputArtifact(node models.Node, ds *common.DataSet, output
 //
 // Where the store keeps its artifacts as blobs, a stored output is recorded
 // by reference, and the rows are not encoded and written a second time.
-func (r *Runner) writeOutputArtifact(nodeID string, ds *common.DataSet, outputs *nodeOutputs) error {
+func (r *Runner) writeOutputArtifact(nodeID, port string, ds *common.DataSet, outputs *nodeOutputs) error {
 	refs, takesRefs := r.artifactStore.(RefArtifactWriter)
-	if ref, stored := outputs.GetRef(nodeID); stored && takesRefs && (ds == nil || keepsArtifactsAsBlobs(r.artifactStore)) {
-		return refs.WriteArtifactRef(r.run.ID, nodeID, "", ref)
+	if ref, stored := outputs.GetRef(outputKey(nodeID, port)); stored && takesRefs && (ds == nil || keepsArtifactsAsBlobs(r.artifactStore)) {
+		return refs.WriteArtifactRef(r.run.ID, nodeID, artifactKey(port), ref)
 	}
 	if ds == nil {
 		// The store takes rows only, so they are read back, for this write.
 		var err error
-		if ds, _, err = outputs.Get(nodeID); err != nil {
+		if ds, _, err = outputs.Get(outputKey(nodeID, port)); err != nil {
 			return err
 		}
 	}
-	return r.artifactStore.WriteArtifact(r.run.ID, nodeID, "", ds)
+	return r.artifactStore.WriteArtifact(r.run.ID, nodeID, artifactKey(port), ds)
 }

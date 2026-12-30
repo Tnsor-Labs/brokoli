@@ -420,7 +420,13 @@ func (a *nodeAttempt) countRows(result nodeExecutionResult, in *nodeInputs) {
 	if result.inputRead != nil {
 		in = result.inputRead
 	}
-	rows := nodeRowCount(result.output, result.outputRef, in.data, in.ref)
+	rows := 0
+	for _, one := range result.ports {
+		rows += nodeRowCount(one.output, one.outputRef, nil, nil)
+	}
+	if result.ports == nil {
+		rows = nodeRowCount(result.output, result.outputRef, in.data, in.ref)
+	}
 	if result.pushedRowCount > 0 || len(result.pushedAbsorbed) > 0 {
 		// Work done in the database has one count, the server's, and it is
 		// the count of every node that took part (ADR-023).

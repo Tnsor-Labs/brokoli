@@ -430,6 +430,61 @@ function writeCollectionOutput(stagingDir, items, mediaType) {
   return { kind: "collection", items: out };
 }
 
+// writeOutput writes what the task returned as the kind that its interface
+// declares.
+async function writeOutput(stagingDir, kind, mediaType, value) {
+  switch (kind) {
+    case "dataset":
+      return writeDatasetOutput(stagingDir, value);
+    case "artifact":
+      return writeArtifactOutput(stagingDir, value, mediaType);
+    case "collection":
+      return writeCollectionOutput(stagingDir, value, mediaType);
+    default:
+      return { kind: "scalar", value: value === undefined ? null : value };
+  }
+}
+
+// writeNamedOutputs writes the value of each output, for a task that names its
+// outputs. Each has a folder of its own, so two of a kind do not take the same
+// file name. An output that the task may leave out and does is not in the
+// result.
+async function writeNamedOutputs(stagingDir, ports, result) {
+  const names = ports.map(({ port }) => port);
+  if (result === null || typeof result !== "object" || Array.isArray(result) || result instanceof Map) {
+    const got = result === null ? "null" : Array.isArray(result) ? "array" : result instanceof Map ? "Map" : typeof result;
+    throw new TypeError(
+      `the task declares the outputs ${names.join(", ")} and returned ${got}; expected an object with a value for each`,
+    );
+  }
+  const unknown = Object.keys(result).filter((name) => !names.includes(name));
+  if (unknown.length > 0) {
+    throw new TypeError(
+      `the task returned ${unknown.sort().join(", ")}, which is not an output that it declares (${names.join(", ")})`,
+    );
+  }
+  const outputs = {};
+  for (const { port: name, kind, media_type: mediaType, optional } of ports) {
+    if (!Object.hasOwn(result, name) || result[name] === undefined) {
+      if (optional) continue;
+      throw new TypeError(`the task returned no value for its output '${name}'`);
+    }
+    const folder = path.join(stagingDir, name);
+    fs.mkdirSync(folder, { recursive: true });
+    let written;
+    try {
+      written = await writeOutput(folder, kind, mediaType, result[name]);
+    } catch (err) {
+      throw new TypeError(`output '${name}': ${err.message}`, { cause: err });
+    }
+    for (const file of [written, ...(written.items ?? [])]) {
+      if (file.path !== undefined) file.path = `${name}/${file.path}`;
+    }
+    outputs[name] = written;
+  }
+  return outputs;
+}
+
 async function main() {
   const start = await readStartFrame();
   emit({
@@ -482,22 +537,15 @@ async function main() {
 
   try {
     fs.mkdirSync(start.output_staging_dir, { recursive: true });
-    let port;
-    if (inv.output_kind === "dataset") {
-      port = await writeDatasetOutput(start.output_staging_dir, result);
-    } else if (inv.output_kind === "artifact") {
-      port = writeArtifactOutput(start.output_staging_dir, result, inv.output_media_type);
-    } else if (inv.output_kind === "collection") {
-      port = writeCollectionOutput(start.output_staging_dir, result, inv.output_media_type);
-    } else {
-      port = { kind: "scalar", value: result === undefined ? null : result };
-    }
+    const outputs = inv.outputs
+      ? await writeNamedOutputs(start.output_staging_dir, inv.outputs, result)
+      : { result: await writeOutput(start.output_staging_dir, inv.output_kind, inv.output_media_type, result) };
     fs.writeFileSync(
       start.result_path,
       stringifyPreservingBigInts({
         contract: "brokoli.task-result/v1",
         interface_digest: inv.interface_digest,
-        outputs: { result: port },
+        outputs,
       }),
       "utf8",
     );

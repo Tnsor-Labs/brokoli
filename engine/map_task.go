@@ -64,7 +64,9 @@ func (r *Runner) runMappedTask(ctx context.Context, node models.Node, edgeInputs
 			} else {
 				var result nodeExecutionResult
 				result, err = r.runTaskLocally(ctx, itemNode, digest, onInput(input), nil, timeoutSec, item.key)
-				ds = result.output
+				if err == nil {
+					ds, err = result.onlyOutput()
+				}
 			}
 			if err == nil && storesOutput {
 				ds = withMapKey(ds, item.key)
