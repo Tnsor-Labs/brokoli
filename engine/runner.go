@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -257,6 +258,9 @@ type nodeExecutionResult struct {
 	// most one of output/outputRef is set; every consumer of output in
 	// executeNode's success path has a ref-aware branch.
 	outputRef *artifact.DatasetRef
+	// ports has a result for each output of a task that names its outputs, and
+	// then output, outputRef and outputTable are not set.
+	ports map[string]nodeExecutionResult
 	// outputTable is ADR-023's TableRef: the node's rows are still in their
 	// database and were never read out. At most one of output/outputRef/
 	// outputTable is set.
@@ -277,6 +281,15 @@ type nodeExecutionResult struct {
 	// real types (#363). Nil is the normal answer -- most nodes cannot
 	// say, and a consumer that gets nothing infers, as it always did.
 	outputSchema columnSchema
+}
+
+// onlyOutput returns the result of a task where there is room for one.
+func (res nodeExecutionResult) onlyOutput() (*common.DataSet, error) {
+	if res.ports != nil {
+		return nil, fmt.Errorf("the task returned the outputs %s, and only a single result can be used here",
+			strings.Join(slices.Sorted(maps.Keys(res.ports)), ", "))
+	}
+	return res.output, nil
 }
 
 // nodeRowCount is what a completed node reports as its row count.
@@ -601,27 +614,31 @@ func (r *Runner) reuseNode(node models.Node, outputs *nodeOutputs, readyAt time.
 	if r.recorded[node.ID] && !r.outputIsUsed(node) {
 		return decision, nil // a run may be woken often, and its outputs may be large
 	}
-	ds, restored, err := r.restoreSkippedNodeOutput(node)
-	if err != nil {
-		return nil, err
-	}
-	artifactRunID := ""
-	if restored {
+	artifactRunID, rows := "", 0
+	for _, port := range outputPortsOf(node) {
+		ds, restored, err := r.restoreSkippedNodeOutput(node, port)
+		if err != nil {
+			return nil, err
+		}
+		if !restored {
+			continue
+		}
 		artifactRunID = r.run.ID
-		if err := outputs.Put(node.ID, ds); err != nil {
+		if err := outputs.Put(outputKey(node.ID, port), ds); err != nil {
 			r.log(node.ID, models.LogLevelWarning, "Could not spill restored output, keeping it in memory: %v", err)
 		}
 		// Carry the artifact into this run so a resume-of-a-resume can
 		// restore from its immediate parent without losing lineage.
 		if r.artifactStore != nil && !r.recorded[node.ID] {
-			if err := r.writeOutputArtifact(node.ID, ds, outputs); err != nil {
+			if err := r.writeOutputArtifact(node.ID, port, ds, outputs); err != nil {
 				return nil, fmt.Errorf("carry resumed artifact for node %s: %w", node.Name, err)
 			}
 		}
-		rows := 0
 		if ds != nil {
-			rows = len(ds.Rows)
+			rows += len(ds.Rows)
 		}
+	}
+	if artifactRunID != "" {
 		r.log(node.ID, models.LogLevelInfo, "Resumed node %s (already succeeded) — restored %d row(s) from durable artifact", node.Name, rows)
 	} else {
 		r.log(node.ID, models.LogLevelInfo, "Skipping node %s (already succeeded, no downstream consumers of its output)", node.Name)
@@ -645,16 +662,17 @@ func (r *Runner) outputIsUsed(node models.Node) bool {
 // reuseNode left out.
 func (r *Runner) restoreInputs(node models.Node, outputs *nodeOutputs, edgeStates []edgeResolution) error {
 	for i, edge := range r.pipe.Edges {
-		if edge.To != node.ID || edgeStates[i] != edgeActive || !r.skipNodes[edge.From] || outputs.has(edge.From) {
+		if edge.To != node.ID || edgeStates[i] != edgeActive || !r.skipNodes[edge.From] || outputs.has(sourceKey(edge)) {
 			continue
 		}
 		from := r.pipe.Nodes[slices.IndexFunc(r.pipe.Nodes, func(n models.Node) bool { return n.ID == edge.From })]
-		ds, restored, err := r.restoreSkippedNodeOutput(from)
+		port, _ := edgePorts(edge)
+		ds, restored, err := r.restoreSkippedNodeOutput(from, port)
 		if err != nil {
 			return err
 		}
 		if restored {
-			if err := outputs.Put(from.ID, ds); err != nil {
+			if err := outputs.Put(sourceKey(edge), ds); err != nil {
 				r.log(from.ID, models.LogLevelWarning, "Could not spill restored output, keeping it in memory: %v", err)
 			}
 		}
@@ -824,10 +842,10 @@ func (r *Runner) persistSkippedOutcome(node models.Node, readyAt time.Time, reus
 //     that downstream node an empty/synthesized dataset exactly like the
 //     bug this fixes — fail the whole resume attempt loudly instead,
 //     naming the node, rather than proceed with corrupted data.
-func (r *Runner) restoreSkippedNodeOutput(node models.Node) (ds *common.DataSet, restored bool, err error) {
+func (r *Runner) restoreSkippedNodeOutput(node models.Node, port string) (ds *common.DataSet, restored bool, err error) {
 	hasDownstream := false
 	for _, edge := range r.pipe.Edges {
-		if edge.From == node.ID {
+		if edge.From == node.ID && sourceKey(edge) == outputKey(node.ID, port) {
 			hasDownstream = true
 			break
 		}
@@ -852,7 +870,7 @@ func (r *Runner) restoreSkippedNodeOutput(node models.Node) (ds *common.DataSet,
 		return nil, false, nil
 	}
 
-	ds, readErr := r.artifactStore.ReadArtifact(sourceRunID, node.ID, "")
+	ds, readErr := r.artifactStore.ReadArtifact(sourceRunID, node.ID, artifactKey(port))
 	if readErr != nil {
 		if !hasDownstream {
 			return nil, false, nil

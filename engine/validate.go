@@ -120,6 +120,12 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 		}
 	}
 
+	for _, n := range p.Nodes {
+		if namedOutputs(n) != nil {
+			ve.Add(fmt.Sprintf("Node %q names its outputs (%s), which this server cannot route: it does not advertise the %q execution feature",
+				n.Name, strings.Join(outputPortsOf(n), ", "), models.FeatureTaskPortsV1))
+		}
+	}
 	for _, problem := range portProblems(p.Nodes, p.Edges) {
 		ve.Add(problem)
 	}

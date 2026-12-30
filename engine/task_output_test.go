@@ -227,7 +227,7 @@ func TestAnOutputThatMemoryMayNotHold(t *testing.T) {
 	outputs := streamOutputs(t)
 	outputs.streamThreshold = math.MaxInt64
 	attempt := &taskAttempt{outputs: outputs}
-	got, err := attempt.datasetOutput(&stagedDataset{dir, "result.ndjson", CodecNDJSON, size, sum}, taskinterface.PortValue{})
+	got, err := attempt.datasetOutput("result", &stagedDataset{dir, "result.ndjson", CodecNDJSON, size, sum}, taskinterface.PortValue{})
 	if err != nil || got.outputRef == nil || got.outputRef.RowCount != 1 {
 		t.Errorf("a file of %d bytes: %+v, %v", size, got.outputRef, err)
 	}

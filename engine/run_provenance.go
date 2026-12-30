@@ -91,20 +91,20 @@ func (r *Runner) inputFacts(node models.Node, outputs *nodeOutputs, edgeStates [
 		if edge.To != node.ID || edgeIndex >= len(edgeStates) || edgeStates[edgeIndex] != edgeActive {
 			continue
 		}
-		if seen[edge.From] {
-			// Two edges from the same upstream node are one dataset
+		if seen[sourceKey(edge)] {
+			// Two edges from the same upstream output are one dataset
 			// consumed once, not two inputs.
 			continue
 		}
-		seen[edge.From] = true
+		seen[sourceKey(edge)] = true
 
-		if ref, ok := outputs.GetRef(edge.From); ok && ref != nil {
+		if ref, ok := outputs.GetRef(sourceKey(edge)); ok && ref != nil {
 			facts = append(facts, *datasetFact(edge.From, nil, ref))
 			continue
 		}
 		// Held in memory: the row count and columns are known, the bytes
 		// were never stored so there is nothing to digest.
-		ds, _, err := outputs.Get(edge.From)
+		ds, _, err := outputs.Get(sourceKey(edge))
 		if err != nil || ds == nil {
 			// An upstream whose output cannot be read now is recorded by
 			// name with nothing else, rather than omitted. That it was an

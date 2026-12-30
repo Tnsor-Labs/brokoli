@@ -394,3 +394,31 @@ def run(**ports):
 		})
 	}
 }
+
+// A step that names its outputs has no output of another name, and is refused
+// where there is only room for one result.
+func TestATaskThatNamesItsOutputs(t *testing.T) {
+	split := portTask("split", nil, []string{"orders", "refunds"})
+	sink := models.Node{ID: "sink", Name: "sink", Type: models.NodeTypeSinkFile}
+	if got := portProblems([]models.Node{split, sink}, []models.Edge{{From: "split", To: "sink"}}); len(got) != 1 || !strings.Contains(got[0], `no output port "result" (it has orders, refunds)`) {
+		t.Errorf("an edge that names no output: %q", got)
+	}
+	mapped := split
+	mapped.Config = map[string]any{"map": map[string]any{}}
+	if got := portProblems([]models.Node{mapped}, nil); len(got) != 1 || !strings.Contains(got[0], "is mapped, and a mapped step has one result") {
+		t.Errorf("mapped: %q", got)
+	}
+	for _, tc := range []struct {
+		outputs []string
+		want    bool
+	}{{[]string{"orders"}, true}, {[]string{"result", "orders"}, true}, {[]string{"result"}, false}, {nil, false}} {
+		p := &models.Pipeline{Name: "p", IRVersion: models.CurrentIRVersion, Nodes: []models.Node{portTask("t", nil, tc.outputs)}}
+		if got := strings.Contains(strings.Join(ValidatePipeline(p).Errors, "\n"), "names its outputs"); got != tc.want {
+			t.Errorf("the outputs %q are refused: %v, want %v", tc.outputs, got, tc.want)
+		}
+	}
+	res := nodeExecutionResult{ports: map[string]nodeExecutionResult{"b": {}, "a": {}}}
+	if _, err := res.onlyOutput(); err == nil || !strings.Contains(err.Error(), "outputs a, b") {
+		t.Errorf("several outputs as one: %v", err)
+	}
+}

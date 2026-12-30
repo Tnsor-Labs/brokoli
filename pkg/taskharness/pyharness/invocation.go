@@ -104,6 +104,9 @@ type Invocation struct {
 	// argument under the name of its port. A port that no step feeds is not
 	// here, so its parameter has its default.
 	Inputs []taskharness.InputFile `json:"inputs,omitempty"`
+	// Outputs are the outputs of a task that names them, in place of OutputKind
+	// and OutputMediaType.
+	Outputs []taskharness.OutputPort `json:"outputs,omitempty"`
 }
 
 // WriteInvocation writes inv as JSON to path.

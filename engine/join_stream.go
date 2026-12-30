@@ -180,13 +180,13 @@ func (r *Runner) joinSides(node models.Node, outputs *nodeOutputs, edgeStates []
 		if edge.To != node.ID || edgeStates[i] != edgeActive {
 			continue
 		}
-		side := joinSide{schema: outputs.Schema(edge.From)}
-		if ref, ok := outputs.GetRef(edge.From); ok {
+		side := joinSide{schema: outputs.Schema(sourceKey(edge))}
+		if ref, ok := outputs.GetRef(sourceKey(edge)); ok {
 			if len(ref.Columns) == 0 {
 				return nil // the columns are only known once the rows are read
 			}
 			side.ref, stored = ref, true
-		} else if ds, ok := outputs.inlineOutput(edge.From); ok {
+		} else if ds, ok := outputs.inlineOutput(sourceKey(edge)); ok {
 			side.data = ds
 		} else {
 			return nil

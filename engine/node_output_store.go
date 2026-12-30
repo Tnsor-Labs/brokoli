@@ -36,7 +36,8 @@ const DefaultSpillThresholdBytes int64 = 64 << 20 // 64 MiB
 const sizeEstimateSampleRows = 32
 
 // nodeOutputs holds each node's result for the rest of the run and decides
-// whether to keep it in memory.
+// whether to keep it in memory. A node that names its outputs has a result for
+// each, so what is called nodeID here is an outputKey.
 //
 // It exists so that spilling lives in one place. ADR-012 anticipated that
 // every node handler would have to learn that its input might be a reference
@@ -144,7 +145,7 @@ func (o *nodeOutputs) PutPreferring(nodeID string, ds *common.DataSet, preferred
 	ref, err := o.spill(ds, preferred)
 	if err != nil {
 		o.putInline(nodeID, ds)
-		return fmt.Errorf("spill node %s output (%d bytes estimated): %w", nodeID, estimate, err)
+		return fmt.Errorf("spill node %s output (%d bytes estimated): %w", outputName(nodeID), estimate, err)
 	}
 
 	o.mu.Lock()
@@ -213,7 +214,7 @@ func (o *nodeOutputs) Get(nodeID string) (*common.DataSet, bool, error) {
 				"The node consuming it cannot stream, so the whole dataset has to be decoded into memory. "+
 				"Narrow the data upstream, send it to a sink that streams (postgres append/overwrite, csv, json), "+
 				"or give the worker more memory (BROKOLI_DATASET_MEMORY_BUDGET overrides the budget)",
-			nodeID, humanBytes(ref.SizeBytes), humanBytes(budget), ref.RowCount)
+			outputName(nodeID), humanBytes(ref.SizeBytes), humanBytes(budget), ref.RowCount)
 	}
 
 	ds, err := ReadDataset(context.Background(), o.blobs, ref)
@@ -222,7 +223,7 @@ func (o *nodeOutputs) Get(nodeID string) (*common.DataSet, bool, error) {
 		// data is not somewhere else — this was the only copy, and handing
 		// a downstream node an empty dataset instead is the exact data-loss
 		// shape Tnsor-Labs/brokoli#8 exists to prevent.
-		return nil, true, fmt.Errorf("read spilled output for node %s: %w", nodeID, err)
+		return nil, true, fmt.Errorf("read spilled output for node %s: %w", outputName(nodeID), err)
 	}
 	return ds, true, nil
 }
@@ -290,7 +291,8 @@ func (r *Runner) newOutputs() *nodeOutputs {
 
 	out := newNodeOutputs(blobs, namespace, threshold)
 	out.streamThreshold = streamThreshold
-	out.onSpill = func(nodeID string, estimatedBytes int64, ref *artifact.DatasetRef) {
+	out.onSpill = func(key string, estimatedBytes int64, ref *artifact.DatasetRef) {
+		nodeID, _ := splitOutputKey(key)
 		r.log(nodeID, models.LogLevelInfo,
 			"Spilled %d row(s) (~%d bytes) to the artifact store; held by reference for the rest of the run",
 			ref.RowCount, estimatedBytes)

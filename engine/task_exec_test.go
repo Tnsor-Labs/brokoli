@@ -361,7 +361,7 @@ func TestReadTaskResult_UnknownOutputKindIsRefusedByName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = (&taskAttempt{}).output(t.Context(), out, dir)
+	_, err = (&taskAttempt{}).results(t.Context(), out, dir)
 	if err == nil || !strings.Contains(err.Error(), "hologram") {
 		t.Fatalf("expected the unrecognised kind named, got: %v", err)
 	}
@@ -382,7 +382,7 @@ func TestReadTaskResult_ArtifactWithoutABlobStoreIsRefusedByName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = (&taskAttempt{}).output(t.Context(), out, dir)
+	_, err = (&taskAttempt{}).results(t.Context(), out, dir)
 	if err == nil || !strings.Contains(err.Error(), "no artifact blob store") {
 		t.Fatalf("err = %v, want a named refusal about the missing blob store", err)
 	}

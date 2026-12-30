@@ -423,6 +423,55 @@ def write_collection_output(staging_dir, items, media_type):
     return {"kind": "collection", "items": out}
 
 
+def write_output(staging_dir, kind, media_type, value):
+    """Write what the task returned as the kind that its interface declares."""
+    if kind == "dataset":
+        return write_dataset_output(staging_dir, value)
+    if kind == "artifact":
+        return write_artifact_output(staging_dir, value, media_type)
+    if kind == "collection":
+        return write_collection_output(staging_dir, value, media_type)
+    return {"kind": "scalar", "value": value}
+
+
+def write_named_outputs(staging_dir, ports, result):
+    """Write the value of each output, for a task that names its outputs.
+
+    Each has a folder of its own, so two of a kind do not take the same file
+    name. An output that the task may leave out and does is not in the result.
+    """
+    names = ", ".join(port["port"] for port in ports)
+    if not isinstance(result, dict):
+        raise TypeError(
+            "the task declares the outputs %s and returned %s; expected a dict "
+            "with a value for each" % (names, type(result).__name__)
+        )
+    unknown = [str(name) for name in result if name not in {port["port"] for port in ports}]
+    if unknown:
+        raise TypeError(
+            "the task returned %s, which is not an output that it declares (%s)"
+            % (", ".join(sorted(unknown)), names)
+        )
+    outputs = {}
+    for port in ports:
+        name = port["port"]
+        if name not in result:
+            if port.get("optional"):
+                continue
+            raise TypeError("the task returned no value for its output %r" % name)
+        folder = os.path.join(staging_dir, name)
+        os.makedirs(folder, exist_ok=True)
+        try:
+            written = write_output(folder, port.get("kind"), port.get("media_type"), result[name])
+        except Exception as exc:
+            raise ValueError("output %r: %s" % (name, exc)) from exc
+        for file in [written] + written.get("items", []):
+            if "path" in file:
+                file["path"] = name + "/" + file["path"]
+        outputs[name] = written
+    return outputs
+
+
 def main():
     claim_output()
     start = load_start_frame()
@@ -465,20 +514,15 @@ def main():
 
     try:
         os.makedirs(start["output_staging_dir"], exist_ok=True)
-        if inv.get("output_kind") == "dataset":
-            port = write_dataset_output(start["output_staging_dir"], result)
-        elif inv.get("output_kind") == "artifact":
-            port = write_artifact_output(start["output_staging_dir"], result, inv.get("output_media_type"))
-        elif inv.get("output_kind") == "collection":
-            port = write_collection_output(start["output_staging_dir"], result, inv.get("output_media_type"))
+        if inv.get("outputs"):
+            outputs = write_named_outputs(start["output_staging_dir"], inv["outputs"], result)
         else:
-            port = {"kind": "scalar", "value": result}
+            outputs = {"result": write_output(
+                start["output_staging_dir"], inv.get("output_kind"), inv.get("output_media_type"), result)}
         candidate = {
             "contract": "brokoli.task-result/v1",
             "interface_digest": inv["interface_digest"],
-            "outputs": {
-                "result": port,
-            },
+            "outputs": outputs,
         }
         with open(start["result_path"], "w", encoding="utf-8") as f:
             json.dump(candidate, f, default=_write_bytes)

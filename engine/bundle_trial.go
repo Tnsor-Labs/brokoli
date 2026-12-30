@@ -68,7 +68,10 @@ func (t BundleTrial) Run(ctx context.Context) (*common.DataSet, error) {
 		handlers:      t.Handlers,
 	}
 	result, err := attempt.run(ctx)
-	return result.output, err
+	if err != nil {
+		return nil, err
+	}
+	return result.onlyOutput()
 }
 
 // SelectTaskPayload returns the payload of a bundle that a run on this machine
