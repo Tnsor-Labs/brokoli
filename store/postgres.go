@@ -211,6 +211,7 @@ func (s *PostgresStore) migrations() []migration {
 		{version: 11, name: "unfinished runs index", apply: addUnfinishedRunsIndex},
 		{version: 12, name: "row counts above 32 bits", apply: addRowCounts64Postgres},
 		{version: 13, name: "run turns", apply: addRunTurnsPostgres},
+		{version: 14, name: "previews of named outputs", apply: addPreviewOutputsPostgres},
 	}
 }
 

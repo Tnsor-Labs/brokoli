@@ -12,19 +12,36 @@ import (
 // preview the run page shows and the artifact a resume reads.
 func (a *nodeAttempt) keepOutput(result nodeExecutionResult, in *nodeInputs, outputs *nodeOutputs) error {
 	if result.ports == nil {
-		return a.keepPort(defaultOutputPort, true, result, in, outputs)
-	}
-	for i, port := range outputPortsOf(a.node.Node) {
-		// The page has room for the preview of one output.
-		if err := a.keepPort(port, i == 0, result.ports[port], in, outputs); err != nil {
+		shown, err := a.keepPort(defaultOutputPort, result, in, outputs)
+		if err != nil || shown == nil {
 			return err
 		}
+		return a.show(*shown)
 	}
-	return nil
+	var all []store.NodePreview
+	for _, port := range outputPortsOf(a.node.Node) {
+		shown, err := a.keepPort(port, result.ports[port], in, outputs)
+		if err != nil {
+			return err
+		}
+		if shown != nil {
+			shown.Output = port
+			all = append(all, *shown)
+		}
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	first := all[0]
+	first.More = all[1:]
+	return a.show(first)
 }
 
-func (a *nodeAttempt) keepPort(port string, shown bool, result nodeExecutionResult, in *nodeInputs, outputs *nodeOutputs) error {
+// keepPort keeps one output of a node, and returns what to show of it, which
+// is nil when the engine never held its rows.
+func (a *nodeAttempt) keepPort(port string, result nodeExecutionResult, in *nodeInputs, outputs *nodeOutputs) (*store.NodePreview, error) {
 	r, id := a.r, outputKey(a.node.ID, port)
+	var shown *store.NodePreview
 	if !r.dryRun {
 		// Rows that stayed in their database have no preview and no
 		// artifact: the engine never held them (ADR-023).
@@ -36,22 +53,18 @@ func (a *nodeAttempt) keepPort(port string, shown bool, result nodeExecutionResu
 		}
 		if result.outputRef != nil {
 			outputs.PutRef(id, result.outputRef)
-			if shown {
-				preview, err := previewFromRef(outputs, result.outputRef, store.NodePreviewRowLimit)
-				if err != nil {
-					return a.previewError(err)
-				}
-				if err := a.savePreview(preview, result.outputRef.RowCount); err != nil {
-					return err
-				}
+			first, err := previewFromRef(outputs, result.outputRef, store.NodePreviewRowLimit)
+			if err != nil {
+				return nil, a.previewError(err)
 			}
+			shown = previewOf(first, result.outputRef.RowCount)
 			r.saveOutputArtifact(a.node.Node, port, nil, outputs)
 		}
 	}
 
 	output := result.output
 	if output == nil {
-		return nil
+		return shown, nil
 	}
 	if r.dryRun && r.dryRunMaxRows > 0 && len(output.Rows) > r.dryRunMaxRows {
 		output.Rows = output.Rows[:r.dryRunMaxRows]
@@ -59,36 +72,35 @@ func (a *nodeAttempt) keepPort(port string, shown bool, result nodeExecutionResu
 	if err := outputs.PutPreferring(id, output, r.singleStoredInputFormat(a.node.Node, outputs, in.edges)); err != nil {
 		r.log(a.node.ID, models.LogLevelWarning, "Could not spill output, keeping it in memory: %v", err)
 	}
-	if r.dryRun {
-		if !shown {
-			return nil
-		}
-		rows := make([]map[string]any, len(output.Rows))
-		for i, row := range output.Rows {
-			rows[i] = map[string]any(common.FloatsAsText(row).(common.DataRow))
-		}
-		r.recordDryRun(&DryRunNodeResult{NodeID: a.node.ID, Name: a.node.Name, Status: "success", Columns: output.Columns, Rows: rows})
-		return nil
+	if !r.dryRun {
+		r.saveOutputArtifact(a.node.Node, port, output, outputs)
 	}
-	if shown {
-		if err := a.savePreview(output, int64(len(output.Rows))); err != nil {
-			return err
-		}
-	}
-	r.saveOutputArtifact(a.node.Node, port, output, outputs)
-	return nil
+	return previewOf(output, int64(len(output.Rows))), nil
 }
 
-// savePreview stores the first rows of an output for the run page. total is
-// how many rows the output has, which a preview of a stored one cannot tell.
-func (a *nodeAttempt) savePreview(first *common.DataSet, total int64) error {
-	err := a.r.store.SaveNodePreview(a.r.run.ID, a.node.ID, store.NodePreview{
+// previewOf is the preview of an output that has total rows, of which first
+// holds at least those that a preview keeps.
+func previewOf(first *common.DataSet, total int64) *store.NodePreview {
+	return &store.NodePreview{
 		Columns: first.Columns, Rows: first.Rows,
 		Truncated: total > int64(store.NodePreviewRowLimit), TotalRows: &total,
-	})
-	if err != nil {
-		return a.previewError(err)
 	}
+}
+
+// show stores the first rows of a node's outputs for the run page, or hands
+// them to the preview that asked for this run.
+func (a *nodeAttempt) show(p store.NodePreview) error {
+	if !a.r.dryRun {
+		if err := a.r.store.SaveNodePreview(a.r.run.ID, a.node.ID, p); err != nil {
+			return a.previewError(err)
+		}
+		return nil
+	}
+	rows := make([]map[string]any, len(p.Rows)) // of a node with one output: no task runs here
+	for i, row := range p.Rows {
+		rows[i] = map[string]any(common.FloatsAsText(row).(common.DataRow))
+	}
+	a.r.recordDryRun(&DryRunNodeResult{NodeID: a.node.ID, Name: a.node.Name, Status: "success", Columns: p.Columns, Rows: rows})
 	return nil
 }
 

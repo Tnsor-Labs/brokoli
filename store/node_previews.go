@@ -39,53 +39,103 @@ func decodePreviewRows(raw []byte) ([]common.DataRow, error) {
 	return rows, nil
 }
 
+// storedPreview is a NodePreview as it is written, with at most
+// NodePreviewRowLimit rows.
+type storedPreview struct {
+	Output    string          `json:"output"`
+	Columns   json.RawMessage `json:"columns"`
+	Rows      json.RawMessage `json:"rows"`
+	Truncated bool            `json:"truncated"`
+	TotalRows *int64          `json:"total_rows"`
+}
+
+func (p NodePreview) stored() (storedPreview, error) {
+	s := storedPreview{Output: p.Output, TotalRows: p.TotalRows}
+	if s.TotalRows == nil && len(p.Rows) > NodePreviewRowLimit {
+		n := int64(len(p.Rows))
+		s.TotalRows = &n
+	}
+	s.Truncated = p.Truncated || len(p.Rows) > NodePreviewRowLimit || (s.TotalRows != nil && *s.TotalRows > NodePreviewRowLimit)
+	var err error
+	if s.Columns, err = json.Marshal(p.Columns); err != nil {
+		return s, fmt.Errorf("marshal columns: %w", err)
+	}
+	if s.Rows, err = common.MarshalJSON(p.Rows[:min(len(p.Rows), NodePreviewRowLimit)]); err != nil {
+		return s, fmt.Errorf("marshal rows: %w", err)
+	}
+	return s, nil
+}
+
+func (s storedPreview) preview() (p NodePreview, err error) {
+	p = NodePreview{Output: s.Output, Truncated: s.Truncated, TotalRows: s.TotalRows}
+	if err := json.Unmarshal(s.Columns, &p.Columns); err != nil {
+		return NodePreview{}, fmt.Errorf("unmarshal columns: %w", err)
+	}
+	if p.Rows, err = decodePreviewRows(s.Rows); err != nil {
+		return NodePreview{}, err
+	}
+	return p, nil
+}
+
 // SaveNodePreview keeps the first rows of what a node made. The caller says
 // whether they are all there are and how many there are in full; a preview
 // with more rows than NodePreviewRowLimit is cut here in any case.
 func (s sqlStore) SaveNodePreview(runID, nodeID string, preview NodePreview) error {
-	rows, total := preview.Rows, preview.TotalRows
-	if total == nil && len(rows) > NodePreviewRowLimit {
-		n := int64(len(rows))
-		total = &n
-	}
-	truncated := preview.Truncated || len(rows) > NodePreviewRowLimit || (total != nil && *total > NodePreviewRowLimit)
-	columnsJSON, err := json.Marshal(preview.Columns)
+	first, err := preview.stored()
 	if err != nil {
-		return fmt.Errorf("marshal columns: %w", err)
+		return err
 	}
-	rowsJSON, err := common.MarshalJSON(rows[:min(len(rows), NodePreviewRowLimit)])
+	more := make([]storedPreview, len(preview.More))
+	for i, other := range preview.More {
+		if more[i], err = other.stored(); err != nil {
+			return fmt.Errorf("output %s: %w", other.Output, err)
+		}
+	}
+	moreJSON, err := json.Marshal(more)
 	if err != nil {
-		return fmt.Errorf("marshal rows: %w", err)
+		return fmt.Errorf("marshal outputs: %w", err)
 	}
 	var total32, total64 any
-	if total != nil {
-		total32, total64 = count32(*total), count64(*total)
+	if first.TotalRows != nil {
+		total32, total64 = count32(*first.TotalRows), count64(*first.TotalRows)
 	}
-	_, err = s.exec(`INSERT INTO node_previews (run_id, node_id, columns, rows, truncated, total_rows, total_rows_64) VALUES (?, ?, ?, ?, ?, ?, ?)
+	_, err = s.exec(`INSERT INTO node_previews (run_id, node_id, columns, rows, truncated, total_rows, total_rows_64, output_name, more_outputs)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (run_id, node_id) DO UPDATE SET
 			columns = excluded.columns, rows = excluded.rows, truncated = excluded.truncated,
-			total_rows = excluded.total_rows, total_rows_64 = excluded.total_rows_64`,
-		runID, nodeID, jsonText(columnsJSON), jsonText(rowsJSON), truncated, total32, total64)
+			total_rows = excluded.total_rows, total_rows_64 = excluded.total_rows_64,
+			output_name = excluded.output_name, more_outputs = excluded.more_outputs`,
+		runID, nodeID, jsonText(first.Columns), jsonText(first.Rows), first.Truncated, total32, total64, first.Output, jsonText(moreJSON))
 	return wrapStoreErr("SaveNodePreview", nodeID, err)
 }
 
 func (s sqlStore) GetNodePreview(runID, nodeID string) (NodePreview, error) {
-	var columns, rows []byte
-	var p NodePreview
+	var first storedPreview
+	var columns, rows, moreJSON []byte
 	var total64 sql.NullInt64
-	err := s.queryRow(`SELECT columns, rows, truncated, total_rows, total_rows_64 FROM node_previews WHERE run_id = ? AND node_id = ?`, runID, nodeID).
-		Scan(&columns, &rows, &p.Truncated, &p.TotalRows, &total64)
+	err := s.queryRow(`SELECT columns, rows, truncated, total_rows, total_rows_64, output_name, more_outputs FROM node_previews WHERE run_id = ? AND node_id = ?`, runID, nodeID).
+		Scan(&columns, &rows, &first.Truncated, &first.TotalRows, &total64, &first.Output, &moreJSON)
 	if err != nil {
 		return NodePreview{}, err
 	}
-	if total64.Valid && p.TotalRows != nil && *p.TotalRows == math.MaxInt32 {
-		p.TotalRows = &total64.Int64
+	first.Columns, first.Rows = columns, rows
+	if total64.Valid && first.TotalRows != nil && *first.TotalRows == math.MaxInt32 {
+		first.TotalRows = &total64.Int64
 	}
-	if err := json.Unmarshal(columns, &p.Columns); err != nil {
-		return NodePreview{}, fmt.Errorf("unmarshal columns: %w", err)
-	}
-	if p.Rows, err = decodePreviewRows(rows); err != nil {
+	p, err := first.preview()
+	if err != nil {
 		return NodePreview{}, err
+	}
+	var more []storedPreview
+	if err := json.Unmarshal(moreJSON, &more); err != nil {
+		return NodePreview{}, fmt.Errorf("unmarshal outputs: %w", err)
+	}
+	for _, other := range more {
+		o, err := other.preview()
+		if err != nil {
+			return NodePreview{}, fmt.Errorf("output %s: %w", other.Output, err)
+		}
+		p.More = append(p.More, o)
 	}
 	return p, nil
 }

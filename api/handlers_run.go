@@ -661,15 +661,31 @@ func (h *RunHandler) GetNodePreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no preview available")
 		return
 	}
+	writeJSON(w, http.StatusOK, previewBody(preview))
+}
+
+// previewBody is a stored preview as the API returns it. A step that names its
+// outputs has the name of the first one in "output" and the others in "more".
+func previewBody(p store.NodePreview) map[string]any {
 	body := map[string]any{
-		"columns":   preview.Columns,
-		"rows":      preview.Rows,
-		"truncated": preview.Truncated,
+		"columns":   p.Columns,
+		"rows":      p.Rows,
+		"truncated": p.Truncated,
 	}
-	if preview.TotalRows != nil {
-		body["total_rows"] = *preview.TotalRows
+	if p.TotalRows != nil {
+		body["total_rows"] = *p.TotalRows
 	}
-	writeJSON(w, http.StatusOK, body)
+	if p.Output != "" {
+		body["output"] = p.Output
+	}
+	if len(p.More) > 0 {
+		more := make([]map[string]any, len(p.More))
+		for i, other := range p.More {
+			more[i] = previewBody(other)
+		}
+		body["more"] = more
+	}
+	return body
 }
 
 // NodeStats returns historical execution durations per node for sparkline charts.

@@ -465,6 +465,10 @@ export interface NodePreview {
   truncated?: boolean
   /** Full output size when known; omitted/null when only the cap was hit. */
   total_rows?: number | null
+  /** The output that the rows are of, when the node names its outputs. */
+  output?: string
+  /** The other outputs of such a node. */
+  more?: NodePreview[]
 }
 
 export interface ColumnProfile {
