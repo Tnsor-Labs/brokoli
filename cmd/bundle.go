@@ -265,11 +265,15 @@ func jvmManifest(name, className, methodName, effects string, files map[string]s
 
 // javaOf returns the lowest Java version that loads the class of the task and the
 // class files next to it, or 0. What other jars hold is not looked at: a library
-// may have classes for a newer Java that it uses only there.
+// may have classes for a newer Java that it uses only there. Nor are those under
+// META-INF/versions, where Java looks only in a jar.
 func javaOf(className string, files map[string]string) int {
 	var java int
 	taskClass := strings.ReplaceAll(className, ".", "/") + ".class"
 	for path, body := range files {
+		if strings.HasPrefix(path, "META-INF/versions/") {
+			continue
+		}
 		if strings.HasSuffix(path, ".jar") {
 			body = readFromJar(body, taskClass)
 		}

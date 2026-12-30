@@ -181,6 +181,7 @@ func TestJVMBundleSaysWhichJavaItNeeds(t *testing.T) {
 		"in a jar":                       {map[string]string{"lib/tasks.jar": jar(map[string]string{task: class(21)})}, ">=21"},
 		"a library for a newer Java":     {map[string]string{task: class(17), "lib/x.jar": jar(map[string]string{"x/X.class": class(25)})}, ""},
 		"a newer variant inside a jar":   {map[string]string{"lib/tasks.jar": jar(map[string]string{task: class(17), "META-INF/versions/25/" + task: class(25)})}, ""},
+		"a newer variant beside it":      {map[string]string{task: class(17), "META-INF/versions/25/" + task: class(25)}, ""},
 		"not a class file":               {map[string]string{task: "bytecode of some kind"}, ""},
 		"too short":                      {map[string]string{task: "\xca\xfe\xba\xbe\x00"}, ""},
 		"a jar that is not one":          {map[string]string{task: class(21), "lib/x.jar": "no"}, ">=21"},
