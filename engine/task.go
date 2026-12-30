@@ -394,7 +394,7 @@ type taskStep struct {
 	nodeInterface map[string]any
 	runParams     map[string]string
 	typedParams   map[string]any
-	input         *taskInput
+	inputs        map[string]*taskInput // by port
 	timeoutSec    int
 	handlers      taskharness.Handlers
 
@@ -432,7 +432,7 @@ func (t *taskStep) execute(ctx context.Context) (nodeExecutionResult, error) {
 		// keyword parameter (issue #439's own step-3 scoping note), since no
 		// typed per-node parameter binding exists yet.
 		kwargs:     taskKwargs(t.runParams, t.typedParams),
-		input:      t.input,
+		inputs:     t.inputs,
 		timeoutSec: t.timeoutSec,
 
 		effectKey: effectKey(t.runID, t.nodeID, t.itemKey),
@@ -477,8 +477,8 @@ type taskAttempt struct {
 	config        map[string]any // the node's, for its limits
 	nodeInterface map[string]any
 	kwargs        map[string]any
-	input         *taskInput
-	timeoutSec    int // 0 is 30 seconds
+	inputs        map[string]*taskInput // by port
+	timeoutSec    int                   // 0 is 30 seconds
 
 	effectKey string // for a task that is idempotent_with_key
 	// beforeStart is called when everything that can fail before the task
@@ -517,9 +517,6 @@ func (a *taskAttempt) run(ctx context.Context) (nodeExecutionResult, error) {
 	// the same ADR-029 primitive a code node is bounded by.
 	limits := codeexec.Resolve(a.config)
 
-	// Only stage input for a node that actually declares an input port:
-	// handing rows to a task whose contract never mentioned them would
-	// invent a parameter the task author did not declare.
 	inputAs, err := taskInputAs(a.config)
 	if err != nil {
 		return none, err
@@ -529,20 +526,15 @@ func (a *taskAttempt) run(ctx context.Context) (nodeExecutionResult, error) {
 			return none, err
 		}
 	}
-	var input stagedInput
-	if inPort, declaresInput := portValueFromInterface(a.nodeInterface, "inputs", "input"); declaresInput {
-		// ADR-032 section 10: "Input validation occurs before user code
-		// observes a value." Checked here, as the rows are staged --
-		// a task that would receive data its own declared contract
-		// rejects should never be started at all, so the failure names
-		// the contract rather than surfacing later as a confusing error
-		// inside the task.
-		if input, err = a.input.stageAs(ctx, inputAs, dir.path, inPort); err != nil {
-			return none, err
-		}
+	// The rows are checked against the task's contract as they are written
+	// (ADR-032 section 10: "Input validation occurs before user code observes
+	// a value"), so a task never starts with data that its contract refuses.
+	inputs, err := a.stageInputs(ctx, inputAs, dir.path)
+	if err != nil {
+		return none, err
 	}
 
-	command, err := prepareTaskHarness(a.payload, a.manifest, a.bundleDir, dir.path, invocationPath, a.kwargs, a.nodeInterface, input, limits, dir.id.Enabled())
+	command, err := prepareTaskHarness(a.payload, a.manifest, a.bundleDir, dir.path, invocationPath, a.kwargs, a.nodeInterface, inputs, limits, dir.id.Enabled())
 	if err != nil {
 		return none, err
 	}
@@ -708,7 +700,7 @@ var supportedTaskRuntimes = []string{taskbundlev2.RuntimePython, taskbundlev2.Ru
 // ownCopy is set when the task runs as another user than the server, which
 // cannot read the server's own harness cache: the JVM harness's classes
 // are then copied into the attempt folder.
-func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Manifest, bundleDir, attemptDir, invocationPath string, kwargs map[string]any, nodeInterface map[string]any, input stagedInput, limits codeexec.Limits, ownCopy bool) ([]string, error) {
+func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Manifest, bundleDir, attemptDir, invocationPath string, kwargs map[string]any, nodeInterface map[string]any, inputs []taskharness.InputFile, limits codeexec.Limits, ownCopy bool) ([]string, error) {
 	outputKind := declaredOutputKind(nodeInterface)
 	outputMediaType := declaredOutputMediaType(nodeInterface)
 	switch payload.Runtime {
@@ -729,9 +721,7 @@ func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Ma
 			InterfaceDigest: manifest.InterfaceDigest,
 			OutputKind:      outputKind,
 			OutputMediaType: outputMediaType,
-			InputPath:       input.path,
-			InputCodec:      input.codec,
-			InputAs:         input.as,
+			Inputs:          inputs,
 		}); err != nil {
 			return nil, fmt.Errorf("write task invocation: %w", err)
 		}
@@ -753,8 +743,7 @@ func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Ma
 			InterfaceDigest: manifest.InterfaceDigest,
 			OutputKind:      outputKind,
 			OutputMediaType: outputMediaType,
-			InputPath:       input.path,
-			InputCodec:      input.codec,
+			Inputs:          inputs,
 		}); err != nil {
 			return nil, fmt.Errorf("write task invocation: %w", err)
 		}
@@ -795,8 +784,7 @@ func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Ma
 			InterfaceDigest: manifest.InterfaceDigest,
 			OutputKind:      outputKind,
 			OutputMediaType: outputMediaType,
-			InputPath:       input.path,
-			InputCodec:      input.codec,
+			Inputs:          inputs,
 		}); err != nil {
 			return nil, fmt.Errorf("write task invocation: %w", err)
 		}
@@ -890,7 +878,7 @@ func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest st
 		db:    r.store,
 		orgID: r.orgID, runID: r.run.ID, nodeID: node.ID, itemKey: instanceKey,
 		digest: digest, config: node.Config, nodeInterface: node.Interface,
-		runParams: runParams, typedParams: typedParams, input: input,
+		runParams: runParams, typedParams: typedParams, inputs: onInput(input),
 		timeoutSec: timeoutSec, handlers: handlers,
 		blobs: r.taskBlobStore(), outputs: outputs,
 	}
@@ -1156,7 +1144,7 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 		db:    s,
 		orgID: wo.OrgID, runID: runID, nodeID: nodeID, itemKey: wo.CapabilityInstance,
 		digest: digest, config: wo.Config, nodeInterface: wo.NodeInterface,
-		runParams: wo.RunParams, typedParams: wo.TypedParams, input: input,
+		runParams: wo.RunParams, typedParams: wo.TypedParams, inputs: onInput(input),
 		timeoutSec: wo.TimeoutSeconds, handlers: handlers,
 		blobs: taskOutputStore(artifacts, wo, runID, nodeID),
 	}

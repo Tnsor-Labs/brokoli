@@ -285,8 +285,7 @@ func TestOfflineEndToEnd_SixtyFourBitIntegersSurviveInputAndOutput(t *testing.T)
 		Module:          module,
 		Symbol:          "run",
 		InterfaceDigest: digest,
-		InputPath:       inputPath,
-		InputCodec:      "ndjson/v1",
+		Inputs:          []taskharness.InputFile{{Port: "input", Path: inputPath, Codec: "ndjson/v1", As: "rows"}},
 	}); err != nil {
 		t.Fatalf("WriteInvocation: %v", err)
 	}

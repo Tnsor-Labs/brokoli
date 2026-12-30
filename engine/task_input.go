@@ -12,9 +12,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskharness"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 )
 
@@ -32,6 +34,11 @@ type taskInput struct {
 	// opens it.
 	stored *artifact.DatasetRef
 	open   func(ctx context.Context) (io.ReadCloser, error)
+}
+
+// onInput is what a task gets that has only the default input port.
+func onInput(in *taskInput) map[string]*taskInput {
+	return map[string]*taskInput{defaultInputPort: in}
 }
 
 func inputInMemory(ds *common.DataSet) *taskInput {
@@ -131,7 +138,7 @@ const inputDatasetFilename = "input.ndjson"
 
 // stage writes the input into dir and returns the path of the file, or "" if
 // there is no input. The rows are checked against the port they go to on the
-// way, so an error means that the task must not start.
+// way, so an error means that the task must not start and names the port.
 //
 // Without rows the file is empty: the task has to get an input without rows,
 // and not be called as if no step came before it.
@@ -139,7 +146,7 @@ const inputDatasetFilename = "input.ndjson"
 // The codec is the one that outputs are read in (ADR-033 section 8's
 // baseline): what one task writes, another reads. NDJSON does not say the order
 // of the columns, and a cell that a row lacks stays absent.
-func (in *taskInput) stage(ctx context.Context, dir string, port taskinterface.PortValue) (string, error) {
+func (in *taskInput) stage(ctx context.Context, dir, name string, port taskinterface.PortValue) (string, error) {
 	if in == nil {
 		return "", nil
 	}
@@ -148,9 +155,33 @@ func (in *taskInput) stage(ctx context.Context, dir string, port taskinterface.P
 	if err != nil {
 		return "", fmt.Errorf("write task input: %w", err)
 	}
-	contract := newRowContract(port, in.count, taskinterface.DirectionInput, "input", ErrTaskInputContractViolation)
+	contract := newRowContract(port, in.count, taskinterface.DirectionInput, name, ErrTaskInputContractViolation)
 	if err = errors.Join(in.encode(ctx, f, contract), f.Close()); err != nil {
 		return "", err
 	}
 	return path, nil
+}
+
+// stageInputs writes the input of each port into a folder of its own in dir.
+// A port that the task does not declare gets nothing: it would be an argument
+// that the task's author did not ask for.
+func (a *taskAttempt) stageInputs(ctx context.Context, as, dir string) ([]taskharness.InputFile, error) {
+	var files []taskharness.InputFile
+	for _, name := range slices.Sorted(maps.Keys(a.inputs)) {
+		in := a.inputs[name]
+		port, declared := portValueFromInterface(a.nodeInterface, "inputs", name)
+		if in == nil || !declared {
+			continue
+		}
+		own, err := os.MkdirTemp(dir, "input-")
+		if err != nil {
+			return nil, fmt.Errorf("write task input: %w", err)
+		}
+		file, err := in.stageAs(ctx, as, own, name, port)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file)
+	}
+	return files, nil
 }

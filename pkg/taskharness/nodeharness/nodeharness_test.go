@@ -322,8 +322,7 @@ func runFixtureWithInput(t *testing.T, root, module, symbol, ndjson string) (tas
 		Module:          module,
 		Symbol:          symbol,
 		InterfaceDigest: digest,
-		InputPath:       inputPath,
-		InputCodec:      "ndjson/v1",
+		Inputs:          []taskharness.InputFile{{Port: "input", Path: inputPath, Codec: "ndjson/v1", As: "rows"}},
 	}); err != nil {
 		t.Fatalf("WriteInvocation: %v", err)
 	}

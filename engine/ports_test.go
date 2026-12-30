@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
 // portTask is a task with these ports, written "name" or "name:cardinality".
@@ -158,5 +161,73 @@ func TestValidate_SoundPortsHaveOneProblem(t *testing.T) {
 	}
 	if got := problems("row"); len(got) != 2 {
 		t.Errorf("an unknown port: %q, want it and the missing feature", got)
+	}
+}
+
+// Each input port of a task is an argument of its name, in every language.
+func TestATaskGetsEachInputUnderItsPort(t *testing.T) {
+	bundles := map[string]func(t *testing.T, e *taskTestEngine) string{
+		"python": func(t *testing.T, e *taskTestEngine) string {
+			skipIfNoPython3(t)
+			return e.bundle(t, `def run(orders, refunds, more="none", **others):
+    return [{"orders": len(orders), "refunds": refunds[0]["id"], "more": more, "others": len(others)}]
+`)
+		},
+		"node": func(t *testing.T, e *taskTestEngine) string {
+			skipIfNoNode(t)
+			return e.nodeBundle(t, `export function run({ orders, refunds, more = "none", ...others }) {
+  return [{ orders: orders.length, refunds: refunds[0].id, more, others: Object.keys(others).length }];
+}
+`)
+		},
+		"java": func(t *testing.T, e *taskTestEngine) string {
+			return e.jvmBundle(t, "FixtureTask", `import java.util.List;
+import java.util.Map;
+public final class FixtureTask {
+    public static Object run(Map<String, Object> args) {
+        List<?> orders = (List<?>) args.get("orders");
+        Object refund = ((Map<?, ?>) ((List<?>) args.get("refunds")).get(0)).get("id");
+        return List.of(Map.of("orders", orders.size(), "refunds", refund,
+            "more", args.getOrDefault("more", "none"), "others", args.size() - 2));
+    }
+}
+`)
+		},
+	}
+	rows := func(ids ...string) *taskInput {
+		ds := &common.DataSet{Columns: []string{"id"}}
+		for _, id := range ids {
+			ds.Rows = append(ds.Rows, common.DataRow{"id": id})
+		}
+		return inputInMemory(ds)
+	}
+	step := func(t *testing.T, e *taskTestEngine, digest string, inputs map[string]*taskInput) (nodeExecutionResult, error) {
+		task := portTask("task", []string{"orders", "refunds", "more:optional"}, []string{"result"})
+		task.Interface["inputs"].(map[string]any)["refunds"] = map[string]any{"value": map[string]any{"kind": "dataset", "row": map[string]any{
+			"kind": "record", "fields": []any{map[string]any{"name": "id", "type": map[string]any{"kind": "string"}, "required": true}},
+		}}}
+		return (&taskStep{db: e.s, orgID: taskOrg, runID: "run", nodeID: task.ID, digest: digest,
+			nodeInterface: task.Interface, inputs: inputs}).execute(t.Context())
+	}
+	for runtime, bundle := range bundles {
+		t.Run(runtime, func(t *testing.T) {
+			e := newTaskEngine(t)
+			digest := bundle(t, e)
+			out, err := step(t, e, digest, map[string]*taskInput{
+				"orders": rows("a", "b"), "refunds": rows("c"), "more": nil, "undeclared": rows("d"),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fmt.Sprint(out.output.Rows); got != "[map[more:none orders:2 others:0 refunds:c]]" {
+				t.Errorf("the task saw %s", got)
+			}
+			_, err = step(t, e, digest, map[string]*taskInput{"orders": rows("a"), "refunds": inputInMemory(&common.DataSet{
+				Columns: []string{"id"}, Rows: []common.DataRow{{"id": int64(1)}},
+			})})
+			if !errors.Is(err, ErrTaskInputContractViolation) || !strings.Contains(err.Error(), `"refunds"`) {
+				t.Errorf("a row that the contract of a port refuses: %v", err)
+			}
+		})
 	}
 }

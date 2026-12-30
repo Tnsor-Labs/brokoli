@@ -445,14 +445,14 @@ def main():
             sys.path.insert(0, p)
 
     kwargs = dict(inv.get("kwargs", {}))
-    if inv.get("input_path"):
+    for file in inv.get("inputs", []):
         try:
-            if inv.get("input_as") == "table":
-                kwargs["input"] = read_input_table(inv["input_path"], inv.get("input_codec"))
+            if file["as"] == "table":
+                kwargs[file["port"]] = read_input_table(file["path"], file["codec"])
             else:
-                kwargs["input"] = read_input_rows(inv["input_path"])
+                kwargs[file["port"]] = read_input_rows(file["path"])
         except Exception as exc:
-            fail("contract_violation", "invalid_input", str(exc))
+            fail("contract_violation", "invalid_input", "input %r: %s" % (file["port"], exc))
             sys.exit(1)
 
     try:

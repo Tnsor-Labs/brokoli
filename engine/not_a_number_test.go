@@ -289,7 +289,7 @@ func TestATaskWithANaNInItsInput(t *testing.T) {
 	}
 	run := func(digest string, row map[string]any) (*common.DataSet, error) {
 		step := &taskStep{db: e.s, orgID: taskOrg, runID: "run", nodeID: "task-" + digest[7:15], digest: digest,
-			nodeInterface: port(row), input: inputInMemory(ds), timeoutSec: 60}
+			nodeInterface: port(row), inputs: onInput(inputInMemory(ds)), timeoutSec: 60}
 		result, err := step.execute(t.Context())
 		return result.output, err
 	}

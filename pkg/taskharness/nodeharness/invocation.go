@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/taskharness"
 )
 
 //go:embed harness.mjs
@@ -110,21 +112,14 @@ type Invocation struct {
 	// field: "dataset" makes this harness write NDJSON to the staging
 	// dir and report it by reference instead of inlining a scalar.
 	OutputKind string `json:"output_kind,omitempty"`
-	// InputPath names an NDJSON file of input rows the trusted worker
-	// staged for this attempt, when the node declares an input port
-	// (ADR-033 phase 5b). Empty means the task consumes nothing but its
-	// kwargs. The harness reads it and passes the rows to the task under
-	// the port's own name, so a task's signature names its input the way
-	// the interface does.
 	// OutputMediaType labels an artifact this task writes (the first
 	// media type its output port allows). Ignored for other output
 	// kinds; empty means the port constrained nothing.
 	OutputMediaType string `json:"output_media_type,omitempty"`
-	InputPath       string `json:"input_path,omitempty"`
-	// InputCodec is how InputPath is encoded -- always ndjson/v1 today
-	// (ADR-033 section 8's baseline), carried explicitly so a future
-	// Arrow IPC input is a value change rather than a format guess.
-	InputCodec string `json:"input_codec,omitempty"`
+	// Inputs are the files with the rows of the task's input ports. Each is an
+	// argument under the name of its port. A port that no step feeds is not
+	// here, so its parameter has its default.
+	Inputs []taskharness.InputFile `json:"inputs,omitempty"`
 }
 
 // WriteInvocation writes inv as JSON to path.

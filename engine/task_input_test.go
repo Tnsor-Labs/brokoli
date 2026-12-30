@@ -210,17 +210,17 @@ func TestAnInputInTheStore(t *testing.T) {
 	for name, input := range map[string]*taskInput{
 		"in the store": put(0), "in memory": inputInMemory(&common.DataSet{Columns: []string{"id"}}),
 	} {
-		path, err := input.stage(t.Context(), t.TempDir(), taskinterface.PortValue{})
+		path, err := input.stage(t.Context(), t.TempDir(), "input", taskinterface.PortValue{})
 		if content, readErr := os.ReadFile(path); err != nil || readErr != nil || len(content) != 0 {
 			t.Errorf("no rows, %s: staged %q, %v, %v", name, content, err, readErr)
 		}
 	}
-	if path, err := (*taskInput)(nil).stage(t.Context(), t.TempDir(), taskinterface.PortValue{}); path != "" || err != nil {
+	if path, err := (*taskInput)(nil).stage(t.Context(), t.TempDir(), "input", taskinterface.PortValue{}); path != "" || err != nil {
 		t.Errorf("no input: staged %q, %v", path, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if path, err := large.stage(ctx, t.TempDir(), taskinterface.PortValue{}); path != "" || !errors.Is(err, context.Canceled) {
+	if path, err := large.stage(ctx, t.TempDir(), "input", taskinterface.PortValue{}); path != "" || !errors.Is(err, context.Canceled) {
 		t.Errorf("given up: staged %q, %v", path, err)
 	}
 }

@@ -27,7 +27,8 @@ func runOnRows(t *testing.T, source, input string) (output, failure string) {
 		t.Fatal(err)
 	}
 	if err := WriteInvocation(invocation, Invocation{
-		SysPath: []string{root}, Module: module, Symbol: "run", InputPath: inputPath, InputCodec: "ndjson/v1",
+		SysPath: []string{root}, Module: module, Symbol: "run",
+		Inputs:     []taskharness.InputFile{{Port: "input", Path: inputPath, Codec: "ndjson/v1", As: "rows"}},
 		OutputKind: "dataset", InterfaceDigest: "sha256:" + strings.Repeat("0", 64),
 	}); err != nil {
 		t.Fatal(err)
