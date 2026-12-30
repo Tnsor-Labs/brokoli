@@ -82,6 +82,29 @@ func TestAHostAcceptsARunLikeTheEngineDoes(t *testing.T) {
 	})
 }
 
+// Only a pipeline of nobody takes the organization of whoever asks.
+func TestARunIsOfTheOrganizationOfItsPipeline(t *testing.T) {
+	onEachStore(t, func(t *testing.T, s store.Store) {
+		for pipeline, want := range map[string]string{"a": "a", "": "b"} {
+			x := newTurns(t, s, "", func(p *models.Pipeline) { p.OrgID = pipeline })
+			openGate(t, x.gate)
+			accepted, err := x.e.AcceptRun(x.id, RunOptions{OrgID: "b"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ran, err := x.e.RunPipelineOpts(x.id, RunOptions{OrgID: "b"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{accepted.ID, ran.ID} {
+				if got := x.read(id).OrgID; got != want {
+					t.Errorf("a pipeline of %q, asked for by b: the run is of %q", pipeline, got)
+				}
+			}
+		}
+	})
+}
+
 func TestAHostIsRefusedWhatTheEngineRefuses(t *testing.T) {
 	onEachStore(t, func(t *testing.T, s store.Store) {
 		day := map[string]any{"day": map[string]any{"type": map[string]any{"kind": "string"}}}

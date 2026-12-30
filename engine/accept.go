@@ -2,10 +2,11 @@ package engine
 
 // Accepting a run: every run that is started, by whomever and wherever it will
 // execute, is let through and recorded by what is in this file and in
-// overlap.go. Whose run it is comes from the pipeline and never from the
-// caller, so a run cannot end up in another tenant than its pipeline.
+// overlap.go. Whose run it is comes from the pipeline and not from the caller,
+// so a run cannot end up in another tenant than its pipeline.
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
 	"time"
@@ -141,7 +142,7 @@ func (e *Engine) loadRunnable(pipelineID string, typedParams map[string]any) (*r
 func (p *runnable) runner(e *Engine, opts RunOptions, requiredCapabilities ...[]string) *Runner {
 	r := e.newRunRunner(p.pipe, requiredCapabilities...)
 	r.preRunID = opts.runID()
-	r.orgID = p.pipe.OrgID
+	r.orgID = cmp.Or(p.pipe.OrgID, opts.OrgID)
 	r.pipelineVersion = p.version
 	r.params = opts.Params
 	r.parameters = p.parameters

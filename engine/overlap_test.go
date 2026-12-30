@@ -464,3 +464,31 @@ func TestASkippedTickIsNotCaughtUp(t *testing.T) {
 		}
 	})
 }
+
+// A run that is under way counts, also with a later ID and while it waits at a
+// step: only runs that wait for their own turn stand further back.
+func TestARunThatWaitsAtAStepIsStillGoing(t *testing.T) {
+	onEachStore(t, func(t *testing.T, s store.Store) {
+		x := newTurns(t, s, models.OverlapWait)
+		first, next, later := common.NewID(), common.NewID(), common.NewID()
+		for _, r := range []*models.Run{
+			{ID: first, PipelineID: x.id, Status: models.RunStatusWaiting, BlockedByRunID: "gone"},
+			{ID: next, PipelineID: x.id, Status: models.RunStatusWaiting, BlockedByRunID: first},
+			{ID: later, PipelineID: x.id, Status: models.RunStatusWaiting},
+		} {
+			if err := s.CreateRun(r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		turns := s.(store.RunTurnStore)
+		if ahead, err := turns.RunAhead(x.id, first); err != nil || ahead != later {
+			t.Errorf("the first in line stands behind %q (%v), want the run that waits at a step", ahead, err)
+		}
+		if err := x.e.CancelRun(later); err != nil {
+			t.Fatal(err)
+		}
+		if ahead, err := turns.RunAhead(x.id, first); err != nil || ahead != "" {
+			t.Errorf("it stands behind %q (%v) when that one has ended", ahead, err)
+		}
+	})
+}

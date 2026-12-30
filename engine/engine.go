@@ -844,6 +844,10 @@ type RunOptions struct {
 	// looking its child up, and cancelling the parent cancels it.
 	ParentRunID  string
 	ParentNodeID string
+	// OrgID is the organization that asks. The run is of its pipeline's
+	// organization, and of this one only if the pipeline has none, as one from
+	// before there were organizations.
+	OrgID string
 }
 
 // runID is the ID of the run to create.
