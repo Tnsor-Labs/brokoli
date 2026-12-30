@@ -424,6 +424,12 @@ func TestInsecureAlgorithmsAreRefused(t *testing.T) {
 	}
 }
 
+// Such as OpenSSH 10 has first. See docs/cryptography.md.
+func TestThePostQuantumKeyExchangeIsOffered(t *testing.T) {
+	srv := sftptest.Start(t, sftptest.Options{KeyExchanges: []string{ssh.KeyExchangeMLKEM768X25519}})
+	dial(t, configFor(srv))
+}
+
 func TestHostKeyForms(t *testing.T) {
 	srv := sftptest.Start(t, sftptest.Options{})
 	known := "[" + srv.Host + "]:" + itoa(srv.Port) + " " + strings.TrimSpace(srv.AuthorizedKeyLine())

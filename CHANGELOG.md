@@ -13,6 +13,9 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **What is covered against quantum computers.** [The page](docs/cryptography.md) lists the algorithms, says which connections have a
+  post-quantum key exchange, and how to test your proxy. Outgoing HTTPS, SFTP and the metadata database have had one since the
+  versions of Go that offer it, and tests now fail when one of them loses it. _hc12r_
 - **A task goes only to a worker that can run it.** A worker says which platform it has and the version of its Python, Node or Java.
   The job of a bundle with a range of versions or for one platform waits for a worker that fits, and one with a choice of runtimes
   goes to a worker that has any of them. Such a job went to any worker, and failed there. Workers of an older version get jobs as

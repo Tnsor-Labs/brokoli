@@ -174,6 +174,8 @@ Brokoli Cloud builds on the open-source core with team and governance features â
 
 Please do not report security vulnerabilities through public GitHub issues. See [SECURITY.md](SECURITY.md) for how to report one privately.
 
+[Cryptography](docs/cryptography.md) lists the algorithms that Brokoli uses, and what is covered against quantum computers.
+
 ## License
 
 Apache 2.0 â€” see [LICENSE](LICENSE).
