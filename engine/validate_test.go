@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/plugins"
 )
@@ -280,6 +281,34 @@ func TestValidate_DisconnectedNode(t *testing.T) {
 	if !ve.HasErrors() {
 		t.Error("expected error for disconnected node")
 	}
+}
+
+// Two jobs that have nothing to do with each other may share a schedule. What
+// makes no sense alone is a node whose output or input was forgotten.
+func TestValidatePipeline_NodesThatStandAlone(t *testing.T) {
+	executors := []extensions.NodeExecutor{actionExecutor{}}
+	for nodeType, alone := range map[models.NodeType]bool{
+		"spark_job": true, models.NodeTypeBash: true, models.NodeTypeDBT: true, models.NodeTypeMigrate: true, models.NodeTypeCall: true,
+		"unknown_job": false, models.NodeTypeSourceDB: false, models.NodeTypeCode: false, models.NodeTypeFilter: false, models.NodeTypeSinkDB: false,
+	} {
+		p := &models.Pipeline{Name: "p", Nodes: []models.Node{
+			{ID: "a", Type: "spark_job", Name: "A"},
+			{ID: "b", Type: nodeType, Name: "B"},
+		}}
+		errs := ValidatePipeline(p, executors...)
+		if got := strings.Contains(errs.Error(), `Node "B" (b) is disconnected`); got == alone {
+			t.Errorf("%s: %v, and it stands alone: %v", nodeType, errs, alone)
+		}
+	}
+}
+
+// actionExecutor knows spark_job, as a plugin of kind action declares it.
+type actionExecutor struct{ extensions.NodeExecutor }
+
+func (actionExecutor) CanHandle(nodeType string) bool { return nodeType == "spark_job" }
+
+func (actionExecutor) DeclaredCapabilities(nodeType string) ([]string, bool) {
+	return []string{models.CapabilityCompute, models.CapabilityAction}, nodeType == "spark_job"
 }
 
 func TestValidate_MissingRequiredConfig(t *testing.T) {

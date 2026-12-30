@@ -42,6 +42,9 @@ reconstruct from git archaeology.
 - **`brokoli bundle jvm` says which Java a task needs.** Classes compiled for a Java newer than 17 are refused before they start on an
   older one, with both versions in the error. It was an `UnsupportedClassVersionError` of the class loader. The bundle of such classes
   has a new digest. #1341. _hc12r_
+- **Steps that stand alone.** Two jobs that have nothing to do with each other can be in one pipeline. A `bash` or `dbt` step and a
+  plugin step of the kind `action`, such as a Flink job, need no edge any more, like `migrate` and `call` before them. They were
+  refused as disconnected. Any other step without an edge still is. _hc12r_
 
 ### Removed
 

@@ -147,10 +147,7 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 	}
 	if len(p.Nodes) > 1 {
 		for _, n := range p.Nodes {
-			if n.Type == models.NodeTypeMigrate || n.Type == models.NodeTypeCall {
-				continue // complete on its own: it needs no input and nothing has to read its output
-			}
-			if !connected[n.ID] {
+			if !connected[n.ID] && !standsAlone(n, executors) {
 				ve.Add(fmt.Sprintf("Node %q (%s) is disconnected", n.Name, n.ID))
 			}
 		}
@@ -438,7 +435,24 @@ func runsWithoutInput(n models.Node, executors []extensions.NodeExecutor) bool {
 	case models.NodeTypeTask:
 		return !taskDeclaresInput(n)
 	}
-	caps, _ := declaredCapabilities(n.Type, executors)
+	return isAction(n.Type, executors)
+}
+
+// standsAlone reports whether the node is complete without an edge: it needs no
+// input, and does its work whether or not anything reads its output. Any other
+// node without an edge is one that somebody forgot to connect.
+func standsAlone(n models.Node, executors []extensions.NodeExecutor) bool {
+	switch n.Type {
+	case models.NodeTypeMigrate, models.NodeTypeCall, models.NodeTypeBash, models.NodeTypeDBT:
+		return true
+	}
+	return isAction(n.Type, executors)
+}
+
+// isAction reports whether a plugin says of its node type that it does
+// something elsewhere, such as to run a job on a cluster.
+func isAction(nodeType models.NodeType, executors []extensions.NodeExecutor) bool {
+	caps, _ := declaredCapabilities(nodeType, executors)
 	return slices.Contains(caps, models.CapabilityAction)
 }
 
