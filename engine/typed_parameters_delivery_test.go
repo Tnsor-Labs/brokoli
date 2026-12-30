@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"os/exec"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -88,6 +90,31 @@ output_data = {"columns": ["threshold"], "rows": [{"threshold": parameters.get("
 
 	if f, ok := out.Rows[0]["threshold"].(float64); !ok || f != 0.9 {
 		t.Errorf("threshold = %#v (%T), want float64(0.9) on the one-shot path", out.Rows[0]["threshold"], out.Rows[0]["threshold"])
+	}
+}
+
+// A TypeScript script has the two bindings of a Python one.
+func TestDeclaredParametersReachATypeScriptScript(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	const script = `output_data = { columns: ["p", "d", "n"], rows: [{ p: params.region, d: parameters.region, n: Object.keys(parameters).length }] };`
+	for _, tc := range []struct {
+		declared map[string]any
+		want     common.DataRow
+	}{
+		{map[string]any{"region": 0.9}, common.DataRow{"p": "legacy", "d": 0.9, "n": int64(1)}},
+		{nil, common.DataRow{"p": "legacy", "n": int64(0)}},
+	} {
+		in := &common.DataSet{Columns: []string{"id"}, Rows: []common.DataRow{{"id": 1}}}
+		out, stderr, err := ExecuteCodeNodeContext(t.Context(), script, in, map[string]any{"language": "typescript", "node_path": node}, map[string]string{"region": "legacy"}, tc.declared, 60)
+		if err != nil {
+			t.Fatalf("execute: %v (stderr: %s)", err, stderr)
+		}
+		if !reflect.DeepEqual(out.Rows, []common.DataRow{tc.want}) {
+			t.Errorf("with %v, the script saw %v, want %v", tc.declared, out.Rows, tc.want)
+		}
 	}
 }
 

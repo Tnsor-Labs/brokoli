@@ -88,6 +88,7 @@ representation drift §0 forbids):
 | `rowsStream()` | `AsyncIterable<Row>` | Constant-memory input: a fresh pass over the NDJSON file per call, re-iterable by calling again. Streamed rows are **read-only by contract**: mutating one persists nothing. |
 | `columns` | `string[]` | Declared input column order. |
 | `config`, `params` | objects | Verbatim from the exec frame. |
+| `parameters` | object | The parameters that the pipeline declares (ADR-032 section 7), with their types and apart from `params`, whose values are text. Empty when it declares none. Added after version 1, which stays: a script written before does not see a difference. |
 | `emit(row)` | function | Streams one output row; first call enters emit mode; `output_data` is then ignored. |
 | `begin_emit(columns?)` | function | Declares emit mode explicitly — REQUIRED for filters that may match nothing, so zero matches produce an empty dataset with declared columns, never passthrough. Same trap, same cure, same wording as Python. |
 | `output_data` | `{columns, rows}` | Default output; `rows` may be an array, `Iterable`, or `AsyncIterable` — iterables are drained to the output file without materializing. |

@@ -220,6 +220,7 @@ export async function executeContract(message, hooks = {}) {
     columns,
     config: parseInContext(JSON.stringify(message.config || {})),
     params: parseInContext(JSON.stringify(message.params || {})),
+    parameters: parseInContext(JSON.stringify(message.task_params || {})), // declared, with their types
     rowsStream,
     emit: syncBridge(emit),
     begin_emit: syncBridge(beginEmit),

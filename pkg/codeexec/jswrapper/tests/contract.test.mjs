@@ -31,6 +31,14 @@ test("runs inline scripts with the fixed namespace and top-level await", async (
   });
 });
 
+test("gives the declared parameters beside the text ones", async () => {
+  const script = "output_data = { columns: ['both'], rows: [{ both: [params, parameters, parameters instanceof Object] }] };";
+  const given = await executeContract(message(script, { task_params: { region: 0.5, list: [1] } }));
+  assert.deepEqual(given.rows, [{ both: [{ region: "eu" }, { region: 0.5, list: [1] }, true] }]);
+  const none = await executeContract(message(script));
+  assert.deepEqual(none.rows, [{ both: [{ region: "eu" }, {}, true] }]);
+});
+
 test("honors mutable rows and drains generators", async () => {
   const mutated = await executeContract(message("rows[0].id = 7;"));
   assert.equal(mutated.rows[0].id, 7);
