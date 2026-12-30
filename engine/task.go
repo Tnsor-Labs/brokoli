@@ -810,7 +810,7 @@ func prepareTaskHarness(payload *taskbundlev2.Payload, manifest *taskbundlev2.Ma
 // execution attempt (see runNodeLogic's own doc comment) -- meaningless
 // when there is no execution-attempt store, which is exactly when they
 // go unused below.
-func (r *Runner) runTask(ctx context.Context, node models.Node, input *taskInput, outputs *nodeOutputs, attempt int, execFencingGen int64) (nodeExecutionResult, error) {
+func (r *Runner) runTask(ctx context.Context, node models.Node, inputs map[string]*taskInput, outputs *nodeOutputs, attempt int, execFencingGen int64) (nodeExecutionResult, error) {
 	digest, err := taskBundleV2Reference(node.Config)
 	if err != nil {
 		return nodeExecutionResult{}, err
@@ -822,9 +822,12 @@ func (r *Runner) runTask(ctx context.Context, node models.Node, input *taskInput
 	// own, which is what a worker reports to.
 	scope := itemScope(ctx)
 	if _, ok := r.store.(store.ExecutionAttemptStore); ok && r.instanceJobQueue != nil && scope == "" {
-		return outputExecutionResult(r.dispatchTaskInstanceRemotely(ctx, node, digest, input, timeoutSec, attempt, "", execFencingGen))
+		if r.namesInputPorts(node) {
+			return nodeExecutionResult{}, fmt.Errorf("task %s has named input ports, which are not sent to workers yet", node.ID)
+		}
+		return outputExecutionResult(r.dispatchTaskInstanceRemotely(ctx, node, digest, inputs[defaultInputPort], timeoutSec, attempt, "", execFencingGen))
 	}
-	return r.runTaskLocally(ctx, node, digest, input, outputs, timeoutSec, scope)
+	return r.runTaskLocally(ctx, node, digest, inputs, outputs, timeoutSec, scope)
 }
 
 // taskKwargs is a task's keyword parameters: typed when the pipeline
@@ -868,7 +871,7 @@ func (r *Runner) taskParameters() (map[string]string, map[string]any) {
 }
 
 // runTaskLocally runs a task node's bundle in this process.
-func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest string, input *taskInput, outputs *nodeOutputs, timeoutSec int, instanceKey string) (nodeExecutionResult, error) {
+func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest string, inputs map[string]*taskInput, outputs *nodeOutputs, timeoutSec int, instanceKey string) (nodeExecutionResult, error) {
 	runParams, typedParams := r.taskParameters()
 	limits := codeexec.Resolve(node.Config)
 	r.log(node.ID, models.LogLevelInfo, "task exec: bundle=%s %s", digest, limits)
@@ -878,7 +881,7 @@ func (r *Runner) runTaskLocally(ctx context.Context, node models.Node, digest st
 		db:    r.store,
 		orgID: r.orgID, runID: r.run.ID, nodeID: node.ID, itemKey: instanceKey,
 		digest: digest, config: node.Config, nodeInterface: node.Interface,
-		runParams: runParams, typedParams: typedParams, inputs: onInput(input),
+		runParams: runParams, typedParams: typedParams, inputs: inputs,
 		timeoutSec: timeoutSec, handlers: handlers,
 		blobs: r.taskBlobStore(), outputs: outputs,
 	}

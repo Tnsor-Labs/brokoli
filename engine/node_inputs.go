@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
@@ -35,6 +36,9 @@ type nodeInputs struct {
 	table     *TableRef
 	tableFrom string
 	join      []joinSide
+	// ports is the input of each port of a task whose edges name them. The
+	// fields above are then empty.
+	ports map[string]*taskInput
 
 	// streamed says that the node runs a batch at a time, from ref or as
 	// the producer of its own rows (ADR-019).
@@ -53,6 +57,9 @@ func (r *Runner) resolveInputs(node models.Node, outputs *nodeOutputs, edgeState
 		}
 	}
 	in.active = len(upstreams)
+	if r.namesInputPorts(node) {
+		return in, r.resolvePorts(in, node, outputs)
+	}
 	mayStream := r.streamEligible(node, outputs) && in.active <= 1
 
 	in.join = r.joinSides(node, outputs, edgeStates)
@@ -72,6 +79,43 @@ func (r *Runner) resolveInputs(node models.Node, outputs *nodeOutputs, edgeState
 		in.data = &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}
 	}
 	return in, nil
+}
+
+// namesInputPorts reports whether node is a task with an edge that names the
+// port it leads to.
+func (r *Runner) namesInputPorts(node models.Node) bool {
+	return node.Type == models.NodeTypeTask && slices.ContainsFunc(r.pipe.Edges, func(e models.Edge) bool {
+		return e.To == node.ID && e.ToPort != ""
+	})
+}
+
+// resolvePorts collects the input of each port of a task. Every one comes in
+// the form that it would have as the only input.
+func (r *Runner) resolvePorts(in *nodeInputs, node models.Node, outputs *nodeOutputs) error {
+	in.data = &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}
+	in.streamed = r.streamEligible(node, outputs)
+	in.ports = make(map[string]*taskInput)
+	for i, edge := range r.pipe.Edges {
+		if edge.To != node.ID || in.edges[i] != edgeActive {
+			continue
+		}
+		_, port := edgePorts(edge)
+		one := &nodeInputs{active: 1, byNode: make(map[string]*common.DataSet)}
+		err := r.takeInput(one, node, edge.From, outputs, in.streamed)
+		if err == nil && one.table != nil {
+			one, err = one.withRows(r.ctx, r, node, false, outputs, 0)
+		}
+		if err != nil {
+			return fmt.Errorf("resolve input %q from node %s: %w", port, edge.From, err)
+		}
+		in.ports[port] = one.rows(outputs)
+	}
+	for port, cardinality := range declaredPorts(node, "inputs") {
+		if cardinality == "one" && in.ports[port] == nil {
+			return fmt.Errorf("task %s (%s) requires its input %q, and the step before it was skipped", node.Name, node.ID, port)
+		}
+	}
+	return nil
 }
 
 // takeInput adds the output of one upstream node, in the form that costs
@@ -151,9 +195,18 @@ func (in *nodeInputs) canStream(t models.NodeType) bool {
 	}
 }
 
-// forTask is the input of a task, or nil if no step feeds it: the parameter
-// of the task then has its default. A step without rows does feed it.
-func (in *nodeInputs) forTask(outputs *nodeOutputs) *taskInput {
+// forTask is the input of each port of a task. A port that no step feeds is
+// not there or nil, and its parameter then has its default.
+func (in *nodeInputs) forTask(outputs *nodeOutputs) map[string]*taskInput {
+	if in.ports != nil {
+		return in.ports
+	}
+	return onInput(in.rows(outputs))
+}
+
+// rows is what one input brings a task, or nil if there is none. A step
+// without rows does bring one.
+func (in *nodeInputs) rows(outputs *nodeOutputs) *taskInput {
 	if in.active == 0 && len(in.all) == 0 {
 		return nil
 	}

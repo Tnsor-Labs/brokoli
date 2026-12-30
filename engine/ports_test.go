@@ -1,13 +1,18 @@
 package engine
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
+	"github.com/Tnsor-Labs/brokoli/store"
 )
 
 // portTask is a task with these ports, written "name" or "name:cardinality".
@@ -81,7 +86,7 @@ func TestPortProblems(t *testing.T) {
 		{"two edges into an optional port", []models.Node{file, portTask("t", []string{"orders:optional"}, nil)},
 			[]models.Edge{edge("file", "", "t", "orders"), edge("file", "", "t", "orders")}, []string{`takes one edge`}},
 		{"two edges into a port for many", []models.Node{file, portTask("t", []string{"orders:many"}, nil)},
-			[]models.Edge{edge("file", "", "t", "orders"), edge("file", "", "t", "orders")}, nil},
+			[]models.Edge{edge("file", "", "t", "orders"), edge("file", "", "t", "orders")}, []string{`2 lead to it. A union step before it makes one of them`}},
 		{"mapped", []models.Node{file, mapped}, []models.Edge{edge("file", "result", "mapped", "input")}, []string{`"mapped" is mapped`}},
 		{"from a condition", []models.Node{cond, sink}, []models.Edge{edge("cond", "result", "sink", "")}, []string{`"cond" is a condition`}},
 		{"unknown step", []models.Node{file}, []models.Edge{edge("file", "a", "gone", "b")}, nil},
@@ -229,5 +234,79 @@ public final class FixtureTask {
 				t.Errorf("a row that the contract of a port refuses: %v", err)
 			}
 		})
+	}
+}
+
+// The rows of each edge reach the port that it names, wherever they are.
+func TestEachEdgeBringsItsRowsToItsPort(t *testing.T) {
+	skipIfNoPython3(t)
+	file := filepath.Join(t.TempDir(), "in.db")
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec("CREATE TABLE t AS SELECT 'left in the database' AS id"); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		on  = edgeActive
+		off = edgeInactive
+	)
+	for _, tc := range []struct {
+		name   string
+		states []edgeResolution // of the edges to: left, stored, orders, again
+		ports  []string
+		want   string
+	}{
+		{"every edge", []edgeResolution{on, on, on, on}, nil, "again=in memory left=left in the database orders=in memory stored=stored"},
+		{"the step before an optional port was skipped", []edgeResolution{on, on, on, off}, []string{"again:optional"}, "again=nothing left=left in the database orders=in memory stored=stored"},
+		{"the step before a required port was skipped", []edgeResolution{on, off, on, on}, nil, `requires its input "stored"`},
+	} {
+		for _, threshold := range []int64{0, -1} {
+			t.Run(fmt.Sprintf("%s/%d", tc.name, threshold), func(t *testing.T) {
+				ports := []string{"left", "stored", "orders", "again"}
+				if tc.ports != nil {
+					ports = append(ports[:3:3], tc.ports...)
+				}
+				task := portTask("task", ports, []string{"result"})
+				r := runnerForOneNode(t, task, "a file")
+				r.orgID, r.streamThreshold = taskOrg, threshold
+				r.artifactStore = NewLocalDiskArtifactStore(t.TempDir())
+				r.pipe.Edges = []models.Edge{{From: "model", To: "task", ToPort: "left"}, {From: "stored", To: "task", ToPort: "stored"},
+					{From: "a file", To: "task", ToPort: "orders"}, {From: "a file", To: "task", ToPort: "again"}}
+				task.Config = map[string]any{"task_bundle": map[string]any{"format": taskbundlev2.Format, "digest": (&taskTestEngine{s: r.store.(*store.SQLiteStore)}).bundle(t, `
+def run(again=[{"id": "nothing"}], **ports):
+    ports["again"] = again
+    return [{"saw": " ".join(name + "=" + rows[0]["id"] for name, rows in sorted(ports.items()))}]
+`)}}
+				outputs := r.newOutputs()
+				outputs.PutTable("model", &TableRef{ConnURI: "sqlite://" + file, Query: "SELECT id FROM t", Columns: []string{"id"}, Dialect: "sqlite", Absorbed: []string{"model"}})
+				ref, err := outputs.PutStream(func(emit func(*common.DataSet) error) error {
+					return emit(&common.DataSet{Columns: []string{"id"}, Rows: []common.DataRow{{"id": "stored"}}})
+				}, func() []string { return []string{"id"} })
+				if err != nil {
+					t.Fatal(err)
+				}
+				outputs.PutRef("stored", ref)
+				outputs.putInline("a file", &common.DataSet{Columns: []string{"id"}, Rows: []common.DataRow{{"id": "in memory"}}})
+
+				if in, err := r.resolveInputs(task, outputs, tc.states); err == nil && in.streamed != (threshold == 0) {
+					t.Errorf("the rows go a batch at a time: %v", in.streamed)
+				}
+				_, err = r.executeNode(task, outputs, tc.states, time.Now())
+				got := fmt.Sprint(err)
+				if err == nil {
+					ds, _, err := outputs.Get("task")
+					if err != nil {
+						t.Fatal(err)
+					}
+					got = fmt.Sprint(ds.Rows[0]["saw"])
+				}
+				if !strings.Contains(got, tc.want) {
+					t.Errorf("got %s, want %s", got, tc.want)
+				}
+			})
+		}
 	}
 }
