@@ -327,13 +327,16 @@ func TestAWorkerGetsEachInputOfATask(t *testing.T) {
 	}{
 		"several":                               {map[string]int{"a": 6000, "b": 6000, "c": 3}, []string{"b"}, "a=6000 b=6000 c=3", true},
 		"only one of them has a step before it": {map[string]int{"b": 2}, nil, "b=2", true},
+		"one that the task does not declare":    {map[string]int{"b": 2, "undeclared": 2}, nil, "b=2", true},
 		"the one that every worker knows":       {map[string]int{"input": 2}, nil, "input=2", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var ports []string
 			var edges []models.Edge
 			for _, port := range slices.Sorted(maps.Keys(tc.rows)) {
-				ports = append(ports, port)
+				if port != "undeclared" {
+					ports = append(ports, port)
+				}
 				edges = append(edges, models.Edge{From: "from " + port, To: "task", ToPort: port})
 			}
 			task := portTask("task", append(ports, "unfed:optional"), []string{"result"})
@@ -375,6 +378,9 @@ def run(**ports):
 			}
 			if order := sent.WorkOrder; (order.InputPorts != nil) != tc.named || order.HasInput == tc.named {
 				t.Errorf("the order has the ports %v, and an input: %v", slices.Collect(maps.Keys(order.InputPorts)), order.HasInput)
+			}
+			if _, there := sent.WorkOrder.InputPorts["undeclared"]; there {
+				t.Error("the order has an input that the task does not declare")
 			}
 			var refs []string
 			for port, in := range sent.WorkOrder.InputPorts {
