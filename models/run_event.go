@@ -243,12 +243,14 @@ type RunEventPayload struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	ReadyAt    *time.Time `json:"ready_at,omitempty"`
 	Error      string     `json:"error,omitempty"`
-	RowCount   int        `json:"row_count,omitempty"`
-	DurationMs int64      `json:"duration_ms,omitempty"`
-	QueueMs    int64      `json:"queue_ms,omitempty"`
-	RowsPerSec float64    `json:"rows_per_sec,omitempty"`
-	TraceID    string     `json:"trace_id,omitempty"`
-	SpanID     string     `json:"span_id,omitempty"`
+	// BlockedByRunID is Run.BlockedByRunID, on the event of its creation.
+	BlockedByRunID string  `json:"blocked_by_run_id,omitempty"`
+	RowCount       int     `json:"row_count,omitempty"`
+	DurationMs     int64   `json:"duration_ms,omitempty"`
+	QueueMs        int64   `json:"queue_ms,omitempty"`
+	RowsPerSec     float64 `json:"rows_per_sec,omitempty"`
+	TraceID        string  `json:"trace_id,omitempty"`
+	SpanID         string  `json:"span_id,omitempty"`
 	// ConditionResult is the durable routing decision produced by a
 	// successful IR 2.1 condition attempt. Nil for every other attempt.
 	ConditionResult *bool `json:"condition_result,omitempty"`

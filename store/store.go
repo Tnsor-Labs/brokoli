@@ -511,7 +511,9 @@ type PipelineStore interface {
 // RunStore persists pipeline runs and the queries recovery and the
 // dependency gate need over them.
 type RunStore interface {
-	// GetLatestRunsByPipelineIDs returns the most recent run per pipeline ID in a single query.
+	// GetLatestRunsByPipelineIDs returns the most recent run per pipeline ID in
+	// a single query, without those that were skipped because of another run or
+	// wait for their turn.
 	// Used by the dependency gate check to fold an O(N) loop of ListRunsByPipeline calls into O(1).
 	GetLatestRunsByPipelineIDs(ids []string) (map[string]*models.Run, error)
 	// ListRecentRunsByPipelineIDs is ListRunsByPipeline for many pipelines

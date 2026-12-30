@@ -35,6 +35,11 @@
       "type": "boolean",
       "description": "Opt into per-interval catch-up (ADR-028 phase 2): after downtime, one run per missed schedule interval, oldest first, instead of the default single catch-up run for the most recently missed tick."
     },
+    "overlap": {
+      "type": "string",
+      "enum": ["", "allow", "skip", "wait"],
+      "description": "What a run does that is to start while another run of the pipeline has not ended. 'allow' (or absent): it starts as well. 'wait': it starts when the runs before it have ended. 'skip': it is recorded as blocked; a slice of a backfill or of a pipeline with catchup, a retry and a run started by a call wait instead. Needs a server with the execution feature 'run-overlap'."
+    },
     "webhook_url": { "type": "string" },
     "params": {
       "type": ["object", "null"],

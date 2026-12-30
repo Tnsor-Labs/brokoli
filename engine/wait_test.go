@@ -542,8 +542,8 @@ func (p pipelineLookup) GetPipelineByPipelineIDInOrg(string, string) (*models.Pi
 func (p pipelineLookup) GetRun(string) (*models.Run, error) {
 	return nil, fmt.Errorf("GetRun must not be reached")
 }
-func (p pipelineLookup) ListRunsByPipeline(string, int) ([]models.Run, error) {
-	return nil, fmt.Errorf("ListRunsByPipeline must not be reached")
+func (p pipelineLookup) GetLatestRunsByPipelineIDs([]string) (map[string]*models.Run, error) {
+	return nil, fmt.Errorf("GetLatestRunsByPipelineIDs must not be reached")
 }
 
 // A process whose store cannot look pipelines up (a worker on an

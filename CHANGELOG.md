@@ -21,11 +21,18 @@ reconstruct from git archaeology.
   goes to a worker that has any of them. Such a job went to any worker, and failed there. Workers of an older version get jobs as
   before. #1341. _hc12r_
 
+- **A pipeline says whether its runs may overlap.** `overlap` is `allow`, as before, `wait` or `skip`: a run that is to
+  start while another one has not ended then waits for its turn, or is recorded as blocked. It is in the schedule settings
+  of the editor and holds for every way a run starts. See `docs/overlapping-runs.md`. _hc12r_
+
 ### Changed
 
 - **Port names inside a mapped group are refused.** They were ignored, so the next step got the default output in place of the one that
   the edge named. Elsewhere they were refused already, and the server now also says what is wrong with them: a port that the task does
   not have, a required one without an edge, or two edges into one. _hc12r_
+- **A run from the queue executes the version of the pipeline it was accepted with.** It took the pipeline as it was when
+  a worker got to it, while the run's page showed the version it was accepted with. A stored version no longer says which
+  organization and workspace a pipeline is in: that is what is true now. _hc12r_
 - **`brokoli bundle jvm` says which Java a task needs.** Classes compiled for a Java newer than 17 are refused before they start on an
   older one, with both versions in the error. It was an `UnsupportedClassVersionError` of the class loader. The bundle of such classes
   has a new digest. #1341. _hc12r_

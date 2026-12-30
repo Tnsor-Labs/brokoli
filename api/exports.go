@@ -119,3 +119,7 @@ func GetOrgIDFromRequest(r *http.Request) string {
 	}
 	return ""
 }
+
+// WriteStartErrorPublic answers for a run that Engine.AcceptRun or another way
+// to start one refused, with the status core's own route gives.
+func WriteStartErrorPublic(w http.ResponseWriter, err error) { writeStartError(w, err) }

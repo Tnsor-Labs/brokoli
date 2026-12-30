@@ -23,6 +23,13 @@ function formatNext(iso: string, timeZone: string) {
   }
 }
 
+/* It applies to every start, not only to the schedule's. */
+const OVERLAP_HINT = {
+  allow: 'Runs of this pipeline may overlap.',
+  wait: 'Runs start one after the other, in order. None is lost.',
+  skip: 'The new run is recorded as blocked. Backfills, retries and calls from other pipelines wait instead.',
+}
+
 /*
  * Schedule. Plain language ("every weekday at 9am") or cron, checked by the
  * server as you type. Only a schedule the server accepts is stored; a
@@ -129,6 +136,17 @@ export function SchedulePopover({ pipeline, readonly, onChange }: { pipeline: Pi
               </Select>
             </Field>
           </div>
+          <Field label="When another run is still going" hint={OVERLAP_HINT[pipeline.overlap ?? 'allow']}>
+            <Select
+              value={pipeline.overlap ?? 'allow'}
+              disabled={readonly}
+              onChange={(e) => change.current({ overlap: e.target.value as Pipeline['overlap'] })}
+            >
+              <option value="allow">Start anyway</option>
+              <option value="wait">Wait for it to end</option>
+              <option value="skip">Skip the new run</option>
+            </Select>
+          </Field>
           <Checkbox
             label="Catch up after downtime"
             description="Run every missed interval, oldest first, instead of only the latest one."

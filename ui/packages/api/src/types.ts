@@ -134,6 +134,8 @@ export interface Pipeline {
   edges: PipelineEdge[]
   schedule: string
   catchup?: boolean
+  /** What a run does while another one has not ended; absent is 'allow'. */
+  overlap?: 'allow' | 'skip' | 'wait'
   draft?: boolean
   webhook_url?: string
   params?: Record<string, string>
@@ -331,16 +333,23 @@ export interface RunAttribution {
   on_behalf_of?: string
 }
 
-/** A node that a waiting run waits at. */
+/** What a waiting run waits for: a node, or its turn. */
 export interface RunWait {
+  /** Empty for a run that waits for its turn. */
   node_id: string
-  /** A wait node's condition, 'child_run', 'time' for a step that asked to be called again, or 'any'. */
+  /**
+   * A wait node's condition, 'child_run', 'time' for a step that asked to be called again, 'any', or
+   * 'turn' for a run that starts when the runs before it have ended.
+   */
   condition: string
+  /** The run that has to end first, for 'turn'. */
+  run_id?: string
   message?: string
   /** How many items of a group wait. */
   items?: number
   next_look_at?: string
-  gives_up_at: string
+  /** Absent for a wait without an end. */
+  gives_up_at?: string
 }
 
 export interface Run {
@@ -364,6 +373,8 @@ export interface Run {
   resumed_from_run_id?: string
   cancel_requested?: boolean
   org_id?: string
+  /** The run it stood behind when it was to start, if it was skipped or waits because of it. */
+  blocked_by_run_id?: string
   /** What the run waits for, while its status is waiting; only GET /runs/{id} fills it. */
   waits?: RunWait[]
 }

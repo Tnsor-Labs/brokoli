@@ -58,12 +58,14 @@ const WAIT_LABEL: Record<string, string> = {
   interval_elapsed: 'waits for its data interval to end',
   pipeline: 'waits for another pipeline to succeed',
   child_run: 'waits for the pipeline it called',
+  turn: 'waits for the runs before it to end',
 }
 
 /** What a node waits for and until when, to be read after the node's name. */
 export function waitLabel(w: RunWait): string {
   const items = w.items ? ` (${w.items} item${w.items === 1 ? '' : 's'})` : ''
   const what = `${WAIT_LABEL[w.condition] ?? 'waits'}${items}${w.message ? `: ${w.message}` : ''}`
+  if (!w.gives_up_at) return `${what}.`
   const next = w.next_look_at ? `Looks again at ${formatDateTime(w.next_look_at)}, gives` : 'Gives'
   return `${what}. ${next} up at ${formatDateTime(w.gives_up_at)}.`
 }

@@ -16,6 +16,7 @@ const FIELD_LABEL: Record<string, string> = {
   description: 'Description',
   schedule: 'Schedule',
   schedule_timezone: 'Timezone',
+  overlap: 'While another run is going',
   enabled: 'Enabled',
   tags: 'Tags',
   params: 'Parameters',

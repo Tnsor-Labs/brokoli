@@ -11,7 +11,9 @@ const (
 	RunStatusSuccess   RunStatus = "success"
 	RunStatusFailed    RunStatus = "failed"
 	RunStatusCancelled RunStatus = "cancelled"
-	RunStatusBlocked   RunStatus = "blocked" // dependencies not satisfied, trigger skipped
+	// RunStatusBlocked: it did not start, because a dependency was not
+	// satisfied or because of the run in Run.BlockedByRunID.
+	RunStatusBlocked RunStatus = "blocked"
 	// RunStatusWaiting: parked on a wait node (#399, deferrable waits).
 	// Non-terminal, holds NO run slot; the leader's wait watcher owns
 	// waking it (store parked_waits), recovery deliberately does not.
@@ -155,6 +157,12 @@ type Run struct {
 	// should be restored from.
 	ResumedFromRunID string `json:"resumed_from_run_id,omitempty"`
 
+	// BlockedByRunID is the run that had not ended when this one was to start
+	// and that it may not overlap (Pipeline.Overlap). A blocked run was
+	// skipped because of it. A waiting run waits for its turn, and loses the
+	// value when it starts.
+	BlockedByRunID string `json:"blocked_by_run_id,omitempty"`
+
 	// CancelRequested records a durable cancellation intent
 	// (store.RunCancelRequester), set by Engine.CancelRun before it acts.
 	// It exists because the acting half of a cancel can be lost — the
@@ -254,17 +262,20 @@ type LogEntry struct {
 
 // RunWait is a node that a parked run waits at.
 type RunWait struct {
+	// NodeID is empty for a run that waits for its turn.
 	NodeID string `json:"node_id"`
 	// Condition is a wait node's condition, "child_run" for a call, "time"
 	// for a step that asked to be called again, or "any" for a group with
 	// items that wait for different things.
 	Condition string `json:"condition"`
-	Message   string `json:"message,omitempty"` // the step's own words
-	Items     int    `json:"items,omitempty"`   // of a group
+	// RunID is the run that has to end first, for the condition "turn".
+	RunID   string `json:"run_id,omitempty"`
+	Message string `json:"message,omitempty"` // the step's own words
+	Items   int    `json:"items,omitempty"`   // of a group
 	// NextLookAt is when a step is called again, and GivesUpAt when the first
-	// wait that is not over fails.
+	// wait that is not over fails. A run waits for its turn without end.
 	NextLookAt *time.Time `json:"next_look_at,omitempty"`
-	GivesUpAt  time.Time  `json:"gives_up_at"`
+	GivesUpAt  time.Time  `json:"gives_up_at,omitzero"`
 }
 
 // ParkedWait is one deferred wait (#399): a run parked at a wait node,

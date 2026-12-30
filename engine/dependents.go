@@ -48,6 +48,9 @@ func (e *Engine) fanOut(finished *models.Run) {
 		log.Printf("trigger-mode: cannot resolve upstream %s: %v", finished.PipelineID, err)
 		return
 	}
+	if upstream.Overlap != "" && upstream.Overlap != models.OverlapAllow {
+		defer e.nextTurn(upstream.ID)
+	}
 	deps, err := e.store.ListPipelineDepsByOrg(upstream.OrgID)
 	if err != nil {
 		log.Printf("trigger-mode: list deps for org %s: %v", upstream.OrgID, err)

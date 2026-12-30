@@ -234,14 +234,14 @@ func TestExecuteQueuedRunPersistsPreExecutionFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pipeline.Nodes = nil
+	pipeline.Draft = true
 	if err := s.UpdatePipeline(pipeline); err != nil {
 		t.Fatal(err)
 	}
 
 	run, err := eng.ExecuteQueuedRun(runID, pipelineID, nil)
 	if err == nil {
-		t.Fatal("expected validation error")
+		t.Fatal("a draft was executed")
 	}
 	if run == nil || run.Status != models.RunStatusFailed || run.Error == "" {
 		t.Fatalf("failed accepted run = %+v", run)

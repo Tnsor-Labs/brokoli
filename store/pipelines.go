@@ -16,7 +16,7 @@ import (
 const (
 	savedPipelineColumns = `ir_version, name, description, nodes, edges, schedule, schedule_timezone, webhook_url, ` +
 		`params, tags, sla_deadline, sla_timezone, depends_on, dependency_rules, webhook_token, enabled, updated_at, ` +
-		`pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances`
+		`pipeline_id, source, workspace_id, org_id, hooks, extensions, catchup, parameters, draft, max_instances, overlap`
 	pipelineColumns = `id, created_at, ` + savedPipelineColumns
 )
 
@@ -38,7 +38,7 @@ func (s sqlStore) pipelineValues(p *models.Pipeline) ([]any, error) {
 		asJSON("params", p.Params, "null"), asJSON("tags", p.Tags, "[]"), p.SLADeadline, p.SLATimezone,
 		asJSON("depends_on", p.DependsOn, "[]"), asJSON("dependency_rules", p.DependencyRules, "[]"), p.WebhookToken, p.Enabled, s.at(p.UpdatedAt),
 		p.PipelineID, p.Source, p.WorkspaceID, p.OrgID,
-		asJSON("hooks", p.Hooks, "{}"), asJSON("extensions", p.Extensions, "{}"), p.Catchup, asJSON("parameters", p.Parameters, "{}"), p.Draft, p.MaxInstances,
+		asJSON("hooks", p.Hooks, "{}"), asJSON("extensions", p.Extensions, "{}"), p.Catchup, asJSON("parameters", p.Parameters, "{}"), p.Draft, p.MaxInstances, p.Overlap,
 	}
 	return values, failed
 }
@@ -49,7 +49,7 @@ func scanPipeline(row scanner) (*models.Pipeline, error) {
 	if err := row.Scan(&p.ID, dbTime{&p.CreatedAt},
 		&p.IRVersion, &p.Name, &p.Description, &nodes, &edges, &p.Schedule, &p.ScheduleTimezone, &p.WebhookURL,
 		&params, &tags, &p.SLADeadline, &p.SLATimezone, &dependsOn, &rules, &p.WebhookToken, &p.Enabled, dbTime{&p.UpdatedAt},
-		&p.PipelineID, &p.Source, &p.WorkspaceID, &p.OrgID, &hooks, &extensions, &p.Catchup, &parameters, &p.Draft, &p.MaxInstances); err != nil {
+		&p.PipelineID, &p.Source, &p.WorkspaceID, &p.OrgID, &hooks, &extensions, &p.Catchup, &parameters, &p.Draft, &p.MaxInstances, &p.Overlap); err != nil {
 		return nil, err
 	}
 	for _, c := range []struct {

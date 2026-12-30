@@ -291,7 +291,13 @@ export function RunDetail({
               <ul className="bk-run-waits" aria-label="What this run waits for">
                 {r.waits.map((w) => (
                   <li key={w.node_id}>
-                    <strong>{nodeNames[w.node_id] ?? w.node_id}</strong> {waitLabel(w)}
+                    <strong>{w.node_id ? (nodeNames[w.node_id] ?? w.node_id) : 'This run'}</strong> {waitLabel(w)}
+                    {w.run_id && (
+                      <>
+                        {' '}
+                        <Link to={paths.runs(pipeline.id, w.run_id)}>Open the run before it</Link>
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>

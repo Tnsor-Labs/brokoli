@@ -28,7 +28,8 @@ Normalization operates on a deep copy and applies, in order:
    `params`, `hooks`.
 4. **Drop empty `webhook_url`**: remove the key when its value is `""`.
 5. **Drop default `schedule_timezone`**: remove the key when its value
-   is null, `""`, or `"UTC"`.
+   is null, `""`, or `"UTC"`. Likewise **drop default `overlap`**: null,
+   `""`, or `"allow"`.
 6. **Blank `webhook_token`**: when the key is present (with any value),
    set it to `""`. Presence is semantic (webhook triggering is enabled);
    the token value is server-assigned.
@@ -121,7 +122,7 @@ IR) must also agree on the emitted key sets, not just the rendering:
 - Top level, always: `pipeline_id`, `name`, `description`, `schedule`,
   `enabled: true`, `ir_version` (`"2.1"` when any edge carries
   `condition`, else `"2.0"`), `nodes`, `edges`, `tags`, `depends_on`.
-- Top level, only when set: `schedule_timezone`, `catchup: true`,
+- Top level, only when set: `schedule_timezone`, `catchup: true`, `overlap`,
   `sla_deadline` + `sla_timezone` (defaulting the timezone to `"UTC"`),
   `hooks`, `webhook_token: ""`.
 - Edges: `{"from", "to"}` plus `condition` only on branch edges.
