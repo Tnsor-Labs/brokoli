@@ -20,6 +20,9 @@ reconstruct from git archaeology.
 
 ### Changed
 
+- **Port names inside a mapped group are refused.** They were ignored, so the next step got the default output in place of the one that
+  the edge named. Elsewhere they were refused already, and the server now also says what is wrong with them: a port that the task does
+  not have, a required one without an edge, or two edges into one. _hc12r_
 - **`brokoli bundle jvm` says which Java a task needs.** Classes compiled for a Java newer than 17 are refused before they start on an
   older one, with both versions in the error. It was an `UnsupportedClassVersionError` of the class loader. The bundle of such classes
   has a new digest. #1341. _hc12r_

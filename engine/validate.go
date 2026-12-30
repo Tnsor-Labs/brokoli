@@ -100,17 +100,8 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 		if e.From == e.To {
 			ve.Add(fmt.Sprintf("Self-loop on node: %s", e.From))
 		}
-		// ADR-032 section 12: port-aware edges additionally require the
-		// "task-ports-v1" execution feature, which this host does not
-		// advertise because port routing is not implemented. Refusing is
-		// the fail-closed behaviour that capability negotiation is for:
-		// accepting the pipeline would silently route the default
-		// result -> input edge instead of the ports the author named,
-		// which is the wrong data rather than a missing feature.
-		if e.FromPort != "" || e.ToPort != "" {
-			ve.Add(fmt.Sprintf(
-				"Edge %s -> %s names ports (%s -> %s), which this server cannot route: it does not advertise the %q execution feature. Remove the port names to use the conventional single result/input connection",
-				e.From, e.To, portOrDefault(e.FromPort, "result"), portOrDefault(e.ToPort, "input"), models.FeatureTaskPortsV1))
+		if namesPorts(e) {
+			ve.Add(unroutableEdge(e))
 		}
 		if e.Condition != nil {
 			if !models.IRVersionAtLeast(p.IRVersion, models.ConditionalEdgesIRVersion) {
@@ -123,6 +114,10 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 		if models.IRVersionAtLeast(p.IRVersion, models.ConditionalEdgesIRVersion) && nodeTypes[e.From] == models.NodeTypeCondition && e.Condition == nil {
 			ve.Add(fmt.Sprintf("Condition node edge %s -> %s requires an explicit true or false branch", e.From, e.To))
 		}
+	}
+
+	for _, problem := range portProblems(p.Nodes, p.Edges) {
+		ve.Add(problem)
 	}
 
 	// Check semantic connection rules
@@ -222,11 +217,14 @@ func validateEdgeSemantics(irVersion string, nodes []models.Node, edges []models
 			ve.Add(fmt.Sprintf("Invalid connection: node %q (type %s) cannot have outgoing edges", e.From, fromNode.Type))
 		}
 
-		if nodeIsSourceCapable(toNode, executors) && !mapOverEdge(toNode, e.From) {
+		// A task without the default input can still have the port that the
+		// edge names, which portProblems checks.
+		namedTaskInput := e.ToPort != "" && toNode.Type == models.NodeTypeTask
+		if nodeIsSourceCapable(toNode, executors) && !mapOverEdge(toNode, e.From) && !namedTaskInput {
 			ve.Add(fmt.Sprintf("Invalid connection: node %q (type %s) cannot receive incoming edges", e.To, toNode.Type))
 		}
 
-		validateEdgeAssignability(fromNode, toNode, ve)
+		validateEdgeAssignability(e, fromNode, toNode, ve)
 
 		inputDegree[e.To]++
 	}
@@ -317,7 +315,7 @@ func inputCountProblem(n models.Node, count int) string {
 // proven violation either) and is not surfaced here -- there is no
 // warning-vs-error channel in ValidationError yet, and treating Unverified
 // as blocking would reject pipelines this check cannot actually disprove.
-func validateEdgeAssignability(fromNode, toNode models.Node, ve *ValidationError) {
+func validateEdgeAssignability(e models.Edge, fromNode, toNode models.Node, ve *ValidationError) {
 	producerIface := effectiveNodeInterface(fromNode)
 	if producerIface == nil {
 		return
@@ -326,11 +324,12 @@ func validateEdgeAssignability(fromNode, toNode models.Node, ve *ValidationError
 	if consumerIface == nil {
 		return
 	}
-	producerPort, ok := portValueFromInterface(producerIface, "outputs", "result")
+	fromPort, toPort := edgePorts(e)
+	producerPort, ok := portValueFromInterface(producerIface, "outputs", fromPort)
 	if !ok {
 		return
 	}
-	consumerPort, ok := portValueFromInterface(consumerIface, "inputs", "input")
+	consumerPort, ok := portValueFromInterface(consumerIface, "inputs", toPort)
 	if !ok {
 		return
 	}
@@ -338,15 +337,6 @@ func validateEdgeAssignability(fromNode, toNode models.Node, ve *ValidationError
 	if res.Verdict == taskinterface.Incompatible {
 		ve.Add(fmt.Sprintf("Invalid connection: %s -> %s: %s: %s", fromNode.ID, toNode.ID, res.Path, res.Reason))
 	}
-}
-
-// portOrDefault names a port for an error message, falling back to the
-// conventional name when only one side of the edge declared one.
-func portOrDefault(name, fallback string) string {
-	if name == "" {
-		return fallback
-	}
-	return name
 }
 
 // effectiveNodeInterface returns n's own declared ADR-032 interface if
