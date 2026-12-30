@@ -37,6 +37,8 @@ reconstruct from git archaeology.
 - **Java tasks with a compiler newer than the Java that runs them.** When `java` on the server's `PATH` was version 17 and `javac` was
   of a newer JDK, every Java task failed with `UnsupportedClassVersionError: Harness has been compiled by a more recent version`.
   _hc12r_
+- **No warning for every run that waits.** With a shared queue, each server logged `pending-run redispatch enqueue failed` once a minute
+  for every run that had waited for more than two minutes. The run was in the queue, and nothing was wrong with it. _hc12r_
 
 ## [0.36.0] - 2026-12-29
 

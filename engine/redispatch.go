@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -106,7 +107,14 @@ func (e *Engine) redispatchPendingOnce(grace time.Duration) (int, error) {
 					common.RunAttr(run.ID), "error", pErr)
 				continue
 			}
-			if enqErr := e.enqueueAgain(run, pipe); enqErr != nil {
+			enqErr := e.enqueueAgain(run, pipe)
+			if errors.Is(enqErr, extensions.ErrJobConflict) {
+				// The queue knows this run already, which is normal in a long
+				// backlog: the job made here differs in its time at least.
+				common.SLog().Debug("pending run is known to the queue", common.RunAttr(run.ID))
+				continue
+			}
+			if enqErr != nil {
 				common.SLog().Warn("pending-run redispatch enqueue failed",
 					common.RunAttr(run.ID), "error", enqErr)
 				continue
