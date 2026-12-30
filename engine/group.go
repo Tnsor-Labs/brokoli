@@ -134,6 +134,9 @@ func mappedGroupErrors(n models.Node) []string {
 		if e.Condition != nil && ids[e.From] && innerType[e.From] != models.NodeTypeCondition {
 			errs = append(errs, fmt.Sprintf("Node %q: inner edge %q -> %q carries a routing label but does not leave a condition node", n.Name, e.From, e.To))
 		}
+		if namesPorts(e) {
+			errs = append(errs, fmt.Sprintf("Node %q: inner edge %q -> %q names ports, which the steps of a mapped group do not have", n.Name, e.From, e.To))
+		}
 		routed = routed || e.Condition != nil
 		outgoing[e.From]++
 		incoming[e.To]++
