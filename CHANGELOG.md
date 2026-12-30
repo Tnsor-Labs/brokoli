@@ -45,6 +45,9 @@ reconstruct from git archaeology.
   _hc12r_
 - **No warning for every run that waits.** With a shared queue, each server logged `pending-run redispatch enqueue failed` once a minute
   for every run that had waited for more than two minutes. The run was in the queue, and nothing was wrong with it. _hc12r_
+- **A task after a step that found no rows.** It was called without its input, so a Python task ended the run with `missing 1 required
+  positional argument: 'input'`. It now gets an input without rows: an empty list. A task that no step feeds is called without one, as
+  its default asks, and that no longer depends on where it runs. _hc12r_
 
 ## [0.36.0] - 2026-12-29
 
