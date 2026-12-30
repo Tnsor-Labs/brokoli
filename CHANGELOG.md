@@ -31,6 +31,9 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **Signing in while the database fails.** The server answered `invalid credentials` when it could not read the user, logged nothing,
+  and counted it as a wrong password, so that five tries locked the account. When it could not count the wrong passwords, it said that
+  the account was locked for 15 minutes. It answers 503 in both cases, logs the error, and counts nothing. _hc12r_
 - **Java tasks with a compiler newer than the Java that runs them.** When `java` on the server's `PATH` was version 17 and `javac` was
   of a newer JDK, every Java task failed with `UnsupportedClassVersionError: Harness has been compiled by a more recent version`.
   _hc12r_
