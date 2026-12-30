@@ -12,7 +12,7 @@ import (
 
 // runColumns is what scanRun reads, in its order. The parameters of a run
 // are not in it: only GetRun returns them.
-const runColumns = `id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end`
+const runColumns = `id, pipeline_id, status, started_at, finished_at, trace_id, error, params, pipeline_version, resumed_from_run_id, org_id, cancel_requested, trigger_type, data_interval_start, data_interval_end, blocked_by_run_id`
 
 func scanRun(row scanner) (*models.Run, error) { return scanRunAnd(row) }
 
@@ -22,7 +22,7 @@ func scanRunAnd(row scanner, more ...any) (*models.Run, error) {
 	var params []byte
 	if err := row.Scan(append([]any{&r.ID, &r.PipelineID, &r.Status, dbTimePtr{&r.StartedAt}, dbTimePtr{&r.FinishedAt}, &r.TraceID, &r.Error,
 		&params, &r.PipelineVersion, &r.ResumedFromRunID, &r.OrgID, &r.CancelRequested, &r.Trigger,
-		dbTimePtr{&r.DataIntervalStart}, dbTimePtr{&r.DataIntervalEnd}}, more...)...); err != nil {
+		dbTimePtr{&r.DataIntervalStart}, dbTimePtr{&r.DataIntervalEnd}, &r.BlockedByRunID}, more...)...); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(params, &r.Params); err != nil {
@@ -47,10 +47,10 @@ func (s sqlStore) createRun(db execer, r *models.Run) error {
 		return wrapStoreErr("CreateRun", r.ID, fmt.Errorf("marshal parameters: %w", err))
 	}
 	_, err = db.Exec(rewritePlaceholders(s.dialect, `INSERT INTO runs (`+runColumns+`, parameters, parent_run_id, parent_node_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		r.ID, r.PipelineID, string(r.Status), s.atOrNull(r.StartedAt), s.atOrNull(r.FinishedAt), r.TraceID, r.Error,
 		string(params), r.PipelineVersion, r.ResumedFromRunID, r.OrgID, r.CancelRequested, r.Trigger,
-		s.atOrNull(r.DataIntervalStart), s.atOrNull(r.DataIntervalEnd), string(parameters), r.ParentRunID, r.ParentNodeID)
+		s.atOrNull(r.DataIntervalStart), s.atOrNull(r.DataIntervalEnd), r.BlockedByRunID, string(parameters), r.ParentRunID, r.ParentNodeID)
 	if isScheduledIntervalConflict(err) {
 		return ErrDuplicateScheduledRun
 	}

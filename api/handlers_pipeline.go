@@ -604,6 +604,9 @@ func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.
 		if err := engine.ValidateSchedule(p.Schedule, p.ScheduleTimezone); err != nil {
 			return nil, http.StatusBadRequest, fmt.Sprintf("Invalid schedule %q: %v", p.Schedule, err)
 		}
+		if err := engine.ValidateOverlap(p.Overlap); err != nil {
+			return nil, http.StatusBadRequest, err.Error()
+		}
 	}
 
 	// A published pipeline cannot be turned back into a draft. Allowing

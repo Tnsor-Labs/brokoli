@@ -292,7 +292,12 @@ func (h *RunHandler) addWaits(run *models.Run) error {
 	if err != nil || parked == nil {
 		return err
 	}
-	run.Waits, err = engine.RunWaits(parked)
+	if run.Waits, err = engine.RunWaits(parked); err != nil || run.BlockedByRunID == "" {
+		return err
+	}
+	if turns, ok := h.store.(store.RunTurnStore); ok {
+		run.Waits[0].RunID, err = turns.RunAhead(run.PipelineID, run.ID)
+	}
 	return err
 }
 

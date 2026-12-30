@@ -66,6 +66,8 @@ type waitCondition struct {
 	// author can write either.
 	Any []pendingWait `json:"any,omitempty"`
 	At  time.Time     `json:"at,omitzero"`
+	// Queue is set for waitsForTurn when the run then goes to a worker.
+	Queue *turnQueue `json:"queue,omitempty"`
 	// Message is what a step says it waits for.
 	Message string `json:"message,omitempty"`
 
@@ -224,11 +226,12 @@ func waitConditionMet(ctx context.Context, st waitStore, run *models.Run, c wait
 		if err != nil {
 			return false, fmt.Errorf("wait %w", err)
 		}
-		runs, err := st.ListRunsByPipeline(target.ID, 1)
+		latest, err := st.GetLatestRunsByPipelineIDs([]string{target.ID})
 		if err != nil {
 			return false, fmt.Errorf("wait pipeline %q: %w", c.PipelineID, err)
 		}
-		return len(runs) > 0 && runs[0].Status == models.RunStatusSuccess, nil
+		last := latest[target.ID]
+		return last != nil && last.Status == models.RunStatusSuccess, nil
 	case "child_run":
 		// A `call` node's park (ADR-050 phase 3): met once the child run is
 		// in a terminal state, whatever it is -- the call node, on waking,
@@ -243,6 +246,13 @@ func waitConditionMet(ctx context.Context, st waitStore, run *models.Run, c wait
 		return isTerminalRunStatus(child.Status), nil
 	case waitsForTime:
 		return !time.Now().Before(c.At), nil
+	case waitsForTurn:
+		turns, ok := st.(store.RunTurnStore)
+		if !ok {
+			return false, errors.New("this store does not keep the turns of runs")
+		}
+		ahead, err := turns.RunAhead(run.PipelineID, run.ID)
+		return err == nil && ahead == "", err
 	case waitsForAny:
 		return anyWaitIsOver(ctx, st, run, c.Any)
 	default:
@@ -267,7 +277,7 @@ func waitedPipeline(st pipelineFinder, run *models.Run, ref string) (*models.Pip
 // waitStore is the sliver of store.Store wait evaluation needs.
 type waitStore interface {
 	pipelineFinder
-	ListRunsByPipeline(pipelineID string, limit int) ([]models.Run, error)
+	GetLatestRunsByPipelineIDs(ids []string) (map[string]*models.Run, error)
 	GetRun(id string) (*models.Run, error)
 }
 
@@ -422,6 +432,9 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get parked run: %w", err)
 	}
+	if run.Status == models.RunStatusWaiting && run.BlockedByRunID != "" {
+		return e.startWaiting(run)
+	}
 	claimed, err := e.store.ClaimWaitingRun(runID)
 	if err != nil {
 		return nil, fmt.Errorf("claim parked run: %w", err)
@@ -444,15 +457,8 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 		Payload:   models.RunEventPayload{Status: models.RunStatusRunning},
 	})
 
-	if e.WakeHandoff != nil {
-		handled, err := e.WakeHandoff(run)
-		if err != nil {
-			return e.failAcceptedRun(run, fmt.Errorf("hand off woken run: %w", err))
-		}
-		if handled {
-			common.SLog().Info("parked run woken and handed off", common.RunAttr(runID))
-			return run, nil
-		}
+	if handled, err := e.handOff(run); err != nil || handled {
+		return run, err
 	}
 
 	pipe, err := e.resolvePipelineForRun(run.PipelineID, run.PipelineVersion)
@@ -513,6 +519,23 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 	finished, err := runner.Execute()
 	e.startDependents(finished)
 	return finished, err
+}
+
+// handOff gives a run that has just been woken to WakeHandoff. A run that it
+// cannot take has failed.
+func (e *Engine) handOff(run *models.Run) (handled bool, err error) {
+	if e.WakeHandoff == nil {
+		return false, nil
+	}
+	handled, err = e.WakeHandoff(run)
+	if err != nil {
+		_, err = e.failAcceptedRun(run, fmt.Errorf("hand off woken run: %w", err))
+		return false, err
+	}
+	if handled {
+		common.SLog().Info("parked run woken and handed off", common.RunAttr(run.ID))
+	}
+	return handled, nil
 }
 
 // TimeoutParkedRun fails a parked run whose wait expired, naming the

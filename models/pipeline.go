@@ -23,6 +23,10 @@ type Pipeline struct {
 	// interval, oldest first, instead of the default single catch-up run
 	// for the most recently missed tick.
 	Catchup bool `json:"catchup,omitempty"`
+	// Overlap says what a run does that is to start while another run of
+	// this pipeline has not ended: OverlapSkip, OverlapWait, or start as well
+	// (OverlapAllow, or empty).
+	Overlap string `json:"overlap,omitempty"`
 	// Draft marks a pipeline that is still being built. It skips
 	// executable validation on persistence, and in exchange cannot run by
 	// any route: not the scheduler, not a manual or async run, not a
@@ -82,6 +86,13 @@ type Pipeline struct {
 	CreatedAt   time.Time                  `json:"created_at"`
 	UpdatedAt   time.Time                  `json:"updated_at"`
 }
+
+// The values of Pipeline.Overlap.
+const (
+	OverlapAllow = "allow"
+	OverlapSkip  = "skip"
+	OverlapWait  = "wait"
+)
 
 const (
 	PipelineSourceUI  = "ui"
@@ -253,6 +264,10 @@ var SupportedExecutionFeatures = []string{
 	// executor actually runs, so an SDK that emits a call is refused by a
 	// host that would otherwise leave the node with no handler.
 	"call",
+
+	// Pipeline.Overlap decides what a run does that would overlap another
+	// one of its pipeline. An older server refuses the field.
+	"run-overlap",
 }
 
 var supportedConditionExpressions = []*regexp.Regexp{

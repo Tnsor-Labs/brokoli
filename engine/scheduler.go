@@ -275,7 +275,8 @@ func (s *Scheduler) catchUpMissedRuns(pipelines []store.PipelineOutline) {
 			scheduled = append(scheduled, p.ID)
 		}
 	}
-	latest, err := s.store.GetLatestRunsByPipelineIDs(scheduled)
+	// A run that was skipped counts: its tick was not missed.
+	latest, err := s.store.ListRecentRunsByPipelineIDs(scheduled, 1)
 	if err != nil {
 		common.SLog().Error("catch-up: could not read the last runs, so missed runs are not started", "error", err)
 		return
@@ -319,10 +320,10 @@ func (s *Scheduler) catchUpMissedRuns(pipelines []store.PipelineOutline) {
 
 		// Without a run there is nothing to catch up on: a first deploy
 		// must not start everything it registers.
-		last := latest[p.ID]
-		if last == nil || last.StartedAt == nil {
+		if len(latest[p.ID]) == 0 || latest[p.ID][0].StartedAt == nil {
 			continue
 		}
+		last := latest[p.ID][0]
 
 		// Find when the schedule should have fired after the last run
 		now := time.Now().UTC()
@@ -793,7 +794,7 @@ func (s *Scheduler) pollParkedWait(w models.ParkedWait, now time.Time) {
 	case s.waitIsOver(run, cond):
 		s.wake(w.RunID)
 	default:
-		s.lookAgain(w, now.Add(time.Duration(w.PollInterval)*time.Millisecond))
+		s.lookAgain(w, now.Add(s.engine.lookAgainAfter(run, cond, time.Duration(w.PollInterval)*time.Millisecond)))
 	}
 }
 

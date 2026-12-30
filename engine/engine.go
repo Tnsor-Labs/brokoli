@@ -20,7 +20,6 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/datacap"
 	"github.com/Tnsor-Labs/brokoli/pkg/fairqueue"
-	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 	"github.com/Tnsor-Labs/brokoli/pkg/tracing"
 	"github.com/Tnsor-Labs/brokoli/store"
 	"go.opentelemetry.io/otel/attribute"
@@ -801,6 +800,14 @@ func (e *Engine) resolvePipelineForRun(pipelineID string, version int) (*models.
 	if err := json.Unmarshal([]byte(snapshot), &pipe); err != nil {
 		return nil, fmt.Errorf("decode pipeline version %d snapshot for %s: %w", version, pipelineID, err)
 	}
+	// Whose pipeline it is, is what is true now. The snapshot says it as of
+	// when it was made, or not at all if that was before tenants existed, and
+	// connections and variables are looked up by it.
+	live, err := e.store.GetPipeline(pipelineID)
+	if err != nil {
+		return nil, fmt.Errorf("get pipeline: %w", err)
+	}
+	pipe.OrgID, pipe.WorkspaceID = live.OrgID, live.WorkspaceID
 	return &pipe, nil
 }
 
@@ -908,107 +915,28 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 	if e.closing() {
 		return nil, ErrEngineClosed
 	}
-	pipe, err := e.store.GetPipeline(pipelineID)
+	ready, err := e.loadRunnable(pipelineID, opts.TypedParams)
 	if err != nil {
-		return nil, fmt.Errorf("get pipeline: %w", err)
+		return nil, err
 	}
-
-	// A draft skips executable validation when it is saved, so it has to
-	// be unable to run at all: otherwise the flag would advertise a
-	// safety property it does not hold (#107).
-	//
-	// The refusal lives here rather than at each caller because every
-	// RunPipeline* variant funnels through this function. A guard per
-	// caller is a guard the next caller forgets.
-	if pipe.Draft {
-		return nil, ErrPipelineIsDraft
+	pipe, runner := ready.pipe, ready.runner(e, opts)
+	// Registered under this ID, so that the run can be cancelled.
+	runID := runner.preRunID
+	run := runner.newRun(time.Now().UTC())
+	if blocked, err := e.blockedByDependency(pipe, run, opts.TriggeredBy); err != nil {
+		return nil, err
+	} else if blocked {
+		return run, nil
 	}
-
-	// Validate before running
-	if ve := ValidatePipeline(pipe, e.Executors...); ve.HasErrors() {
-		return nil, ve
+	if held, err := e.startInTurn(runner); err != nil || held {
+		return runner.run, err
 	}
-
-	// ADR-032: resolve typed parameters on the sync path too (webhook and
-	// other RunPipelineOpts callers). Same short-circuit as runPipelineAsync:
-	// a pipeline that declares none never pays for or is affected by this.
-	var resolvedParams map[string]any
-	if len(pipe.Parameters) > 0 {
-		resolvedParams, err = taskinterface.ResolveParameters(pipe.Parameters, opts.TypedParams)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrParameterResolution, err)
-		}
-	}
-
-	pipelineVersion, err := resolveRunPipelineVersion(e.store, pipe)
-	if err != nil {
-		return nil, fmt.Errorf("resolve pipeline version: %w", err)
-	}
-
-	// Check cross-pipeline dependencies; persist a blocked run if unsatisfied.
-	if ok, _, reason := CheckDependencies(e.store, pipe, time.Now().UTC()); !ok {
-		now := time.Now().UTC()
-		blocked := &models.Run{
-			ID:                opts.runID(),
-			PipelineID:        pipe.ID,
-			Status:            models.RunStatusBlocked,
-			Error:             reason,
-			StartedAt:         &now,
-			FinishedAt:        &now,
-			PipelineVersion:   pipelineVersion,
-			OrgID:             pipe.OrgID,
-			ParentRunID:       opts.ParentRunID,
-			ParentNodeID:      opts.ParentNodeID,
-			Params:            opts.Params,
-			Parameters:        resolvedParams,
-			Trigger:           opts.Trigger,
-			DataIntervalStart: opts.DataIntervalStart,
-			DataIntervalEnd:   opts.DataIntervalEnd,
-		}
-		if err := e.store.CreateRun(blocked); err != nil {
-			return nil, fmt.Errorf("create blocked run: %w", err)
-		}
-		// A blocked run is still a run somebody asked for, and it is the
-		// one most likely to prompt "who triggered this and why did it
-		// not go?".
-		recordRunAttribution(e.store, blocked.ID, opts.TriggeredBy)
-		e.appendEvent(&models.RunEvent{
-			RunID:     blocked.ID,
-			EventType: models.RunEventCreated,
-			Payload: models.RunEventPayload{
-				Status:          models.RunStatusBlocked,
-				PipelineID:      blocked.PipelineID,
-				StartedAt:       blocked.StartedAt,
-				FinishedAt:      blocked.FinishedAt,
-				Error:           blocked.Error,
-				Params:          blocked.Params,
-				PipelineVersion: blocked.PipelineVersion,
-			},
-		})
-		return blocked, nil
-	}
-
-	runner := e.newRunRunner(pipe)
-	runner.orgID = pipe.OrgID
-	runner.pipelineVersion = pipelineVersion
-	runner.params = opts.Params
-	runner.parameters = resolvedParams
-	runner.trigger = opts.Trigger
-	runner.triggeredBy = opts.TriggeredBy
-	runner.parentRunID = opts.ParentRunID
-	runner.parentNodeID = opts.ParentNodeID
-	runner.intervalStart = opts.DataIntervalStart
-	runner.intervalEnd = opts.DataIntervalEnd
-
-	release := e.takeSlot(pipe)
-	atomic.AddInt64(&e.RunsTotal, 1)
-
-	// Pre-generate run ID so we can register the runner for cancellation
-	runID := opts.runID()
-	runner.preRunID = runID
 	e.mu.Lock()
 	e.active[runID] = runner
 	e.mu.Unlock()
+
+	release := e.takeSlot(pipe)
+	atomic.AddInt64(&e.RunsTotal, 1)
 
 	resultCh := make(chan runResult, 1)
 	e.bg.Go(func() {
@@ -1134,27 +1062,14 @@ func (e *Engine) runPipelineAsync(useJobQueue bool, pipelineID string, requiredC
 }
 
 func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requiredCapabilities []string, opts RunOptions) (string, error) {
-	typedParams := opts.TypedParams
-	runParams := opts.Params
 	if e.closing() {
 		return "", ErrEngineClosed
 	}
-	pipe, err := e.store.GetPipeline(pipelineID)
+	ready, err := e.loadRunnable(pipelineID, opts.TypedParams)
 	if err != nil {
-		return "", fmt.Errorf("get pipeline: %w", err)
+		return "", err
 	}
-
-	// See RunPipelineOpts: a draft skips validation on save, so it must
-	// not run. This path does its own load and its own validation rather
-	// than going through RunPipelineOpts, so it needs its own guard.
-	if pipe.Draft {
-		return "", ErrPipelineIsDraft
-	}
-
-	// Validate before running
-	if ve := ValidatePipeline(pipe, e.Executors...); ve.HasErrors() {
-		return "", ve
-	}
+	pipe := ready.pipe
 	if useJobQueue {
 		if IsGenerator(pipe) && e.generatorsRefused() {
 			return "", ErrGeneratorsNotOnWorkers
@@ -1166,123 +1081,24 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 		requiredCapabilities = appendUniqueCapabilities(requiredCapabilities, capabilities)
 	}
 
-	// ADR-032 rollout step 4 (#439): validate and resolve typed run
-	// parameters against the pipeline's declarations before any run is
-	// created (ADR-032 section 3 rule 4). len(pipe.Parameters) == 0 skips
-	// this entirely -- a pipeline that declares no typed parameters never
-	// pays for or is affected by this check, and resolvedParams stays nil.
-	var resolvedParams map[string]any
-	if len(pipe.Parameters) > 0 {
-		resolvedParams, err = taskinterface.ResolveParameters(pipe.Parameters, typedParams)
-		if err != nil {
-			return "", fmt.Errorf("%w: %v", ErrParameterResolution, err)
-		}
+	runner := ready.runner(e, opts, requiredCapabilities)
+	run := runner.newRun(time.Now().UTC())
+	if blocked, err := e.blockedByDependency(pipe, run, opts.TriggeredBy); err != nil || blocked {
+		return run.ID, err
 	}
-
-	pipelineVersion, err := resolveRunPipelineVersion(e.store, pipe)
-	if err != nil {
-		return "", fmt.Errorf("resolve pipeline version: %w", err)
-	}
-
-	// Check cross-pipeline dependencies; persist a blocked run if unsatisfied.
-	if ok, _, reason := CheckDependencies(e.store, pipe, time.Now().UTC()); !ok {
-		now := time.Now().UTC()
-		blocked := &models.Run{
-			ID:              opts.runID(),
-			PipelineID:      pipe.ID,
-			Status:          models.RunStatusBlocked,
-			Parameters:      resolvedParams,
-			Error:           reason,
-			StartedAt:       &now,
-			FinishedAt:      &now,
-			PipelineVersion: pipelineVersion,
-			OrgID:           pipe.OrgID,
-			ParentRunID:     opts.ParentRunID,
-			ParentNodeID:    opts.ParentNodeID,
-		}
-		if runParams != nil {
-			blocked.Params = runParams
-		}
-		if err := e.store.CreateRun(blocked); err != nil {
-			return "", fmt.Errorf("create blocked run: %w", err)
-		}
-		recordRunAttribution(e.store, blocked.ID, opts.TriggeredBy)
-		e.appendEvent(&models.RunEvent{
-			RunID:     blocked.ID,
-			EventType: models.RunEventCreated,
-			Payload: models.RunEventPayload{
-				Status:          models.RunStatusBlocked,
-				PipelineID:      blocked.PipelineID,
-				StartedAt:       blocked.StartedAt,
-				FinishedAt:      blocked.FinishedAt,
-				Error:           blocked.Error,
-				Params:          blocked.Params,
-				PipelineVersion: blocked.PipelineVersion,
-			},
-		})
-		return blocked.ID, nil
-	}
-
-	runID := opts.runID()
-
-	// If job queue is available, enqueue for distributed execution
 	if useJobQueue && e.JobQueue != nil {
-		accepted := &models.Run{
-			ID:              runID,
-			PipelineID:      pipelineID,
-			Status:          models.RunStatusPending,
-			PipelineVersion: pipelineVersion,
-			OrgID:           pipe.OrgID,
-			ParentRunID:     opts.ParentRunID,
-			ParentNodeID:    opts.ParentNodeID,
-			Parameters:      resolvedParams,
-		}
-		if runParams != nil {
-			accepted.Params = runParams
-		}
-		return e.enqueueRun(pipe, accepted, requiredCapabilities, opts.TriggeredBy)
+		run.Status, run.StartedAt, run.TraceID = models.RunStatusPending, nil, ""
+		return e.enqueueRun(pipe, run, requiredCapabilities, opts.TriggeredBy)
 	}
-
-	// Default: run in-process (current behavior)
-	runner := e.newRunRunner(pipe, requiredCapabilities)
-	runner.orgID = pipe.OrgID
-	runner.pipelineVersion = pipelineVersion
-	if runParams != nil {
-		runner.params = runParams
-	}
-	runner.parameters = resolvedParams
-	// #241: the async path creates its run inside the runner, so the
-	// provenance has to reach it the same way the trigger does.
-	runner.triggeredBy = opts.TriggeredBy
-	runner.parentRunID = opts.ParentRunID
-	runner.parentNodeID = opts.ParentNodeID
-
-	return e.startInProcess(runner, runID)
+	return e.startInProcess(runner, run.ID)
 }
 
 // enqueueRun records a pending run of pipe and gives it to the queue, for a
 // worker that has capabilities. events are recorded together with it.
 func (e *Engine) enqueueRun(pipe *models.Pipeline, accepted *models.Run, capabilities []string, triggeredBy *models.RunAttribution, events ...*models.RunEvent) (string, error) {
-	createdEvent := &models.RunEvent{
-		RunID:     accepted.ID,
-		EventType: models.RunEventCreated,
-		Payload: models.RunEventPayload{
-			Status:           models.RunStatusPending,
-			PipelineID:       accepted.PipelineID,
-			Params:           accepted.Params,
-			PipelineVersion:  accepted.PipelineVersion,
-			ResumedFromRunID: accepted.ResumedFromRunID,
-		},
-	}
-	// The durable dispatch-intent/outbox record (Tnsor-Labs/brokoli#7).
-	// NodeID/Attempt stay at their zero values — this is a pipeline-level
-	// outbox row, not a per-node one; see models.ExecutionAttempt's doc
-	// comment. IdempotencyKey is the run ID itself: already a globally
-	// unique, stable identity for this dispatch.
-	outboxAttempt := &models.ExecutionAttempt{
-		RunID:          accepted.ID,
-		Status:         models.AttemptStatusQueued,
-		IdempotencyKey: accepted.ID,
+	takesTurns, err := e.takesTurns(pipe, accepted.ParentRunID)
+	if err != nil {
+		return "", err
 	}
 
 	// Outbox pattern: the pending-run row, its run.created event, and its
@@ -1297,23 +1113,28 @@ func (e *Engine) enqueueRun(pipe *models.Pipeline, accepted *models.Run, capabil
 	// transaction commits, a durable execution_attempts row already
 	// exists recording the dispatch intent, making the run reconcilable
 	// on restart (Tnsor-Labs/brokoli#9) instead of silently orphaned.
-	if err := e.store.WithTx(func(tx *sql.Tx) error {
+	held := false
+	if err := e.store.WithTx(func(tx *sql.Tx) (err error) {
+		if takesTurns {
+			if held, err = e.holdBackTx(tx, pipe, accepted, &turnQueue{Capabilities: capabilities}, events...); err != nil || held {
+				return err
+			}
+		}
 		if err := e.store.CreateRunTx(tx, accepted); err != nil {
 			return fmt.Errorf("create pending run: %w", err)
 		}
-		for _, event := range append([]*models.RunEvent{createdEvent}, events...) {
+		for _, event := range append([]*models.RunEvent{createdEvent(accepted)}, events...) {
 			if err := e.store.AppendEventTx(tx, event); err != nil {
 				return fmt.Errorf("append %s event: %w", event.EventType, err)
 			}
 		}
-		if attemptStore, ok := e.store.(store.ExecutionAttemptStore); ok {
-			if err := attemptStore.CreateExecutionAttemptTx(tx, outboxAttempt); err != nil {
-				return fmt.Errorf("create execution attempt outbox record: %w", err)
-			}
-		}
-		return nil
+		return e.recordDispatchTx(tx, accepted.ID)
 	}); err != nil {
 		return "", err
+	}
+	if held {
+		e.heldBack(pipe, accepted, triggeredBy)
+		return accepted.ID, nil
 	}
 	// Outside the transaction on purpose. The run and its outbox
 	// record must commit together for #7's reconcilability; a
@@ -1321,7 +1142,36 @@ func (e *Engine) enqueueRun(pipe *models.Pipeline, accepted *models.Run, capabil
 	// dispatch because it could not be written would trade an outage
 	// for a reporting gap.
 	recordRunAttribution(e.store, accepted.ID, triggeredBy)
+	if err := e.publish(accepted, pipe, capabilities); err != nil {
+		return "", err
+	}
+	return accepted.ID, nil
+}
 
+// recordDispatchTx writes the durable dispatch-intent/outbox record
+// (Tnsor-Labs/brokoli#7) of a run. NodeID/Attempt stay at their zero values:
+// this is a pipeline-level outbox row, not a per-node one; see
+// models.ExecutionAttempt's doc comment. IdempotencyKey is the run ID itself:
+// already a globally unique, stable identity for this dispatch.
+func (e *Engine) recordDispatchTx(tx *sql.Tx, runID string) error {
+	attempts, ok := e.store.(store.ExecutionAttemptStore)
+	if !ok {
+		return nil
+	}
+	err := attempts.CreateExecutionAttemptTx(tx, &models.ExecutionAttempt{
+		RunID:          runID,
+		Status:         models.AttemptStatusQueued,
+		IdempotencyKey: runID,
+	})
+	if err != nil {
+		return fmt.Errorf("create execution attempt outbox record: %w", err)
+	}
+	return nil
+}
+
+// publish gives a pending run to the queue. A run that the queue does not
+// take has failed.
+func (e *Engine) publish(accepted *models.Run, pipe *models.Pipeline, capabilities []string) error {
 	job := pipelineRunJob(accepted, pipe, slices.Clone(capabilities))
 	if err := e.JobQueue.Enqueue(job); err != nil {
 		now := time.Now().UTC()
@@ -1329,7 +1179,7 @@ func (e *Engine) enqueueRun(pipe *models.Pipeline, accepted *models.Run, capabil
 		accepted.Error = "queue publication failed: " + err.Error()
 		accepted.FinishedAt = &now
 		if updateErr := e.store.UpdateRun(accepted); updateErr != nil {
-			return "", fmt.Errorf("enqueue job: %v; mark run failed: %w", err, updateErr)
+			return fmt.Errorf("enqueue job: %v; mark run failed: %w", err, updateErr)
 		}
 		e.appendEvent(&models.RunEvent{
 			RunID:     accepted.ID,
@@ -1340,7 +1190,7 @@ func (e *Engine) enqueueRun(pipe *models.Pipeline, accepted *models.Run, capabil
 				Error:      accepted.Error,
 			},
 		})
-		return "", fmt.Errorf("enqueue job: %w", err)
+		return fmt.Errorf("enqueue job: %w", err)
 	}
 	e.appendEvent(&models.RunEvent{
 		RunID:     accepted.ID,
@@ -1349,15 +1199,21 @@ func (e *Engine) enqueueRun(pipe *models.Pipeline, accepted *models.Run, capabil
 			Status: models.RunStatusPending,
 		},
 	})
-	return accepted.ID, nil
+	return nil
 }
 
 // startInProcess records the run under runID, executes it in the background
 // and returns: every run this process starts for somebody who does not wait
 // can be cancelled, counts against the limit of concurrent runs, and starts
-// its dependents when it ends.
-func (e *Engine) startInProcess(runner *Runner, runID string) (string, error) {
+// its dependents when it ends. events are recorded with it.
+func (e *Engine) startInProcess(runner *Runner, runID string, events ...*models.RunEvent) (string, error) {
 	runner.preRunID = runID
+	switch held, err := e.startInTurn(runner, events...); {
+	case err != nil:
+		return "", err
+	case held:
+		return runID, nil
+	}
 	e.mu.Lock()
 	e.active[runID] = runner
 	e.mu.Unlock()
@@ -1367,12 +1223,17 @@ func (e *Engine) startInProcess(runner *Runner, runID string) (string, error) {
 	// The run is recorded before the id is handed out: the caller answers
 	// with it at once (202), and a client that asks for the run right away
 	// must find it, not a 404 while the goroutine has yet to write it.
-	if err := runner.startRun(time.Now().UTC()); err != nil {
-		release()
-		e.mu.Lock()
-		delete(e.active, runID)
-		e.mu.Unlock()
-		return "", err
+	if runner.run == nil {
+		if err := runner.startRun(time.Now().UTC()); err != nil {
+			release()
+			e.mu.Lock()
+			delete(e.active, runID)
+			e.mu.Unlock()
+			return "", err
+		}
+	}
+	for _, event := range events {
+		e.appendEvent(event)
 	}
 	atomic.AddInt64(&e.RunsTotal, 1)
 
@@ -1482,17 +1343,42 @@ func (e *Engine) ExecuteQueuedRun(runID, pipelineID string, params map[string]st
 	accepted.StartedAt = &startedAt
 	accepted.TraceID = traceID
 	accepted.Params = params
-	e.appendEvent(&models.RunEvent{
-		RunID:     runID,
+	e.appendEvent(claimedEvent(accepted))
+
+	_, executeErr := e.executeAccepted(claimCtx, runner, accepted)
+	persisted, err := e.store.GetRun(runID)
+	if err != nil {
+		return nil, fmt.Errorf("verify terminal run state: %w", err)
+	}
+	if !isTerminalRunStatus(persisted.Status) {
+		if executeErr != nil {
+			return nil, fmt.Errorf("execute run: %v; durable status is %s", executeErr, persisted.Status)
+		}
+		return nil, fmt.Errorf("run execution returned without durable terminal state: %s", persisted.Status)
+	}
+	e.startDependents(persisted)
+	return persisted, executeErr
+}
+
+// claimedEvent says that a run that was recorded earlier has now started.
+func claimedEvent(run *models.Run) *models.RunEvent {
+	return &models.RunEvent{
+		RunID:     run.ID,
 		EventType: models.RunEventClaimed,
 		Payload: models.RunEventPayload{
 			Status:    models.RunStatusRunning,
-			StartedAt: &startedAt,
-			TraceID:   traceID,
-			Params:    params,
+			StartedAt: run.StartedAt,
+			TraceID:   run.TraceID,
+			Params:    run.Params,
 		},
-	})
-	runner.params = params
+	}
+}
+
+// executeAccepted executes a run that was recorded earlier and is now
+// running, with the runner of queuedRunner.
+func (e *Engine) executeAccepted(ctx context.Context, runner *Runner, accepted *models.Run) (*models.Run, error) {
+	runID := accepted.ID
+	runner.params = accepted.Params
 	runner.acceptedRun = accepted
 	// Without this a WORKER's runner has no issuer, so a task input over
 	// the inline row cap is refused ("this server issues no data
@@ -1501,7 +1387,7 @@ func (e *Engine) ExecuteQueuedRun(runID, pipelineID string, params map[string]st
 	// is the only thing that runs. runPipelineAsync sets it too; the two
 	// constructors must agree, which is what
 	// TestRunnerConstructorsPropagateTheSameEngineFields pins.
-	runner.parentCtx = claimCtx
+	runner.parentCtx = ctx
 
 	// Register the runner as active BEFORE waiting for a concurrency slot,
 	// not after. The run's status is already "running" from the claim
@@ -1524,20 +1410,9 @@ func (e *Engine) ExecuteQueuedRun(runID, pipelineID string, params map[string]st
 	defer e.takeSlot(runner.pipe)()
 	atomic.AddInt64(&e.RunsTotal, 1)
 
-	_, executeErr := runner.Execute()
-	e.countRunOutcome(executeErr)
-	persisted, err := e.store.GetRun(runID)
-	if err != nil {
-		return nil, fmt.Errorf("verify terminal run state: %w", err)
-	}
-	if !isTerminalRunStatus(persisted.Status) {
-		if executeErr != nil {
-			return nil, fmt.Errorf("execute run: %v; durable status is %s", executeErr, persisted.Status)
-		}
-		return nil, fmt.Errorf("run execution returned without durable terminal state: %s", persisted.Status)
-	}
-	e.startDependents(persisted)
-	return persisted, executeErr
+	run, err := runner.Execute()
+	e.countRunOutcome(err)
+	return run, err
 }
 
 // queuedRunner is the runner of a run that came from the queue.
@@ -1555,6 +1430,11 @@ func (e *Engine) queuedRunner(accepted *models.Run) (*Runner, error) {
 	// work.
 	if pipe.Draft {
 		return nil, ErrPipelineIsDraft
+	}
+	// The version the run was accepted with: the pipeline may have changed
+	// while the run waited.
+	if pipe, err = e.resolvePipelineForRun(accepted.PipelineID, accepted.PipelineVersion); err != nil {
+		return nil, err
 	}
 	if ve := ValidatePipeline(pipe, e.Executors...); ve.HasErrors() {
 		return nil, ve
@@ -1798,13 +1678,7 @@ func (e *Engine) ResumeRun(runID string, opts ResumeOptions) (string, error) {
 	}
 
 	runner.triggeredBy = triggeredBy
-	if _, err := e.startInProcess(runner, id); err != nil {
-		return "", err
-	}
-	for _, event := range events {
-		e.appendEvent(event)
-	}
-	return id, nil
+	return e.startInProcess(runner, id, events...)
 }
 
 // queuesResumed reports whether a resumed run of pipe goes to a worker.

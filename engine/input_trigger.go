@@ -109,13 +109,16 @@ func (e *Engine) fireInputWatchers(finished *models.Run, upstream *models.Pipeli
 }
 
 func (e *Engine) runInputWatcher(id, finishedRunID string) {
-	// A run that waits on the queue has yet to read its input, and answers
-	// for this change too.
-	latest, err := e.store.GetLatestRunsByPipelineIDs([]string{id})
+	// A run that waits on the queue or for its turn has yet to read its
+	// input, and answers for this change too.
+	latest, err := e.store.ListRecentRunsByPipelineIDs([]string{id}, 1)
 	if err != nil {
 		log.Printf("input trigger: read the runs of %s: %v", id, err)
-	} else if run := latest[id]; run != nil && run.Status == models.RunStatusPending {
-		return
+	} else if len(latest[id]) > 0 {
+		run := latest[id][0]
+		if run.Status == models.RunStatusPending || run.Status == models.RunStatusWaiting && run.BlockedByRunID != "" {
+			return
+		}
 	}
 	e.startDependent(id, finishedRunID)
 }

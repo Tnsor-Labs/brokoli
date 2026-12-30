@@ -63,7 +63,8 @@ var triggerSourceEvents = []models.RunEventType{models.RunEventTerminal, models.
 //     gates that block end a run this way), or that recovery could not
 //     bring back;
 //   - run.blocked: a run that did not start because its dependencies were
-//     not satisfied, which is recorded only as its creation.
+//     not satisfied, which is recorded only as its creation. One that was
+//     skipped because it may not overlap another is as its pipeline says.
 func triggerEventOf(ev models.RunEvent) string {
 	if ev.NodeID != "" {
 		return ""
@@ -72,7 +73,7 @@ func triggerEventOf(ev models.RunEvent) string {
 	case ev.EventType == models.RunEventTerminal && ev.Payload.Status == models.RunStatusFailed,
 		ev.EventType == models.RunEventRecoveryFailed:
 		return TriggerEventRunFailed
-	case ev.EventType == models.RunEventCreated && ev.Payload.Status == models.RunStatusBlocked:
+	case ev.EventType == models.RunEventCreated && ev.Payload.Status == models.RunStatusBlocked && ev.Payload.BlockedByRunID == "":
 		return TriggerEventRunBlocked
 	}
 	return ""

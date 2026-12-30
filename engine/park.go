@@ -128,6 +128,9 @@ func RunWaits(p *models.ParkedWait) ([]models.RunWait, error) {
 // looked at first speaks for all.
 func nodeWait(w pendingWait) models.RunWait {
 	out := models.RunWait{NodeID: w.Node, Condition: w.Condition.Type, Message: w.Condition.Message, GivesUpAt: w.Until}
+	if out.Condition == waitsForTurn {
+		out.GivesUpAt = time.Time{}
+	}
 	if at := w.Condition.At; !at.IsZero() {
 		out.NextLookAt = &at
 	}

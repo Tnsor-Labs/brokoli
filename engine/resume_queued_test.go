@@ -38,7 +38,7 @@ func failedForResume(t *testing.T, queue *recordingJobQueue) (eng *Engine, s *st
 
 // executedNodes are the nodes that ran, as opposed to those whose output was
 // taken from the earlier run.
-func executedNodes(t *testing.T, s *store.SQLiteStore, runID string) []string {
+func executedNodes(t *testing.T, s store.Store, runID string) []string {
 	t.Helper()
 	run, err := s.GetRun(runID)
 	if err != nil {

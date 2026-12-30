@@ -131,6 +131,11 @@ func (e *Engine) Backfill(pipelineID string, req BackfillRequest) (*BackfillPlan
 				// the grandfather clause, set to the slice's start date.
 				Params: map[string]string{"date": start.Format("2006-01-02")},
 			})
+			if err == nil && run != nil && run.BlockedByRunID != "" {
+				// The next slice waits behind this one in any case, and
+				// thousands of waiting runs would only hide what goes on.
+				run, err = e.afterItsTurn(run)
+			}
 			// A failed slice does not stop the rest: each interval is its
 			// own unit of work, later slices do not depend on an earlier
 			// one succeeding, and the per-run failure is already recorded

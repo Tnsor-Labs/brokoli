@@ -56,6 +56,10 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 		ve.Add(fmt.Sprintf("Unsupported pipeline IR version %q (supported: %s)", p.IRVersion, strings.Join(models.SupportedIRVersions, ", ")))
 	}
 
+	if err := ValidateOverlap(p.Overlap); err != nil {
+		ve.Add(err.Error())
+	}
+
 	// The run-wide instance budget (ADR-050 phase 2c), if declared, must be
 	// positive and within the server's ceiling.
 	if p.MaxInstances != 0 {

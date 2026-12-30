@@ -1485,12 +1485,24 @@ func (r *Runner) workspaceID() string {
 // names a run that exists (a client asking for it at once gets it, not a
 // 404).
 func (r *Runner) startRun(now time.Time) error {
+	r.run = r.newRun(now)
+	crashAt(crashPointBeforeRunCreate, "")
+	if err := r.store.CreateRun(r.run); err != nil {
+		return fmt.Errorf("create run: %w", err)
+	}
+	r.recordStart()
+	crashAt(crashPointAfterRunCreate, "")
+	return nil
+}
+
+// newRun is the run of this runner, starting now.
+func (r *Runner) newRun(now time.Time) *models.Run {
 	runID := r.preRunID
 	if runID == "" {
 		runID = common.NewID()
 	}
 	r.traceID = common.NewID()
-	r.run = &models.Run{
+	return &models.Run{
 		ID:                runID,
 		PipelineID:        r.pipe.ID,
 		Status:            models.RunStatusRunning,
@@ -1508,24 +1520,10 @@ func (r *Runner) startRun(now time.Time) error {
 		DataIntervalStart: r.intervalStart,
 		DataIntervalEnd:   r.intervalEnd,
 	}
-	crashAt(crashPointBeforeRunCreate, "")
-	if err := r.store.CreateRun(r.run); err != nil {
-		return fmt.Errorf("create run: %w", err)
-	}
+}
+
+// recordStart tells what started the run that has just been recorded.
+func (r *Runner) recordStart() {
 	recordRunAttribution(r.store, r.run.ID, r.triggeredBy)
-	r.appendEvent(models.RunEvent{
-		RunID:     r.run.ID,
-		EventType: models.RunEventCreated,
-		Payload: models.RunEventPayload{
-			Status:           models.RunStatusRunning,
-			PipelineID:       r.run.PipelineID,
-			StartedAt:        r.run.StartedAt,
-			TraceID:          r.run.TraceID,
-			Params:           r.run.Params,
-			PipelineVersion:  r.run.PipelineVersion,
-			ResumedFromRunID: r.run.ResumedFromRunID,
-		},
-	})
-	crashAt(crashPointAfterRunCreate, "")
-	return nil
+	r.appendEvent(*createdEvent(r.run))
 }
