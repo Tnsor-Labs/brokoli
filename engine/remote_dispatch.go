@@ -90,6 +90,9 @@ func (r *Runner) dispatchWorkOrder(queue extensions.JobQueue, nodeID string, nod
 	if workOrder.Config[inputAsKey] == inputAsTable { // which not every start of a run looks for
 		needs = appendUniqueCapabilities(needs, []string{models.FeatureTaskTables})
 	}
+	if workOrder.InputPorts != nil {
+		needs = appendUniqueCapabilities(needs, []string{models.FeatureTaskPortsV1})
+	}
 	idempotencyKey := fmt.Sprintf("%s:%s:%s:%d", r.run.ID, nodeID, instanceKey, nodeAttempt)
 	job := extensions.RunJob{
 		ID: common.NewID(), PipelineID: r.pipe.ID, RunID: r.run.ID, OrgID: r.pipe.OrgID, Tenant: tenantOf(r.pipe),

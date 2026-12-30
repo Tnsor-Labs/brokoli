@@ -689,6 +689,17 @@ type RunJob struct {
 	WorkOrder *InstanceWorkOrder `json:"work_order,omitempty"`
 }
 
+// WorkOrderInput is what one input port of a task gets: its rows, or a
+// reference to them with a grant to read it. See the fields of the same meaning
+// of InstanceWorkOrder.
+type WorkOrderInput struct {
+	Columns    []string         `json:"columns,omitempty"`
+	Rows       []common.WireRow `json:"rows,omitempty"`
+	Ref        string           `json:"ref,omitempty"`
+	Capability string           `json:"capability,omitempty"`
+	Format     string           `json:"format,omitempty"`
+}
+
 // InstanceWorkOrder (ADR-017, worker protocol v2 — proposed) is the
 // work-description envelope a remote claimant needs to execute one
 // physical instance without already having the full pipeline definition
@@ -773,6 +784,11 @@ type InstanceWorkOrder struct {
 	// Empty is a task's NDJSON, the only form before workers had
 	// models.FeatureTaskTables: only a job that requires it may name another.
 	InputFormat string `json:"input_format,omitempty"`
+	// InputPorts is the input of each port of a task whose edges name them.
+	// The fields for a single input are then empty. A worker from before it
+	// would run the task without input, so the job requires
+	// models.FeatureTaskPortsV1.
+	InputPorts map[string]WorkOrderInput `json:"input_ports,omitempty"`
 	// ControlPlaneURL is where the claimant presents its capabilities.
 	// Set only when a capability accompanies this order.
 	ControlPlaneURL string `json:"control_plane_url,omitempty"`

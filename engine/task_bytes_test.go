@@ -133,15 +133,14 @@ func TestARemoteTaskGetsBytes(t *testing.T) {
 		node := models.Node{ID: "task", Type: models.NodeTypeTask, Interface: map[string]any{
 			"contract": "brokoli.task-interface/v1", "inputs": map[string]any{"input": port}, "outputs": map[string]any{"result": port},
 		}}
-		columns, rows, err := taskWorkOrderInput(t.Context(), node, inputInMemory(input))
-		if err != nil {
+		order := &extensions.InstanceWorkOrder{
+			NodeType: string(node.Type), OrgID: taskRemoteOrg, NodeInterface: node.Interface, TimeoutSeconds: 30,
+			Config: map[string]any{"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format}},
+		}
+		if err := (&Runner{}).addInputs(t.Context(), order, node, onInput(inputInMemory(input)), 0); err != nil {
 			t.Fatal(err)
 		}
-		job, err := throughJSON(extensions.RunJob{WorkOrder: &extensions.InstanceWorkOrder{
-			NodeType: string(node.Type), OrgID: taskRemoteOrg, NodeInterface: node.Interface, TimeoutSeconds: 30,
-			Config:       map[string]any{"task_bundle": map[string]any{"digest": digest, "format": taskbundlev2.Format}},
-			InputColumns: columns, InputRows: rows,
-		}})
+		job, err := throughJSON(extensions.RunJob{WorkOrder: order})
 		if err != nil {
 			t.Fatal(err)
 		}

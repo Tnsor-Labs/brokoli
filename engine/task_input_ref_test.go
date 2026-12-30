@@ -38,11 +38,11 @@ func bigInput(rows int) *common.DataSet {
 // fetchTaskRows reads the input that a work order refers to.
 func fetchTaskRows(t *testing.T, wo *extensions.InstanceWorkOrder, runID, nodeID string) (*common.DataSet, error) {
 	t.Helper()
-	input, err := inputByReference(wo, runID, nodeID)
+	inputs, err := workOrderInputs(wo, runID, nodeID)
 	if err != nil {
 		return nil, err
 	}
-	return input.collect(t.Context())
+	return inputs[defaultInputPort].collect(t.Context())
 }
 
 // Above the inline cap, a task's input is staged in the blob store and
@@ -155,23 +155,23 @@ func TestStagingRefusesByNameWithoutItsPrerequisites(t *testing.T) {
 	r := &Runner{run: &models.Run{ID: "run-1"}, orgID: "org-1"}
 	node := models.Node{ID: "task"}
 
-	_, err := r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
+	_, err := r.stageTaskInputByReference(t.Context(), node, defaultInputPort, inputInMemory(bigInput(3)), 0, 7)
 	if err == nil || !strings.Contains(err.Error(), "blob store") {
 		t.Fatalf("err = %v, want a named refusal about the missing blob store", err)
 	}
 
 	r.artifactStore = NewLocalDiskArtifactStore(t.TempDir())
-	_, err = r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
+	_, err = r.stageTaskInputByReference(t.Context(), node, defaultInputPort, inputInMemory(bigInput(3)), 0, 7)
 	if err == nil || !strings.Contains(err.Error(), "capabilities") {
 		t.Fatalf("err = %v, want a named refusal about the missing issuer", err)
 	}
 
 	r.dataCapIssuer = testIssuer(t)
-	ref, err := r.stageTaskInputByReference(t.Context(), node, inputInMemory(bigInput(3)), 0, 7)
+	ref, err := r.stageTaskInputByReference(t.Context(), node, defaultInputPort, inputInMemory(bigInput(3)), 0, 7)
 	if err != nil {
 		t.Fatalf("staging failed with both prerequisites present: %v", err)
 	}
-	if ref.digest == "" || ref.capability == "" || ref.planeURL == "" {
+	if ref.Ref == "" || ref.Capability == "" {
 		t.Fatalf("staging returned an incomplete reference: %+v", ref)
 	}
 	_ = time.Now

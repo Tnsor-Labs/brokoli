@@ -451,11 +451,11 @@ async function main() {
   }
 
   const args = { ...(inv.kwargs ?? {}) };
-  if (inv.input_path) {
+  for (const { port, path } of inv.inputs ?? []) {
     try {
-      args.input = readInputRows(inv.input_path);
+      args[port] = readInputRows(path);
     } catch (err) {
-      fail("contract_violation", "invalid_input", err.message);
+      fail("contract_violation", "invalid_input", `input '${port}': ${err.message}`);
       process.exit(1);
     }
   }

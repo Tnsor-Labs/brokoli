@@ -27,6 +27,28 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 )
 
+// serveBlobs is the part of a server that gives a worker its input.
+func serveBlobs(t *testing.T, blobs artifact.Store) {
+	t.Helper()
+	plane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		runID, _, _ := strings.Cut(strings.SplitN(req.URL.Path, "/runs/", 2)[1], "/")
+		ref, err := blobs.(artifact.DigestResolver).ResolveDigest(runID, path.Base(req.URL.Path))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		rc, err := blobs.Open(req.Context(), ref)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer rc.Close()
+		_, _ = io.Copy(w, rc)
+	}))
+	t.Cleanup(plane.Close)
+	t.Setenv("BROKOLI_SERVER_URL", plane.URL)
+}
+
 // A task gets the same rows from memory, from the store a batch at a time, and
 // on a worker that fetches them, as a list or as a table. A row that its
 // contract refuses stops it in each case before it has started.
@@ -72,23 +94,7 @@ def run(input):
 		if where == "on a worker" {
 			retries = 1
 			blobs := e.eng.ArtifactStore.(BlobStoreProvider).Blobs()
-			plane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				runID, _, _ := strings.Cut(strings.SplitN(req.URL.Path, "/runs/", 2)[1], "/")
-				ref, err := blobs.(artifact.DigestResolver).ResolveDigest(runID, path.Base(req.URL.Path))
-				if err != nil {
-					http.Error(w, err.Error(), http.StatusNotFound)
-					return
-				}
-				rc, err := blobs.Open(req.Context(), ref)
-				if err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
-					return
-				}
-				defer rc.Close()
-				_, _ = io.Copy(w, rc)
-			}))
-			defer plane.Close()
-			t.Setenv("BROKOLI_SERVER_URL", plane.URL)
+			serveBlobs(t, blobs)
 			e.eng.DataCapIssuer = testIssuer(t)
 			e.eng.InstanceJobQueue = &fakeInstanceJobQueue{attempts: e.s, artifacts: e.eng.ArtifactStore,
 				respond: func(job extensions.RunJob) ([]string, []common.DataRow, string) {
@@ -210,17 +216,17 @@ func TestAnInputInTheStore(t *testing.T) {
 	for name, input := range map[string]*taskInput{
 		"in the store": put(0), "in memory": inputInMemory(&common.DataSet{Columns: []string{"id"}}),
 	} {
-		path, err := input.stage(t.Context(), t.TempDir(), taskinterface.PortValue{})
+		path, err := input.stage(t.Context(), t.TempDir(), "input", taskinterface.PortValue{})
 		if content, readErr := os.ReadFile(path); err != nil || readErr != nil || len(content) != 0 {
 			t.Errorf("no rows, %s: staged %q, %v, %v", name, content, err, readErr)
 		}
 	}
-	if path, err := (*taskInput)(nil).stage(t.Context(), t.TempDir(), taskinterface.PortValue{}); path != "" || err != nil {
+	if path, err := (*taskInput)(nil).stage(t.Context(), t.TempDir(), "input", taskinterface.PortValue{}); path != "" || err != nil {
 		t.Errorf("no input: staged %q, %v", path, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if path, err := large.stage(ctx, t.TempDir(), taskinterface.PortValue{}); path != "" || !errors.Is(err, context.Canceled) {
+	if path, err := large.stage(ctx, t.TempDir(), "input", taskinterface.PortValue{}); path != "" || !errors.Is(err, context.Canceled) {
 		t.Errorf("given up: staged %q, %v", path, err)
 	}
 }

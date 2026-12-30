@@ -211,9 +211,11 @@ public final class Harness {
             // Staged input rows reach the task under the port's own
             // name, so a task's signature names its input the way the
             // interface does -- the same convention pyharness uses.
-            String inputPath = str(inv.get("input_path"));
-            if (inputPath != null && !inputPath.isEmpty()) {
-                kwargs.put("input", readInputRows(inputPath));
+            if (inv.get("inputs") instanceof List) {
+                for (Object input : (List<?>) inv.get("inputs")) {
+                    Map<?, ?> file = (Map<?, ?>) input;
+                    kwargs.put(str(file.get("port")), readInputRows(str(file.get("path"))));
+                }
             }
 
             Method m = findStatic(cls, methodName, kwargs.isEmpty());

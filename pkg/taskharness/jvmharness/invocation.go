@@ -36,6 +36,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/taskharness"
 )
 
 //go:embed harness/*.java
@@ -386,15 +388,10 @@ type Invocation struct {
 	// OutputMediaType labels an artifact this task writes (the first
 	// media type its output port allows). Ignored for other kinds.
 	OutputMediaType string `json:"output_media_type,omitempty"`
-	// InputPath names an NDJSON file of rows the worker staged for this
-	// attempt, when the node declares an input port. The rows reach the
-	// task under the port's own name, so a signature names its input the
-	// way the interface does.
-	InputPath string `json:"input_path,omitempty"`
-	// InputCodec is how InputPath is encoded -- always ndjson/v1 today
-	// (ADR-033 section 8's baseline), carried explicitly so a future
-	// Arrow IPC input is a value change rather than a format guess.
-	InputCodec string `json:"input_codec,omitempty"`
+	// Inputs are the files with the rows of the task's input ports. Each is an
+	// argument under the name of its port. A port that no step feeds is not
+	// here, so its parameter has its default.
+	Inputs []taskharness.InputFile `json:"inputs,omitempty"`
 }
 
 // ParseEntrypoint splits ADR-036's "fully.qualified.Class#method" form.

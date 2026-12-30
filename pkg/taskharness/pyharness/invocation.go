@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/pytables"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskharness"
 )
 
 //go:embed harness.py
@@ -95,23 +96,14 @@ type Invocation struct {
 	// make "list of dicts" mean something different than the interface
 	// says.
 	OutputKind string `json:"output_kind,omitempty"`
-	// InputPath names an NDJSON file of input rows the trusted worker
-	// staged for this attempt, when the node declares an input port
-	// (ADR-033 phase 5b). Empty means the task consumes nothing but its
-	// kwargs. The harness reads it and passes the rows to the task under
-	// the port's own name, so a task's signature names its input the way
-	// the interface does.
 	// OutputMediaType labels an artifact this task writes (the first
 	// media type its output port allows). Ignored for other output
 	// kinds; empty means the port constrained nothing.
 	OutputMediaType string `json:"output_media_type,omitempty"`
-	InputPath       string `json:"input_path,omitempty"`
-	// InputCodec is how InputPath is encoded: ndjson/v1, or arrow-ipc/v1 for
-	// one or more Arrow streams after each other.
-	InputCodec string `json:"input_codec,omitempty"`
-	// InputAs is what the task gets: "rows", which is also what absent means,
-	// or "table" for a pyarrow.Table, from either codec.
-	InputAs string `json:"input_as,omitempty"`
+	// Inputs are the files with the rows of the task's input ports. Each is an
+	// argument under the name of its port. A port that no step feeds is not
+	// here, so its parameter has its default.
+	Inputs []taskharness.InputFile `json:"inputs,omitempty"`
 }
 
 // WriteInvocation writes inv as JSON to path.

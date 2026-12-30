@@ -101,8 +101,8 @@ func BenchmarkTableForAWorker(b *testing.B) {
 				if format != "" {
 					there = inputInStore(&nodeOutputs{blobs: blobs}, &artifact.DatasetRef{ArtifactRef: *blob, Format: format, Columns: ref.Columns, RowCount: ref.RowCount})
 				}
-				staged, err := there.stageAs(b.Context(), inputAsTable, b.TempDir(), taskinterface.PortValue{})
-				if err != nil || staged.codec != CodecArrowIPC {
+				staged, err := there.stageAs(b.Context(), inputAsTable, b.TempDir(), "input", taskinterface.PortValue{})
+				if err != nil || staged.Codec != CodecArrowIPC {
 					b.Fatalf("%+v, %v", staged, err)
 				}
 				sent = blob

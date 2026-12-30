@@ -42,7 +42,7 @@ func TestConformance(t *testing.T) {
 			if err := os.WriteFile(p, []byte(c.InputNDJSON), 0o600); err != nil {
 				t.Fatalf("stage input: %v", err)
 			}
-			inv.InputPath, inv.InputCodec = p, "ndjson/v1"
+			inv.Inputs = []taskharness.InputFile{{Port: "input", Path: p, Codec: "ndjson/v1", As: "rows"}}
 		}
 		if err := WriteInvocation(invocationPath, inv); err != nil {
 			t.Fatalf("WriteInvocation: %v", err)

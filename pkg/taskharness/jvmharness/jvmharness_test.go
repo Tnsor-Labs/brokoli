@@ -264,8 +264,7 @@ func runFixtureFull(t *testing.T, tc *Toolchain, classpath, className, methodNam
 		InterfaceDigest: digest,
 		OutputKind:      extra.OutputKind,
 		OutputMediaType: extra.OutputMediaType,
-		InputPath:       extra.InputPath,
-		InputCodec:      extra.InputCodec,
+		Inputs:          extra.Inputs,
 	}); err != nil {
 		t.Fatalf("WriteInvocation: %v", err)
 	}
@@ -497,8 +496,7 @@ public final class FixtureTask {
 }
 `)
 	res, resultPath := runFixtureFull(t, tc, cp, "FixtureTask", "run", nil, Invocation{
-		InputPath:  stageInput(t, "{\"id\":9007199254740993}\n"),
-		InputCodec: "ndjson/v1",
+		Inputs: []taskharness.InputFile{{Port: "input", Path: stageInput(t, "{\"id\":9007199254740993}\n"), Codec: "ndjson/v1", As: "rows"}},
 	})
 	if res.Failure != nil {
 		t.Fatalf("expected success, got failure: %+v", res.Failure)

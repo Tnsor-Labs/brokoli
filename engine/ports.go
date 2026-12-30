@@ -90,8 +90,8 @@ func portProblems(nodes []models.Node, edges []models.Edge) []string {
 		inputs := declaredPorts(n, "inputs")
 		for _, port := range slices.Sorted(maps.Keys(inputs)) {
 			switch count := feeds[n.ID][port]; {
-			case count > 1 && inputs[port] != "many":
-				problems = append(problems, fmt.Sprintf("Node %q: input port %q takes one edge, and %d lead to it", n.Name, port, count))
+			case count > 1 && n.Type == models.NodeTypeTask:
+				problems = append(problems, fmt.Sprintf("Node %q: input port %q takes one edge, and %d lead to it. A union step before it makes one of them", n.Name, port, count))
 			case count == 0 && inputs[port] == "one":
 				problems = append(problems, fmt.Sprintf("Node %q: no edge leads to input port %q, which is required", n.Name, port))
 			}
