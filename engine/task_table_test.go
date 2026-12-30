@@ -242,8 +242,8 @@ func TestATableForAWorker(t *testing.T) {
 			_, _ = w.Write(*stored)
 		}))
 		t.Cleanup(plane.Close)
-		input, err := inputByReference(&extensions.InstanceWorkOrder{InputRef: digest, InputFormat: format, InputCapability: "c",
-			ControlPlaneURL: plane.URL, InputColumns: columns}, "run", "task")
+		input, err := inputByReference(&extensions.InstanceWorkOrder{ControlPlaneURL: plane.URL},
+			extensions.WorkOrderInput{Ref: digest, Format: format, Capability: "c", Columns: columns}, "run", "task")
 		if err != nil {
 			t.Fatal(err)
 		}

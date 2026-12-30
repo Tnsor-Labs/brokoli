@@ -35,6 +35,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -822,10 +823,7 @@ func (r *Runner) runTask(ctx context.Context, node models.Node, inputs map[strin
 	// own, which is what a worker reports to.
 	scope := itemScope(ctx)
 	if _, ok := r.store.(store.ExecutionAttemptStore); ok && r.instanceJobQueue != nil && scope == "" {
-		if r.namesInputPorts(node) {
-			return nodeExecutionResult{}, fmt.Errorf("task %s has named input ports, which are not sent to workers yet", node.ID)
-		}
-		return outputExecutionResult(r.dispatchTaskInstanceRemotely(ctx, node, digest, inputs[defaultInputPort], timeoutSec, attempt, "", execFencingGen))
+		return outputExecutionResult(r.dispatchTaskInstanceRemotely(ctx, node, digest, inputs, timeoutSec, attempt, "", execFencingGen))
 	}
 	return r.runTaskLocally(ctx, node, digest, inputs, outputs, timeoutSec, scope)
 }
@@ -916,41 +914,52 @@ func (r *Runner) taskHandlers(nodeID string) (handlers taskharness.Handlers, don
 }
 
 // maxInlineTaskInputRows bounds what dispatchTaskInstanceRemotely will
-// inline into a job payload. A task node's input travels inside the
-// WorkOrder (no second fetch for the claimant), which is fine for the
-// modest datasets this phase's tasks pass around and wrong for a large
-// one -- ADR-033's own follow-up list carries "move large
-// InstanceWorkOrder inputs to ADR-012 references" for exactly that. The
-// cap makes the boundary explicit instead of letting a big upstream
-// silently produce a huge queue message.
+// inline into a job payload, for all inputs of a task together. The rows
+// travel inside the WorkOrder (no second fetch for the claimant), which is
+// fine for a modest dataset. An input with more goes to the blob store, and
+// the order has a reference to it: the cap keeps a big upstream from
+// producing a huge queue message.
 const maxInlineTaskInputRows = 10000
 
-// taskWorkOrderInput prepares a task node's input for remote dispatch,
-// or nothing at all when the node declares no input port (a task that
-// consumes nothing must not have rows attached just because an edge
-// happens to feed it).
-func taskWorkOrderInput(ctx context.Context, node models.Node, input *taskInput) ([]string, []common.WireRow, error) {
-	if _, declaresInput := portValueFromInterface(effectiveNodeInterface(node), "inputs", "input"); !declaresInput {
-		return nil, nil, nil
+// addInputs puts the input of each port of a task into its work order. A port
+// that the task does not declare is left out: a task that consumes nothing must
+// not have rows attached just because an edge happens to feed it.
+func (r *Runner) addInputs(ctx context.Context, wo *extensions.InstanceWorkOrder, node models.Node, inputs map[string]*taskInput, fencing int64) error {
+	nodeInterface := effectiveNodeInterface(node)
+	sent := make(map[string]extensions.WorkOrderInput)
+	room := maxInlineTaskInputRows
+	for _, port := range slices.Sorted(maps.Keys(inputs)) {
+		input := inputs[port]
+		if _, declared := portValueFromInterface(nodeInterface, "inputs", port); input == nil || !declared {
+			continue
+		}
+		var one extensions.WorkOrderInput
+		if input.count > int64(room) {
+			var err error
+			if one, err = r.stageTaskInputByReference(ctx, node, port, input, wo.CapabilityAttempt, fencing); err != nil {
+				return err
+			}
+			wo.ControlPlaneURL = controlPlaneURL()
+		} else {
+			ds, err := input.collect(ctx)
+			if err != nil {
+				return err
+			}
+			one = extensions.WorkOrderInput{Columns: ds.Columns, Rows: make([]common.WireRow, len(ds.Rows))}
+			for i, row := range ds.Rows {
+				one.Rows[i] = common.WireRow(row)
+			}
+			room -= len(ds.Rows)
+		}
+		sent[port] = one
 	}
-	if input == nil {
-		return nil, nil, nil
+	if one, ok := sent[defaultInputPort]; ok && len(sent) == 1 { // which every worker knows
+		wo.HasInput, wo.InputColumns, wo.InputRows = true, one.Columns, one.Rows
+		wo.InputRef, wo.InputCapability, wo.InputFormat = one.Ref, one.Capability, one.Format
+	} else if len(sent) > 0 {
+		wo.InputPorts = sent
 	}
-	if input.count > maxInlineTaskInputRows {
-		// Not an error any more: the caller spills it to the blob store
-		// and sends a reference. Reporting "too big to inline" separately
-		// from "broken" is what lets that happen.
-		return nil, nil, errTaskInputTooLargeToInline
-	}
-	ds, err := input.collect(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	rows := make([]common.WireRow, len(ds.Rows))
-	for i, r := range ds.Rows {
-		rows[i] = common.WireRow(r)
-	}
-	return input.columns, rows, nil
+	return nil
 }
 
 // dispatchTaskInstanceRemotely enqueues this task node as a single
@@ -976,59 +985,31 @@ func taskWorkOrderInput(ctx context.Context, node models.Node, input *taskInput)
 //
 // instanceKey is "" for the whole node, or one item's key when the node is
 // mapped; execFencingGen is the generation of that instance's attempt.
-func (r *Runner) dispatchTaskInstanceRemotely(ctx context.Context, node models.Node, digest string, input *taskInput, timeoutSec, attempt int, instanceKey string, execFencingGen int64) (*common.DataSet, error) {
+func (r *Runner) dispatchTaskInstanceRemotely(ctx context.Context, node models.Node, digest string, inputs map[string]*taskInput, timeoutSec, attempt int, instanceKey string, execFencingGen int64) (*common.DataSet, error) {
 	runParams, typedParams := r.taskParameters()
-	inputColumns, inputRows, err := taskWorkOrderInput(ctx, node, input)
-	var stored inputReference
-	if errors.Is(err, errTaskInputTooLargeToInline) {
-		// Too large to ride in the order, so it goes to the blob store
-		// once and the order carries a digest plus a read capability.
-		// Every prerequisite has to be present: with no blob store there
-		// is nowhere to put it, and with no issuer no grant can be
-		// minted -- either way the honest answer is the same named
-		// refusal this replaced, not a silent fallback to a truncated
-		// input.
-		ref, err := r.stageTaskInputByReference(ctx, node, input, attempt, execFencingGen)
-		if err != nil {
-			return nil, err
-		}
-		stored = *ref
-		inputColumns = input.columns
-	} else if err != nil {
-		return nil, err
-	}
-	// A declared artifact or collection output needs somewhere to put its
-	// bytes, and a remote claimant holds no blob store -- so the order
-	// carries a write grant it can present instead.
-	planeURL := stored.planeURL
-	var outputCapability string
-	if taskNeedsOutputBlobStore(node) {
-		var outURL string
-		outputCapability, outURL, err = r.stageTaskOutputCapability(node, instanceKey, attempt, execFencingGen)
-		if err != nil {
-			return nil, err
-		}
-		planeURL = outURL
-	}
-
 	workOrder := &extensions.InstanceWorkOrder{
 		NodeType:           string(models.NodeTypeTask),
 		OrgID:              r.pipe.OrgID,
 		Config:             node.Config,
 		NodeInterface:      node.Interface,
-		HasInput:           input != nil,
-		InputColumns:       inputColumns,
-		InputRows:          inputRows,
-		InputRef:           stored.digest,
-		InputFormat:        stored.format,
-		InputCapability:    stored.capability,
-		OutputCapability:   outputCapability,
-		ControlPlaneURL:    planeURL,
 		CapabilityAttempt:  attempt,
 		CapabilityInstance: instanceKey,
 		RunParams:          runParams,
 		TypedParams:        typedParams,
 		TimeoutSeconds:     timeoutSec,
+	}
+	if err := r.addInputs(ctx, workOrder, node, inputs, execFencingGen); err != nil {
+		return nil, err
+	}
+	// A declared artifact or collection output needs somewhere to put its
+	// bytes, and a remote claimant holds no blob store -- so the order
+	// carries a write grant it can present instead.
+	if taskNeedsOutputBlobStore(node) {
+		var err error
+		workOrder.OutputCapability, workOrder.ControlPlaneURL, err = r.stageTaskOutputCapability(node, instanceKey, attempt, execFencingGen)
+		if err != nil {
+			return nil, err
+		}
 	}
 	output, err := r.dispatchInstanceWorkOrderRemotely(node.ID, attempt, instanceKey, execFencingGen, workOrder, timeoutSec, r.taskJobCapabilities(digest))
 	if err != nil && r.startedOnWorker(node.ID, instanceKey, digest) {
@@ -1121,21 +1102,9 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 	if err != nil {
 		return nil, fmt.Errorf("execute task instance work order: %w", err)
 	}
-	var input *taskInput
-	if wo.InputRef != "" {
-		// The order carries a reference instead of rows. Fetch it through
-		// the capability, which is the only thing that makes the digest
-		// usable -- a claimant holding the digest alone can do nothing
-		// with it.
-		if input, err = inputByReference(wo, runID, nodeID); err != nil {
-			return nil, fmt.Errorf("execute task instance work order: %w", err)
-		}
-	} else if wo.HasInput || len(wo.InputRows) > 0 {
-		rows := make([]common.DataRow, len(wo.InputRows))
-		for i, r := range wo.InputRows {
-			rows[i] = common.DataRow(r)
-		}
-		input = inputInMemory(&common.DataSet{Columns: wo.InputColumns, Rows: rows})
+	inputs, err := workOrderInputs(wo, runID, nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("execute task instance work order: %w", err)
 	}
 	r := logRunner(s, runID, wo)
 	handlers, done := r.taskHandlers(nodeID)
@@ -1147,7 +1116,7 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 		db:    s,
 		orgID: wo.OrgID, runID: runID, nodeID: nodeID, itemKey: wo.CapabilityInstance,
 		digest: digest, config: wo.Config, nodeInterface: wo.NodeInterface,
-		runParams: wo.RunParams, typedParams: wo.TypedParams, inputs: onInput(input),
+		runParams: wo.RunParams, typedParams: wo.TypedParams, inputs: inputs,
 		timeoutSec: wo.TimeoutSeconds, handlers: handlers,
 		blobs: taskOutputStore(artifacts, wo, runID, nodeID),
 	}

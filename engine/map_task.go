@@ -60,7 +60,7 @@ func (r *Runner) runMappedTask(ctx context.Context, node models.Node, edgeInputs
 			var ds *common.DataSet
 			var err error
 			if item.remote {
-				ds, err = r.dispatchTaskInstanceRemotely(ctx, itemNode, digest, input, timeoutSec, item.attempt, item.key, fencing)
+				ds, err = r.dispatchTaskInstanceRemotely(ctx, itemNode, digest, onInput(input), timeoutSec, item.attempt, item.key, fencing)
 			} else {
 				var result nodeExecutionResult
 				result, err = r.runTaskLocally(ctx, itemNode, digest, onInput(input), nil, timeoutSec, item.key)

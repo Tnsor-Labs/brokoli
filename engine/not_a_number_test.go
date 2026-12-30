@@ -323,11 +323,12 @@ func TestATaskWithANaNInItsInput(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, inline, err := taskWorkOrderInput(t.Context(), models.Node{Type: models.NodeTypeTask, Interface: port(map[string]any{"kind": "unknown"})}, inputInMemory(ds))
-		if err != nil {
+		order := &extensions.InstanceWorkOrder{ItemRow: common.WireRow(ds.Rows[1])}
+		task := models.Node{Type: models.NodeTypeTask, Interface: port(map[string]any{"kind": "unknown"})}
+		if err := (&Runner{}).addInputs(t.Context(), order, task, onInput(inputInMemory(ds)), 0); err != nil {
 			t.Fatal(err)
 		}
-		sent, err := json.Marshal(extensions.RunJob{WorkOrder: &extensions.InstanceWorkOrder{InputRows: inline, ItemRow: inline[1]}})
+		sent, err := json.Marshal(extensions.RunJob{WorkOrder: order})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,14 +1,18 @@
 package engine
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
@@ -308,5 +312,79 @@ def run(again=[{"id": "nothing"}], **ports):
 				}
 			})
 		}
+	}
+}
+
+// A worker gets the input of each port too: the rows with the job as long as
+// all of them fit, and a reference for the rest.
+func TestAWorkerGetsEachInputOfATask(t *testing.T) {
+	skipIfNoPython3(t)
+	for name, tc := range map[string]struct {
+		rows  map[string]int // by port
+		refs  []string       // the ports whose rows are too many
+		want  string
+		named bool
+	}{
+		"several":                               {map[string]int{"a": 6000, "b": 6000, "c": 3}, []string{"b"}, "a=6000 b=6000 c=3", true},
+		"only one of them has a step before it": {map[string]int{"b": 2}, nil, "b=2", true},
+		"the one that every worker knows":       {map[string]int{"input": 2}, nil, "input=2", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var ports []string
+			var edges []models.Edge
+			for _, port := range slices.Sorted(maps.Keys(tc.rows)) {
+				ports = append(ports, port)
+				edges = append(edges, models.Edge{From: "from " + port, To: "task", ToPort: port})
+			}
+			task := portTask("task", append(ports, "unfed:optional"), []string{"result"})
+			r := runnerForOneNode(t, task)
+			st := r.store.(*store.SQLiteStore)
+			task.Config = map[string]any{"task_bundle": map[string]any{"format": taskbundlev2.Format, "digest": (&taskTestEngine{s: st}).bundle(t, `
+def run(**ports):
+    return [{"saw": " ".join(name + "=" + str(len(rows)) for name, rows in sorted(ports.items()))}]
+`)}}
+			r.orgID, r.pipe.OrgID, r.pipe.Edges = taskOrg, taskOrg, edges
+			r.artifactStore, r.dataCapIssuer = NewLocalDiskArtifactStore(t.TempDir()), testIssuer(t)
+			serveBlobs(t, r.artifactStore.(BlobStoreProvider).Blobs())
+			var sent extensions.RunJob
+			r.instanceJobQueue = &fakeInstanceJobQueue{attempts: st, artifacts: r.artifactStore,
+				respond: func(job extensions.RunJob) ([]string, []common.DataRow, string) {
+					sent = job
+					ds, err := ExecuteTaskWorkOrderContext(context.Background(), st, job.RunID, job.NodeID, job.WorkOrder)
+					if err != nil {
+						return nil, nil, err.Error()
+					}
+					return ds.Columns, ds.Rows, ""
+				}}
+			outputs := r.newOutputs()
+			for port, n := range tc.rows {
+				outputs.putInline("from "+port, bigInput(n))
+			}
+			if _, err := r.executeNode(task, outputs, slices.Repeat([]edgeResolution{edgeActive}, len(edges)), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			ds, _, err := outputs.Get("task")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fmt.Sprint(ds.Rows[0]["saw"]); got != tc.want {
+				t.Errorf("the task saw %s, want %s", got, tc.want)
+			}
+			if got := slices.Contains(sent.RequiredCapabilities, models.FeatureTaskPortsV1); got != tc.named {
+				t.Errorf("the job needs %q", sent.RequiredCapabilities)
+			}
+			if order := sent.WorkOrder; (order.InputPorts != nil) != tc.named || order.HasInput == tc.named {
+				t.Errorf("the order has the ports %v, and an input: %v", slices.Collect(maps.Keys(order.InputPorts)), order.HasInput)
+			}
+			var refs []string
+			for port, in := range sent.WorkOrder.InputPorts {
+				if in.Ref != "" {
+					refs = append(refs, port)
+				}
+			}
+			if !slices.Equal(refs, tc.refs) {
+				t.Errorf("the rows of %q are stored for the worker, want those of %q", refs, tc.refs)
+			}
+		})
 	}
 }
