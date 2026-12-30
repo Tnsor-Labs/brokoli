@@ -12,7 +12,11 @@ import (
 
 // ColumnProfile holds statistics for a single column.
 type ColumnProfile struct {
-	Name         string   `json:"name"`
+	// Name is the column's name, or "<output>.<column>" for a step that names
+	// its outputs, since two of them can have a column of one name.
+	Name string `json:"name"`
+	// Output is the output that the column is of, for such a step.
+	Output       string   `json:"output,omitempty"`
 	Type         string   `json:"type"`
 	NullCount    int      `json:"null_count"`
 	NullPct      float64  `json:"null_pct"`

@@ -393,7 +393,7 @@ func (a *nodeAttempt) succeed(result nodeExecutionResult, in *nodeInputs, output
 	r, node := a.r, a.node
 	defer func() { a.endSpan(err) }()
 
-	r.saveNodeProfile(node.ID, result.output, result.outputRef)
+	r.saveNodeProfile(node.ID, result)
 	a.countRows(result, in)
 	a.record.Status = models.RunStatusSuccess
 	if !r.dryRun {

@@ -164,8 +164,8 @@ type lineagePipeline struct {
 	// resolved are the pipeline's nodes by ID, with variables resolved: two
 	// pipelines that name one file through different variables share an asset.
 	resolved map[string]models.Node
-	// upstream are the nodes that an edge leads from to the node, by its ID.
-	upstream map[string][]string
+	// incoming are the edges that lead to a node, by its ID.
+	incoming map[string][]models.Edge
 	// ids are the IDs that the nodes have in the graph. A node that names no
 	// asset, such as a source_file without a path, has none.
 	ids map[string]string
@@ -174,13 +174,13 @@ type lineagePipeline struct {
 func resolveForLineage(p *models.Pipeline) *lineagePipeline {
 	vars := NewVariableContext(p.Params, "lineage", time.Now())
 	lp := &lineagePipeline{Pipeline: p, resolved: make(map[string]models.Node, len(p.Nodes)),
-		upstream: make(map[string][]string, len(p.Nodes)), ids: make(map[string]string, len(p.Nodes))}
+		incoming: make(map[string][]models.Edge, len(p.Nodes)), ids: make(map[string]string, len(p.Nodes))}
 	for _, n := range p.Nodes {
 		n.Config = vars.ResolveConfig(n.Config)
 		lp.resolved[n.ID] = n
 	}
 	for _, e := range p.Edges {
-		lp.upstream[e.To] = append(lp.upstream[e.To], e.From)
+		lp.incoming[e.To] = append(lp.incoming[e.To], e)
 	}
 	return lp
 }
@@ -267,9 +267,18 @@ func (g *lineageBuilder) keep(node LineageNode) {
 func (g *lineageBuilder) addColumns(p *lineagePipeline, nodeID string) {
 	to := p.ids[nodeID]
 	req := ColumnLineageRequest{Node: p.resolved[nodeID]}
-	for _, from := range p.upstream[nodeID] {
-		if id := p.ids[from]; id != "" {
-			req.Inputs = append(req.Inputs, NodeInput{Node: id, Columns: observedColumns(g.profiles, p.ID, from)})
+	// Two inputs can be two outputs of one step, so an input goes by the
+	// outputKey of its step's ID. The columns of a step that names its outputs
+	// are known by both names.
+	prefixes := make(map[string]string)
+	for _, e := range p.incoming[nodeID] {
+		if id := p.ids[e.From]; id != "" {
+			port, _ := edgePorts(e)
+			input := outputKey(id, port)
+			if namedOutputs(p.resolved[e.From]) != nil {
+				prefixes[input] = port + "."
+			}
+			req.Inputs = append(req.Inputs, NodeInput{Node: input, Columns: observedColumns(g.profiles, p.ID, e.From, port)})
 		}
 	}
 	decl := ColumnLineageFor(req)
@@ -289,13 +298,14 @@ func (g *lineageBuilder) addColumns(p *lineagePipeline, nodeID string) {
 	attestedFrom, attestedRun := unchangedInput(g.profiles, p.ID, nodeID, p.ids)
 	for _, d := range decl.Derivations {
 		for _, src := range d.From {
-			edge := LineageColumnEdge{From: src.Node, FromColumn: src.Column, To: to, ToColumn: d.Output,
+			from, _ := splitOutputKey(src.Node)
+			edge := LineageColumnEdge{From: from, FromColumn: prefixes[src.Node] + src.Column, To: to, ToColumn: d.Output,
 				Evidence: d.Evidence, MappingReason: d.Rule}
 			if attestedFrom != "" && src.Node == attestedFrom && src.Column == d.Output {
 				edge.Evidence = EvidenceAttested
 				edge.MappingReason = d.Rule + "; run " + attestedRun + " stored identical bytes in and out"
 			}
-			g.columns[lineageColumns{src.Node, src.Column, to, d.Output}] = edge
+			g.columns[lineageColumns{edge.From, edge.FromColumn, to, d.Output}] = edge
 		}
 	}
 }
@@ -360,8 +370,8 @@ func metadataFromProfile(datasetID string, profile LineageProfile) *LineageMetad
 	return metadata
 }
 
-// observedColumns returns the column names last observed on a node's
-// output, or nothing when the pipeline has never run.
+// observedColumns returns the column names last observed on an output of a
+// node, or nothing when the pipeline has never run.
 //
 // A source's columns are not in the pipeline definition: a CSV's header
 // is a fact about the file, not about the DAG. So the declared mapping
@@ -369,19 +379,24 @@ func metadataFromProfile(datasetID string, profile LineageProfile) *LineageMetad
 // execution. A pipeline that has never run still has a lineage graph;
 // it just has no column edges to draw yet, which is the honest answer
 // rather than a guess at what the file might contain.
-func observedColumns(profiles map[string]LineageProfile, pipelineID, nodeID string) []string {
+func observedColumns(profiles map[string]LineageProfile, pipelineID, nodeID, port string) []string {
 	profile, ok := profiles[profileKey(pipelineID, nodeID)]
 	if !ok || profile.Profile == nil {
 		return nil
 	}
 	out := make([]string, 0, len(profile.Profile.Columns))
 	for _, c := range profile.Profile.Columns {
-		out = append(out, c.Name)
+		switch c.Output {
+		case "":
+			out = append(out, c.Name)
+		case port:
+			out = append(out, strings.TrimPrefix(c.Name, port+"."))
+		}
 	}
 	return out
 }
 
-// unchangedInput reports the lineage ID of a node's input when the run
+// unchangedInput reports a node's input, by the outputKey of its lineage ID, when the run
 // its profile came from proves the node changed nothing: exactly one
 // input, and that input and the output both stored with the same digest.
 //
@@ -402,7 +417,7 @@ func unchangedInput(profiles map[string]LineageProfile, pipelineID, nodeID strin
 	if in.Digest == "" || rec.Output.Digest == "" || in.Digest != rec.Output.Digest {
 		return "", ""
 	}
-	return lineageID[in.Node], rec.RunID
+	return outputKey(lineageID[in.Node], cmp.Or(in.Port, defaultOutputPort)), rec.RunID
 }
 
 // --- Asset extraction helpers ---
@@ -480,7 +495,8 @@ func (p *lineagePipeline) sinkTable(sink models.Node) string {
 func (p *lineagePipeline) upstreamTable(nodeID string) string {
 	seen := map[string]bool{nodeID: true}
 	for queue := []string{nodeID}; len(queue) > 0; queue = queue[1:] {
-		for _, from := range p.upstream[queue[0]] {
+		for _, e := range p.incoming[queue[0]] {
+			from := e.From
 			if seen[from] {
 				continue
 			}

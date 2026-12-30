@@ -58,8 +58,9 @@ func (s sqlStore) SaveNodeProvenance(p *models.NodeProvenance) error {
 	facts, err := json.Marshal(struct {
 		Inputs    []models.DatasetFact   `json:"inputs,omitempty"`
 		Output    *models.DatasetFact    `json:"output,omitempty"`
+		Outputs   []models.DatasetFact   `json:"outputs,omitempty"`
 		Relations []models.BuiltRelation `json:"relations,omitempty"`
-	}{p.Inputs, p.Output, p.Relations})
+	}{p.Inputs, p.Output, p.Outputs, p.Relations})
 	if err != nil {
 		return fmt.Errorf("save provenance %s/%s: %w", p.RunID, p.NodeID, err)
 	}
@@ -151,10 +152,11 @@ func (s sqlStore) provenance(condition string, args ...any) ([]models.NodeProven
 		var decoded struct {
 			Inputs    []models.DatasetFact   `json:"inputs"`
 			Output    *models.DatasetFact    `json:"output"`
+			Outputs   []models.DatasetFact   `json:"outputs"`
 			Relations []models.BuiltRelation `json:"relations"`
 		}
 		if json.Unmarshal([]byte(facts), &decoded) == nil {
-			rec.Inputs, rec.Output, rec.Relations = decoded.Inputs, decoded.Output, decoded.Relations
+			rec.Inputs, rec.Output, rec.Outputs, rec.Relations = decoded.Inputs, decoded.Output, decoded.Outputs, decoded.Relations
 			out = append(out, rec)
 		}
 		return nil
