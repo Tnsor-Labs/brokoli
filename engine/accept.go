@@ -11,45 +11,41 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 )
 
-// AcceptRun records a run of pipe that the caller then hands to whatever
-// executes it. It is for a host that places runs itself; the engine's own ways
-// to start a run do the same.
+// AcceptRun records a run of a pipeline without executing it. It is for a host
+// that places runs itself, and does all that the engine does before a run of
+// its own: a draft, an invalid pipeline and parameters it does not declare are
+// refused, and then no run exists.
 //
-// ahead says that the run may go now. It is recorded with the status, start
-// and version it came with. Otherwise run.Status says what became of it:
-// blocked, by a dependency or because it may not overlap another run, or
-// waiting for its turn. The scheduler wakes a waiting run, through WakeHandoff.
-//
-// The organization of the run is that of the pipeline.
-func (e *Engine) AcceptRun(pipe *models.Pipeline, run *models.Run, by *models.RunAttribution) (ahead bool, err error) {
-	if pipe.Draft {
-		return false, ErrPipelineIsDraft
+// The status of the run says what to do with it. A pending one may go now. A
+// blocked one does not run, because of a dependency or because it may not
+// overlap another run. A waiting one has its turn later: the scheduler wakes it
+// then and offers it to WakeHandoff.
+func (e *Engine) AcceptRun(pipelineID string, opts RunOptions) (*models.Run, error) {
+	ready, err := e.loadRunnable(pipelineID, opts.TypedParams)
+	if err != nil {
+		return nil, err
 	}
-	if run.ID == "" {
-		run.ID = common.NewID()
+	pipe, run := ready.pipe, ready.runner(e, opts).newRun(time.Now().UTC())
+	if blocked, err := e.blockedByDependency(pipe, run, opts.TriggeredBy); err != nil || blocked {
+		return run, err
 	}
-	run.PipelineID, run.OrgID = pipe.ID, pipe.OrgID
-	if blocked, err := e.blockedByDependency(pipe, run, by); err != nil || blocked {
-		return false, err
-	}
+	run.Status, run.TraceID = models.RunStatusPending, "" // whoever executes it has a trace
 	takes, err := e.takesTurns(pipe, run.ParentRunID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if takes {
-		held, err := e.recordInTurn(pipe, run, by)
-		if err != nil || held {
-			return false, err
+		if held, err := e.recordInTurn(pipe, run, opts.TriggeredBy); err != nil || held {
+			return run, err
 		}
 	} else if err := e.store.CreateRun(run); err != nil {
-		return false, fmt.Errorf("create run: %w", err)
+		return nil, fmt.Errorf("create run: %w", err)
 	}
-	recordRunAttribution(e.store, run.ID, by)
-	return true, nil
+	recordRunAttribution(e.store, run.ID, opts.TriggeredBy)
+	return run, nil
 }
 
 // recordInTurn records a run of a pipeline whose runs take turns. Until it is

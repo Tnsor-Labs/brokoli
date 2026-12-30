@@ -45,52 +45,71 @@ func TestTheRunsOfOneTenantDoNotHoldUpAnother(t *testing.T) {
 // A host that places runs itself goes through the same door.
 func TestAHostAcceptsARunLikeTheEngineDoes(t *testing.T) {
 	onEachStore(t, func(t *testing.T, s store.Store) {
-		by := &models.RunAttribution{Kind: models.RunTriggerKindUser, UserName: "Ana"}
+		inA := func(p *models.Pipeline) { p.OrgID = "a" }
 		for _, c := range []struct {
 			overlap string
 			change  func(*models.Pipeline)
-			first   bool
+			busy    bool
 			want    models.RunStatus
 		}{
-			{models.OverlapAllow, nil, true, models.RunStatusPending},
-			{models.OverlapSkip, nil, false, models.RunStatusPending},
-			{models.OverlapSkip, nil, true, models.RunStatusBlocked},
-			{models.OverlapWait, nil, true, models.RunStatusWaiting},
-			{models.OverlapWait, func(p *models.Pipeline) { p.DependsOn = []string{"none"} }, false, models.RunStatusBlocked},
+			{models.OverlapAllow, inA, true, models.RunStatusPending},
+			{models.OverlapSkip, inA, false, models.RunStatusPending},
+			{models.OverlapSkip, inA, true, models.RunStatusBlocked},
+			{models.OverlapWait, inA, true, models.RunStatusWaiting},
+			{models.OverlapWait, func(p *models.Pipeline) { p.OrgID, p.DependsOn = "a", []string{"none"} }, false, models.RunStatusBlocked},
 		} {
-			x := newTurns(t, s, c.overlap, func(p *models.Pipeline) {
-				p.OrgID = "a"
-				if c.change != nil {
-					c.change(p)
-				}
-			})
-			if c.first {
+			x := newTurns(t, s, c.overlap, c.change)
+			if c.busy {
 				x.start(RunOptions{})
 			}
-			pipe, err := s.GetPipeline(x.id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			now := time.Now().UTC()
-			// A caller that is wrong about whose run it is.
-			run := &models.Run{PipelineID: "another", OrgID: "b", Status: models.RunStatusPending, StartedAt: &now, PipelineVersion: 3}
-			ahead, err := x.e.AcceptRun(pipe, run, by)
+			run, err := x.e.AcceptRun(x.id, RunOptions{
+				Params: map[string]string{"day": "1"}, TriggeredBy: &models.RunAttribution{Kind: models.RunTriggerKindUser, UserName: "Ana"},
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			stored := x.read(run.ID)
-			if ahead != (c.want == models.RunStatusPending) || run.Status != c.want || stored.Status != c.want {
-				t.Errorf("%+v: ahead %v, %s, stored as %s", c, ahead, run.Status, stored.Status)
+			if run.Status != c.want || stored.Status != c.want {
+				t.Errorf("%s, busy %v: %s, stored as %s", c.overlap, c.busy, run.Status, stored.Status)
 			}
-			if stored.PipelineID != x.id || stored.OrgID != "a" || stored.PipelineVersion != 3 {
-				t.Errorf("%+v: stored as %+v", c, stored)
+			if stored.PipelineID != x.id || stored.OrgID != "a" || stored.PipelineVersion < 1 || stored.Params["day"] != "1" {
+				t.Errorf("%s, busy %v: stored as %+v", c.overlap, c.busy, stored)
 			}
 			if who, err := s.GetRunAttribution([]string{run.ID}); err != nil || who[run.ID].UserName != "Ana" {
-				t.Errorf("%+v: started by %+v, %v", c, who[run.ID], err)
+				t.Errorf("%s, busy %v: started by %+v, %v", c.overlap, c.busy, who[run.ID], err)
 			}
 		}
-		if _, err := newTurns(t, s, "").e.AcceptRun(&models.Pipeline{Draft: true}, &models.Run{}, nil); !errors.Is(err, ErrPipelineIsDraft) {
-			t.Errorf("a draft: %v", err)
+	})
+}
+
+func TestAHostIsRefusedWhatTheEngineRefuses(t *testing.T) {
+	onEachStore(t, func(t *testing.T, s store.Store) {
+		day := map[string]any{"day": map[string]any{"type": map[string]any{"kind": "string"}}}
+		for name, c := range map[string]struct {
+			change func(*models.Pipeline)
+			opts   RunOptions
+			want   func(error) bool
+		}{
+			"a draft": {func(p *models.Pipeline) { p.Draft = true }, RunOptions{}, func(err error) bool { return errors.Is(err, ErrPipelineIsDraft) }},
+			"an invalid pipeline": {func(p *models.Pipeline) { p.Nodes[0].Type = "nothing" }, RunOptions{}, func(err error) bool {
+				_, ok := errors.AsType[*ValidationError](err)
+				return ok
+			}},
+			"a parameter of another type": {func(p *models.Pipeline) { p.Parameters = day }, RunOptions{TypedParams: map[string]any{"day": 1.0}},
+				func(err error) bool { return errors.Is(err, ErrParameterResolution) }},
+		} {
+			x := newTurns(t, s, "", c.change)
+			if run, err := x.e.AcceptRun(x.id, c.opts); !c.want(err) {
+				t.Errorf("%s: %+v, %v", name, run, err)
+			}
+			if n := len(x.runs()); n != 0 {
+				t.Errorf("%s: %d runs", name, n)
+			}
+		}
+		x := newTurns(t, s, "", func(p *models.Pipeline) { p.Parameters = day })
+		run, err := x.e.AcceptRun(x.id, RunOptions{TypedParams: map[string]any{"day": "monday"}})
+		if err != nil || x.read(run.ID).Parameters["day"] != "monday" {
+			t.Errorf("%+v, %v", run, err)
 		}
 	})
 }

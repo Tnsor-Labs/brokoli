@@ -400,7 +400,7 @@ func TestARunIsNotHeldUpByTheRunThatCallsIt(t *testing.T) {
 
 func TestABackfillWaitsForItsOwnRuns(t *testing.T) {
 	old := waitWatchInterval
-	waitWatchInterval = time.Millisecond
+	waitWatchInterval = 10 * time.Millisecond
 	t.Cleanup(func() { waitWatchInterval = old })
 	onEachStore(t, func(t *testing.T, s store.Store) {
 		x := newTurns(t, s, models.OverlapSkip)
@@ -409,6 +409,7 @@ func TestABackfillWaitsForItsOwnRuns(t *testing.T) {
 		if _, err := x.e.Backfill(x.id, BackfillRequest{Start: start, End: start.Add(3 * time.Hour), Force: true}); err != nil {
 			t.Fatal(err)
 		}
+		soon(t, "the first slice waits", func() bool { return len(x.runs()) == 2 })
 		time.Sleep(50 * time.Millisecond)
 		if n := len(x.runs()); n != 2 {
 			t.Errorf("%d runs while the first slice waits, want 2", n)
