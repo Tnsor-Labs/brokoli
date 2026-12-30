@@ -2,12 +2,17 @@ package engine
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
@@ -198,5 +203,45 @@ func TestRedispatchedRunIsClaimableAndCancellable(t *testing.T) {
 	}
 	if cancelled {
 		t.Fatal("pending-cancel CAS succeeded on an already-claimed run — exactly-one-winner violated")
+	}
+}
+
+// failingEnqueue is a queue whose Enqueue gives err.
+type failingEnqueue struct {
+	*idempotentFakeQueue
+	err error
+}
+
+func (q failingEnqueue) Enqueue(extensions.RunJob) error { return q.err }
+
+// A run that waits for longer than the grace is made into a job again, which
+// differs from the queued one in its time. Every sweep of every server wrote a
+// warning for every such run.
+func TestRedispatchPendingOnce_WarnsOnlyOfRealFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		warn bool
+	}{
+		{"the queue has the run", fmt.Errorf("%w: run-waiting", extensions.ErrJobConflict), false},
+		{"the queue is gone", errors.New("connection refused"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, s := newExecCtxTestEngine(t)
+			seedCancelTestPipeline(t, s, "p-waiting")
+			eng.JobQueue = failingEnqueue{newIdempotentFakeQueue(), tc.err}
+			seedPendingWithOutbox(t, s, "p-waiting", "run-waiting", 10*time.Minute, nil)
+			log, old := &serverLog{}, common.SLog()
+			common.SetStructuredLogger(slog.New(slog.NewTextHandler(log, nil)))
+			t.Cleanup(func() { common.SetStructuredLogger(old) })
+
+			n, err := eng.redispatchPendingOnce(2 * time.Minute)
+			if err != nil || n != 0 {
+				t.Fatalf("redispatched %d runs, error %v; want none", n, err)
+			}
+			if got := strings.Contains(log.String(), "level=WARN"); got != tc.warn {
+				t.Errorf("warned = %v, want %v: %s", got, tc.warn, log)
+			}
+		})
 	}
 }
