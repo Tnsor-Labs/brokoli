@@ -44,6 +44,9 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A step says which rows it does not get.** Two edges into a step that reads one input, such as code, a task or a sink, gave it the
+  rows of the first, and the run succeeded without a word about the others. The log of the step now has a warning with the name
+  and the number of rows. _hc12r_
 - **Signing in while the database fails.** The server answered `invalid credentials` when it could not read the user, logged nothing,
   and counted it as a wrong password, so that five tries locked the account. When it could not count the wrong passwords, it said that
   the account was locked for 15 minutes. It answers 503 in both cases, logs the error, and counts nothing. _hc12r_

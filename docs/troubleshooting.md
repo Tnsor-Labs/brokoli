@@ -38,6 +38,13 @@ Start with the first error in the run output, not the final summary. The run pag
 
 Check the mapping and transformation nodes before blaming the destination. Note the source column types, the destination column types and one example row with private values removed. A small sample often shows whether the problem is a type conversion, a null value or a renamed field.
 
+**Rows are missing after a step with two steps before it.** Most steps read the rows of one step, the first whose edge leads to them. Only a
+union and a join read more. When a step does not get the rows of another one, its log says so:
+
+```
+This step reads one input, the rows of "orders". It does not get the 1200 rows of "refunds": a union or a join before it would combine them
+```
+
 ## Still stuck?
 
 Search existing issues first. If you open a new issue, include your operating system, the Brokoli version from `brokoli --version`, the command you ran, the smallest pipeline that shows the problem and the full error message. Remove credentials, tokens and private data before sharing.
