@@ -149,6 +149,18 @@ func TestARunDoesNotOverlapAnotherOne(t *testing.T) {
 			run, err := x.e.RunPipelineOpts(x.id, RunOptions{Trigger: models.RunTriggerScheduled, DataIntervalStart: &t0, DataIntervalEnd: &t1})
 			return run.ID, err
 		}, models.RunStatusBlocked, models.RunStatusWaiting},
+		"a tick that is not to be missed": {func(x *turns) (string, error) {
+			pipe, err := x.s.GetPipeline(x.id)
+			if err != nil {
+				return "", err
+			}
+			pipe.Catchup = true
+			if err := x.s.UpdatePipeline(pipe); err != nil {
+				return "", err
+			}
+			run, err := x.e.RunPipelineOpts(x.id, RunOptions{Trigger: models.RunTriggerScheduled, DataIntervalStart: &t0, DataIntervalEnd: &t1})
+			return run.ID, err
+		}, models.RunStatusWaiting, models.RunStatusWaiting},
 		"a run from the API": {func(x *turns) (string, error) { return x.e.RunPipelineAsync(x.id) }, models.RunStatusBlocked, models.RunStatusWaiting},
 		"a run for a worker": {func(x *turns) (string, error) {
 			x.e.JobQueue = &recordingJobQueue{}
