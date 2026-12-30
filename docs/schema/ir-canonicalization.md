@@ -125,7 +125,9 @@ IR) must also agree on the emitted key sets, not just the rendering:
 - Top level, only when set: `schedule_timezone`, `catchup: true`, `overlap`,
   `sla_deadline` + `sla_timezone` (defaulting the timezone to `"UTC"`),
   `hooks`, `webhook_token: ""`.
-- Edges: `{"from", "to"}` plus `condition` only on branch edges.
+- Edges: `{"from", "to"}` plus `condition` only on branch edges, and
+  `from_port` / `to_port` only for an output or input of a `task` node that
+  has another name than `result` / `input`.
 - Nodes: `{"id", "type", "name", "config", "capabilities"}`;
   `position` may be emitted (the reference does) since normalization
   strips it.

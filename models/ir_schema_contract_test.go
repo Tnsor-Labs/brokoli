@@ -108,7 +108,7 @@ func fullyPopulatedPipeline() *models.Pipeline {
 			{ID: "no", Type: models.NodeTypeNotify, Name: "No", Config: map[string]any{}},
 		},
 		Edges: []models.Edge{
-			{From: "src", To: "gate"},
+			{From: "src", To: "gate", FromPort: "result", ToPort: "input"},
 			{From: "gate", To: "yes", Condition: &tr},
 			{From: "gate", To: "no", Condition: &fa},
 		},
@@ -219,6 +219,9 @@ func TestSchemaRejectsContractViolations(t *testing.T) {
 		{"string edge condition", func(m map[string]any) {
 			m["edges"].([]any)[1].(map[string]any)["condition"] = "true"
 		}},
+		{"a port that is no name", func(m map[string]any) {
+			m["edges"].([]any)[0].(map[string]any)["from_port"] = "not a name"
+		}},
 		{"node missing id", func(m map[string]any) {
 			delete(m["nodes"].([]any)[0].(map[string]any), "id")
 		}},
@@ -256,55 +259,30 @@ func TestSchemaRejectsContractViolations(t *testing.T) {
 // drift produces an error naming the exact property instead of a generic
 // additionalProperties failure.
 func TestSchemaAndModelDeclareTheSameFields(t *testing.T) {
-	schemaProps := topLevelSchemaProperties(t)
-
-	modelProps := map[string]bool{}
-	pt := reflect.TypeFor[models.Pipeline]()
-	for field := range pt.Fields() {
-		tag := field.Tag.Get("json")
-		name, _, _ := strings.Cut(tag, ",")
-		if name != "" && name != "-" {
-			modelProps[name] = true
+	for _, tc := range []struct {
+		model  reflect.Type
+		schema map[string]bool
+	}{
+		{reflect.TypeFor[models.Pipeline](), topLevelSchemaProperties(t)},
+		{reflect.TypeFor[models.Node](), defSchemaProperties(t, "node")},
+		{reflect.TypeFor[models.Edge](), defSchemaProperties(t, "edge")},
+	} {
+		fields := map[string]bool{}
+		for field := range tc.model.Fields() {
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name != "" && name != "-" {
+				fields[name] = true
+			}
 		}
-	}
-
-	for name := range modelProps {
-		if !schemaProps[name] {
-			t.Errorf("models.Pipeline field %q is missing from the canonical schema -- update docs/schema/pipeline-ir-2.3.json in the same change", name)
+		for name := range fields {
+			if !tc.schema[name] {
+				t.Errorf("field %q of %v is missing from the canonical schema -- update docs/schema/pipeline-ir-2.3.json in the same change", name, tc.model)
+			}
 		}
-	}
-	for name := range schemaProps {
-		if !modelProps[name] {
-			t.Errorf("schema property %q has no models.Pipeline field -- the schema documents a contract the server no longer honors", name)
-		}
-	}
-}
-
-// TestSchemaAndModelDeclareTheSameNodeFields is
-// TestSchemaAndModelDeclareTheSameFields's counterpart for models.Node
-// against $defs.node.properties -- added alongside the ADR-032 'interface'
-// field (issue #439 step 2) since no such sweep existed for Node before.
-func TestSchemaAndModelDeclareTheSameNodeFields(t *testing.T) {
-	schemaProps := defSchemaProperties(t, "node")
-
-	modelProps := map[string]bool{}
-	nt := reflect.TypeFor[models.Node]()
-	for field := range nt.Fields() {
-		tag := field.Tag.Get("json")
-		name, _, _ := strings.Cut(tag, ",")
-		if name != "" && name != "-" {
-			modelProps[name] = true
-		}
-	}
-
-	for name := range modelProps {
-		if !schemaProps[name] {
-			t.Errorf("models.Node field %q is missing from the canonical schema -- update docs/schema/pipeline-ir-2.3.json's $defs.node in the same change", name)
-		}
-	}
-	for name := range schemaProps {
-		if !modelProps[name] {
-			t.Errorf("schema $defs.node property %q has no models.Node field -- the schema documents a contract the server no longer honors", name)
+		for name := range tc.schema {
+			if !fields[name] {
+				t.Errorf("schema property %q has no field in %v -- the schema documents a contract the server no longer honors", name, tc.model)
+			}
 		}
 	}
 }
