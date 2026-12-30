@@ -27,11 +27,22 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 )
 
-// serveBlobs is the part of a server that gives a worker its input.
+// serveBlobs is the part of a server that gives a worker its input, and takes
+// the files that it returns.
 func serveBlobs(t *testing.T, blobs artifact.Store) {
 	t.Helper()
 	plane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		runID, _, _ := strings.Cut(strings.SplitN(req.URL.Path, "/runs/", 2)[1], "/")
+		if req.Method == http.MethodPost {
+			ref, err := blobs.Put(req.Context(), runID, req.Body, artifact.PutOptions{MediaType: req.Header.Get("Content-Type")})
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"object_id": ref.URI, "checksum": ref.Checksum, "size_bytes": ref.SizeBytes, "media_type": ref.MediaType})
+			return
+		}
 		ref, err := blobs.(artifact.DigestResolver).ResolveDigest(runID, path.Base(req.URL.Path))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)

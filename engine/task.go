@@ -840,10 +840,11 @@ func (r *Runner) runTask(ctx context.Context, node models.Node, inputs map[strin
 	// own, which is what a worker reports to.
 	scope := itemScope(ctx)
 	if _, ok := r.store.(store.ExecutionAttemptStore); ok && r.instanceJobQueue != nil && scope == "" {
-		if namedOutputs(node) != nil {
-			return nodeExecutionResult{}, fmt.Errorf("task %s names its outputs, and a worker returns only one result", node.Name)
+		sent, err := r.dispatchTaskInstanceRemotely(ctx, node, digest, inputs, timeoutSec, attempt, "", execFencingGen)
+		if err != nil {
+			return nodeExecutionResult{output: sent}, err
 		}
-		return outputExecutionResult(r.dispatchTaskInstanceRemotely(ctx, node, digest, inputs, timeoutSec, attempt, "", execFencingGen))
+		return unpackOutputs(node, sent)
 	}
 	return r.runTaskLocally(ctx, node, digest, inputs, outputs, timeoutSec, scope)
 }
@@ -1144,7 +1145,12 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 	if err != nil {
 		return result.output, err
 	}
-	return result.onlyOutput()
+	return packOutputs(workOrderTask(wo), result)
+}
+
+// workOrderTask is the step that a work order runs, as far as its ports go.
+func workOrderTask(wo *extensions.InstanceWorkOrder) models.Node {
+	return models.Node{Type: models.NodeType(wo.NodeType), Interface: wo.NodeInterface}
 }
 
 // taskOutputPort is one entry of a task-result-v1 candidate's outputs,

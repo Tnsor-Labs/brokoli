@@ -90,7 +90,7 @@ func (r *Runner) dispatchWorkOrder(queue extensions.JobQueue, nodeID string, nod
 	if workOrder.Config[inputAsKey] == inputAsTable { // which not every start of a run looks for
 		needs = appendUniqueCapabilities(needs, []string{models.FeatureTaskTables})
 	}
-	if workOrder.InputPorts != nil {
+	if workOrder.InputPorts != nil || namedOutputs(workOrderTask(workOrder)) != nil {
 		needs = appendUniqueCapabilities(needs, []string{models.FeatureTaskPortsV1})
 	}
 	idempotencyKey := fmt.Sprintf("%s:%s:%s:%d", r.run.ID, nodeID, instanceKey, nodeAttempt)
