@@ -1025,6 +1025,7 @@ func (r *Runner) dispatchTaskInstanceRemotely(ctx context.Context, node models.N
 		OrgID:              r.pipe.OrgID,
 		Config:             node.Config,
 		NodeInterface:      node.Interface,
+		HasInput:           input != nil,
 		InputColumns:       inputColumns,
 		InputRows:          inputRows,
 		InputRef:           stored.digest,
@@ -1138,7 +1139,7 @@ func ExecuteTaskWorkOrderWithArtifacts(ctx context.Context, s store.Store, artif
 		if input, err = inputByReference(wo, runID, nodeID); err != nil {
 			return nil, fmt.Errorf("execute task instance work order: %w", err)
 		}
-	} else if len(wo.InputRows) > 0 {
+	} else if wo.HasInput || len(wo.InputRows) > 0 {
 		rows := make([]common.DataRow, len(wo.InputRows))
 		for i, r := range wo.InputRows {
 			rows[i] = common.DataRow(r)

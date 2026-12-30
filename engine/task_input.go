@@ -97,31 +97,32 @@ func (in *taskInput) collect(ctx context.Context) (*common.DataSet, error) {
 }
 
 // encode writes the rows as NDJSON, which every harness reads, once contract
-// has accepted them, and returns how many there were. A cell of bytes has the
-// form a task's contract gives it, {"$bptd":"bytes",...} (ADR-032 section 4),
-// and a NaN or an infinity is its text, as in every other place.
-// encodeNDJSON would mark an empty dataset in a way that no harness knows.
-func (in *taskInput) encode(ctx context.Context, w io.Writer, contract *rowContract) (n int64, err error) {
+// has accepted them. A cell of bytes has the form a task's contract gives it,
+// {"$bptd":"bytes",...} (ADR-032 section 4), and a NaN or an infinity is its
+// text, as in every other place. encodeNDJSON would mark an empty dataset in a
+// way that no harness knows.
+func (in *taskInput) encode(ctx context.Context, w io.Writer, contract *rowContract) error {
 	buf := bufio.NewWriterSize(w, encodeBufferSize)
 	enc := json.NewEncoder(buf)
 	enc.SetEscapeHTML(false)
+	var n int64
 	for row, err := range in.rows(ctx) {
 		if err != nil {
-			return n, fmt.Errorf("read task input: %w", err)
+			return fmt.Errorf("read task input: %w", err)
 		}
 		if err := contract.check(n, row); err != nil {
-			return n, err
+			return err
 		}
 		row, _ = common.TagBytes(row)
 		if err := common.WriteJSON(row, enc.Encode); err != nil { // Encode writes its own newline
-			return n, fmt.Errorf("write task input: row %d: %w", n, err)
+			return fmt.Errorf("write task input: row %d: %w", n, err)
 		}
 		n++
 	}
 	if err := buf.Flush(); err != nil {
-		return n, fmt.Errorf("write task input: %w", err)
+		return fmt.Errorf("write task input: %w", err)
 	}
-	return n, nil
+	return nil
 }
 
 // inputDatasetFilename is the file with a task's input. The worker writes it
@@ -129,8 +130,11 @@ func (in *taskInput) encode(ctx context.Context, w io.Writer, contract *rowContr
 const inputDatasetFilename = "input.ndjson"
 
 // stage writes the input into dir and returns the path of the file, or "" if
-// there are no rows. The rows are checked against the port they go to on the
+// there is no input. The rows are checked against the port they go to on the
 // way, so an error means that the task must not start.
+//
+// Without rows the file is empty: the task has to get an input without rows,
+// and not be called as if no step came before it.
 //
 // The codec is the one that outputs are read in (ADR-033 section 8's
 // baseline): what one task writes, another reads. NDJSON does not say the order
@@ -145,8 +149,7 @@ func (in *taskInput) stage(ctx context.Context, dir string, port taskinterface.P
 		return "", fmt.Errorf("write task input: %w", err)
 	}
 	contract := newRowContract(port, in.count, taskinterface.DirectionInput, "input", ErrTaskInputContractViolation)
-	n, err := in.encode(ctx, f, contract)
-	if err = errors.Join(err, f.Close()); err != nil || n == 0 {
+	if err = errors.Join(in.encode(ctx, f, contract), f.Close()); err != nil {
 		return "", err
 	}
 	return path, nil

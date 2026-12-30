@@ -316,7 +316,7 @@ func TestATaskWithANaNInItsInput(t *testing.T) {
 
 	t.Run("on a worker", func(t *testing.T) {
 		var staged bytes.Buffer
-		if _, err := inputInMemory(ds).encode(t.Context(), &staged, nil); err != nil {
+		if err := inputInMemory(ds).encode(t.Context(), &staged, nil); err != nil {
 			t.Fatal(err)
 		}
 		byReference, err := decodeNDJSONRows(&staged)

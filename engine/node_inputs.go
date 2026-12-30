@@ -151,7 +151,12 @@ func (in *nodeInputs) canStream(t models.NodeType) bool {
 	}
 }
 
+// forTask is the input of a task, or nil if no step feeds it: the parameter
+// of the task then has its default. A step without rows does feed it.
 func (in *nodeInputs) forTask(outputs *nodeOutputs) *taskInput {
+	if in.active == 0 && len(in.all) == 0 {
+		return nil
+	}
 	if in.ref != nil {
 		return inputInStore(outputs, in.ref)
 	}

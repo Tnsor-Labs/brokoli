@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -182,7 +183,7 @@ def run(input):
 
 // The rows of an input in the store share their memory from one batch to the
 // next, so whoever keeps them must have rows of its own. An input with no rows
-// makes no file, and one that is given up is no input at all.
+// is an empty file, and one that is given up is no input at all.
 func TestAnInputInTheStore(t *testing.T) {
 	outputs := newNodeOutputs(newSQLArtifactTestStore(t).Blobs(), "run", 1)
 	put := func(n int) *taskInput {
@@ -207,11 +208,15 @@ func TestAnInputInTheStore(t *testing.T) {
 		}
 	}
 	for name, input := range map[string]*taskInput{
-		"in the store": put(0), "in memory": inputInMemory(&common.DataSet{Columns: []string{"id"}}), "none": nil,
+		"in the store": put(0), "in memory": inputInMemory(&common.DataSet{Columns: []string{"id"}}),
 	} {
-		if path, err := input.stage(t.Context(), t.TempDir(), taskinterface.PortValue{}); path != "" || err != nil {
-			t.Errorf("no rows, %s: staged %q, %v", name, path, err)
+		path, err := input.stage(t.Context(), t.TempDir(), taskinterface.PortValue{})
+		if content, readErr := os.ReadFile(path); err != nil || readErr != nil || len(content) != 0 {
+			t.Errorf("no rows, %s: staged %q, %v, %v", name, content, err, readErr)
 		}
+	}
+	if path, err := (*taskInput)(nil).stage(t.Context(), t.TempDir(), taskinterface.PortValue{}); path != "" || err != nil {
+		t.Errorf("no input: staged %q, %v", path, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -269,5 +274,106 @@ func TestAnInputThatTheStoreRefuses(t *testing.T) {
 	case <-ended:
 	case <-time.After(10 * time.Second):
 		t.Error("the input is still being read")
+	}
+}
+
+// A step that finds nothing new is normal, and the task after it gets an input
+// without rows. It was called without its input, which failed the run. Only a
+// task that no step feeds is called without one.
+func TestATaskGetsAnInputWithoutRows(t *testing.T) {
+	const python = `def run(input=None):
+    return [{"rows": -1 if input is None else len(input)}]
+`
+	bundles := map[string]func(t *testing.T, e *taskTestEngine) string{
+		"python": func(t *testing.T, e *taskTestEngine) string { skipIfNoPython3(t); return e.bundle(t, python) },
+		"node": func(t *testing.T, e *taskTestEngine) string {
+			skipIfNoNode(t)
+			return e.nodeBundle(t, "export function run({ input }) { return [{ rows: input === undefined ? -1 : input.length }]; }\n")
+		},
+		"java": func(t *testing.T, e *taskTestEngine) string {
+			return e.jvmBundle(t, "FixtureTask", `import java.util.Map;
+public final class FixtureTask {
+    public static Object run(Map<String, Object> args) {
+        return java.util.List.of(Map.of("rows", args.containsKey("input") ? ((java.util.List<?>) args.get("input")).size() : -1));
+    }
+}
+`)
+		},
+	}
+	for runtime, bundle := range bundles {
+		for _, where := range []string{"here", "here in memory", "on a worker"} {
+			for name, tc := range map[string]struct {
+				content string // of the file that the other step reads
+				to      string // where that step leads
+				want    int
+			}{
+				"a row":   {"id\n1\n", "task", 1},
+				"no rows": {"id\n", "task", 0},
+				"no step": {"id\n1\n", "both", -1},
+				"an item": {"id\n1\n", "group", 1},
+			} {
+				t.Run(runtime+"/"+where+"/"+name, func(t *testing.T) {
+					e := newTaskEngine(t)
+					task := models.Node{ID: "task", Type: models.NodeTypeTask, Name: "Task", Config: map[string]any{
+						"task_bundle": map[string]any{"digest": bundle(t, e), "format": taskbundlev2.Format},
+					}, Interface: map[string]any{
+						"contract": "brokoli.task-interface/v1",
+						"inputs":   map[string]any{"input": map[string]any{"value": map[string]any{"kind": "dataset"}, "cardinality": "optional"}},
+						"outputs":  map[string]any{"result": map[string]any{"value": map[string]any{"kind": "dataset"}}},
+					}}
+					result := "task"
+					path := filepath.Join(t.TempDir(), "in.csv")
+					if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					p := &models.Pipeline{ID: "p", Name: "p", Enabled: true, OrgID: taskOrg, Nodes: []models.Node{
+						{ID: "src", Type: models.NodeTypeSourceFile, Name: "Src", Config: map[string]any{"path": path, "format": "csv"}},
+						task,
+					}, Edges: []models.Edge{{From: "src", To: tc.to}}}
+					if tc.to == "group" {
+						if where != "here" {
+							t.Skip("a group runs where its run does")
+						}
+						p.IRVersion = models.IRGroupsVersion
+						p.Nodes[1] = models.Node{ID: "group", Type: models.NodeTypeGroup, Name: "Group", Collect: models.CollectUnion,
+							Config: map[string]any{"map": map[string]any{"over": "src"}}, Nodes: []models.Node{task}}
+						result = "group"
+					}
+					if where == "here in memory" {
+						e.eng.StreamThresholdBytes = -1
+					}
+					if tc.to == "both" {
+						p.Nodes = append(p.Nodes, models.Node{ID: "both", Type: models.NodeTypeUnion, Name: "Both"})
+						p.Edges = append(p.Edges, models.Edge{From: "task", To: "both"})
+					}
+					if err := e.s.CreatePipeline(p); err != nil {
+						t.Fatal(err)
+					}
+					if where == "on a worker" {
+						e.eng.InstanceJobQueue = &fakeInstanceJobQueue{attempts: e.s, artifacts: e.eng.ArtifactStore,
+							respond: func(job extensions.RunJob) ([]string, []common.DataRow, string) {
+								sent, err := json.Marshal(job.WorkOrder)
+								var order extensions.InstanceWorkOrder
+								if err = errors.Join(err, json.Unmarshal(sent, &order)); err != nil {
+									return nil, nil, err.Error()
+								}
+								ds, err := ExecuteTaskWorkOrderContext(context.Background(), e.s, job.RunID, job.NodeID, &order)
+								if err != nil {
+									return nil, nil, err.Error()
+								}
+								return ds.Columns, ds.Rows, ""
+							}}
+					}
+					run, err := e.eng.RunPipeline(p.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ds, err := e.eng.ArtifactStore.ReadArtifact(run.ID, result, "")
+					if err != nil || len(ds.Rows) != 1 || fmt.Sprint(ds.Rows[0]["rows"]) != fmt.Sprint(tc.want) {
+						t.Errorf("the task counted %+v, %v; want %d", ds, err, tc.want)
+					}
+				})
+			}
+		}
 	}
 }

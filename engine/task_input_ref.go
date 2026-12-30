@@ -70,8 +70,7 @@ func spillTaskInput(ctx context.Context, blobs artifact.Store, runID string, inp
 	}
 	pr, pw := io.Pipe()
 	go func() {
-		_, err := input.encode(ctx, pw, nil)
-		_ = pw.CloseWithError(err)
+		_ = pw.CloseWithError(input.encode(ctx, pw, nil))
 	}()
 	ref, err := blobs.Put(ctx, runID, pr, artifact.PutOptions{
 		MediaType: "application/x-ndjson",

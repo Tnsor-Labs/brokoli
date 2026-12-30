@@ -740,6 +740,9 @@ type InstanceWorkOrder struct {
 	// an enormous job payload.
 	InputColumns []string         `json:"input_columns,omitempty"`
 	InputRows    []common.WireRow `json:"input_rows,omitempty"`
+	// HasInput tells a task whose input has no rows from one that no step
+	// feeds. An order from an older server does not have it.
+	HasInput bool `json:"has_input,omitempty"`
 	// NodeInterface is the node's own ADR-032 Interface (models.Node.Interface),
 	// carried alongside Config for ADR-033's task-node dispatch: a remote
 	// claimant validates the task's returned value against its declared

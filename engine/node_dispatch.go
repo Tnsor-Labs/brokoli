@@ -150,7 +150,7 @@ func (r *Runner) runBuiltInNode(ctx context.Context, node models.Node, in *nodeI
 	case models.NodeTypeTask:
 		// ADR-033 rollout phase 2c: local or remote task-runtime/v1
 		// dispatch -- see engine/task.go's own doc comment.
-		return r.runTask(ctx, node, inputInMemory(in.data), nil, try.number, try.fence)
+		return r.runTask(ctx, node, in.forTask(nil), nil, try.number, try.fence)
 	case models.NodeTypeJoin:
 		return r.runJoin(node, in.all, in.allSchemas)
 	case models.NodeTypeSQLGenerate:
