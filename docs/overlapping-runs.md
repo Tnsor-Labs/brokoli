@@ -66,6 +66,8 @@ started. Agents that are told about `run.blocked` do not hear of skipped runs.
 
 `GET /api/runs/{id}` has `blocked_by_run_id` for a run that was skipped, and
 for one that waits a `waits` entry with the condition `turn` and the run it
-waits for in `run_id`. A server that knows the setting has `run-overlap` among
-the `execution_features` of `GET /api/capabilities`; an older one refuses a
-pipeline that has it.
+waits for in `run_id`.
+
+A server that knows the setting has `run-overlap` among the
+`supported_execution_features` of `GET /api/capabilities`. An older one refuses
+a pipeline that has it, and says which field it does not know.

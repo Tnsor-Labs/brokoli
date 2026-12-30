@@ -295,7 +295,7 @@ export function RunDetail({
                     {w.run_id && (
                       <>
                         {' '}
-                        <Link to={paths.runs(pipeline.id, w.run_id)}>See the run before it</Link>
+                        <Link to={paths.runs(pipeline.id, w.run_id)}>Open the run before it</Link>
                       </>
                     )}
                   </li>
