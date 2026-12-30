@@ -1,6 +1,16 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, runApi, type NodeRun } from '@brokoli/api'
-import { Badge, Callout, EmptyState, Spinner, cx, errorMessage, formatNumber } from '@brokoli/ui'
+import {
+  Badge,
+  Callout,
+  EmptyState,
+  SegmentedControl,
+  Spinner,
+  cx,
+  errorMessage,
+  formatNumber,
+} from '@brokoli/ui'
 import { keys } from '../keys'
 
 function cell(value: unknown) {
@@ -40,8 +50,11 @@ export function NodeData({ runId, node, name }: { runId: string; node: NodeRun; 
     queryFn: () => runApi.profile(runId, node.node_id),
     retry: false,
   })
-  const columns = preview.data?.columns ?? []
-  const rows = preview.data?.rows ?? []
+  const outputs = preview.data ? [preview.data, ...(preview.data.more ?? [])] : []
+  const [chosen, setChosen] = useState<string>()
+  const shown = outputs.find((o) => o.output === chosen) ?? outputs[0]
+  const columns = shown?.columns ?? []
+  const rows = shown?.rows ?? []
   const p = profile.data?.profile
   const schema = profile.data?.schema
   const drift = profile.data?.drift ?? []
@@ -70,9 +83,23 @@ export function NodeData({ runId, node, name }: { runId: string; node: NodeRun; 
           <h3>Output sample</h3>
           <span className="bk-muted">
             {name} produced {formatNumber(node.row_count)} rows
+            {outputs.length > 1 ? ` in ${outputs.length} outputs` : ''}
             {rows.length ? `; ${rows.length} are stored as a sample` : ''}.
           </span>
         </header>
+        {outputs.length > 1 && (
+          <SegmentedControl
+            label="Output"
+            size="sm"
+            value={shown?.output ?? ''}
+            onChange={setChosen}
+            options={outputs.map((o) => ({
+              value: o.output ?? '',
+              label: o.output,
+              count: o.total_rows ?? undefined,
+            }))}
+          />
+        )}
         {preview.isPending ? (
           <div className="bk-inline-loading">
             <Spinner size="sm" /> Loading sample
@@ -86,15 +113,21 @@ export function NodeData({ runId, node, name }: { runId: string; node: NodeRun; 
             <Callout tone="danger">{errorMessage(preview.error)}</Callout>
           )
         ) : !columns.length ? (
-          <EmptyState title="Empty output">The node finished without columns to show.</EmptyState>
+          <EmptyState title="Empty output">
+            {outputs.length > 1
+              ? `The output ${shown?.output} has no rows.`
+              : 'The node finished without columns to show.'}
+          </EmptyState>
         ) : (
           <>
-            {preview.data?.truncated &&
+            {shown?.truncated &&
               (() => {
                 // Prefer the preview's own total; fall back to the node's row
                 // count (which the header above already shows) so the two never
                 // disagree. Only when neither is known do we say so.
-                const total = preview.data.total_rows ?? (node.row_count || null)
+                const total =
+                  shown.total_rows ??
+                  (outputs.length === 1 && node.row_count ? node.row_count : null)
                 return (
                   <Callout tone="warning" title="Showing a sample, not the full output">
                     {total != null

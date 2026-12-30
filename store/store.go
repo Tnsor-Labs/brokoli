@@ -637,6 +637,11 @@ type NodePreview struct {
 	Rows      []common.DataRow
 	Truncated bool
 	TotalRows *int64 // nil when unknown
+
+	// Output is the output that the rows are of, and More are the previews of
+	// the others. Both are empty for a step that does not name its outputs.
+	Output string
+	More   []NodePreview
 }
 
 // PreviewStore persists per-node data previews for the editor.

@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -75,6 +76,38 @@ func checkPreviewIntegersExact(t *testing.T, s previewStore) {
 	}
 	if got.Rows[0]["id"] != int64(9007199254740993) || got.Rows[0]["max"] != int64(9223372036854775807) || got.Rows[0]["min"] != int64(-9223372036854775808) {
 		t.Fatalf("row 0 = %#v, want the stored integers exactly", got.Rows[0])
+	}
+	total := int64(math.MaxInt32) + 5
+	many := make([]common.DataRow, NodePreviewRowLimit+1)
+	for i := range many {
+		many[i] = common.DataRow{"id": int64(i)}
+	}
+	if err := s.SaveNodePreview(run.ID, "outputs", NodePreview{Output: "a", Columns: []string{"id"}, Rows: rows[:1], More: []NodePreview{
+		{Output: "b", Columns: []string{"id"}, Rows: rows[:1], TotalRows: &total},
+		{Output: "c \x00 d", Columns: []string{"id"}, Rows: many},
+		{Output: "e", Columns: []string{}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	several, err := s.GetNodePreview(run.ID, "outputs")
+	if err != nil || several.Output != "a" || several.Truncated || len(several.More) != 3 {
+		t.Fatalf("the outputs are %+v, %v", several, err)
+	}
+	b, c, e := several.More[0], several.More[1], several.More[2]
+	if b.Output != "b" || b.Rows[0]["id"] != rows[0]["id"] || !b.Truncated || *b.TotalRows != total {
+		t.Errorf("the second output is %+v", b)
+	}
+	if len(c.Rows) != NodePreviewRowLimit || !c.Truncated || *c.TotalRows != NodePreviewRowLimit+1 {
+		t.Errorf("of %d rows, %d are kept: %v", len(many), len(c.Rows), c.Truncated)
+	}
+	if e.Output != "e" || e.Truncated || len(e.Rows) != 0 {
+		t.Errorf("the empty output is %+v", e)
+	}
+	if err := s.SaveNodePreview(run.ID, "outputs", NodePreview{Columns: []string{"id"}, Rows: rows[:1]}); err != nil {
+		t.Fatal(err)
+	}
+	if one, err := s.GetNodePreview(run.ID, "outputs"); err != nil || one.Output != "" || one.More != nil {
+		t.Errorf("after a step has one output again: %+v, %v", one, err)
 	}
 	if got.Rows[1]["ratio"] != 1.5 {
 		t.Fatalf("ratio = %#v, want the float 1.5", got.Rows[1]["ratio"])

@@ -97,6 +97,7 @@ func (s *SQLiteStore) migrations() []migration {
 		{version: 12, name: "unfinished runs index", apply: addUnfinishedRunsIndex},
 		{version: 13, name: "row counts above 32 bits", apply: addRowCounts64SQLite},
 		{version: 14, name: "run turns", apply: addRunTurnsSQLite},
+		{version: 15, name: "previews of named outputs", apply: addPreviewOutputsSQLite},
 	}
 }
 

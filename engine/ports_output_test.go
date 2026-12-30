@@ -234,8 +234,15 @@ def run():
 				}
 			}
 
-			if preview, err := st.GetNodePreview(r.run.ID, "split"); err != nil || len(preview.Rows) != 2 {
-				t.Errorf("the page shows %v, %v, want the first output, orders", preview.Rows, err)
+			preview, err := st.GetNodePreview(r.run.ID, "split")
+			if err != nil || preview.Output != "orders" || len(preview.Rows) != 2 || len(preview.More) != 2 {
+				t.Fatalf("the page shows %+v, %v, want orders and two more", preview, err)
+			}
+			if more := preview.More[0]; more.Output != "refunds" || fmt.Sprint(more.Rows) != "[map[id:r1 of:o2]]" || *more.TotalRows != 1 {
+				t.Errorf("the second output on the page is %+v", more)
+			}
+			if one, err := st.GetNodePreview(r.run.ID, "first"); err != nil || one.Output != "" || one.More != nil {
+				t.Errorf("a step with one output shows %+v, %v", one, err)
 			}
 
 			again := runnerForOneNode(t, task, "first", "second", "both", "join", "sink", "alone")
