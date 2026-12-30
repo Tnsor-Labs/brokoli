@@ -176,6 +176,13 @@ export function toFlowGraph(
   return { nodes: level.nodes, edges: level.edges }
 }
 
+/** What an edge that names ports connects: "orders", "to paid" or "orders to paid". */
+function portLabel(e: PipelineEdge) {
+  return [e.from_port, e.to_port && `to ${e.to_port}`].filter(Boolean).join(' ') || undefined
+}
+
+const LABEL_HEIGHT = 20
+
 export type FlowEdgeData = { index: number; condition?: boolean }
 
 export function toFlowEdges(
@@ -184,8 +191,16 @@ export function toFlowEdges(
   selected?: string | null,
   marks?: Record<string, 'added' | 'removed'>,
 ): Edge<FlowEdgeData>[] {
+  const line = (e: PipelineEdge) => `${e.from}->${e.to}`
+  // Edges that connect other ports of the same two nodes are one line, with
+  // their labels in a stack on it.
+  const onLine = new Map<string, PipelineEdge[]>()
+  for (const e of edges) onLine.set(line(e), [...(onLine.get(line(e)) ?? []), e])
   return edges.map((e, index) => {
-    const mark = marks?.[`${e.from}->${e.to}`]
+    const parallel = onLine.get(line(e))!
+    const shift = (parallel.indexOf(e) - (parallel.length - 1) / 2) * LABEL_HEIGHT
+    const labelStyle = shift ? { transform: `translateY(${shift}px)` } : undefined
+    const mark = marks?.[line(e)]
     const id = edgeId(e, index)
     const flowing =
       statuses &&
@@ -201,7 +216,7 @@ export function toFlowEdges(
       animated: Boolean(flowing),
       markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
       data: { index, condition: e.condition },
-      label: e.condition === undefined ? undefined : e.condition ? 'true' : 'false',
+      label: e.condition === undefined ? portLabel(e) : e.condition ? 'true' : 'false',
       className:
         [
           e.condition === false ? 'is-false-branch' : e.condition === true ? 'is-true-branch' : '',
@@ -209,6 +224,8 @@ export function toFlowEdges(
         ]
           .filter(Boolean)
           .join(' ') || undefined,
+      labelStyle,
+      labelBgStyle: labelStyle,
       labelBgPadding: [6, 3] as [number, number],
       labelBgBorderRadius: 4,
     }

@@ -99,7 +99,8 @@ func (cr *ConnectionResolver) ValidateNativeConnection(conn *models.Connection) 
 // PipelineRequiredCapabilities returns the worker capability tags the
 // pipeline needs, so a queued run is placed only on a worker that has them:
 // each driver build its native sources pin, for a generator the means to send
-// its result to the server, and tables for a step that takes one.
+// its result to the server, tables for a step that takes one, and ports for a
+// pipeline that names them.
 //
 // Only a driver's identity is checked here, not that it is installed: this runs
 // where the run is submitted, which in a distributed deployment is a control
@@ -115,6 +116,9 @@ func (cr *ConnectionResolver) PipelineRequiredCapabilities(pipe *models.Pipeline
 	}
 	if takesTable(pipe.Nodes) {
 		capabilities = append(capabilities, models.FeatureTaskTables)
+	}
+	if usesPorts(pipe) {
+		capabilities = append(capabilities, models.FeatureTaskPortsV1)
 	}
 	if cr == nil {
 		return capabilities, nil

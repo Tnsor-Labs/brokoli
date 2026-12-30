@@ -79,7 +79,7 @@ func TestAWorkerSaysWhichPluginsItHas(t *testing.T) {
 	e := engine.NewEngine(s)
 	defer func() { _ = e.Close(context.Background()) }()
 	e.Executors = []extensions.NodeExecutor{unitPlugins(t, pluginDir)}
-	if got := workerCapabilities(e, []string{"driver"}); !slices.Equal(got, []string{"driver", models.FeatureTaskTables, "plugin:units@0.1.0"}) {
+	if got := workerCapabilities(e, []string{"driver"}); !slices.Equal(got, []string{"driver", models.FeatureTaskTables, models.FeatureTaskPortsV1, "plugin:units@0.1.0"}) {
 		t.Errorf("advertises %q", got)
 	}
 }

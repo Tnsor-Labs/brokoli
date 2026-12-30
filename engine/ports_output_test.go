@@ -423,3 +423,53 @@ func TestTheOutputsThatATaskClaims(t *testing.T) {
 		})
 	}
 }
+
+// A whole pipeline: a task splits its rows, each kind goes its own way, and
+// another task reads two inputs by name.
+func TestAPipelineWithNamedPorts(t *testing.T) {
+	skipIfNoPython3(t)
+	e := newTaskEngine(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "in.csv"), []byte("id,kind\n1,order\n2,refund\n3,order\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	task := func(id string, inputs, outputs []string, code string) models.Node {
+		n := portTask(id, inputs, outputs)
+		n.Config = map[string]any{"task_bundle": map[string]any{"format": taskbundlev2.Format, "digest": e.bundle(t, code)}}
+		return n
+	}
+	p := &models.Pipeline{ID: "ports", Name: "ports", OrgID: taskOrg, Enabled: true, IRVersion: models.TaskInterfaceIRVersion,
+		Nodes: []models.Node{
+			{ID: "in", Name: "in", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": filepath.Join(dir, "in.csv"), "format": "csv"}},
+			task("split", []string{"rows"}, []string{"orders", "refunds"}, `
+def run(rows):
+    return {kind + "s": [r for r in rows if r["kind"] == kind] for kind in ("order", "refund")}
+`),
+			task("report", []string{"paid", "returned"}, []string{"result"}, `
+def run(paid, returned):
+    return [{"paid": len(paid), "returned": len(returned)}]
+`),
+			{ID: "refunds", Name: "refunds", Type: models.NodeTypeSinkFile, Config: map[string]any{"path": filepath.Join(dir, "refunds.csv"), "format": "csv"}},
+			{ID: "out", Name: "out", Type: models.NodeTypeSinkFile, Config: map[string]any{"path": filepath.Join(dir, "out.csv"), "format": "csv"}},
+		},
+		Edges: []models.Edge{
+			{From: "in", To: "split", ToPort: "rows"}, {From: "split", FromPort: "refunds", To: "refunds"},
+			{From: "split", FromPort: "refunds", To: "report", ToPort: "returned"}, {From: "split", FromPort: "orders", To: "report", ToPort: "paid"},
+			{From: "report", To: "out"},
+		}}
+	if ve := ValidatePipeline(p); ve.HasErrors() {
+		t.Fatal(ve)
+	}
+	if err := e.s.CreatePipeline(p); err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.eng.RunPipeline(p.ID)
+	if err != nil || run.Status != models.RunStatusSuccess {
+		t.Fatalf("%+v, %v", run, err)
+	}
+	for file, want := range map[string]string{"refunds.csv": "id,kind\n2,refund\n", "out.csv": "paid,returned\n2,1\n"} {
+		if got, err := os.ReadFile(filepath.Join(dir, file)); err != nil || string(got) != want {
+			t.Errorf("%s has %q, %v, want %q", file, got, err, want)
+		}
+	}
+}

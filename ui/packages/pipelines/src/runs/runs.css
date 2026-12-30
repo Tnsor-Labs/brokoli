@@ -41,6 +41,9 @@
 .bk-section-head .bk-muted {
   font-size: var(--bk-text-xs);
 }
+.bk-section-head + .bk-segmented {
+  margin-bottom: 12px;
+}
 .bk-panel-card {
   margin-bottom: 16px;
   border: 1px solid var(--bk-color-border);

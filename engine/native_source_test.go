@@ -358,6 +358,27 @@ func TestAPipelineWithATableNeedsAWorkerThatHasThem(t *testing.T) {
 	}
 }
 
+// A worker from before named ports would connect the steps as if none were named.
+func TestAPipelineThatNamesPortsNeedsAWorkerThatHasThem(t *testing.T) {
+	outputs := portTask("split", nil, []string{"orders", "refunds"})
+	for name, c := range map[string]struct {
+		node models.Node
+		edge models.Edge
+		want bool
+	}{
+		"no names":        {portTask("one", nil, []string{"result"}), models.Edge{}, false},
+		"an output":       {models.Node{}, models.Edge{FromPort: "orders"}, true},
+		"an input":        {models.Node{}, models.Edge{ToPort: "orders"}, true},
+		"no edge to read": {outputs, models.Edge{}, true},
+	} {
+		var none *ConnectionResolver
+		got, err := none.PipelineRequiredCapabilities(&models.Pipeline{Nodes: []models.Node{c.node}, Edges: []models.Edge{c.edge}})
+		if err != nil || slices.Contains(got, models.FeatureTaskPortsV1) != c.want {
+			t.Errorf("%s needs %q, %v", name, got, err)
+		}
+	}
+}
+
 func TestFlightSQLConnectionIsRefusedOutsideSourceDB(t *testing.T) {
 	identity := testDriverIdentity
 	resolver := NewConnectionResolver(&oneConnStore{conn: &models.Connection{ConnID: "flight", Type: models.ConnTypeFlightSQL, Host: "x", DriverIdentity: &identity}}, nil)

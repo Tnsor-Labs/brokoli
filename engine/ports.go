@@ -92,13 +92,11 @@ func artifactKey(port string) string {
 
 func namesPorts(e models.Edge) bool { return e.FromPort != "" || e.ToPort != "" }
 
-// unroutableEdge refuses an edge that names ports. Without it the data of the
-// default ports would take the place of what the author asked for.
-func unroutableEdge(e models.Edge) string {
-	from, to := edgePorts(e)
-	return fmt.Sprintf(
-		"Edge %s -> %s names ports (%s -> %s), which this server cannot route: it does not advertise the %q execution feature. Remove the port names to use the conventional single result/input connection",
-		e.From, e.To, from, to, models.FeatureTaskPortsV1)
+// usesPorts reports whether a pipeline names ports, which a worker from before
+// them would connect as if it did not.
+func usesPorts(pipe *models.Pipeline) bool {
+	return slices.ContainsFunc(pipe.Edges, namesPorts) ||
+		slices.ContainsFunc(pipe.Nodes, func(n models.Node) bool { return namedOutputs(n) != nil })
 }
 
 // portProblems checks the ports of a graph whose edges name them. Edges that
