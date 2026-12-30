@@ -28,7 +28,8 @@ Normalization operates on a deep copy and applies, in order:
    `params`, `hooks`.
 4. **Drop empty `webhook_url`**: remove the key when its value is `""`.
 5. **Drop default `schedule_timezone`**: remove the key when its value
-   is null, `""`, or `"UTC"`.
+   is null, `""`, or `"UTC"`. Likewise **drop default `overlap`**: null,
+   `""`, or `"allow"`.
 6. **Blank `webhook_token`**: when the key is present (with any value),
    set it to `""`. Presence is semantic (webhook triggering is enabled);
    the token value is server-assigned.
