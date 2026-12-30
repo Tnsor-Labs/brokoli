@@ -75,7 +75,7 @@ def run(input=None):
 	}
 
 	failure, held := run(t, 0, "")
-	if lines := strings.Count(held, "\n"); lines != 2*streamBatchRows+501 || !strings.HasPrefix(held, "amount,city,id,late\n0,city 0,9007199254740993,\n") {
+	if lines := strings.Count(held, "\n"); lines != 2*streamBatchRows+501 || !strings.HasPrefix(held, "id,city,amount,late\n9007199254740993,city 0,0,\n") {
 		t.Fatalf("held in memory: %d lines, %.80q, %s", lines, held, failure)
 	}
 	maxTaskDatasetRows = streamBatchRows
@@ -151,6 +151,28 @@ func TestStoringWhatATaskWrote(t *testing.T) {
 	}
 }
 
+// The order is that of the text, whatever the keys and the values are: a key
+// that is read in two ways would be a column that is missing.
+func TestTheColumnsOfOddRows(t *testing.T) {
+	for line, want := range map[string][]string{
+		`{"z":{"y":1,"x":[{"w":2}]},"a":"}","m":null}`:             {"z", "a", "m"},
+		`{"b\"c":1,"\u00e9":2,"a\/b":3,"":4}`:                      {`b"c`, "é", "a/b", ""},
+		`{"b":1,"a":2,"b":3}`:                                      {"b", "a"},
+		"{\"z\xff\":1,\"\\ud800\":2,\"a\":3}":                      {"z\ufffd", "\ufffd", "a"},
+		` { "b" : 1 , "a" : {"$bptd":"decimal","value":"1.50"} } `: {"b", "a"},
+		`{}`: {},
+	} {
+		if err := ndjsonTaskBatches(strings.NewReader(line+"\n"), func(ds *common.DataSet) error {
+			if !slices.Equal(ds.Columns, want) || len(ds.Rows[0]) != len(want) {
+				t.Errorf("%s has the columns %q, want %q, in %v", line, ds.Columns, want, ds.Rows)
+			}
+			return nil
+		}); err != nil {
+			t.Errorf("%s: %v", line, err)
+		}
+	}
+}
+
 // A batch keeps its columns while later rows bring others, and a file has a
 // batch for its columns when it has no rows.
 func TestTheColumnsOfATasksBatches(t *testing.T) {
@@ -166,7 +188,7 @@ func TestTheColumnsOfATasksBatches(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if want := [][]string{{"m", "n", "o"}, {"a", "m", "n", "o"}}; !reflect.DeepEqual(columns, want) {
+	if want := [][]string{{"m", "n", "o"}, {"m", "n", "o", "a"}}; !reflect.DeepEqual(columns, want) {
 		t.Errorf("the batches have the columns %v, want %v", columns, want)
 	}
 

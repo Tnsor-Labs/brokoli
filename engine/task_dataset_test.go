@@ -35,7 +35,8 @@ func stageNDJSON(t *testing.T, name, content string) (stagingDir string, size in
 
 func TestReadTaskDatasetOutput_DecodesRowsAndUnionsColumns(t *testing.T) {
 	// The second row carries a key the first omits: NDJSON rows are
-	// independent objects, so the column list is their union, sorted.
+	// independent objects, so the column list is their union, in the order
+	// that the task wrote them in.
 	content := `{"b":2,"a":1}` + "\n" + `{"a":3,"c":4}` + "\n"
 	dir, size, checksum := stageNDJSON(t, "result.ndjson", content)
 
@@ -46,8 +47,8 @@ func TestReadTaskDatasetOutput_DecodesRowsAndUnionsColumns(t *testing.T) {
 	if len(ds.Rows) != 2 {
 		t.Fatalf("rows = %v, want 2", ds.Rows)
 	}
-	if strings.Join(ds.Columns, ",") != "a,b,c" {
-		t.Errorf("columns = %v, want the sorted union [a b c]", ds.Columns)
+	if strings.Join(ds.Columns, ",") != "b,a,c" {
+		t.Errorf("columns = %v, want [b a c]", ds.Columns)
 	}
 	// int64, not float64: whole numbers decode exactly, so an integer
 	// larger than 2^53 survives instead of being silently rounded.

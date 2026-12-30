@@ -228,13 +228,10 @@ func ndjsonTaskBatches(r io.Reader, use func(*common.DataSet) error) error {
 	seen := map[string]bool{}
 	batch := make([]common.DataRow, 0, streamBatchRows)
 	flush := func() error {
-		// Sorted, since a map has no order and the columns must be the same
-		// each time. All of them and not those of the first row: a later row
-		// may have a key that it lacks.
-		slices.Sort(columns)
 		return use(&common.DataSet{Columns: slices.Clone(columns), Rows: batch})
 	}
-	for row, err := range readNDJSONRows(r) {
+	lines := ndjsonLines{r: r}
+	for row, err := range lines.rows() {
 		if err != nil {
 			return err
 		}
@@ -244,15 +241,37 @@ func ndjsonTaskBatches(r io.Reader, use func(*common.DataSet) error) error {
 			}
 			batch = batch[:0]
 		}
+		// The columns are those of all rows, and not only of the first: a
+		// later one may have a key that it lacks. They are in the order that
+		// the task wrote them in, which a row, being a map, does not have.
 		for key := range row {
 			if !seen[key] {
-				seen[key] = true
-				columns = append(columns, key)
+				columns = appendNewKeys(columns, seen, lines.line)
+				break
 			}
 		}
 		batch = append(batch, row)
 	}
 	return flush()
+}
+
+// appendNewKeys adds the keys of the object in line that are not in seen to
+// both, in their order.
+func appendNewKeys(columns []string, seen map[string]bool, line []byte) []string {
+	dec := json.NewDecoder(bytes.NewReader(line))
+	_, _ = dec.Token() // the brace; the line has been read once, without an error
+	for dec.More() {
+		key, _ := dec.Token()
+		if name, ok := key.(string); ok && !seen[name] {
+			seen[name] = true
+			columns = append(columns, name)
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			break
+		}
+	}
+	return columns
 }
 
 func arrowTaskBatches(r io.Reader, use func(*common.DataSet) error) error {
@@ -278,14 +297,23 @@ func arrowTaskBatches(r io.Reader, use func(*common.DataSet) error) error {
 	}
 }
 
-// readNDJSONRows reads newline-delimited JSON objects. Blank lines are
-// skipped (a trailing newline is normal); anything that is not a JSON
-// object is refused by line number, since "row 40000 is a string" is the
-// only form of that error a task author can act on.
 func readNDJSONRows(r io.Reader) iter.Seq2[common.DataRow, error] {
+	return (&ndjsonLines{r: r}).rows()
+}
+
+// ndjsonLines reads newline-delimited JSON objects.
+type ndjsonLines struct {
+	r    io.Reader
+	line []byte // of the row that rows gave last, until the next one
+}
+
+// rows reads each line. Blank ones are skipped (a trailing newline is normal);
+// anything that is not a JSON object is refused by line number, since "row
+// 40000 is a string" is the only form of that error a task author can act on.
+func (l *ndjsonLines) rows() iter.Seq2[common.DataRow, error] {
 	return func(yield func(common.DataRow, error) bool) {
 		var parser rowParser
-		sc := bufio.NewScanner(r)
+		sc := bufio.NewScanner(l.r)
 		sc.Buffer(make([]byte, 0, 64*1024), maxTaskDatasetBytes)
 		for line := 1; sc.Scan(); line++ {
 			raw := bytes.TrimSpace(sc.Bytes())
@@ -310,6 +338,7 @@ func readNDJSONRows(r io.Reader) iter.Seq2[common.DataRow, error] {
 				yield(nil, fmt.Errorf("line %d: %w", line, err))
 				return
 			}
+			l.line = raw
 			if !yield(row, nil) {
 				return
 			}
