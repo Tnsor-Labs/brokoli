@@ -124,6 +124,50 @@ func TestSchedulerAppliesChangedSchedule(t *testing.T) {
 	}
 }
 
+// An entry that is replaced misses a tick that falls in between.
+func TestSchedulerReplacesOnlyAChangedSchedule(t *testing.T) {
+	sched, st := newSyncTestScheduler(t)
+	p := addScheduled(t, st, "p1", "0 5 * * *", true)
+	if err := sched.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer sched.Stop()
+
+	for _, step := range []struct {
+		what     string
+		change   func()
+		replaced bool
+	}{
+		{"nothing", func() {}, false},
+		{"the name", func() { p.Name = "renamed" }, false},
+		{"the timezone", func() { p.ScheduleTimezone = "Asia/Tokyo" }, true},
+		{"the schedule", func() { p.Schedule = "0 6 * * *" }, true},
+	} {
+		before := sched.entries[p.ID].id
+		step.change()
+		if err := st.UpdatePipeline(p); err != nil {
+			t.Fatalf("UpdatePipeline: %v", err)
+		}
+		sched.syncSchedulesFromStore()
+
+		if replaced := sched.entries[p.ID].id != before; replaced != step.replaced {
+			t.Errorf("after a change of %s: replaced is %v, want %v", step.what, replaced, step.replaced)
+		}
+		loc, err := time.LoadLocation(p.ScheduleTimezone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantHour := map[string]int{"0 5 * * *": 5, "0 6 * * *": 6}[p.Schedule]
+		got := sched.Status()
+		if len(got) != 1 || got[0].PipelineName != p.Name || got[0].Schedule != p.Schedule || got[0].NextRun.In(loc).Hour() != wantHour {
+			t.Errorf("after a change of %s the schedule is %+v", step.what, got)
+		}
+		if n := len(sched.cron.Entries()); n != 1 {
+			t.Errorf("after a change of %s cron has %d entries, want 1", step.what, n)
+		}
+	}
+}
+
 // The reconcile loop runs on its own, not only when called directly.
 func TestScheduleSyncLoopFires(t *testing.T) {
 	prev := scheduleSyncInterval

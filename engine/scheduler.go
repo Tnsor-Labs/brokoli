@@ -26,15 +26,19 @@ type ScheduleInfo struct {
 	LastRun      string    `json:"last_run,omitempty"` // ISO timestamp or empty
 }
 
+// scheduled is the schedule that a pipeline is registered with.
+type scheduled struct {
+	id                       cron.EntryID
+	name, schedule, timezone string
+}
+
 // Scheduler manages cron-based pipeline scheduling.
 type Scheduler struct {
-	cron      *cron.Cron
-	engine    *Engine
-	store     store.Store
-	entries   map[string]cron.EntryID // pipelineID -> cron entry
-	schedules map[string]string       // pipelineID -> cron expression
-	names     map[string]string       // pipelineID -> pipeline name
-	mu        sync.Mutex
+	cron    *cron.Cron
+	engine  *Engine
+	store   store.Store
+	entries map[string]scheduled // by pipeline ID
+	mu      sync.Mutex
 
 	// leader gates actual dispatch (Tnsor-Labs/brokoli#10): every instance
 	// still loads pipelines and holds cron entries ready (so Status/NextRun
@@ -78,9 +82,7 @@ func NewScheduler(engine *Engine, s store.Store, leader store.LeaderElector) *Sc
 		cron:        cron.New(cron.WithLocation(time.UTC)),
 		engine:      engine,
 		store:       s,
-		entries:     make(map[string]cron.EntryID),
-		schedules:   make(map[string]string),
-		names:       make(map[string]string),
+		entries:     make(map[string]scheduled),
 		leader:      leader,
 		stopReclaim: make(chan struct{}),
 		reclaimDone: make(chan struct{}),
@@ -192,9 +194,8 @@ func (s *Scheduler) syncSchedulesFromStore() {
 		if p.Enabled && !p.Draft && p.Schedule != "" {
 			live[p.ID] = struct{}{}
 		}
-		// SyncPipeline is idempotent: re-registering an unchanged
-		// schedule replaces the entry with an equivalent one, and a
-		// disabled or unscheduled pipeline is unregistered.
+		// SyncPipeline leaves an unchanged schedule alone, and
+		// unregisters a disabled or unscheduled pipeline.
 		// A draft is passed as disabled, so SyncPipeline unregisters it
 		// the moment a running pipeline is turned back into one.
 		s.SyncPipeline(p.ID, p.Name, p.Schedule, p.Enabled && !p.Draft, p.ScheduleTimezone)
@@ -528,12 +529,17 @@ func (s *Scheduler) Register(pipelineID, pipelineName, schedule, scheduleTimezon
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// Remove existing entry if any
-	if entryID, ok := s.entries[pipelineID]; ok {
-		s.cron.Remove(entryID)
+	if e, ok := s.entries[pipelineID]; ok {
+		// The regular sync comes here with every pipeline. An entry that is
+		// taken out and put back would miss a tick in between, and each one
+		// makes cron sort all of them again.
+		if e.schedule == schedule && e.timezone == scheduleTimezone {
+			e.name = pipelineName
+			s.entries[pipelineID] = e
+			return nil
+		}
+		s.cron.Remove(e.id)
 		delete(s.entries, pipelineID)
-		delete(s.schedules, pipelineID)
-		delete(s.names, pipelineID)
 	}
 
 	// Parse timezone
@@ -591,9 +597,7 @@ func (s *Scheduler) Register(pipelineID, pipelineName, schedule, scheduleTimezon
 		}
 	}))
 
-	s.entries[pipelineID] = entryID
-	s.schedules[pipelineID] = schedule
-	s.names[pipelineID] = pipelineName
+	s.entries[pipelineID] = scheduled{id: entryID, name: pipelineName, schedule: schedule, timezone: scheduleTimezone}
 	return nil
 }
 
@@ -614,8 +618,8 @@ func (s *Scheduler) scheduledRunOptions(pipelineID string, sched cron.Schedule) 
 
 	var tick time.Time
 	s.mu.Lock()
-	if entryID, ok := s.entries[pipelineID]; ok {
-		tick = s.cron.Entry(entryID).Prev
+	if e, ok := s.entries[pipelineID]; ok {
+		tick = s.cron.Entry(e.id).Prev
 	}
 	s.mu.Unlock()
 	if tick.IsZero() {
@@ -637,11 +641,9 @@ func (s *Scheduler) Unregister(pipelineID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if entryID, ok := s.entries[pipelineID]; ok {
-		s.cron.Remove(entryID)
+	if e, ok := s.entries[pipelineID]; ok {
+		s.cron.Remove(e.id)
 		delete(s.entries, pipelineID)
-		delete(s.schedules, pipelineID)
-		delete(s.names, pipelineID)
 	}
 }
 
@@ -660,15 +662,14 @@ func (s *Scheduler) SyncPipeline(pipelineID, pipelineName, schedule string, enab
 // Status returns info about all active schedules.
 func (s *Scheduler) Status() []ScheduleInfo {
 	s.mu.Lock()
-	var infos []ScheduleInfo
+	infos := make([]ScheduleInfo, 0, len(s.entries))
 	ids := make([]string, 0, len(s.entries))
-	for pid, entryID := range s.entries {
-		infos = append(infos, ScheduleInfo{
-			PipelineID:   pid,
-			PipelineName: s.names[pid],
-			Schedule:     s.schedules[pid],
-			NextRun:      s.cron.Entry(entryID).Next,
-		})
+	next := make(map[cron.EntryID]time.Time, len(s.entries))
+	for _, e := range s.cron.Entries() { // cron.Entry copies all of them for each one
+		next[e.ID] = e.Next
+	}
+	for pid, e := range s.entries {
+		infos = append(infos, ScheduleInfo{PipelineID: pid, PipelineName: e.name, Schedule: e.schedule, NextRun: next[e.id]})
 		ids = append(ids, pid)
 	}
 	s.mu.Unlock()
@@ -693,8 +694,8 @@ func (s *Scheduler) NextRun(pipelineID string) time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if entryID, ok := s.entries[pipelineID]; ok {
-		return s.cron.Entry(entryID).Next
+	if e, ok := s.entries[pipelineID]; ok {
+		return s.cron.Entry(e.id).Next
 	}
 	return time.Time{}
 }

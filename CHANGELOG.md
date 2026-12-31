@@ -13,6 +13,9 @@ reconstruct from git archaeology.
 
 ### Changed
 
+- **Schedules cost less on a server with many of them.** The scheduler set up every schedule again each 30 seconds, and a tick in that
+  moment could be missed. It leaves an unchanged one alone now: with 5,000 schedules a server without runs uses 0.2 seconds of CPU a
+  minute where it used 4 to 6. Their list, which the dashboard asks for, takes less than 0.1 seconds where it took 1.3 to 2.8. _hc12r_
 - **The live state is looked through faster for runs that can go.** With 2,000 runs in it, the regular pass takes 3.2 ms
   where it took 5.1, and nothing else can use the state meanwhile. A new run in a full state takes about a quarter less. _hc12r_
 - **Runs end faster on a server with many pipelines.** Each run that ended read all pipelines to find those that wait for it. An
