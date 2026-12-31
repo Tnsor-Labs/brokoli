@@ -204,7 +204,7 @@ func TestASortOnColumnsLeavesNoFiles(t *testing.T) {
 	}
 	input := storeRows(t, outputs, "", data.Columns, batches)
 	rule := &TransformRule{Type: "sort", Columns: []string{"text"}}
-	records, err := openJoinRecords(outputs, joinSide{ref: input}, input.Columns, math.MaxInt64)
+	records, err := openJoinRecords(outputs, joinSide{ref: input}, input.Columns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestASortOnColumnsLeavesNoFiles(t *testing.T) {
 	if err := run.file.Truncate(info.Size() / 2); err != nil {
 		t.Fatal(err)
 	}
-	if err := sorter.each(t.Context(), func(rowBatch) error { return nil }); err == nil || !strings.Contains(err.Error(), "sort on disk: read sorted rows") {
+	if err := sorter.each(t.Context(), func(rowBatch) error { return nil }); err == nil || !strings.Contains(err.Error(), "sort on disk: read columns from disk") {
 		t.Errorf("a run that was cut ended with error %v", err)
 	}
 	sorter.discard()

@@ -18,11 +18,13 @@ import (
 // row for row, as JoinDatasetsWithOptions gives.
 //
 // The right side is held in memory if it fits, and the left side streams past
-// it, as columns if both can be (see join_columns.go). If it does not fit,
-// both sides are split by key into partitions on disk, so that rows that can
-// match are in the same one, and the partitions are joined one at a time.
-// Splitting loses the order of the rows, so every row carries its position and
-// the results are merged by it.
+// it. If it does not fit, both sides are split by key into partitions on disk,
+// so that rows that can match are in the same one, and the partitions are
+// joined one at a time. Splitting loses the order of the rows, so every row
+// carries its position and the results are merged by it.
+//
+// Two inputs in Arrow are joined that way without rows: see join_columns.go and
+// join_columns_disk.go.
 
 const (
 	// workMemoryBytes is how much of its rows a node holds in memory, as
@@ -102,8 +104,8 @@ func (s joinSide) each(ctx context.Context, outputs *nodeOutputs, key string, f 
 // streamJoin joins two inputs into a stored dataset. partitions is how many
 // the join was split into, 0 when the right side fit in memory.
 func streamJoin(ctx context.Context, outputs *nodeOutputs, left, right joinSide, plan *joinPlan, memory int64) (ref *artifact.DatasetRef, partitions int, err error) {
-	if ref, err = joinOnColumns(ctx, outputs, left, right, plan, memory); ref != nil || err != nil {
-		return ref, 0, err
+	if ref, partitions, err = joinOnColumns(ctx, outputs, left, right, plan, memory); ref != nil || err != nil {
+		return ref, partitions, err
 	}
 	var spill *joinSpill
 	defer func() {
@@ -345,13 +347,17 @@ func (s *joinSpill) join(ctx context.Context, emit func(ordinal int64, row commo
 	return byOrdinal(unmatched)
 }
 
+func tooManyRowsForAKey(plan *joinPlan, budget int64) error {
+	return fmt.Errorf("too many right rows share few values of %q to hold in memory (budget %s, BROKOLI_DATASET_MEMORY_BUDGET overrides it); "+
+		"swap the inputs so the side with fewer rows per key is on the right, or reduce that side first", plan.rightKey, humanBytes(budget))
+}
+
 func (s *joinSpill) joinPartition(ctx context.Context, i int) (matched, unmatched *rowSpool, err error) {
 	index := newJoinIndex(s.plan)
 	budget, bytes := datasetMemoryBudget(), int64(0)
 	if err := drainSpool(ctx, s.right[i], func(in joinInput) error {
 		if bytes += estimateRowBytes(in.row); budget > 0 && bytes > budget {
-			return fmt.Errorf("too many right rows share few values of %q to hold in memory (budget %s, BROKOLI_DATASET_MEMORY_BUDGET overrides it); "+
-				"swap the inputs so the side with fewer rows per key is on the right, or reduce that side first", s.plan.rightKey, humanBytes(budget))
+			return tooManyRowsForAKey(s.plan, budget)
 		}
 		index.add(in)
 		return nil

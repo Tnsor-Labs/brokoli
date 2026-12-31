@@ -28,6 +28,9 @@ reconstruct from git archaeology.
 - **A sort takes half the time.** The `sort` rule made a row of every line of its input to put them in order. For an input that is stored
   in columns it reads only those to sort by, and copies the others as they are, also when the rows do not fit in memory and go
   through files. A million rows are sorted in 1.2 to 2.7 seconds where it took 3.2 to 6. The order is the same. _hc12r_
+- **A join that does not fit in memory takes a third of the time.** Two inputs that are stored in columns are joined on them also when
+  the join goes through files. Until now each row was written out as text, twice. Two inputs of a million rows are joined about three
+  to four times as fast, with 140 MB of memory where it took 360 to 520. The rows and their order are the same. _hc12r_
 - **Answers are compressed.** The server sends JSON, text and the files of the interface with gzip to a client that accepts it. The list
   of 5,000 pipelines is 44 KB where it was 1.3 MB. A server behind a proxy that compresses sends the same as before. _hc12r_
 - **A step is done when its output is there.** Its success was stored first, so a crash in that moment left a step that was done and

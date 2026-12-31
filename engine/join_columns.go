@@ -24,41 +24,39 @@ import (
 const joinIndexBytes = 80
 
 // joinOnColumns is streamJoin for two sides that are Arrow, or small enough to
-// make Arrow of, with a right side that fits in memory. It returns no reference
-// for any others.
-func joinOnColumns(ctx context.Context, outputs *nodeOutputs, left, right joinSide, plan *joinPlan, memoryBytes int64) (*artifact.DatasetRef, error) {
+// make Arrow of. It returns no reference for any others.
+func joinOnColumns(ctx context.Context, outputs *nodeOutputs, left, right joinSide, plan *joinPlan, memoryBytes int64) (ref *artifact.DatasetRef, partitions int, err error) {
 	rows := right.rowCount()
 	if rows == 0 || rows > math.MaxInt32 {
-		return nil, nil
+		return nil, 0, nil
 	}
-	// Half of the memory is for the batches while whole columns are made of them.
-	rightRecords, err := openJoinRecords(outputs, right, plan.rightColumns, (memoryBytes-rows*joinIndexBytes)/2)
+	rightRecords, err := openJoinRecords(outputs, right, plan.rightColumns)
 	if rightRecords == nil || err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rightRecords.Close()
-	leftRecords, err := openJoinRecords(outputs, left, plan.leftColumns, math.MaxInt64)
+	leftRecords, err := openJoinRecords(outputs, left, plan.leftColumns)
 	if leftRecords == nil || err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer leftRecords.Close()
 
-	table, err := newJoinTable(ctx, rightRecords, plan)
-	if err != nil {
-		return nil, err
+	// The batches are in memory twice while whole columns are made of them.
+	if bytes := 2*rightRecords.bytes + rows*joinIndexBytes; bytes > memoryBytes {
+		partitions = joinPartitions(bytes, memoryBytes)
 	}
-	return streamRowsOut(outputs, func(write func(rowBatch) error) ([]string, error) {
-		out := &joinedColumns{plan: plan, right: table, write: write}
-		if err := leftRecords.each(ctx, func(columns sideColumns) error { return out.probe(columns) }); err != nil {
+	ref, err = streamRowsOut(outputs, func(write func(rowBatch) error) ([]string, error) {
+		if partitions > 0 {
+			return plan.columns, joinColumnsOnDisk(ctx, leftRecords, rightRecords, plan, partitions, write)
+		}
+		table, err := newJoinTable(rightRecords.all(ctx), plan)
+		if err != nil {
 			return nil, err
 		}
-		if plan.rightNulls {
-			if err := out.unmatched(leftRecords.empty()); err != nil {
-				return nil, err
-			}
-		}
-		return plan.columns, nil
+		out := &joinedColumns{plan: plan, right: table, write: write}
+		return plan.columns, out.join(leftRecords.all(ctx), leftRecords.empty())
 	})
+	return ref, partitions, err
 }
 
 // sideColumns are the columns of one side by name, all of the same length.
@@ -69,22 +67,24 @@ type joinRecords struct {
 	*ArrowBatchReader
 	io.Closer
 	fields map[string]int
+	bytes  int64
 }
 
 // openJoinRecords returns nil for a side that is not one Arrow stream with
-// types that canCarry allows, or that has more than maxBytes.
-func openJoinRecords(outputs *nodeOutputs, side joinSide, columns []string, maxBytes int64) (*joinRecords, error) {
+// types that canCarry allows.
+func openJoinRecords(outputs *nodeOutputs, side joinSide, columns []string) (*joinRecords, error) {
+	var size int64
 	var batches *ArrowBatchReader
 	var closer io.Closer
 	if side.ref != nil {
-		if side.ref.Format != artifact.FormatArrowIPC || side.ref.SizeBytes <= 0 || side.ref.SizeBytes > maxBytes {
+		if side.ref.Format != artifact.FormatArrowIPC || side.ref.SizeBytes <= 0 {
 			return nil, nil
 		}
 		reader, c, err := outputs.OpenBatches(side.ref)
 		if err != nil {
 			return nil, fmt.Errorf("open streamed input: %w", err)
 		}
-		batches, closer = reader.(*ArrowBatchReader), c
+		batches, closer, size = reader.(*ArrowBatchReader), c, side.ref.SizeBytes
 	} else {
 		if _, ok := arrowEncodableSchema(side.data); !ok {
 			return nil, nil
@@ -93,9 +93,7 @@ func openJoinRecords(outputs *nodeOutputs, side joinSide, columns []string, maxB
 		if err := EncodeArrowIPC(&content, side.data); err != nil {
 			return nil, nil // the join on rows takes any value
 		}
-		if int64(content.Len()) > maxBytes {
-			return nil, nil
-		}
+		size = int64(content.Len())
 		reader, err := NewArrowBatchReader(&content, nil)
 		if err != nil {
 			return nil, fmt.Errorf("open streamed input: %w", err)
@@ -103,7 +101,7 @@ func openJoinRecords(outputs *nodeOutputs, side joinSide, columns []string, maxB
 		batches, closer = reader, io.NopCloser(nil)
 	}
 
-	records := &joinRecords{ArrowBatchReader: batches, Closer: closer, fields: make(map[string]int, len(columns))}
+	records := &joinRecords{ArrowBatchReader: batches, Closer: closer, fields: make(map[string]int, len(columns)), bytes: size}
 	schema := batches.rdr.Schema()
 	for i, field := range schema.Fields() {
 		records.fields[field.Name] = i // of two with one name, a row has the last
@@ -124,7 +122,13 @@ func (r *joinRecords) Close() error {
 	return r.Closer.Close()
 }
 
-// each calls f with the columns of one batch after the other.
+// columnBatches calls f with the columns of one batch after the other.
+type columnBatches func(f func(sideColumns) error) error
+
+func (r *joinRecords) all(ctx context.Context) columnBatches {
+	return func(f func(sideColumns) error) error { return r.each(ctx, f) }
+}
+
 func (r *joinRecords) each(ctx context.Context, f func(sideColumns) error) error {
 	for {
 		if _, err := r.Next(); err == io.EOF {
@@ -213,9 +217,9 @@ type joinTable struct {
 	matched []bool // set only for a join that keeps rows without a match
 }
 
-func newJoinTable(ctx context.Context, records *joinRecords, plan *joinPlan) (*joinTable, error) {
-	parts := make(map[string][]arrow.Array, len(records.fields))
-	if err := records.each(ctx, func(columns sideColumns) error {
+func newJoinTable(batches columnBatches, plan *joinPlan) (*joinTable, error) {
+	parts := make(map[string][]arrow.Array, len(plan.rightColumns))
+	if err := batches(func(columns sideColumns) error {
 		for name, column := range columns {
 			column.Retain() // the reader releases its batches
 			parts[name] = append(parts[name], column)
@@ -259,6 +263,15 @@ type joinedColumns struct {
 	right           *joinTable
 	write           func(rowBatch) error
 	leftAt, rightAt []int
+}
+
+// join writes the output of all left rows, and then of the right rows without a
+// match if the join keeps them. empty has the left columns without rows.
+func (o *joinedColumns) join(left columnBatches, empty sideColumns) error {
+	if err := left(o.probe); err != nil || !o.plan.rightNulls {
+		return err
+	}
+	return o.unmatched(empty)
 }
 
 // probe writes the output of a batch of the left side.

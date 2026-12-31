@@ -116,19 +116,19 @@ func TestStreamJoinMatchesTheJoinInMemory(t *testing.T) {
 					"on columns":        {stored[0], stored[1], 1 << 30, false, true},
 					"in memory":         {asText[0], asText[1], 1 << 30, false, false},
 					"left is text":      {asText[0], stored[1], 1 << 30, false, false},
-					"on disk":           {stored[0], stored[1], 20 << 10, true, false},
+					"on disk":           {stored[0], stored[1], 20 << 10, true, true},
 					"text on disk":      {asText[0], asText[1], 20 << 10, true, false},
 					"one side inline":   {joinSide{data: left}, stored[1], 1 << 30, false, true},
-					"inline on disk":    {joinSide{data: left}, stored[1], 20 << 10, true, false},
+					"inline on disk":    {joinSide{data: left}, stored[1], 20 << 10, true, true},
 					"other side inline": {stored[0], joinSide{data: right}, 1 << 30, false, true},
-					"other on disk":     {stored[0], joinSide{data: right}, 20 << 10, true, false},
+					"other on disk":     {stored[0], joinSide{data: right}, 20 << 10, true, true},
 				} {
 					t.Run(fmt.Sprintf("%s/%s/%s/%s", joinType, options.CollisionPolicy, rightKey, name), func(t *testing.T) {
 						plan, err := newJoinPlan(left.Columns, right.Columns, "id", rightKey, joinType, options)
 						if err != nil {
 							t.Fatal(err)
 						}
-						if ref, err := joinOnColumns(t.Context(), outputs, c.left, c.right, plan, c.memory); err != nil || (ref != nil) != c.onColumns {
+						if ref, _, err := joinOnColumns(t.Context(), outputs, c.left, c.right, plan, c.memory); err != nil || (ref != nil) != c.onColumns {
 							t.Fatalf("on columns: %v, %v", ref != nil, err)
 						}
 						counter.puts = 0
@@ -159,6 +159,12 @@ func TestStreamJoinMatchesTheJoinInMemory(t *testing.T) {
 }
 
 func TestStreamJoinCleansUp(t *testing.T) {
+	for _, format := range []string{artifact.FormatArrowIPC, artifact.FormatNDJSON} { // on columns, and on rows
+		t.Run(format, func(t *testing.T) { testStreamJoinCleansUp(t, format) })
+	}
+}
+
+func testStreamJoinCleansUp(t *testing.T, format string) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	rng := rand.New(rand.NewPCG(328, 2))
@@ -168,7 +174,13 @@ func TestStreamJoinCleansUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sides := [2]joinSide{storedSide(t, outputs, left), storedSide(t, outputs, right)}
+	if format == artifact.FormatNDJSON {
+		t.Setenv("BROKOLI_STREAM_CODEC", "ndjson")
+	}
+	sides := [2]joinSide{streamedSide(t, outputs, left), streamedSide(t, outputs, right)}
+	if sides[0].ref.Format != format {
+		t.Fatalf("stored as %s", sides[0].ref.Format)
+	}
 	leftovers := func() []string {
 		found, _ := filepath.Glob(filepath.Join(tmp, "brokoli-join-*"))
 		return found

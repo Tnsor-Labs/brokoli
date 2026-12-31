@@ -36,6 +36,30 @@ func BenchmarkStreamJoin(b *testing.B) {
 	}
 }
 
+// BenchmarkStreamJoinOnDisk joins two inputs of a million rows, which do not fit
+// in memory.
+func BenchmarkStreamJoinOnDisk(b *testing.B) {
+	const rows = 1_000_000
+	outputs := newNodeOutputs(artifact.NewLocalDiskStore(b.TempDir()), "bench", 1)
+	orders := storeMadeRows(b, outputs, []string{"id", "customer_id", "amount", "note"}, rows, func(i int) common.DataRow {
+		return common.DataRow{"id": int64(i), "customer_id": int64(i * 7919 % rows), "amount": float64(i) + 0.25, "note": fmt.Sprintf("order %d", i)}
+	})
+	customers := storeMadeRows(b, outputs, []string{"customer_id", "name", "email", "about"}, rows, func(i int) common.DataRow {
+		return common.DataRow{"customer_id": int64(i), "name": fmt.Sprintf("customer %d", i), "email": fmt.Sprintf("c%d@example.com", i), "about": "somebody who buys things from time to time"}
+	})
+	plan, err := newJoinPlan(orders.Columns, customers.Columns, "customer_id", "customer_id", JoinInner, JoinOptions{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		ref, partitions, err := streamJoin(b.Context(), outputs, joinSide{ref: orders}, joinSide{ref: customers}, plan, workMemoryBytes)
+		if err != nil || partitions == 0 || ref.RowCount != rows {
+			b.Fatal(partitions, err)
+		}
+	}
+}
+
 // storeMadeRows stores n rows that row makes.
 func storeMadeRows(tb testing.TB, outputs *nodeOutputs, columns []string, n int, row func(i int) common.DataRow) *artifact.DatasetRef {
 	tb.Helper()
