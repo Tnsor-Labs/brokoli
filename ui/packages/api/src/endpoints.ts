@@ -173,8 +173,14 @@ export const authApi = {
 
 export type DeleteResolve = 'abort' | 'cascade' | 'decouple'
 
+/** The days that the run counts of a pipeline summary are over. */
+export const summaryDays = 30
+
 export const pipelineApi = {
-  summary: () => request<PipelineSummary[] | null>('/pipelines/summary').then((d) => d ?? []),
+  summary: () =>
+    request<PipelineSummary[] | null>(`/pipelines/summary?days=${summaryDays}`).then(
+      (d) => d ?? [],
+    ),
   list: () => request<Pipeline[] | { items: Pipeline[] }>('/pipelines').then(items),
   get: (id: string) => request<Pipeline>(`/pipelines/${enc(id)}`),
   create: (body: PipelineCreate) => request<Pipeline>('/pipelines', { json: body }),

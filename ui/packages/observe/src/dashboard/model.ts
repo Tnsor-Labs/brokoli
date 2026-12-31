@@ -67,7 +67,7 @@ export type FleetRow = {
   pipeline: PipelineSummary
   rollup?: Rollup
   next?: string
-  /** Over every finished run of the pipeline. */
+  /** Over the finished runs of the last `summaryDays`. */
   health: number | null
   rank: number
 }
