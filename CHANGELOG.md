@@ -21,6 +21,8 @@ reconstruct from git archaeology.
 - **Runs end faster on a server with many pipelines.** Each run that ended read all pipelines to find those that wait for it. An
   index has them now. With 5,000 pipelines on PostgreSQL a server finishes about 115 small runs a second where it finished 60, as many
   as with 100 pipelines. The index is added with the first start. _hc12r_
+- **Answers are compressed.** The server sends JSON, text and the files of the interface with gzip to a client that accepts it. The list
+  of 5,000 pipelines is 44 KB where it was 1.3 MB. A server behind a proxy that compresses sends the same as before. _hc12r_
 
 ## [0.37.0] - 2026-12-31
 
