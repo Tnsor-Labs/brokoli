@@ -23,7 +23,7 @@ var runResultFixtures = map[string]string{
 // require model-level dispatch, which #353 measured at 30x slower.
 func TestOneInvocationReportsEveryNode(t *testing.T) {
 	for version, path := range runResultFixtures {
-		rr, err := ParseRunResultsFile(path)
+		rr, err := parseFile(path, ParseRunResults)
 		if err != nil {
 			t.Fatalf("%s: %v", version, err)
 		}
@@ -62,7 +62,7 @@ func TestOneInvocationReportsEveryNode(t *testing.T) {
 // explanation. An exit code cannot say which model failed; this can.
 func TestFailureIsNamedWithDBTsOwnMessage(t *testing.T) {
 	for version, path := range runResultFixtures {
-		rr, err := ParseRunResultsFile(path)
+		rr, err := parseFile(path, ParseRunResults)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -107,7 +107,7 @@ func TestFailureIsNamedWithDBTsOwnMessage(t *testing.T) {
 // Tests and models use different vocabularies, and collapsing them would
 // lose the distinction between "a model errored" and "a test failed".
 func TestStatusVocabularyIsKeptAsDBTWroteIt(t *testing.T) {
-	rr, err := ParseRunResultsFile(runResultFixtures["dbt-1.8.9"])
+	rr, err := parseFile(runResultFixtures["dbt-1.8.9"], ParseRunResults)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,11 +160,11 @@ func TestStatusVocabularyIsKeptAsDBTWroteIt(t *testing.T) {
 // A result joins to its manifest node by unique id, with no name matching.
 // That join is what turns an invocation into per-model pipeline nodes.
 func TestResultsJoinToManifestNodes(t *testing.T) {
-	p, err := ParseFile(fixtures["dbt-1.8.9"])
+	p, err := parseFile(fixtures["dbt-1.8.9"], Parse)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rr, err := ParseRunResultsFile(runResultFixtures["dbt-1.8.9"])
+	rr, err := parseFile(runResultFixtures["dbt-1.8.9"], ParseRunResults)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestResultsJoinToManifestNodes(t *testing.T) {
 // them. A caller reporting per-model durations must use the node's own,
 // and this pins that they are genuinely different numbers.
 func TestNodeDurationsAreNotTheInvocationWallClock(t *testing.T) {
-	rr, err := ParseRunResultsFile(runResultFixtures["dbt-1.8.9"])
+	rr, err := parseFile(runResultFixtures["dbt-1.8.9"], ParseRunResults)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func BenchmarkParseRunResults(b *testing.B) {
 		b.Run(version, func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				rr, err := ParseRunResultsFile(path)
+				rr, err := parseFile(path, ParseRunResults)
 				if err != nil {
 					b.Fatal(err)
 				}

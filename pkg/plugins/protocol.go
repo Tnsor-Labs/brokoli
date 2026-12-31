@@ -335,8 +335,7 @@ type Progress struct {
 	// Message is optional human-readable detail ("Fetched offset 6000")
 	Message string `json:"message,omitempty"`
 
-	// Timestamp is when the plugin observed this state (RFC3339)
-	// NewProgress fills it when empty.
+	// Timestamp is when the plugin observed this state (RFC3339).
 	Timestamp string `json:"timestamp,omitempty"`
 }
 
@@ -443,23 +442,6 @@ type PlanParams struct {
 	Connections Connections `json:"connections,omitempty"`
 }
 
-// EncodeLine writes a Message as a single JSON line with a trailing
-// newline, matching what plugins emit on stdout. Used both by
-// reference/test plugins and by the SDK.
-func EncodeLine(w io.Writer, m Message) error {
-	buf, err := json.Marshal(m)
-	if err != nil {
-		return fmt.Errorf("encode message: %w", err)
-	}
-	if _, err := w.Write(buf); err != nil {
-		return err
-	}
-	if _, err := w.Write([]byte{'\n'}); err != nil {
-		return err
-	}
-	return nil
-}
-
 // DecodeStream reads JSONL from r and yields Messages via the handler.
 // Stops on EOF or the first decode error. Lines that don't parse as a
 // valid Message are reported via the handler with Type=MsgLog and a
@@ -559,53 +541,6 @@ func writeRecords(w io.Writer, ds *common.DataSet) error {
 		_, _ = out.WriteString("},\"emitted_at\":\"" + time.Now().UTC().Format(time.RFC3339Nano) + "\"}\n")
 	}
 	return out.Flush()
-}
-
-// NewRecord constructs a MsgRecord Message with the current time as
-// the emitted_at field. Used by SDK helpers.
-func NewRecord(data map[string]any) Message {
-	return Message{
-		Type:      MsgRecord,
-		Data:      data,
-		EmittedAt: time.Now().UTC().Format(time.RFC3339Nano),
-	}
-}
-
-// NewState constructs a MsgState Message.
-func NewState(value map[string]any) Message {
-	return Message{Type: MsgState, Value: value}
-}
-
-// NewLog constructs a MsgLog Message at the given level.
-func NewLog(level LogLevel, msg string) Message {
-	return Message{Type: MsgLog, Level: level, Message: msg}
-}
-
-// NewError constructs a MsgError Message.
-func NewError(msg string) Message {
-	return Message{Type: MsgError, Message: msg}
-}
-
-// NewStatus constructs a MsgStatus Message. code should be "ok" or "error".
-func NewStatus(code, msg string) Message {
-	return Message{Type: MsgStatus, StatusCode: code, Message: msg}
-}
-
-// NewProgress constructs a MsgProgress Message, stamping Timestamp with
-// the current time when the caller left it empty. Used by SDK helpers
-// and reference plugins.
-func NewProgress(p Progress) Message {
-	if p.Timestamp == "" {
-		p.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
-	}
-
-	return Message{Type: MsgProgress, Progress: &p}
-}
-
-// NewWorkUnit constructs a MsgWorkUnit Message. Used by SDK helpers and
-// reference plugins that implement `plan` in Go rather than shell.
-func NewWorkUnit(u WorkUnit) Message {
-	return Message{Type: MsgWorkUnit, WorkUnit: &u}
 }
 
 // IsProtocolVersionSupported returns true if the host can speak the

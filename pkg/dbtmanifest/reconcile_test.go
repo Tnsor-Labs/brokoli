@@ -23,11 +23,11 @@ const (
 
 func loadSkipFixture(t *testing.T) ([]Outcome, map[string]Outcome) {
 	t.Helper()
-	p, err := ParseFile(filepath.Join("testdata", skipManifest))
+	p, err := parseFile(filepath.Join("testdata", skipManifest), Parse)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rr, err := ParseRunResultsFile(filepath.Join("testdata", skipRunResults))
+	rr, err := parseFile(filepath.Join("testdata", skipRunResults), ParseRunResults)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestSkipWithNoKnownCauseNamesNothing(t *testing.T) {
 // A model the invocation never covered is not a skip. Presenting it as one
 // would imply a failure that did not happen.
 func TestNotSelectedIsDistinctFromSkipped(t *testing.T) {
-	p, err := ParseFile(filepath.Join("testdata", skipManifest))
+	p, err := parseFile(filepath.Join("testdata", skipManifest), Parse)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,11 +206,11 @@ func TestUnknownStatusIsTreatedAsFailure(t *testing.T) {
 // Ordering must not depend on Go's map iteration, or the pipeline's node
 // list would vary between runs of one project.
 func TestReconcileOrderIsStable(t *testing.T) {
-	p, err := ParseFile(filepath.Join("testdata", skipManifest))
+	p, err := parseFile(filepath.Join("testdata", skipManifest), Parse)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rr, err := ParseRunResultsFile(filepath.Join("testdata", skipRunResults))
+	rr, err := parseFile(filepath.Join("testdata", skipRunResults), ParseRunResults)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,11 +231,11 @@ func TestReconcileOrderIsStable(t *testing.T) {
 
 // Reconciling runs once per invocation, over every node in the project.
 func BenchmarkReconcile(b *testing.B) {
-	p, err := ParseFile(filepath.Join("testdata", skipManifest))
+	p, err := parseFile(filepath.Join("testdata", skipManifest), Parse)
 	if err != nil {
 		b.Fatal(err)
 	}
-	rr, err := ParseRunResultsFile(filepath.Join("testdata", skipRunResults))
+	rr, err := parseFile(filepath.Join("testdata", skipRunResults), ParseRunResults)
 	if err != nil {
 		b.Fatal(err)
 	}
