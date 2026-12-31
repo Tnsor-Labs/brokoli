@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-31
+
 ### Added
 
 - **What is covered against quantum computers.** [The page](docs/cryptography.md) lists the algorithms, says which connections have a
