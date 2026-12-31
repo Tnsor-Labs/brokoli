@@ -603,6 +603,43 @@ for r in rows:
     assert written == [0, 2]
 
 
+@pytest.mark.parametrize("body", [
+    "row['a'] *= 2; emit(row)",
+    "emit(row); row['a'] *= 2",
+    "row['a'] *= 2; emit(row); row['t'] = 'later'",
+    "row['a'] *= 2; emit(row); emit({'other': 1})",
+    "row['a'] *= 2; emit(row); del row['t']; emit(row)",
+    "row['l'] = []; emit(row); row['l'].append(1)",
+    "row['o'] = {}; emit(row); row['o']['k'] = 1",
+    "row['b'] = b'\\xff'; emit(row)",
+    "row['t'] = '[{'; emit(row); row['t'] += '}]'",
+    "emit(type(row)(row)); row['a'] = 0",
+    "row['a'] % 2 and emit(row); row['t'] = 'x'",
+    "row['a'] *= 2; emit(row); before and emit(before); before = dict(row)",
+    "row['a'] *= 2; emit(row); before and emit(before); before = row",
+    "row['a'] == 1 and (row.update(t='x'), emit(row))",
+    "[emit(inner) for inner in rows]; row['a'] *= 2; emit(row)",
+])
+def test_a_row_that_is_edited_and_emitted_is_kept_as_it_ends(body):
+    """The next pass sees each row as the script left it, and emit wrote it as
+    it was at that time: the same as if the rows were a list."""
+    given = [{"a": i, "t": "text"} for i in range(5)]
+    rows, emitted = copy.deepcopy(given), []
+    exec(f"before = None\nfor row in rows:\n    {body}\n", {"rows": rows, "emit": lambda row: emitted.append(copy.deepcopy(row))})
+
+    tmp = tempfile.mkdtemp(prefix="brk-wrap-test-")
+    out = os.path.join(tmp, "out.ndjson")
+    r = run_wrapper(f"before = None\nfor row in rows:\n    {body}\nprint(repr([dict(row) for row in rows]))\n", tmp=tmp, env={
+        "BROKED_INPUT_NDJSON": write_ndjson(tmp, given),
+        "BROKED_OUTPUT_NDJSON": out,
+    })
+    assert r.returncode == 0, r.stderr
+    assert eval(r.stdout) == rows
+    with open(out) as f:
+        written = [json.loads(line) for line in f]
+    assert [{k: v for k, v in row.items() if k != "b"} for row in written] == [{k: v for k, v in row.items() if k != "b"} for row in emitted]
+
+
 def test_zero_emit_returns_inline_and_writes_no_file():
     # The pinned trap: a filter that matches nothing MUST NOT fall back
     # to passthrough. begin_emit declares emit mode explicitly.
