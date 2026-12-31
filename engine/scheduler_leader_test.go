@@ -119,12 +119,12 @@ func TestSchedulerRegisterSkipsDispatchWhenNotLeader(t *testing.T) {
 func fireScheduledJob(t *testing.T, sched *Scheduler, pipelineID string) {
 	t.Helper()
 	sched.mu.Lock()
-	entryID, ok := sched.entries[pipelineID]
+	entry, ok := sched.entries[pipelineID]
 	sched.mu.Unlock()
 	if !ok {
 		t.Fatalf("no cron entry registered for pipeline %s", pipelineID)
 	}
-	sched.cron.Entry(entryID).Job.Run()
+	sched.cron.Entry(entry.id).Job.Run()
 }
 
 // TestSchedulerCatchUpMissedRunsSkipsWhenNotLeader is the second regression
