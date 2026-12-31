@@ -182,6 +182,7 @@ func TestRunAggregatesOfAScope(t *testing.T) {
 		for name, test := range map[string]struct{ got, want map[string]int }{
 			"pipelines of the organization": {counts(s.AggregateRunsByPipelineStatus(now, org)), map[string]int{"p1 success": 2, "p1 failed": 1, "p2 success": 1}},
 			"pipelines of the workspace":    {counts(s.AggregateRunsByPipelineStatus(now, ws)), map[string]int{"p1 success": 2, "p1 failed": 1}},
+			"some pipelines of it":          {counts(s.AggregateRunsByPipelineStatus(now, RunScope{OrgID: org.OrgID, PipelineIDs: []string{prefix + "p2", prefix + "p3"}})), map[string]int{"p2 success": 1}},
 			"pipelines of any workspace w1": {counts(s.AggregateRunsByPipelineStatus(now, RunScope{WorkspaceID: prefix + "w1"})), map[string]int{"p1 success": 2, "p1 failed": 1, "p3 success": 1}},
 			"days in UTC":                   {counts(s.AggregateRunsByDayStatus(now, 0, ws)), map[string]int{"2026-03-01 success": 1, "2026-03-02 success": 1, "2026-03-01 failed": 1}},
 			"days two hours east":           {counts(s.AggregateRunsByDayStatus(now, 120, ws)), map[string]int{"2026-03-02 success": 2, "2026-03-02 failed": 1}},

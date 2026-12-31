@@ -494,9 +494,30 @@ func requestRunScope(r *http.Request) store.RunScope {
 // come from these: they are database aggregates over every run.
 const pipelineSummaryRecentRuns = 5
 
+// pipelineWithRuns is a pipeline of the summary, with its last run, its newest
+// run statuses and its run counts.
+type pipelineWithRuns struct {
+	PipelineSummary
+	LastRunStatus string   `json:"last_run_status"`
+	LastRunAt     string   `json:"last_run_at,omitempty"`
+	LastRunError  string   `json:"last_run_error,omitempty"`
+	RunsTotal     int      `json:"runs_total"`
+	RunsSuccess   int      `json:"runs_success"`
+	RunsFailed    int      `json:"runs_failed"`
+	RunsRunning   int      `json:"runs_running"`
+	RunHistory    []string `json:"run_history"`
+}
+
+// pipelineSummaryPage is one page of the summary. Health and Tags are those of
+// all pipelines of the workspace, so that a list can offer them as filters.
+type pipelineSummaryPage struct {
+	store.PageResult
+	Health map[string]int `json:"health"`
+	Tags   []string       `json:"tags"`
+}
+
 // pipelineSummaryHandler handles GET /pipelines/summary: every pipeline the
-// request can see, with its last run, its five newest run statuses and its
-// run counts.
+// request can see, or with ?page=1 one page of them.
 //
 // A failed read answers 500. Answering 200 with an empty list, or with a
 // pipeline that looks as if it never ran, presented an outage as a quiet
@@ -514,81 +535,105 @@ func pipelineSummaryHandler(s store.Store) http.HandlerFunc {
 		if days > 0 {
 			since = time.Now().UTC().AddDate(0, 0, -days)
 		}
-		pipelinesList, err := listOutlinesForRequest(s, r)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "pipelines unavailable")
-			return
-		}
-		counts, err := s.AggregateRunsByPipelineStatus(since, requestRunScope(r))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "run counts unavailable")
-			return
-		}
-		type statusCounts struct{ total, success, failed, running int }
-		byPipeline := make(map[string]*statusCounts)
-		for _, c := range counts {
-			pc := byPipeline[c.PipelineID]
-			if pc == nil {
-				pc = &statusCounts{}
-				byPipeline[c.PipelineID] = pc
+		asked := r.URL.Query()
+		if !asked.Has("page") {
+			pipelines, err := listOutlinesForRequest(s, r)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "pipelines unavailable")
+				return
 			}
-			pc.total += c.Count
-			switch c.Status {
-			case "completed", "success":
-				pc.success += c.Count
-			case "failed":
-				pc.failed += c.Count
-			case "running":
-				pc.running += c.Count
+			if results, ok := withRuns(w, s, pipelines, since, requestRunScope(r)); ok {
+				writeJSON(w, http.StatusOK, results)
 			}
+			return
 		}
 
-		type PipelineWithRun struct {
-			PipelineSummary
-			LastRunStatus string   `json:"last_run_status"`
-			LastRunAt     string   `json:"last_run_at,omitempty"`
-			LastRunError  string   `json:"last_run_error,omitempty"`
-			RunsTotal     int      `json:"runs_total"`
-			RunsSuccess   int      `json:"runs_success"`
-			RunsFailed    int      `json:"runs_failed"`
-			RunsRunning   int      `json:"runs_running"`
-			RunHistory    []string `json:"run_history"`
+		query := store.PipelineQuery{
+			Search: asked.Get("q"), Tag: asked.Get("tag"), Health: asked.Get("health"), LastRun: asked.Get("last_run"),
+			Sort: asked.Get("sort"), PageParams: ParsePageParams(r),
 		}
-		ids := make([]string, len(pipelinesList))
-		for i, p := range pipelinesList {
-			ids[i] = p.ID
-		}
-		recent, err := s.ListRecentRunsByPipelineIDs(ids, pipelineSummaryRecentRuns)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "runs unavailable")
+		if err := query.Check(); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		results := make([]PipelineWithRun, 0, len(pipelinesList))
-		for _, p := range pipelinesList {
-			pr := PipelineWithRun{PipelineSummary: toPipelineSummary(p)}
-			if c := byPipeline[p.ID]; c != nil {
-				pr.RunsTotal, pr.RunsSuccess, pr.RunsFailed, pr.RunsRunning = c.total, c.success, c.failed, c.running
+		page := store.PipelinePage{Health: map[string]int{}, Tags: []string{}}
+		if !seesNoPipelines(r) {
+			var err error
+			if page, err = scopedStore(s, r).PipelinePage(query); err != nil {
+				writeError(w, http.StatusInternalServerError, "pipelines unavailable")
+				return
 			}
-			runs := recent[p.ID]
-			for _, run := range runs {
-				status := string(run.Status)
-				if status == "completed" || status == "success" {
-					status = "succeeded"
-				}
-				pr.RunHistory = append(pr.RunHistory, status)
-			}
-			if len(runs) > 0 {
-				pr.LastRunStatus = string(runs[0].Status)
-				if runs[0].StartedAt != nil {
-					pr.LastRunAt = runs[0].StartedAt.Format("2006-01-02T15:04:05Z07:00")
-				}
-				runs[0].PopulateError()
-				pr.LastRunError = runs[0].Error
-			}
-			results = append(results, pr)
 		}
-		writeJSON(w, http.StatusOK, results)
+		scope := requestRunScope(r)
+		for _, p := range page.Items {
+			scope.PipelineIDs = append(scope.PipelineIDs, p.ID)
+		}
+		if results, ok := withRuns(w, s, page.Items, since, scope); ok {
+			writeJSON(w, http.StatusOK, pipelineSummaryPage{store.NewPageResult(results, page.Total, query.PageParams), page.Health, page.Tags})
+		}
 	}
+}
+
+// withRuns adds to each pipeline what the summary says about its runs. It
+// answers the request itself when they cannot be read.
+func withRuns(w http.ResponseWriter, s store.Store, pipelines []store.PipelineOutline, since time.Time, scope store.RunScope) ([]pipelineWithRuns, bool) {
+	results := make([]pipelineWithRuns, len(pipelines))
+	if len(pipelines) == 0 {
+		return results, true
+	}
+	counts, err := s.AggregateRunsByPipelineStatus(since, scope)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "run counts unavailable")
+		return nil, false
+	}
+	ids := make([]string, len(pipelines))
+	place := make(map[string]int, len(pipelines))
+	for i, p := range pipelines {
+		results[i].PipelineSummary = toPipelineSummary(p)
+		ids[i], place[p.ID] = p.ID, i
+	}
+	for _, c := range counts {
+		i, ok := place[c.PipelineID]
+		if !ok {
+			continue
+		}
+		p := &results[i]
+		p.RunsTotal += c.Count
+		switch c.Status {
+		case "completed", "success":
+			p.RunsSuccess += c.Count
+		case "failed":
+			p.RunsFailed += c.Count
+		case "running":
+			p.RunsRunning += c.Count
+		}
+	}
+	recent, err := s.ListRecentRunsByPipelineIDs(ids, pipelineSummaryRecentRuns)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "runs unavailable")
+		return nil, false
+	}
+	for i := range results {
+		p, runs := &results[i], recent[ids[i]]
+		for _, run := range runs {
+			status := string(run.Status)
+			if status == "completed" || status == "success" {
+				status = "succeeded"
+			}
+			p.RunHistory = append(p.RunHistory, status)
+		}
+		if len(runs) == 0 {
+			continue
+		}
+		newest := &runs[0]
+		p.LastRunStatus = string(newest.Status)
+		if newest.StartedAt != nil {
+			p.LastRunAt = newest.StartedAt.Format("2006-01-02T15:04:05Z07:00")
+		}
+		newest.PopulateError()
+		p.LastRunError = newest.Error
+	}
+	return results, true
 }
 
 // searchHandler handles GET /search — searches across pipelines, connections, and variables.

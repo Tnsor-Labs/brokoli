@@ -35,6 +35,8 @@ type RunAggregate struct {
 type RunScope struct {
 	OrgID       string
 	WorkspaceID string
+	// PipelineIDs limits the scope to these pipelines of it, if there are any.
+	PipelineIDs []string
 }
 
 // dayBucketExpr returns SQL bucketing started_at into a calendar day at a
@@ -66,6 +68,15 @@ func dayBucketExpr(dialect string, offsetMinutes int) string {
 // filter is the condition that keeps a query on runs to the scope, written
 // with ? placeholders after an AND, and its arguments.
 func (sc RunScope) filter() (string, []any) {
+	filter, args := sc.tenant()
+	if len(sc.PipelineIDs) > 0 {
+		marks, ids := inList(sc.PipelineIDs)
+		filter, args = filter+" AND pipeline_id IN "+marks, append(args, ids...)
+	}
+	return filter, args
+}
+
+func (sc RunScope) tenant() (string, []any) {
 	switch {
 	case sc.OrgID != "" && sc.WorkspaceID != "":
 		// One workspace of an organization (ADR-049): the organization

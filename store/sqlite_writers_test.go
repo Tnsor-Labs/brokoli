@@ -16,7 +16,7 @@ func queuedDB(t *testing.T, wait time.Duration) (*sql.DB, *writerQueue) {
 	t.Helper()
 	q := newWriterQueue(wait)
 	// A locked database fails at once, so only the queue can make a write wait.
-	db := sql.OpenDB(&sqliteConnector{dsn: filepath.Join(t.TempDir(), "q.db") + "?_pragma=journal_mode(wal)&_pragma=busy_timeout(0)", queue: q})
+	db := sql.OpenDB(&sqliteConnector{driver: sqliteDriver, dsn: filepath.Join(t.TempDir(), "q.db") + "?_pragma=journal_mode(wal)&_pragma=busy_timeout(0)", queue: q})
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(`CREATE TABLE t (n INTEGER)`); err != nil {
 		t.Fatal(err)

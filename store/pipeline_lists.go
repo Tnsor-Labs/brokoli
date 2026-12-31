@@ -128,18 +128,20 @@ func (s sqlStore) ListPipelineOutlinesIn(orgID, workspaceID string) ([]PipelineO
 }
 
 func (s sqlStore) pipelineOutlines(rest string, args ...any) ([]PipelineOutline, error) {
-	// A pipeline saved without nodes holds the JSON null, which PostgreSQL
-	// refuses to take the length of.
-	count := func(column string) string { return "json_array_length(" + column + ")" }
-	if s.dialect == "postgres" {
-		count = func(column string) string {
-			return "CASE WHEN jsonb_typeof(" + column + ") = 'array' THEN jsonb_array_length(" + column + ") ELSE 0 END"
-		}
-	}
 	columns := `id, pipeline_id, org_id, workspace_id, name, description, source, tags, depends_on, ` +
-		count("nodes") + `, ` + count("edges") + `, enabled, draft, catchup, schedule, schedule_timezone,
+		s.jsonLength("nodes") + `, ` + s.jsonLength("edges") + `, enabled, draft, catchup, schedule, schedule_timezone,
 		sla_deadline, sla_timezone, webhook_token, created_at, updated_at`
 	return collect(s, scanPipelineOutline, "SELECT "+columns+" FROM pipelines "+rest, args...)
+}
+
+// jsonLength is how many elements the list in a column has. A pipeline saved
+// without nodes holds the JSON null, which PostgreSQL refuses to take the length
+// of.
+func (s sqlStore) jsonLength(column string) string {
+	if s.dialect == "postgres" {
+		return "CASE WHEN jsonb_typeof(" + column + ") = 'array' THEN jsonb_array_length(" + column + ") ELSE 0 END"
+	}
+	return "json_array_length(" + column + ")"
 }
 
 func scanPipelineOutline(row scanner) (*PipelineOutline, error) {

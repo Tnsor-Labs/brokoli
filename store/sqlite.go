@@ -39,8 +39,9 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("sqlite path %q gives each pooled connection its own private database, so tables and writes vanish between connections; use a file, such as one under t.TempDir() in a test", dbPath)
 	}
 	db := sql.OpenDB(&sqliteConnector{
-		dsn:   dbPath + "?_pragma=journal_mode(wal)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)",
-		queue: newWriterQueue(writerQueueWait),
+		driver: sqliteDriver,
+		dsn:    dbPath + "?_pragma=journal_mode(wal)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)",
+		queue:  newWriterQueue(writerQueueWait),
 	})
 
 	// Connection pool tuning for concurrent access. All may stay idle: the

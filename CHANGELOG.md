@@ -11,6 +11,13 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **The summary of the pipelines can be asked for in pages.** `GET /api/pipelines/summary?page=1` answers with one page of at most 100
+  pipelines (`page_size`, 25 if it is not given), the number of pipelines in each state of health and all tags. The database searches (`q`), filters (`tag`,
+  `health`, `last_run`) and sorts (`sort`). With 5,000 pipelines and a million runs on PostgreSQL a page is 12 KB in about 0.13 seconds,
+  where the whole summary is 2.3 MB in 0.8. Without `page` the answer is what it was. _hc12r_
+
 ## [0.38.0] - 2026-12-31
 
 ### Changed

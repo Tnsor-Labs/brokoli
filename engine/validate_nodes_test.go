@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
@@ -22,14 +23,7 @@ func (asked) Name() string { return "asked" }
 func (asked) Execute(extensions.ExecutionContext) (*extensions.ExecutionResult, error) {
 	return nil, errors.New("validation must not run a node")
 }
-func (a asked) CanHandle(t string) bool {
-	for _, own := range a.types {
-		if own == t {
-			return true
-		}
-	}
-	return false
-}
+func (a asked) CanHandle(t string) bool      { return slices.Contains(a.types, t) }
 func (a asked) ValidatesNodes(t string) bool { return t != "acme_old" }
 func (a asked) ValidateNodes(_ context.Context, nodes []extensions.NodeConfig) ([]extensions.NodeProblem, error) {
 	*a.seen = append(*a.seen, nodes...)
