@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -498,16 +499,20 @@ func TestRemoteInstanceDispatchNoticesAFastWorkerQuickly(t *testing.T) {
 		},
 	}
 
-	start := time.Now()
-	if _, err := eng.RunPipeline(pipeline.ID); err != nil {
-		t.Fatalf("RunPipeline: %v", err)
+	// With a fixed tick every run takes at least one full interval. A busy
+	// machine makes some runs that slow too, but not all of them, so the
+	// fastest of a few tells the two apart.
+	fastest := time.Duration(math.MaxInt64)
+	for range 5 {
+		start := time.Now()
+		if _, err := eng.RunPipeline(pipeline.ID); err != nil {
+			t.Fatalf("RunPipeline: %v", err)
+		}
+		fastest = min(fastest, time.Since(start))
+		if fastest < remoteInstanceStatusPollInterval {
+			return
+		}
 	}
-	elapsed := time.Since(start)
-	// Generous against the old floor: the fixed tick made this at least
-	// one full interval per instance, so anything near that means the
-	// back-off is not taking effect.
-	if elapsed >= remoteInstanceStatusPollInterval {
-		t.Errorf("a worker settling in ~1ms took %v to be noticed; the old fixed %v floor appears to still apply",
-			elapsed, remoteInstanceStatusPollInterval)
-	}
+	t.Errorf("a worker settling in ~1ms took %v to be noticed at best; the old fixed %v floor appears to still apply",
+		fastest, remoteInstanceStatusPollInterval)
 }
