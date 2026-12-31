@@ -44,6 +44,14 @@ reconstruct from git archaeology.
   hid a week of failures, and the page took longer with every run. `GET /api/pipelines/summary?days=30` counts the runs of that time.
   Without `days` it counts all of them, as before. _hc12r_
 
+### Fixed
+
+- **Scripts and tasks get a row's cells in the order of its columns.** They came in the order of the alphabet, so what a script made of
+  a row had them that way too: a step that calls `emit(row)`, or builds a row from `{**row, ...}`, gave its output columns in that order,
+  and so did the file written from it. If a later step relies on the old order, name the columns with `begin_emit([...])`. _hc12r_
+- **`emit()` works in a Python step that gets a few rows from another script.** It failed with "emit() requires file-mode output",
+  while the same step worked with many rows or with rows of a file. _hc12r_
+
 ## [0.37.0] - 2026-12-31
 
 ### Added

@@ -132,7 +132,9 @@ func executeCodeNodePooled(parent context.Context, script string, bundle *codeBu
 		req.InputNDJSON = inputPath
 		req.InputColumns = input.Columns
 	} else if input != nil {
-		req.InlineRows = markedRows(input)
+		if req.InlineRows, err = rowsJSON(input); err != nil {
+			return nil, "", fmt.Errorf("stage code input: %w", err)
+		}
 		req.InputColumns = input.Columns
 	}
 

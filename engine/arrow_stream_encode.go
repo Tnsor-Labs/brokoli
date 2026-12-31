@@ -465,13 +465,13 @@ func (d *datasetStreamWriter) decideNDJSON() (mediaType string, err error) {
 // closed: bytes may come in the last row of one that is NDJSON.
 func (d *datasetStreamWriter) Format() string {
 	switch {
-	case d.parts && d.ndjson != nil && d.ndjson.marked:
+	case d.parts && d.ndjson != nil && d.ndjson.row.bytes:
 		return artifact.FormatArrowPartsBytes
 	case d.parts:
 		return artifact.FormatArrowParts
 	case d.arrow != nil:
 		return artifact.FormatArrowIPC
-	case d.ndjson != nil && d.ndjson.marked:
+	case d.ndjson != nil && d.ndjson.row.bytes:
 		return artifact.FormatNDJSONBytes
 	default:
 		return artifact.FormatNDJSON

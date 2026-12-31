@@ -592,7 +592,9 @@ parameters = json.loads(os.environ.get("BROKED_TASK_PARAMS", "{}"))
 # building a list holds no output in memory at all. Column order for
 # emitted output is the first emitted row's own key order (Python dicts
 # preserve insertion order); output_data is ignored once emit() is used.
-_emit_state = {"f": None, "count": 0, "cols": None, "mode": False}
+# "few" is the text of the rows of a script that has no file for its output,
+# since its input was a few rows too.
+_emit_state = {"f": None, "few": [], "count": 0, "cols": None, "mode": False}
 
 # A preview keeps the first rows of each step, so a script that emits stops
 # once it has emitted them (the server sets this in a preview only). A
@@ -616,11 +618,13 @@ def begin_emit(columns=None):
 def emit(row):
     if not _emit_state["mode"]:
         begin_emit()
-    if _emit_state["f"] is None:
-        if not _output_ndjson:
-            raise RuntimeError("emit() requires file-mode output; build output_data instead")
-        _emit_state["f"] = open(_output_ndjson, 'w')
-    _emit_state["f"].write(_encode_row(row) + '\n')
+    _text = _encode_row(row)    # now: the script may change the row afterwards
+    if not _output_ndjson:
+        _emit_state["few"].append(_text)
+    else:
+        if _emit_state["f"] is None:
+            _emit_state["f"] = open(_output_ndjson, 'w')
+        _emit_state["f"].write(_text + '\n')
     if _emit_state["cols"] is None:
         try:
             _emit_state["cols"] = list(row.keys())
@@ -665,11 +669,10 @@ if _out_table is None and not _emit_state["mode"] and not isinstance(output_data
 if _emit_state["mode"]:
     if _emit_state["f"] is not None:
         _emit_state["f"].close()
-    if _emit_state["count"] == 0:
-        # Zero emitted rows is a real, intentional result (a filter that
-        # matched nothing) — the empty output travels as stdout JSON,
-        # preserving the no-rows/no-file contract.
-        print(json.dumps({"columns": _emit_state["cols"] or [], "rows": []}))
+    if _emit_state["f"] is None:
+        # Few rows, or none, which is a real, intentional result (a filter that
+        # matched nothing): they travel as stdout JSON, without a file.
+        print('{"columns": %s, "rows": [%s]}' % (json.dumps(_emit_state["cols"] or []), ", ".join(_emit_state["few"])))
     else:
         if _output_columns:
             with open(_output_columns, 'w') as _f:

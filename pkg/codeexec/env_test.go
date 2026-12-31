@@ -4,6 +4,7 @@ package codeexec
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ func execProbe(t *testing.T, p *Pool) string {
 	req := Request{
 		Script:       envProbeScript,
 		Interpreter:  "python3",
-		InlineRows:   []map[string]any{{"a": float64(1)}},
+		InlineRows:   []json.RawMessage{json.RawMessage(`{"a":1}`)},
 		InputColumns: []string{"a"},
 		OutputNDJSON: filepath.Join(t.TempDir(), "env.ndjson"),
 		Timeout:      30 * time.Second,

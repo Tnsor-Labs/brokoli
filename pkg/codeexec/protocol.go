@@ -73,10 +73,11 @@ type InitMsg struct {
 // mode: inline rows (small data) or an NDJSON file by reference —
 // files, not FIFOs, per ADR-029's lazy-rows compatibility policy.
 type ExecInput struct {
-	Mode    string           `json:"mode"` // "inline" | "ndjson" | "arrow" | "none"
-	Rows    []map[string]any `json:"rows,omitempty"`
-	Columns []string         `json:"columns,omitempty"`
-	Path    string           `json:"path,omitempty"`
+	Mode string `json:"mode"` // "inline" | "ndjson" | "arrow" | "none"
+	// Rows are JSON objects, with their cells in the order of the columns.
+	Rows    []json.RawMessage `json:"rows,omitempty"`
+	Columns []string          `json:"columns,omitempty"`
+	Path    string            `json:"path,omitempty"`
 	// As is "table" for a script that takes its rows as one Arrow table.
 	As string `json:"as,omitempty"`
 }
