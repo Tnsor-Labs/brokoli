@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-31
+
 ### Changed
 
 - **Schedules cost less on a server with many of them.** The scheduler set up every schedule again each 30 seconds, and a tick in that
