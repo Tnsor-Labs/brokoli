@@ -57,6 +57,22 @@ type ArtifactStore interface {
 	DeleteRunArtifacts(runID string) error
 }
 
+// artifactFinder is a store that can tell whether it has an artifact without
+// reading it.
+type artifactFinder interface {
+	HasArtifact(runID, nodeID, instanceKey string) (bool, error)
+}
+
+// hasArtifact is false only if the store says that it does not have it.
+func hasArtifact(s ArtifactStore, runID, nodeID, instanceKey string) bool {
+	if finder, ok := s.(artifactFinder); ok {
+		found, err := finder.HasArtifact(runID, nodeID, instanceKey)
+		return found || err != nil
+	}
+	_, err := s.ReadArtifact(runID, nodeID, instanceKey)
+	return !errors.Is(err, ErrArtifactNotFound)
+}
+
 // ErrArtifactNotFound indicates no durable artifact exists for a given
 // (runID, nodeID). Runner.restoreSkippedNodeOutput treats this the same as
 // any other read failure — the point is only ever to distinguish "an
@@ -394,6 +410,20 @@ func (l *LocalDiskArtifactStore) ReadArtifact(runID, nodeID, instanceKey string)
 		return nil, fmt.Errorf("read artifact: %w", err)
 	}
 	return ds, nil
+}
+
+// HasArtifact implements artifactFinder.
+func (l *LocalDiskArtifactStore) HasArtifact(runID, nodeID, instanceKey string) (bool, error) {
+	paths := []string{l.manifestPath(runID, nodeID, instanceKey)}
+	if instanceKey == "" {
+		paths = append(paths, l.artifactPath(runID, nodeID)) // from before manifests
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); err == nil || !os.IsNotExist(err) {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 // readLegacyArtifact reads the pre-manifest layout: the NDJSON rows written

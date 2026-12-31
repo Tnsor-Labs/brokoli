@@ -64,6 +64,9 @@ func TestLocalDiskArtifactStore_ReadsLegacyLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if !hasArtifact(store, "run-legacy", "node-1", "") {
+		t.Error("a pre-manifest artifact is taken for lost")
+	}
 	got, err := store.ReadArtifact("run-legacy", "node-1", "")
 	if err != nil {
 		t.Fatalf("a pre-manifest artifact should still be readable: %v", err)

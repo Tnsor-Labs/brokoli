@@ -461,7 +461,7 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 		return nil, err
 	}
 	full.Status = models.RunStatusRunning
-	succeeded, conditionResults, artifactSourceRunIDs, err := e.reusableOutcomes(pipe, full)
+	reused, err := e.reusableNodes(pipe, full)
 	if err != nil {
 		return nil, fmt.Errorf("wake: %w", err)
 	}
@@ -471,7 +471,7 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 	runner.params = full.Params
 	runner.acceptedRun = full
 	runner.onStart = nil // it started before it parked
-	runner.skipNodes = succeeded
+	runner.reused = reused
 	runner.recorded = make(map[string]bool, len(full.NodeRuns))
 	for _, nr := range full.NodeRuns {
 		runner.recorded[nr.NodeID] = true
@@ -489,8 +489,6 @@ func (e *Engine) WakeParkedRun(runID string) (*models.Run, error) {
 	if err := runner.loadStepWaits(runID); err != nil {
 		return e.failAcceptedRun(full, err)
 	}
-	runner.conditionResults = conditionResults
-	runner.artifactSourceRunIDs = artifactSourceRunIDs
 	runner.pipelineVersion = full.PipelineVersion
 	runner.intervalStart = full.DataIntervalStart
 	runner.intervalEnd = full.DataIntervalEnd

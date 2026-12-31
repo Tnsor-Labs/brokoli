@@ -27,6 +27,10 @@ reconstruct from git archaeology.
   pipelines whose latest run failed, and says how many there are. _hc12r_
 - **The dashboard loads a page of pipelines too.** It read all of them twice, and every schedule, at most every five seconds while runs came and went.
   Its table has ten pipelines at a time, those that need attention first. _hc12r_
+- **A resumed run gets a lost output again.** If a step that runs needs the output of an earlier one, and that output is no longer stored, the
+  resume failed. The earlier step now runs again if all it does is read: a source, or a step like a transform or a join. A condition keeps
+  the decision it made. A step that may have written something, for example a script, is not repeated. The run then fails before
+  it starts anything, names the step and says what to do. _hc12r_
 
 ### Fixed
 

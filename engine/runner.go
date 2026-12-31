@@ -67,19 +67,18 @@ type Runner struct {
 	// groups fan out inside parallel item goroutines, so fanOut charges it
 	// from several goroutines at once.
 	instancesUsed atomic.Int64
-	skipNodes     map[string]bool
+	// reused are the nodes that are not executed, with whose output stands
+	// in for theirs.
+	reused map[string]reusedNode
+	// decided are the decisions of condition nodes that only run again for
+	// their output: the nodes after them ran, or not, because of these.
+	decided map[string]bool
 	// recorded has the nodes a woken run has records of, from before it
 	// parked. What they say stands: a node that is skipped now, because it
 	// had succeeded or its branch is inactive, needs no other.
-	recorded map[string]bool
-	// conditionResults restores durable IR 2.1 decisions for condition
-	// nodes skipped during resume.
-	conditionResults map[string]bool
-	// artifactSourceRunIDs resolves each resumed node to the ancestor run
-	// that durably owns its output.
-	artifactSourceRunIDs map[string]string
-	dryRun               bool
-	dryRunMaxRows        int
+	recorded      map[string]bool
+	dryRun        bool
+	dryRunMaxRows int
 	// dryRunResults is written through recordDryRun, under dryRunMu:
 	// nodes run at once.
 	dryRunResults map[string]*DryRunNodeResult
@@ -465,7 +464,9 @@ func (r *Runner) Execute() (run *models.Run, err error) {
 
 	// Large outputs are written to the artifact store and read back when a
 	// node needs them, not held for the whole run (Tnsor-Labs/brokoli#38).
-	err = r.runNodes(r.newOutputs())
+	if err = r.runAgainWhatIsLost(); err == nil {
+		err = r.runNodes(r.newOutputs())
+	}
 	switch parked, isParked := errors.AsType[*WaitParkError](err); {
 	case r.ctx.Err() != nil:
 		return r.run, r.finalizeCancelled()
@@ -508,7 +509,7 @@ func (r *Runner) succeedRun() error {
 // executeNode runs one node to its end: it reuses, retries and records it,
 // and hands its output on. The decision is a condition node's, for its edges.
 func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates []edgeResolution, readyAt time.Time) (*bool, error) {
-	if r.skipNodes[node.ID] {
+	if _, ok := r.reused[node.ID]; ok {
 		return r.reuseNode(node, outputs, readyAt)
 	}
 	prepared, err := r.prepareNode(node)
@@ -535,6 +536,9 @@ func (r *Runner) executeNode(node models.Node, outputs *nodeOutputs, edgeStates 
 		}
 		result, cause := attempt.execute(in, outputs, policy.timeout)
 		if cause == nil {
+			if decision, ok := r.decided[node.ID]; ok {
+				result.condition = &decision
+			}
 			if goesOn {
 				// For the record of what the node was made from.
 				if err := r.restoreInputs(node, outputs, edgeStates); err != nil {
@@ -593,83 +597,6 @@ func (r *Runner) nodeFailed(node models.Node, attempts int, policy attemptPolicy
 		})
 	}
 	return fmt.Errorf("node %s (%s) failed: %w", node.Name, node.ID, cause)
-}
-
-// reuseNode stands in for a node that succeeded in the run being resumed.
-// Its output is restored for the nodes after it, never left out: they would
-// run against an empty dataset (Tnsor-Labs/brokoli#8).
-func (r *Runner) reuseNode(node models.Node, outputs *nodeOutputs, readyAt time.Time) (*bool, error) {
-	var decision *bool
-	if selected, ok := r.conditionResults[node.ID]; ok {
-		decision = &selected
-	}
-	if r.recorded[node.ID] && !r.outputIsUsed(node) {
-		return decision, nil // a run may be woken often, and its outputs may be large
-	}
-	artifactRunID, rows := "", 0
-	for _, port := range outputPortsOf(node) {
-		ds, restored, err := r.restoreSkippedNodeOutput(node, port)
-		if err != nil {
-			return nil, err
-		}
-		if !restored {
-			continue
-		}
-		artifactRunID = r.run.ID
-		if err := outputs.Put(outputKey(node.ID, port), ds); err != nil {
-			r.log(node.ID, models.LogLevelWarning, "Could not spill restored output, keeping it in memory: %v", err)
-		}
-		// Carry the artifact into this run so a resume-of-a-resume can
-		// restore from its immediate parent without losing lineage.
-		if r.artifactStore != nil && !r.recorded[node.ID] {
-			if err := r.writeOutputArtifact(node.ID, port, ds, outputs); err != nil {
-				return nil, fmt.Errorf("carry resumed artifact for node %s: %w", node.Name, err)
-			}
-		}
-		if ds != nil {
-			rows += len(ds.Rows)
-		}
-	}
-	if artifactRunID != "" {
-		r.log(node.ID, models.LogLevelInfo, "Resumed node %s (already succeeded) — restored %d row(s) from durable artifact", node.Name, rows)
-	} else {
-		r.log(node.ID, models.LogLevelInfo, "Skipping node %s (already succeeded, no downstream consumers of its output)", node.Name)
-	}
-	if err := r.persistSkippedOutcome(node, readyAt, true, decision, artifactRunID); err != nil {
-		return nil, err
-	}
-	return decision, nil
-}
-
-// outputIsUsed reports whether a node that is still to run reads the output of
-// a node that ran before the run was woken. A step that waits had it in its
-// first call.
-func (r *Runner) outputIsUsed(node models.Node) bool {
-	return slices.ContainsFunc(r.pipe.Edges, func(e models.Edge) bool {
-		return e.From == node.ID && !r.skipNodes[e.To] && !r.stepWaits.has(e.To)
-	})
-}
-
-// restoreInputs reads back the outputs that a step's first call had, which
-// reuseNode left out.
-func (r *Runner) restoreInputs(node models.Node, outputs *nodeOutputs, edgeStates []edgeResolution) error {
-	for i, edge := range r.pipe.Edges {
-		if edge.To != node.ID || edgeStates[i] != edgeActive || !r.skipNodes[edge.From] || outputs.has(sourceKey(edge)) {
-			continue
-		}
-		from := r.pipe.Nodes[slices.IndexFunc(r.pipe.Nodes, func(n models.Node) bool { return n.ID == edge.From })]
-		port, _ := edgePorts(edge)
-		ds, restored, err := r.restoreSkippedNodeOutput(from, port)
-		if err != nil {
-			return err
-		}
-		if restored {
-			if err := outputs.Put(sourceKey(edge), ds); err != nil {
-				r.log(from.ID, models.LogLevelWarning, "Could not spill restored output, keeping it in memory: %v", err)
-			}
-		}
-	}
-	return nil
 }
 
 // saveNodeProfile makes runtime schema and profile evidence available to
@@ -835,60 +762,6 @@ func (r *Runner) persistSkippedOutcome(node models.Node, readyAt time.Time, reus
 	r.metrics.incrEventsAppended()
 	r.emit(models.Event{Type: models.EventNodeCompleted, RunID: r.run.ID, NodeID: node.ID, Status: models.RunStatusSkipped})
 	return nil
-}
-
-// restoreSkippedNodeOutput recovers the durable output artifact for a node
-// being skipped during resume (Tnsor-Labs/brokoli#8). It never falls back to
-// synthesizing empty data for a node that matters to the rest of the DAG:
-//
-//   - restored=true: ds is the node's real prior output, read from the
-//     source run's artifact store — restore it into the outputs map.
-//   - restored=false, err=nil: no artifact exists, but nothing in the
-//     CURRENT pipeline reads this node's output (no outgoing edges), so an
-//     absent artifact cannot produce wrong data further along the DAG. This
-//     is the normal case for a sink node, or for a non-resumable node type
-//     (see nonResumableNodeTypes) with no downstream consumers.
-//   - err != nil: this node's output is unavailable AND at least one node
-//     downstream of it depends on that data. Resuming would otherwise feed
-//     that downstream node an empty/synthesized dataset exactly like the
-//     bug this fixes — fail the whole resume attempt loudly instead,
-//     naming the node, rather than proceed with corrupted data.
-func (r *Runner) restoreSkippedNodeOutput(node models.Node, port string) (ds *common.DataSet, restored bool, err error) {
-	hasDownstream := false
-	for _, edge := range r.pipe.Edges {
-		if edge.From == node.ID && sourceKey(edge) == outputKey(node.ID, port) {
-			hasDownstream = true
-			break
-		}
-	}
-
-	sourceRunID := r.artifactSourceRunIDs[node.ID]
-	if sourceRunID == "" {
-		sourceRunID = r.resumedFromRunID
-	}
-	if sourceRunID == "" {
-		// Not a resume (skipNodes set some other way, e.g. a future
-		// caller) — fall back to this run's own ID so ReadArtifact still
-		// has a well-defined key to look up, even though nothing will have
-		// been written under it for a node that hasn't executed yet.
-		sourceRunID = r.run.ID
-	}
-
-	if r.artifactStore == nil {
-		if hasDownstream {
-			return nil, false, fmt.Errorf("cannot resume: node %s (%s) has downstream consumers but no artifact store is configured to restore its output", node.Name, node.ID)
-		}
-		return nil, false, nil
-	}
-
-	ds, readErr := r.artifactStore.ReadArtifact(sourceRunID, node.ID, artifactKey(port))
-	if readErr != nil {
-		if !hasDownstream {
-			return nil, false, nil
-		}
-		return nil, false, fmt.Errorf("resume: node %s (%s) is non-resumable — no durable output artifact from run %s (%v); refusing to feed downstream nodes an empty or synthesized dataset", node.Name, node.ID, sourceRunID, readErr)
-	}
-	return ds, true, nil
 }
 
 // nodeAttemptIdempotencyKey derives a stable identifier for one (run, node,
