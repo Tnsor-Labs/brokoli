@@ -1,124 +1,47 @@
 package plugins
 
 import (
-	"bytes"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
 
-// TestProgress_RoundTrip locks the wire format: a Progress survives
-// EncodeLine → DecodeStream unchanged, including the nil-Total case
-// that distinguishes "total unknown" from "total is zero".
-func TestProgress_RoundTrip(t *testing.T) {
-	t.Run("all fields", func(t *testing.T) {
-		current, total := int64(21), int64(100)
-		in := Progress{
-			Current: &current, Total: &total, Unit: "pages",
-			RowsIn: 5, RowsOut: 6300,
-			BytesIn: 50200000, BytesOut: 31800000,
-			Rate: 1.7, Message: "Fetched offset 6000",
+// The lines are written out as a plugin prints them, since plugins in any
+// language depend on these names.
+func TestProgressOfAPlugin(t *testing.T) {
+	int64p := func(n int64) *int64 { return &n }
+	for line, want := range map[string]Progress{
+		`{"type":"progress","progress":{"current":21,"total":100,"unit":"pages","rows_in":5,"rows_out":6300,"bytes_in":50200000,"bytes_out":31800000,"rate":1.7,"message":"Fetched offset 6000","timestamp":"2026-01-02T03:04:05Z"}}`: {
+			Current: int64p(21), Total: int64p(100), Unit: "pages", RowsIn: 5, RowsOut: 6300, BytesIn: 50200000,
+			BytesOut: 31800000, Rate: 1.7, Message: "Fetched offset 6000", Timestamp: "2026-01-02T03:04:05Z",
+		},
+		// A total that is not known is not a total of zero.
+		`{"type":"progress","progress":{"current":7,"unit":"pages"}}`:           {Current: int64p(7), Unit: "pages"},
+		`{"type":"progress","progress":{"current":7,"total":0,"unit":"pages"}}`: {Current: int64p(7), Total: int64p(0), Unit: "pages"},
+	} {
+		if got := decodeOne(t, line); got.Type != MsgProgress || !reflect.DeepEqual(got.Progress, &want) {
+			t.Errorf("%s\nis read as %s %+v", line, got.Type, got.Progress)
 		}
-
-		var buf bytes.Buffer
-		if err := EncodeLine(&buf, NewProgress(in)); err != nil {
-			t.Fatalf("EncodeLine: %v", err)
-		}
-
-		var got *Progress
-		if err := DecodeStream(&buf, func(m Message) error {
-			if m.Type == MsgProgress {
-				got = m.Progress
-			}
-			return nil
-		}); err != nil {
-			t.Fatalf("DecodeStream: %v", err)
-		}
-		if got == nil {
-			t.Fatal("no MsgProgress decoded")
-		}
-		if got.Current == nil || *got.Current != 21 {
-			t.Errorf("Current: got %v, want 21", got.Current)
-		}
-		if got.Total == nil || *got.Total != 100 {
-			t.Errorf("Total: got %v, want 100", got.Total)
-		}
-		if got.Unit != "pages" || got.RowsOut != 6300 || got.BytesOut != 31800000 {
-			t.Errorf("scalar fields not preserved: %+v", got)
-		}
-		if got.Rate != 1.7 || got.Message != "Fetched offset 6000" {
-			t.Errorf("Rate/Message not preserved: %+v", got)
-		}
-		// NewProgress stamps Timestamp when the caller leaves it empty.
-		if got.Timestamp == "" {
-			t.Error("Timestamp should have been stamped by NewProgress")
-		}
-	})
-
-	t.Run("indeterminate total", func(t *testing.T) {
-		current := int64(7)
-		var buf bytes.Buffer
-		if err := EncodeLine(&buf, NewProgress(Progress{Current: &current, Unit: "pages"})); err != nil {
-			t.Fatalf("EncodeLine: %v", err)
-		}
-		var got *Progress
-		if err := DecodeStream(&buf, func(m Message) error {
-			if m.Type == MsgProgress {
-				got = m.Progress
-			}
-			return nil
-		}); err != nil {
-			t.Fatalf("DecodeStream: %v", err)
-		}
-		if got == nil {
-			t.Fatal("no MsgProgress decoded")
-		}
-		if got.Total != nil {
-			t.Errorf("Total should stay nil (unknown), got %v", *got.Total)
-		}
-		if got.Current == nil || *got.Current != 7 {
-			t.Errorf("Current: got %v, want 7", got.Current)
-		}
-	})
+	}
 }
 
-// TestWorkUnit_RoundTrip locks the `plan` wire format (ADR-013 M3): a
-// WorkUnit survives EncodeLine → DecodeStream unchanged, including a
-// nested Params map a plugin would later expect back verbatim via
-// ReadParams.Unit.
-func TestWorkUnit_RoundTrip(t *testing.T) {
-	in := WorkUnit{
-		UnitID: "page-6",
-		Params: map[string]any{"offset": float64(3000), "limit": float64(500)},
-		Label:  "page 6 of ~unknown",
+// The params of a unit of `plan` go back to the plugin as they came.
+func TestWorkUnitOfAPlugin(t *testing.T) {
+	got := decodeOne(t, `{"type":"work_unit","work_unit":{"unit_id":"page-6","label":"page 6 of ~unknown","params":{"offset":3000,"limit":500}}}`)
+	want := &WorkUnit{UnitID: "page-6", Label: "page 6 of ~unknown", Params: map[string]any{"offset": json.Number("3000"), "limit": json.Number("500")}}
+	if got.Type != MsgWorkUnit || !reflect.DeepEqual(got.WorkUnit, want) {
+		t.Errorf("read as %s %+v", got.Type, got.WorkUnit)
 	}
+}
 
-	var buf bytes.Buffer
-	if err := EncodeLine(&buf, NewWorkUnit(in)); err != nil {
-		t.Fatalf("EncodeLine: %v", err)
+func decodeOne(t *testing.T, line string) Message {
+	t.Helper()
+	var got []Message
+	if err := DecodeStream(strings.NewReader(line+"\n"), func(m Message) error { got = append(got, m); return nil }); err != nil || len(got) != 1 {
+		t.Fatalf("%s: %d messages, %v", line, len(got), err)
 	}
-
-	var got *WorkUnit
-	if err := DecodeStream(&buf, func(m Message) error {
-		if m.Type == MsgWorkUnit {
-			got = m.WorkUnit
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("DecodeStream: %v", err)
-	}
-	if got == nil {
-		t.Fatal("no MsgWorkUnit decoded")
-	}
-	if got.UnitID != "page-6" {
-		t.Errorf("UnitID: got %q, want %q", got.UnitID, "page-6")
-	}
-	if got.Label != "page 6 of ~unknown" {
-		t.Errorf("Label: got %q, want %q", got.Label, "page 6 of ~unknown")
-	}
-	if got.Params["offset"] != json.Number("3000") || got.Params["limit"] != json.Number("500") {
-		t.Errorf("Params not preserved: %+v", got.Params)
-	}
+	return got[0]
 }
 
 // TestDecodeStream_UnknownTypeIgnored guards the compatibility rule

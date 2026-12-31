@@ -1,7 +1,5 @@
 package taskruntime
 
-import "encoding/json"
-
 // ResolvedExecutionRecord is the deterministic, control-plane-owned
 // payload selection ADR-033 section 4 requires before a 'task' node
 // attempt is dispatched -- pinned before ClaimAttempt so a retry reuses
@@ -20,15 +18,4 @@ type ResolvedExecutionRecord struct {
 	// ExecutionProfile is "name@revision", e.g. "standard@7" -- the
 	// revision pins policy identity the same way a digest pins bytes.
 	ExecutionProfile string `json:"execution_profile"`
-}
-
-// ParseResolvedExecutionRecord decodes a resolved-execution-record-v1.json
-// document. Structural decoding only.
-// Validating it against the schema is a separate step.
-func ParseResolvedExecutionRecord(data []byte) (*ResolvedExecutionRecord, error) {
-	var r ResolvedExecutionRecord
-	if err := json.Unmarshal(data, &r); err != nil {
-		return nil, err
-	}
-	return &r, nil
 }

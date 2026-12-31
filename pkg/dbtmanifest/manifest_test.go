@@ -31,7 +31,7 @@ func TestParsesEveryFixtureVersionIdentically(t *testing.T) {
 	shapes := map[string]shape{}
 
 	for version, path := range fixtures {
-		p, err := ParseFile(path)
+		p, err := parseFile(path, Parse)
 		if err != nil {
 			t.Fatalf("%s: %v", version, err)
 		}
@@ -89,7 +89,7 @@ func TestParsesEveryFixtureVersionIdentically(t *testing.T) {
 // plus a standalone model. Reading the edges is the whole reason this
 // package exists, so it is asserted rather than assumed.
 func TestReadsTheModelDAG(t *testing.T) {
-	p, err := ParseFile(fixtures["dbt-1.8.9"])
+	p, err := parseFile(fixtures["dbt-1.8.9"], Parse)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestReadsTheModelDAG(t *testing.T) {
 // follow everything it depends on.
 func TestBuildOrderRespectsDependencies(t *testing.T) {
 	for version, path := range fixtures {
-		p, err := ParseFile(path)
+		p, err := parseFile(path, Parse)
 		if err != nil {
 			t.Fatalf("%s: %v", version, err)
 		}
@@ -252,7 +252,7 @@ func TestUnknownFieldsAreIgnored(t *testing.T) {
 // Ordering must not depend on Go's map iteration, or the same project would
 // produce a different node list between runs.
 func TestOrderIsStable(t *testing.T) {
-	p, err := ParseFile(fixtures["dbt-1.8.9"])
+	p, err := parseFile(fixtures["dbt-1.8.9"], Parse)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func BenchmarkParseManifest(b *testing.B) {
 		b.Run(version, func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				p, err := ParseFile(path)
+				p, err := parseFile(path, Parse)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -303,7 +303,7 @@ func BenchmarkParseManifest(b *testing.B) {
 }
 
 func BenchmarkBuildOrder(b *testing.B) {
-	p, err := ParseFile(fixtures["dbt-1.8.9"])
+	p, err := parseFile(fixtures["dbt-1.8.9"], Parse)
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -1,17 +1,18 @@
 package taskruntime
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 )
 
-func TestParseResolvedExecutionRecord_RealFixtureRoundTrips(t *testing.T) {
+func TestResolvedExecutionRecordReadsTheSchemaFixture(t *testing.T) {
 	data, err := os.ReadFile("../../docs/schema/fixtures/resolved-execution-record-v1/positive/standard-python.json")
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	rec, err := ParseResolvedExecutionRecord(data)
-	if err != nil {
+	var rec ResolvedExecutionRecord
+	if err := json.Unmarshal(data, &rec); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if rec.RuntimeProtocol != "brokoli.task-runtime/v1" {

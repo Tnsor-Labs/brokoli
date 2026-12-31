@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"sort"
 	"time"
@@ -205,20 +204,6 @@ func ParseRunResults(r io.Reader) (*RunResults, error) {
 		out.Results = append(out.Results, n)
 	}
 	return out, nil
-}
-
-// ParseRunResultsFile reads results from disk.
-func ParseRunResultsFile(path string) (*RunResults, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open dbt run results: %w", err)
-	}
-	defer f.Close()
-	rr, err := ParseRunResults(f)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return rr, nil
 }
 
 func durationFromSeconds(s float64) time.Duration {

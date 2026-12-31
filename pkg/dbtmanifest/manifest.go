@@ -33,7 +33,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -228,20 +227,6 @@ type rawNode struct {
 }
 
 var schemaVersionPattern = regexp.MustCompile(`/v(\d+)\.json$`)
-
-// ParseFile reads a manifest from disk.
-func ParseFile(path string) (*Project, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open dbt manifest: %w", err)
-	}
-	defer f.Close()
-	p, err := Parse(f)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return p, nil
-}
 
 // ParseProject reads the manifest from a dbt project's target directory. A
 // project dbt ran in as its tenant's own user is that user's to write, so the
