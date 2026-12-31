@@ -40,6 +40,8 @@ func BenchmarkStreamTransform(b *testing.B) {
 		{"filter", []TransformRule{{Type: "filter_rows", Condition: "quantity > 2"}}},
 		{"add", []TransformRule{{Type: "add_column", Name: "total", Expression: "price * quantity"}}},
 		{"aggregate", []TransformRule{{Type: "aggregate", GroupBy: []string{"country"}, AggFields: []AggField{{Column: "price", Function: "sum"}}}}},
+		{"sort", []TransformRule{{Type: "sort", Columns: []string{"price"}}}},
+		{"sort by text", []TransformRule{{Type: "sort", Columns: []string{"country", "customer"}, Ascending: true}}},
 		{"four rules", []TransformRule{
 			{Type: "filter_rows", Condition: "quantity > 2"},
 			{Type: "add_column", Name: "total", Expression: "price * quantity"},

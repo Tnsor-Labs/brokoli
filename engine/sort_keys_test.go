@@ -18,7 +18,7 @@ import (
 // every value read from its %v text, every number a 200-bit big.Float.
 func referenceSort(rows []common.DataRow, col string, ascending bool) []common.DataRow {
 	type key struct {
-		class int
+		class uint8
 		num   *big.Float
 		text  string
 	}

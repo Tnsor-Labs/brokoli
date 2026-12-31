@@ -63,6 +63,9 @@ func planStage(rules []TransformRule, first int) (transformStreamPlan, bool) {
 // The rules are not logged one by one, as runTransform does, since they run
 // once for each batch.
 func streamTransformToRef(ctx context.Context, outputs *nodeOutputs, inputRef *artifact.DatasetRef, plan transformStreamPlan) (*artifact.DatasetRef, error) {
+	if ref, err := sortOnColumns(ctx, outputs, inputRef, plan, workMemory()); ref != nil || err != nil {
+		return ref, err
+	}
 	batches, closer, err := outputs.OpenBatches(inputRef)
 	if err != nil {
 		return nil, fmt.Errorf("open streamed input: %w", err)
