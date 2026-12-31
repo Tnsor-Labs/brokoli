@@ -51,7 +51,7 @@ func (e *Engine) fanOut(finished *models.Run) {
 	if upstream.Overlap != "" && upstream.Overlap != models.OverlapAllow {
 		defer e.nextTurn(upstream.ID)
 	}
-	deps, err := e.store.ListPipelineDepsByOrg(upstream.OrgID)
+	deps, err := e.store.ListDependentsByOrg(upstream.OrgID)
 	if err != nil {
 		log.Printf("trigger-mode: list deps for org %s: %v", upstream.OrgID, err)
 		return

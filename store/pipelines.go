@@ -176,11 +176,23 @@ func (s sqlStore) GetPipelineByPipelineIDInOrg(orgID, pipelineID string) (*model
 // ListPipelineDepsByOrg returns what the pipelines of an organization wait
 // for, or of all of them without one, and does not read their nodes.
 func (s sqlStore) ListPipelineDepsByOrg(orgID string) ([]models.PipelineDepSummary, error) {
-	where, args := "", []any(nil)
-	if orgID != "" {
-		where, args = "WHERE org_id = ?", []any{orgID}
+	summaries, err := s.pipelineDeps(orgID, false)
+	return summaries, wrapStoreErr("ListPipelineDepsByOrg", orgID, err)
+}
+
+// ListDependentsByOrg returns those of ListPipelineDepsByOrg that wait for
+// another pipeline.
+func (s sqlStore) ListDependentsByOrg(orgID string) ([]models.PipelineDepSummary, error) {
+	summaries, err := s.pipelineDeps(orgID, true)
+	return summaries, wrapStoreErr("ListDependentsByOrg", orgID, err)
+}
+
+func (s sqlStore) pipelineDeps(orgID string, dependentsOnly bool) ([]models.PipelineDepSummary, error) {
+	where := `WHERE (? = '' OR org_id = ?)`
+	if dependentsOnly {
+		where += ` AND ` + dependentPipelines
 	}
-	summaries, err := collect(s, func(row scanner) (*models.PipelineDepSummary, error) {
+	return collect(s, func(row scanner) (*models.PipelineDepSummary, error) {
 		var p models.PipelineDepSummary
 		var dependsOn, rules []byte
 		if err := row.Scan(&p.ID, &p.Name, &p.OrgID, &p.Enabled, &dependsOn, &rules); err != nil {
@@ -189,6 +201,5 @@ func (s sqlStore) ListPipelineDepsByOrg(orgID string) ([]models.PipelineDepSumma
 		_ = json.Unmarshal(dependsOn, &p.DependsOn) // as in scanPipeline
 		_ = json.Unmarshal(rules, &p.DependencyRules)
 		return &p, nil
-	}, `SELECT id, name, org_id, enabled, depends_on, dependency_rules FROM pipelines `+where+` ORDER BY id`, args...)
-	return summaries, wrapStoreErr("ListPipelineDepsByOrg", orgID, err)
+	}, `SELECT id, name, org_id, enabled, depends_on, dependency_rules FROM pipelines `+where+` ORDER BY id`, orgID, orgID)
 }
