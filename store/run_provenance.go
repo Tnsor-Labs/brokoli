@@ -49,6 +49,14 @@ func createRunProvenanceTable(db *sql.DB, dialect string) {
 // the same node in the same run, and the last attempt is the one whose
 // output downstream nodes actually consumed.
 func (s sqlStore) SaveNodeProvenance(p *models.NodeProvenance) error {
+	return s.saveNodeProvenance(s.db, p)
+}
+
+func (s sqlStore) SaveNodeProvenanceTx(tx *sql.Tx, p *models.NodeProvenance) error {
+	return s.saveNodeProvenance(tx, p)
+}
+
+func (s sqlStore) saveNodeProvenance(db execer, p *models.NodeProvenance) error {
 	if p == nil || p.RunID == "" || p.NodeID == "" {
 		return nil
 	}
@@ -65,8 +73,8 @@ func (s sqlStore) SaveNodeProvenance(p *models.NodeProvenance) error {
 		return fmt.Errorf("save provenance %s/%s: %w", p.RunID, p.NodeID, err)
 	}
 
-	if _, err := s.exec(`INSERT INTO run_provenance (run_id, node_id, facts, recorded_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT (run_id, node_id) DO UPDATE SET facts = excluded.facts, recorded_at = excluded.recorded_at`,
+	if _, err := db.Exec(rewritePlaceholders(s.dialect, `INSERT INTO run_provenance (run_id, node_id, facts, recorded_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (run_id, node_id) DO UPDATE SET facts = excluded.facts, recorded_at = excluded.recorded_at`),
 		p.RunID, p.NodeID, jsonText(facts), s.at(p.RecordedAt)); err != nil {
 		return fmt.Errorf("save provenance %s/%s: %w", p.RunID, p.NodeID, err)
 	}

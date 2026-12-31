@@ -760,20 +760,14 @@ func profileOf(result nodeExecutionResult) *DataProfile {
 	return nil
 }
 
-// renewAttemptLease keeps a node attempt's short execution-attempt lease
-// alive for as long as it is genuinely still executing (Tnsor-Labs/brokoli#90
-// M3), renewing on store.DefaultRenewInterval — well below
-// store.DefaultLeaseDuration, so one missed tick under load doesn't cost
-// the lease — until ctx is done (the attempt finished or timed out, see
-// claimCtx/attemptCancel in executeNode). A renewal failure means the
-// fencing generation was already reclaimed by someone else (only possible
-// today via startup recovery deciding this process looked dead); it is
-// logged and this goroutine simply stops — the attempt's own
-// Complete/FailAttempt call after runNodeLogic returns will then correctly
-// fail its own fencing check and get logged the same non-fatal way, rather
-// than this goroutine trying to fail the run out-of-band.
+// renewAttemptLease keeps the short claim on an attempt until ctx is done
+// (Tnsor-Labs/brokoli#90 M3). The interval is well below the length of the
+// claim, so one renewal that comes late does not cost it. When a renewal is
+// refused, somebody else took the attempt over, which only a recovery that
+// found this process dead does. That is logged and not more: the end of the
+// attempt is then refused in the same way.
 func (r *Runner) renewAttemptLease(ctx context.Context, attemptStore store.ExecutionAttemptStore, nodeID, instanceKey string, attempt int, fencingGen int64) {
-	ticker := time.NewTicker(store.DefaultRenewInterval)
+	ticker := time.NewTicker(attemptRenewInterval)
 	defer ticker.Stop()
 	for {
 		select {

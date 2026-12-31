@@ -30,6 +30,9 @@ reconstruct from git archaeology.
   through files. A million rows are sorted in 1.2 to 2.7 seconds where it took 3.2 to 6. The order is the same. _hc12r_
 - **Answers are compressed.** The server sends JSON, text and the files of the interface with gzip to a client that accepts it. The list
   of 5,000 pipelines is 44 KB where it was 1.3 MB. A server behind a proxy that compresses sends the same as before. _hc12r_
+- **A step is done when its output is there.** Its success was stored first, so a crash in that moment left a step that was done and
+  had no output, and a run could not go on from it. The output comes first now, and the success is stored in one transaction with the
+  preview and the lineage. A step whose preview cannot be stored has failed, where it was shown as successful in a run that failed. _hc12r_
 - **The health of a pipeline is that of its last 30 days.** On the dashboard it was over all runs there ever were, so years of success
   hid a week of failures, and the page took longer with every run. `GET /api/pipelines/summary?days=30` counts the runs of that time.
   Without `days` it counts all of them, as before. _hc12r_

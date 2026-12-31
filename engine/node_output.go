@@ -9,20 +9,17 @@ import (
 )
 
 // keepOutput hands a node's output to the nodes after it, and stores the
-// preview the run page shows and the artifact a resume reads.
-func (a *nodeAttempt) keepOutput(result nodeExecutionResult, in *nodeInputs, outputs *nodeOutputs) error {
+// artifact a resume reads. It returns the preview for the run page, which is
+// nil when the engine never held the rows.
+func (a *nodeAttempt) keepOutput(result nodeExecutionResult, in *nodeInputs, outputs *nodeOutputs) (*store.NodePreview, error) {
 	if result.ports == nil {
-		shown, err := a.keepPort(defaultOutputPort, result, in, outputs)
-		if err != nil || shown == nil {
-			return err
-		}
-		return a.show(*shown)
+		return a.keepPort(defaultOutputPort, result, in, outputs)
 	}
 	var all []store.NodePreview
 	for _, port := range outputPortsOf(a.node.Node) {
 		shown, err := a.keepPort(port, result.ports[port], in, outputs)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if shown != nil {
 			shown.Output = port
@@ -30,11 +27,11 @@ func (a *nodeAttempt) keepOutput(result nodeExecutionResult, in *nodeInputs, out
 		}
 	}
 	if len(all) == 0 {
-		return nil
+		return nil, nil
 	}
 	first := all[0]
 	first.More = all[1:]
-	return a.show(first)
+	return &first, nil
 }
 
 // keepPort keeps one output of a node, and returns what to show of it, which
@@ -87,21 +84,13 @@ func previewOf(first *common.DataSet, total int64) *store.NodePreview {
 	}
 }
 
-// show stores the first rows of a node's outputs for the run page, or hands
-// them to the preview that asked for this run.
-func (a *nodeAttempt) show(p store.NodePreview) error {
-	if !a.r.dryRun {
-		if err := a.r.store.SaveNodePreview(a.r.run.ID, a.node.ID, p); err != nil {
-			return a.previewError(err)
-		}
-		return nil
-	}
+// show hands the first rows of a node to the preview that asked for this run.
+func (a *nodeAttempt) show(p store.NodePreview) {
 	rows := make([]map[string]any, len(p.Rows)) // of a node with one output: no task runs here
 	for i, row := range p.Rows {
 		rows[i] = map[string]any(common.FloatsAsText(row).(common.DataRow))
 	}
 	a.r.recordDryRun(&DryRunNodeResult{NodeID: a.node.ID, Name: a.node.Name, Status: "success", Columns: p.Columns, Rows: rows})
-	return nil
 }
 
 func (a *nodeAttempt) previewError(err error) error {
