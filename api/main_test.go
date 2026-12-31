@@ -2,6 +2,7 @@ package api
 
 import (
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -15,11 +16,13 @@ import (
 // build from ~/.brokoli/drivers. A test that wants a driver directory sets
 // its own with t.Setenv, which overrides this one.
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "brokoli-api-test-drivers-")
+	dir, err := os.MkdirTemp("", "brokoli-api-test-")
 	if err != nil {
 		panic(err)
 	}
-	_ = os.Setenv("BROKOLI_DRIVER_DIR", dir)
+	_ = os.Setenv("BROKOLI_DRIVER_DIR", filepath.Join(dir, "drivers"))
+	// The default is in the working folder, the source of this package.
+	_ = os.Setenv("BROKOLI_ARTIFACT_DIR", filepath.Join(dir, "artifacts"))
 	_ = os.Setenv("BROKOLI_DRIVER_INDEX", "")
 	// Hash passwords at bcrypt's minimum cost in tests. Production defaults to
 	// cost 12 (bcryptCost), but this package creates and re-hashes many users,
