@@ -323,9 +323,11 @@ func (h *ConnectionHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Preserve immutable fields
+	// Preserve immutable fields. The workspace is one, and says whom the
+	// credentials below are encrypted for.
 	c.ID = existing.ID
 	c.ConnID = existing.ConnID
+	c.WorkspaceID = existing.WorkspaceID
 	c.CreatedAt = existing.CreatedAt
 	c.UpdatedAt = time.Now()
 
@@ -416,8 +418,6 @@ func (h *ConnectionHandler) Update(w http.ResponseWriter, r *http.Request) {
 		c.ExtraRef = existing.ExtraRef
 	}
 
-	// The connection is the one found above, in its own workspace.
-	c.WorkspaceID = existing.WorkspaceID
 	if err := h.store.UpdateConnection(&c); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
