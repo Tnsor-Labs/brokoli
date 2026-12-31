@@ -52,6 +52,7 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 	r.Use(Logger)
 	r.Use(SecurityHeaders)
 	r.Use(CORS)
+	r.Use(Compress)
 	r.Use(RateLimiter(200))   // 200 req/s per IP
 	r.Use(RequestTimeout(60)) // 60s default timeout for API requests
 
