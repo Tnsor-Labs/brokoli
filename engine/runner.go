@@ -69,7 +69,7 @@ type Runner struct {
 	instancesUsed atomic.Int64
 	// reused are the nodes that are not executed, with whose output stands
 	// in for theirs.
-	reused map[string]reusedNode
+	reused map[string]ReusedNode
 	// decided are the decisions of condition nodes that only run again for
 	// their output: the nodes after them ran, or not, because of these.
 	decided map[string]bool

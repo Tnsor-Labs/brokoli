@@ -17,6 +17,9 @@ reconstruct from git archaeology.
   pipelines (`page_size`, 25 if it is not given), the number of pipelines in each state of health and all tags. The database searches (`q`), filters (`tag`,
   `health`, `last_run`, `id`) and sorts (`sort`). With 5,000 pipelines and a million runs on PostgreSQL a page is 12 KB in about 0.13 seconds,
   where the whole summary is 2.3 MB in 0.8. Without `page` the answer is what it was. _hc12r_
+- **A host that places runs itself can place resumed ones on another machine.** `RunOptions.Resume` is a plan, as JSON, of what the run reuses, so the
+  machine that executes it needs no access to the earlier run. `Engine.PlaceResumed` says whether a resumed run stays here, goes to the job queue or
+  goes to `Engine.StartRun`, and replaces `Engine.QueuesResumed`. `Engine.PipelineFor` is the pipeline that such a run executes. _hc12r_
 - **The dashboard and the schedules without the parts that grow with the number of pipelines.** `GET /api/dashboard?pipelines=false` leaves out the
   list of pipelines, and `GET /api/scheduler/status?limit=6` has the six schedules that fire next. Schedules now come in that order, where they had none. _hc12r_
 
@@ -36,6 +39,8 @@ reconstruct from git archaeology.
 
 - **The dashboard counts the runs of its week faster.** The database counted them for each pipeline as well as for each day, and wrote the day as
   text once for each run. With 5,000 pipelines and a million runs in 30 days on PostgreSQL the dashboard answers in 0.16 seconds instead of 0.32. _hc12r_
+- **A resumed run no longer looks for plugin cursors in the engine.** The store applies those of the run and of all runs it was resumed from in
+  one transaction. A host that keeps them for workers without a database gets the same by calling `CommitConnectorState`. _hc12r_
 - **`/` on the pipeline list goes to its search field.** After coming from another page it opened the search of the whole application too. _hc12r_
 
 ## [0.38.0] - 2026-12-31

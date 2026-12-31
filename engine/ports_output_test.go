@@ -296,19 +296,19 @@ def run():
 			}
 
 			again := runnerForOneNode(t, task, "first", "second", "both", "join", "sink", "alone")
-			again.reused = map[string]reusedNode{"split": {runID: r.run.ID}}
+			again.reused = map[string]ReusedNode{"split": {RunID: r.run.ID}}
 			check(t, again)
 
 			// The run that resumed has the outputs too, for one that resumes it.
 			third := runnerForOneNode(t, task, "first", "second", "both", "join", "sink", "alone")
-			third.reused = map[string]reusedNode{"split": {runID: again.run.ID}}
+			third.reused = map[string]ReusedNode{"split": {RunID: again.run.ID}}
 			check(t, third)
 
 			// An output that a step needs and that is not there is an error. One
 			// that no step reads is not.
 			gone := runnerForOneNode(t, task, "first")
 			gone.orgID, gone.artifactStore, gone.pipe.Edges = taskOrg, NewLocalDiskArtifactStore(t.TempDir()), edges[:1]
-			gone.reused = map[string]reusedNode{"split": {runID: r.run.ID}}
+			gone.reused = map[string]ReusedNode{"split": {RunID: r.run.ID}}
 			if err := gone.artifactStore.WriteArtifact(r.run.ID, "split", artifactKey("refunds"), &common.DataSet{Columns: []string{"id"}}); err != nil {
 				t.Fatal(err)
 			}
@@ -368,7 +368,7 @@ func TestWhatIsKnownOfANamedOutput(t *testing.T) {
 	}
 
 	// A run that is woken reads back what the step had, one output at a time.
-	r.reused = map[string]reusedNode{"split": {runID: r.run.ID}}
+	r.reused = map[string]ReusedNode{"split": {RunID: r.run.ID}}
 	for port, n := range map[string]int{"orders": 2, "refunds": 3} {
 		if err := r.artifactStore.WriteArtifact(r.run.ID, "split", artifactKey(port), rows(n)); err != nil {
 			t.Fatal(err)

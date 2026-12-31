@@ -59,10 +59,9 @@ type Engine struct {
 	// place a run. The run must be created with opts.RunID. Nil uses
 	// JobQueue, or runs in process without one.
 	StartRun func(pipelineID string, opts RunOptions) error
-	// QueuesResumed says, for a host that sets StartRun, whether JobQueue's
-	// workers can take a resumed run of pipe. Such a host may run a pipeline
-	// somewhere else, so without this a resumed run stays in this process.
-	QueuesResumed func(pipe *models.Pipeline) bool
+	// PlaceResumed says, for a host that sets StartRun, where a resumed run of
+	// pipe goes. Without it one stays in this process.
+	PlaceResumed func(pipe *models.Pipeline) ResumePlace
 	// NoFanOut is set on an engine that executes another server's runs:
 	// that server calls StartDependents when it hears of the end of one.
 	NoFanOut bool
@@ -839,6 +838,9 @@ type RunOptions struct {
 	// looking its child up, and cancelling the parent cancels it.
 	ParentRunID  string
 	ParentNodeID string
+	// Resume makes this run go on from an earlier one. The pipeline is then
+	// the version which that run executed.
+	Resume *ResumePlan
 	// OrgID is the organization that asks. The run is of its pipeline's
 	// organization, and of this one only if the pipeline has none, as one from
 	// before there were organizations.
@@ -914,7 +916,7 @@ func (e *Engine) RunPipelineOpts(pipelineID string, opts RunOptions) (*models.Ru
 	if e.closing() {
 		return nil, ErrEngineClosed
 	}
-	ready, err := e.loadRunnable(pipelineID, opts.TypedParams)
+	ready, err := e.loadRunnable(pipelineID, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -1064,10 +1066,14 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 	if e.closing() {
 		return "", ErrEngineClosed
 	}
-	ready, err := e.loadRunnable(pipelineID, opts.TypedParams)
+	ready, err := e.loadRunnable(pipelineID, opts)
 	if err != nil {
 		return "", err
 	}
+	return e.startAsync(ready, useJobQueue, requiredCapabilities, opts)
+}
+
+func (e *Engine) startAsync(ready *runnable, useJobQueue bool, requiredCapabilities []string, opts RunOptions) (string, error) {
 	pipe := ready.pipe
 	if useJobQueue {
 		if IsGenerator(pipe) && e.generatorsRefused() {
@@ -1087,9 +1093,9 @@ func (e *Engine) runPipelineAsyncOpts(useJobQueue bool, pipelineID string, requi
 	}
 	if useJobQueue && e.JobQueue != nil {
 		run.Status, run.StartedAt, run.TraceID = models.RunStatusPending, nil, ""
-		return e.enqueueRun(pipe, run, requiredCapabilities, opts.TriggeredBy)
+		return e.enqueueRun(pipe, run, requiredCapabilities, opts.TriggeredBy, opts.Resume.events(run.ID)...)
 	}
-	return e.startInProcess(runner, run.ID)
+	return e.startInProcess(runner, run.ID, opts.Resume.events(run.ID)...)
 }
 
 // enqueueRun records a pending run of pipe and gives it to the queue, for a
