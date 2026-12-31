@@ -7,6 +7,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundle"
+	"github.com/Tnsor-Labs/brokoli/store"
 	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
@@ -164,3 +166,41 @@ func TestTaskBundleFetchDoesNotCrossOrgBoundary(t *testing.T) {
 // a test can construct here. That path belongs to, and is already
 // covered by, store/taskbundle_test.go and taskbundle_postgres_test.go,
 // which exercise PutTaskBundle directly.
+
+// What the endpoints of both formats answer when there is nothing to store or
+// to give.
+func TestTaskBundleAnswersOfBothFormats(t *testing.T) {
+	good := "sha256:" + strings.Repeat("a", 64)
+	failing := func(err error) *TaskBundleHandler {
+		return &TaskBundleHandler{
+			maxBytes: 100,
+			put:      func(string, string, []byte) (bool, error) { return false, err },
+			get:      func(string, string) ([]byte, error) { return nil, err },
+		}
+	}
+	for name, tc := range map[string]struct {
+		h           *TaskBundleHandler
+		digest      string
+		upload, get int
+	}{
+		"a store without bundles":  {NewTaskBundleHandler(nil), good, 503, 503},
+		"the same, of a task node": {NewTaskBundleV2Handler(nil), good, 503, 503},
+		"a digest that is none":    {newTaskBundleTestHandler(t), "sha256:abc", 400, 400},
+		"taken":                    {failing(store.ErrTaskBundleCollision), good, 409, 500},
+		"taken, of a task node":    {failing(store.ErrTaskBundleV2Collision), good, 409, 500},
+		"the database fails":       {failing(errors.New("no database")), good, 500, 500},
+	} {
+		for method, want := range map[string]int{http.MethodPost: tc.upload, http.MethodGet: tc.get} {
+			req := withURLParam(taskBundleRequestWithOrg(method, "/", []byte("x"), "org-a"), "digest", tc.digest)
+			rec := httptest.NewRecorder()
+			if method == http.MethodPost {
+				tc.h.Upload(rec, req)
+			} else {
+				tc.h.Get(rec, req)
+			}
+			if rec.Code != want {
+				t.Errorf("%s: %s = %d, want %d: %s", name, method, rec.Code, want, rec.Body)
+			}
+		}
+	}
+}

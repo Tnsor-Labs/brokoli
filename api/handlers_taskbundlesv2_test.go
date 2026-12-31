@@ -17,7 +17,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/store/storetest"
 )
 
-func newTaskBundleV2TestHandler(t *testing.T) *TaskBundleV2Handler {
+func newTaskBundleV2TestHandler(t *testing.T) *TaskBundleHandler {
 	t.Helper()
 	s, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "taskbundlesv2.db"))
 	if err != nil {

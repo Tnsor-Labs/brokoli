@@ -929,11 +929,11 @@ type LifecycleStore interface {
 // rejects task_bundle nodes at validation time, and the API 503s on
 // upload.
 type TaskBundleStore interface {
-	// PutTaskBundle content-addresses archive bytes for orgID under an
-	// already-verified digest reference. Callers must pass the digest the
-	// bytes actually hash to (the API verifies before calling). Returns
-	// created=true when the archive was newly stored, or created=false
-	// (nil error) when byte-identical bytes are already present. Returns
+	// PutTaskBundle content-addresses archive bytes for orgID, and
+	// returns ErrTaskBundleInvalid for an archive that is too large, has
+	// another digest, or is no bundle. Returns created=true when the
+	// archive was newly stored, or created=false (nil error) when
+	// byte-identical bytes are already present. Returns
 	// ErrTaskBundleCollision when a different archive already occupies
 	// the digest.
 	PutTaskBundle(orgID, digest string, archive []byte) (bool, error)
@@ -941,6 +941,10 @@ type TaskBundleStore interface {
 	// ErrTaskBundleNotFound when the org has no such bundle.
 	GetTaskBundle(orgID, digest string) ([]byte, error)
 }
+
+// ErrTaskBundleInvalid reports that an archive cannot be stored as it is: a
+// client error (400), of either format.
+var ErrTaskBundleInvalid = errors.New("the task bundle is not valid")
 
 // ErrTaskBundleCollision reports that a digest reference is already taken
 // by a different archive — a content-identity violation that must surface
@@ -961,9 +965,9 @@ var ErrTaskBundleNotFound = errors.New("task bundle not found")
 // store may implement one, both, or neither, and a digest in one
 // namespace says nothing about the other.
 type TaskBundleV2Store interface {
-	// PutTaskBundleV2 content-addresses archive bytes for orgID under an
-	// already-verified digest reference, same semantics as
-	// TaskBundleStore.PutTaskBundle: created=true on a new archive,
+	// PutTaskBundleV2 content-addresses archive bytes for orgID, with the
+	// checks and semantics of TaskBundleStore.PutTaskBundle:
+	// ErrTaskBundleInvalid, created=true on a new archive,
 	// created=false (nil error) on a byte-identical re-upload, and
 	// ErrTaskBundleV2Collision when a different archive already occupies
 	// the digest.

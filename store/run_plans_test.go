@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,8 +74,9 @@ func TestTaskBundlesOnBothDatabases(t *testing.T) {
 				_, _ = db.exec(`DELETE FROM `+b.table+` WHERE org_id = ?`, org)
 			}
 		})
+		archives := map[string][]byte{taskBundlesV1.table: testBundles(t), taskBundlesV2.table: testBundlesV2(t)}
 		for _, b := range []taskBundles{taskBundlesV1, taskBundlesV2} {
-			archive := []byte("archive of " + b.table)
+			archive := archives[b.table]
 			digest := b.digestOf(archive)
 			for _, want := range []bool{true, false} {
 				if made, err := db.putBundle(b, org, digest, archive); made != want || err != nil {
@@ -87,20 +89,39 @@ func TestTaskBundlesOnBothDatabases(t *testing.T) {
 			if _, err := db.getBundle(b, org+"2", digest); !errors.Is(err, b.notFound) {
 				t.Errorf("%s: another organization's archive: %v", b.table, err)
 			}
-			big := make([]byte, b.maxBytes+1)
-			_, err := db.putBundle(b, org, b.digestOf(big), big)
-			wantError(t, err, "exceeds")
-			_, err = db.putBundle(b, org, digest, []byte("other"))
-			wantError(t, err, "does not match")
+			other := archives[taskBundlesV1.table]
+			if b.table == taskBundlesV1.table {
+				other = archives[taskBundlesV2.table]
+			}
+			for name, tc := range map[string]struct {
+				archive []byte
+				digest  string
+				problem string
+			}{
+				"too large":      {make([]byte, b.maxBytes+1), "", "the limit is"},
+				"another digest": {other, digest, "and not " + digest},
+				"no archive":     {[]byte("text"), "", "gzip"},
+				"another format": {other, "", "manifest"},
+			} {
+				if tc.digest == "" {
+					tc.digest = b.digestOf(tc.archive)
+				}
+				_, err := db.putBundle(b, org, tc.digest, tc.archive)
+				if !errors.Is(err, ErrTaskBundleInvalid) || !strings.Contains(err.Error(), tc.problem) {
+					t.Errorf("%s, %s: %v", b.table, name, err)
+				}
+				if _, err := db.getBundle(b, org, b.digestOf(tc.archive)); !errors.Is(err, b.notFound) {
+					t.Errorf("%s, %s: it was stored: %v", b.table, name, err)
+				}
+			}
 
-			_, err = db.exec(`UPDATE `+b.table+` SET archive = ? WHERE org_id = ?`, []byte("other"), org)
+			_, err := db.exec(`UPDATE `+b.table+` SET archive = ? WHERE org_id = ?`, []byte("other"), org)
 			must(t, err)
 			if _, err := db.putBundle(b, org, digest, archive); !errors.Is(err, b.collision) {
 				t.Errorf("%s: another archive is under the digest: %v", b.table, err)
 			}
 		}
-		first := []byte("archive of " + taskBundlesV1.table)
-		if _, err := db.GetTaskBundleV2(org, taskBundlesV1.digestOf(first)); !errors.Is(err, ErrTaskBundleV2NotFound) {
+		if _, err := db.GetTaskBundleV2(org, taskBundlesV1.digestOf(archives[taskBundlesV1.table])); !errors.Is(err, ErrTaskBundleV2NotFound) {
 			t.Errorf("an archive of the first format is found as the second: %v", err)
 		}
 	})

@@ -8,6 +8,7 @@ package engine
 // the task bundle.
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -284,9 +285,10 @@ func TestTaskBundleEntryOutsideFileListFailsTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := taskbundle.DigestOf(archive)
-	if _, err := e.s.PutTaskBundle(tbOrg, digest, archive); err != nil {
-		t.Fatal(err)
+	if _, err := e.s.PutTaskBundle(tbOrg, digest, archive); !errors.Is(err, store.ErrTaskBundleInvalid) {
+		t.Fatalf("the store took it: %v", err)
 	}
+	storeUnchecked(t, e.s, "task_bundles", tbOrg, digest, archive)
 	_, execErr := e.runPipeline(t, "p-tb-lies", digest, nil)
 	if execErr == nil {
 		t.Fatal("a bundle whose entry is excluded from its file list ran to success")

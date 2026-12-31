@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
@@ -67,6 +69,17 @@ func TestResolveExecutionRecordIsQuietWithAStoreThatPins(t *testing.T) {
 	}
 }
 
+// storeUnchecked puts an archive where the store keeps its bundles. The store
+// itself takes none that is not valid, and one may still be there: from before
+// it checked them, or because it was damaged.
+func storeUnchecked(t *testing.T, s store.Store, table, orgID, digest string, archive []byte) {
+	t.Helper()
+	if _, err := s.RawDB().(*sql.DB).Exec(`INSERT INTO `+table+` (org_id, digest, size_bytes, archive, created_at) VALUES (?, ?, ?, ?, ?)`,
+		orgID, digest, len(archive), archive, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTaskJobCapabilitiesAnnouncesEachFallback(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("0", 62) + "bb"
 	real := newExpansionTestStore(t, "fallback-caps")
@@ -96,9 +109,7 @@ func TestTaskJobCapabilitiesAnnouncesEachFallback(t *testing.T) {
 		logged := captureFallbackLog(t)
 		junk := []byte("not a gzip archive")
 		junkDigest := taskbundlev2.DigestOf(junk)
-		if _, err := bundles.PutTaskBundleV2("", junkDigest, junk); err != nil {
-			t.Fatalf("PutTaskBundleV2: %v", err)
-		}
+		storeUnchecked(t, real, "task_bundles_v2", "", junkDigest, junk)
 		r := &Runner{store: real, pipe: &models.Pipeline{}}
 		for range 2 {
 			r.taskJobCapabilities(junkDigest)
