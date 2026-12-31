@@ -1234,7 +1234,9 @@ func (a *taskAttempt) results(ctx context.Context, returned map[string]taskOutpu
 			if named[port] != "optional" {
 				return nodeExecutionResult{}, fmt.Errorf("%w: the task returned no value for its output %q", ErrTaskOutputContractViolation, port)
 			}
-			ports[port] = nodeExecutionResult{output: &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}}
+			empty := &common.DataSet{Columns: []string{}, Rows: []common.DataRow{}}
+			nameColumns(empty, a.nodeInterface, port, nil)
+			ports[port] = nodeExecutionResult{output: empty}
 			continue
 		}
 		var err error
@@ -1286,6 +1288,7 @@ func (a *taskAttempt) datasetOutput(name string, staged *stagedDataset, port tas
 		return nodeExecutionResult{}, err
 	}
 	a.say(contract.coverage())
+	nameColumns(ds, a.nodeInterface, name, a.onlyInputColumns())
 	return nodeExecutionResult{output: ds}, nil
 }
 

@@ -49,6 +49,9 @@ reconstruct from git archaeology.
   `PutTaskBundle` or `PutTaskBundleV2` could store what no worker can unpack. Both return `store.ErrTaskBundleInvalid` for it now, and
   the endpoints answer 400 as before. A host that deploys pipelines itself can use `Pipeline.TaskBundles()`, and `PutBundle` and
   `MissingBundles` of `store.TaskBundles`, which take a bundle of either format the way a step names it. _hc12r_
+- **An empty result keeps its columns.** A step that gave back no rows had no column names either: a file after it got an empty
+  line for a header. It has the fields of its declared row type now, as in `def orders() -> list[Order]`. A `task` step without
+  one, and with one input, keeps the columns of that input, as a `code` step does. _hc12r_
 - **Steps that stand alone.** Two jobs that have nothing to do with each other can be in one pipeline. A `bash` or `dbt` step and a
   plugin step of the kind `action`, such as a Flink job, need no edge any more, like `migrate` and `call` before them. They were
   refused as disconnected. Any other step without an edge still is. _hc12r_
