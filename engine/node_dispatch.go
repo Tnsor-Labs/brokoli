@@ -121,6 +121,7 @@ func (r *Runner) runCodeNode(ctx context.Context, node models.Node, in *nodeInpu
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}
+	nameColumns(res.output, node.Interface, defaultOutputPort, nil)
 	if res.outputSchema, err = declaredOutputSchema(node.Config); err != nil {
 		return nodeExecutionResult{}, err
 	}

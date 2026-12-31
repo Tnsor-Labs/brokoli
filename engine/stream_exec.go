@@ -565,6 +565,7 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}
+	nameColumns(ds, node.Interface, defaultOutputPort, nil)
 	schema, err := declaredOutputSchema(node.Config)
 	if err != nil {
 		return nodeExecutionResult{}, err
