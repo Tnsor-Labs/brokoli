@@ -79,11 +79,10 @@ func (e *Engine) blockedByDependency(pipe *models.Pipeline, run *models.Run, by 
 	}
 	run.Status, run.Error, run.TraceID = models.RunStatusBlocked, reason, ""
 	run.StartedAt, run.FinishedAt = &now, &now
-	if err := e.store.CreateRun(run); err != nil {
+	if err := e.storeWithEvent(createdEvent(run), func(tx *sql.Tx) error { return e.store.CreateRunTx(tx, run) }); err != nil {
 		return false, fmt.Errorf("create blocked run: %w", err)
 	}
 	recordRunAttribution(e.store, run.ID, by)
-	e.appendEvent(createdEvent(run))
 	return true, nil
 }
 

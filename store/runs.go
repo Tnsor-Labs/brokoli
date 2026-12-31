@@ -58,27 +58,37 @@ func (s sqlStore) createRun(db execer, r *models.Run) error {
 }
 
 func (s sqlStore) UpdateRun(r *models.Run) error {
+	return s.WithTx(func(tx *sql.Tx) error { return s.UpdateRunTx(tx, r) })
+}
+
+// UpdateRunTx updates a run in a transaction, so that it is stored together
+// with the event about it.
+func (s sqlStore) UpdateRunTx(tx *sql.Tx, r *models.Run) error {
 	params, err := json.Marshal(r.Params)
 	if err != nil {
 		return wrapStoreErr("UpdateRun", r.ID, fmt.Errorf("marshal params: %w", err))
 	}
-	if err := s.change("run", r.ID,
-		`UPDATE runs SET status = ?, started_at = ?, finished_at = ?, trace_id = ?, error = ?, params = ? WHERE id = ?`,
-		string(r.Status), s.atOrNull(r.StartedAt), s.atOrNull(r.FinishedAt), r.TraceID, r.Error, string(params), r.ID); err != nil {
-		return wrapStoreErr("UpdateRun", r.ID, err)
+	result, err := tx.Exec(rewritePlaceholders(s.dialect,
+		`UPDATE runs SET status = ?, started_at = ?, finished_at = ?, trace_id = ?, error = ?, params = ? WHERE id = ?`),
+		string(r.Status), s.atOrNull(r.StartedAt), s.atOrNull(r.FinishedAt), r.TraceID, r.Error, string(params), r.ID)
+	if err == nil {
+		err = checkRowsAffected(result, "run", r.ID)
 	}
-	return wrapStoreErr("UpdateRun", r.ID, s.endWaitingSteps(r.ID, r.Status))
+	if err == nil {
+		err = s.endWaitingSteps(tx, r.ID, r.Status)
+	}
+	return wrapStoreErr("UpdateRun", r.ID, err)
 }
 
 // endWaitingSteps closes the records of the steps, and of the items of mapped
 // steps, that a run which is over was waiting at. Nothing runs them any more,
 // so nothing else would.
-func (s sqlStore) endWaitingSteps(runID string, ended models.RunStatus) error {
+func (s sqlStore) endWaitingSteps(db execer, runID string, ended models.RunStatus) error {
 	if ended != models.RunStatusFailed && ended != models.RunStatusCancelled {
 		return nil
 	}
 	for _, table := range []string{"node_runs", "expansion_instances"} {
-		if _, err := s.exec(`UPDATE `+table+` SET status = ?, error = ? WHERE run_id = ? AND status = ?`,
+		if _, err := db.Exec(rewritePlaceholders(s.dialect, `UPDATE `+table+` SET status = ?, error = ? WHERE run_id = ? AND status = ?`),
 			string(models.RunStatusCancelled), "the run ended while this waited", runID, string(models.RunStatusWaiting)); err != nil {
 			return fmt.Errorf("close what the run waited at: %w", err)
 		}
@@ -215,5 +225,5 @@ func (s sqlStore) endRun(op, runID string, from, to models.RunStatus, finishedAt
 	if !won || err != nil {
 		return won, err
 	}
-	return true, wrapStoreErr(op, runID, s.endWaitingSteps(runID, to))
+	return true, wrapStoreErr(op, runID, s.endWaitingSteps(s.db, runID, to))
 }

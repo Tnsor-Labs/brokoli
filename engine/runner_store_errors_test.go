@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -211,6 +213,138 @@ func TestAStepItsClaimAndItsEventAreStoredTogether(t *testing.T) {
 			}
 			if record != want.record || attempt != want.attempt {
 				t.Errorf("the record is %q and the attempt %q, want %q and %q", record, attempt, want.record, want.attempt)
+			}
+		})
+	}
+}
+
+// The same goes for a run and the event about its state, whoever stores them.
+func TestARunAndItsEventAreStoredTogether(t *testing.T) {
+	missingFile := func(t *testing.T, real *store.SQLiteStore, id string) {
+		pipeline, err := real.GetPipeline(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pipeline.Nodes[0].Config["path"] = filepath.Join(t.TempDir(), "missing.csv")
+		if err := real.UpdatePipeline(pipeline); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unmetDependency := func(t *testing.T, real *store.SQLiteStore, id string) {
+		pipeline, err := real.GetPipeline(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pipeline.DependencyRules = []models.DependencyRule{{PipelineID: "none", Mode: models.DepModeGate}}
+		if err := real.UpdatePipeline(pipeline); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		event  models.RunEventType
+		before func(*testing.T, *store.SQLiteStore, string)
+		want   []models.RunStatus
+	}{
+		"start":   {models.RunEventCreated, nil, nil},
+		"blocked": {models.RunEventCreated, unmetDependency, nil},
+		"success": {models.RunEventTerminal, nil, []models.RunStatus{models.RunStatusRunning}},
+		"failure": {models.RunEventTerminal, missingFile, []models.RunStatus{models.RunStatusRunning}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, fault, real, id := newFaultTestEngine(t)
+			if c.before != nil {
+				c.before(t, real, id)
+			}
+			fault.failAppendEventType = c.event
+			if _, err := eng.RunPipeline(id); !errors.Is(err, errInjected) {
+				t.Fatalf("error %v, want the injected one", err)
+			}
+			runs, err := real.ListRunsByPipeline(id, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []models.RunStatus
+			for _, run := range runs {
+				got = append(got, run.Status)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("stored %v, want %v", got, c.want)
+			}
+		})
+	}
+
+	// A run that the engine itself puts in another state.
+	wait := &WaitParkError{NodeID: "source", Condition: waitCondition{Type: "time"}, Deadline: noDeadline}
+	for name, c := range map[string]struct {
+		event  models.RunEventType
+		nodeID string
+		want   models.RunStatus
+		reason string // that the event gives
+		do     func(*Engine, *models.Run, *models.Pipeline) error
+	}{
+		"not accepted": {models.RunEventTerminal, "", models.RunStatusFailed, "no", func(e *Engine, r *models.Run, _ *models.Pipeline) error {
+			_, err := e.failAcceptedRun(r, errors.New("no"))
+			return err
+		}},
+		"parked": {models.RunEventParked, "source", models.RunStatusWaiting, "waiting on time", func(e *Engine, r *models.Run, p *models.Pipeline) error {
+			return e.parkBeforeDispatch(r, p, wait)
+		}},
+		"cancelled": {models.RunEventCancelled, "", models.RunStatusCancelled, "cancelled by user", func(e *Engine, r *models.Run, p *models.Pipeline) error {
+			e.active[r.ID] = &Runner{pipe: p}
+			defer delete(e.active, r.ID)
+			e.cancelLocalRun(r.ID)
+			return nil // its Runner stores the state too, so an error is only logged
+		}},
+		"recovered": {models.RunEventTerminal, "", models.RunStatusSuccess, "", func(e *Engine, r *models.Run, _ *models.Pipeline) error {
+			_, err := e.finalizeRecoveredRun(r, models.RunStatusSuccess, "")
+			return err
+		}},
+		"not recovered": {models.RunEventRecoveryFailed, "", models.RunStatusFailed, "recovery: test", func(e *Engine, r *models.Run, _ *models.Pipeline) error {
+			_, err := e.markRecoveryFailed(r, "test")
+			return err
+		}},
+		"cancelled in recovery": {models.RunEventCancelled, "", models.RunStatusCancelled, "recovery: cancellation was requested before the owning process died (test)", func(e *Engine, r *models.Run, _ *models.Pipeline) error {
+			r.CancelRequested = true
+			_, err := e.markRecoveryFailed(r, "test")
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, fault, real, id := newFaultTestEngine(t)
+			pipeline, err := real.GetPipeline(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, fails := range []bool{true, false} {
+				now := time.Now().UTC()
+				run := &models.Run{ID: fmt.Sprintf("run-%v", fails), PipelineID: id, Status: models.RunStatusRunning, StartedAt: &now}
+				if err := real.CreateRun(run); err != nil {
+					t.Fatal(err)
+				}
+				fault.failAppendEventType = ""
+				want := c.want
+				if fails {
+					fault.failAppendEventType, want = c.event, models.RunStatusRunning
+				}
+				if err := c.do(eng, run, pipeline); name != "cancelled" && fails != errors.Is(err, errInjected) {
+					t.Fatalf("event fails: %v: error %v", fails, err)
+				}
+				got, err := real.GetRun(run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.Status != want {
+					t.Errorf("event fails: %v: stored as %s, want %s", fails, got.Status, want)
+				}
+				events, err := real.ListEventsByRun(run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if told := slices.ContainsFunc(events, func(e models.RunEvent) bool {
+					return e.EventType == c.event && e.NodeID == c.nodeID && e.Payload.Status == c.want && e.Payload.Error == c.reason
+				}); told == fails {
+					t.Errorf("event fails: %v: the events are %+v", fails, events)
+				}
 			}
 		})
 	}

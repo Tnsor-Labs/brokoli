@@ -200,17 +200,9 @@ func (e *Engine) tryRequeueInterruptedRun(
 	run.StartedAt = nil
 	run.FinishedAt = nil
 	run.Error = msg
-	if err := e.store.UpdateRun(run); err != nil {
+	if err := e.storeState(run, stateEvent(run, models.RunEventRecoveryRequeued)); err != nil {
 		return false, fmt.Errorf("persist re-queued run: %w", err)
 	}
-	e.appendEvent(&models.RunEvent{
-		RunID:     run.ID,
-		EventType: models.RunEventRecoveryRequeued,
-		Payload: models.RunEventPayload{
-			Status: models.RunStatusPending,
-			Error:  msg,
-		},
-	})
 
 	if err := e.enqueueAgain(run, pipe); err != nil {
 		// The run is already pending with the event recorded, so the

@@ -550,6 +550,8 @@ type RunStore interface {
 	// for callers that need page numbers rather than a cursor.
 	ListRunsByPipelinePaged(pipelineID string, limit, offset int) ([]models.Run, int, error)
 	UpdateRun(r *models.Run) error
+	// UpdateRunTx updates a run inside an existing transaction.
+	UpdateRunTx(tx *sql.Tx, r *models.Run) error
 
 	// ListNonTerminalRuns returns a keyset-paginated page of runs whose
 	// status is not yet terminal (i.e. not success/failed/cancelled/blocked

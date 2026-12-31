@@ -573,18 +573,9 @@ func (e *Engine) finalizeRecoveredRun(run *models.Run, status models.RunStatus, 
 	run.Status = status
 	run.FinishedAt = &now
 	run.Error = errMsg
-	if err := e.store.UpdateRun(run); err != nil {
+	if err := e.storeState(run, stateEvent(run, models.RunEventTerminal)); err != nil {
 		return recoveryOutcomeDeferred, fmt.Errorf("persist recovered run: %w", err)
 	}
-	e.appendEvent(&models.RunEvent{
-		RunID:     run.ID,
-		EventType: models.RunEventTerminal,
-		Payload: models.RunEventPayload{
-			Status:     status,
-			FinishedAt: run.FinishedAt,
-			Error:      errMsg,
-		},
-	})
 	e.appendEvent(&models.RunEvent{RunID: run.ID, EventType: models.RunEventRecoveryCompleted})
 	atomic.AddInt64(&e.RunsRecovered, 1)
 	if status == models.RunStatusFailed {
@@ -622,18 +613,9 @@ func (e *Engine) markRecoveryFailed(run *models.Run, reason string) (recoveryOut
 		run.Status = models.RunStatusCancelled
 		run.FinishedAt = &now
 		run.Error = errMsg
-		if err := e.store.UpdateRun(run); err != nil {
+		if err := e.storeState(run, stateEvent(run, models.RunEventCancelled)); err != nil {
 			return recoveryOutcomeDeferred, fmt.Errorf("persist recovery-cancelled run: %w", err)
 		}
-		e.appendEvent(&models.RunEvent{
-			RunID:     run.ID,
-			EventType: models.RunEventCancelled,
-			Payload: models.RunEventPayload{
-				Status:     models.RunStatusCancelled,
-				FinishedAt: run.FinishedAt,
-				Error:      errMsg,
-			},
-		})
 		e.appendEvent(&models.RunEvent{RunID: run.ID, EventType: models.RunEventRecoveryCompleted})
 		atomic.AddInt64(&e.RunsRecovered, 1)
 		common.SLog().Info("recovery: run closed out as cancelled per durable cancel intent", common.RunAttr(run.ID), "reason", reason)
@@ -646,18 +628,9 @@ func (e *Engine) markRecoveryFailed(run *models.Run, reason string) (recoveryOut
 	run.Status = models.RunStatusFailed
 	run.FinishedAt = &now
 	run.Error = errMsg
-	if err := e.store.UpdateRun(run); err != nil {
+	if err := e.storeState(run, stateEvent(run, models.RunEventRecoveryFailed)); err != nil {
 		return recoveryOutcomeDeferred, fmt.Errorf("persist recovery-failed run: %w", err)
 	}
-	e.appendEvent(&models.RunEvent{
-		RunID:     run.ID,
-		EventType: models.RunEventRecoveryFailed,
-		Payload: models.RunEventPayload{
-			Status:     models.RunStatusFailed,
-			FinishedAt: run.FinishedAt,
-			Error:      errMsg,
-		},
-	})
 	atomic.AddInt64(&e.RunsRecoveryFailed, 1)
 	atomic.AddInt64(&e.RunsFailed, 1)
 	common.SLog().Error("recovery: run has no recoverable path — marked failed", common.RunAttr(run.ID), "reason", reason)

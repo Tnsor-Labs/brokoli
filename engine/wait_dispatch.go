@@ -114,18 +114,9 @@ func (e *Engine) parkBeforeDispatch(run *models.Run, pipe *models.Pipeline, p *W
 	}
 	run.Status = models.RunStatusWaiting
 	run.Error = ""
-	if err := e.store.UpdateRun(run); err != nil {
+	if err := e.storeState(run, parkedEvent(run, p)); err != nil {
 		return fmt.Errorf("persist waiting run: %w", err)
 	}
-	e.appendEvent(&models.RunEvent{
-		RunID:     run.ID,
-		NodeID:    p.NodeID,
-		EventType: models.RunEventParked,
-		Payload: models.RunEventPayload{
-			Status: models.RunStatusWaiting,
-			Error:  "waiting on " + p.Condition.Type,
-		},
-	})
 	e.emitDispatchEvent(pipe, models.Event{Type: models.EventRunWaiting, RunID: run.ID, Status: models.RunStatusWaiting})
 	common.SLog().Info("run parked before dispatch",
 		common.RunAttr(run.ID), common.PipelineAttr(pipe.ID),
