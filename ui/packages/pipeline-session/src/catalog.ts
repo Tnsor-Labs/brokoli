@@ -361,13 +361,13 @@ export function catalogEntry(type: string): CatalogEntry {
   )
 }
 
-/** Ports for a concrete node. A task node takes input only when its interface declares one (ADR-032). */
+/** Ports for a concrete node. A task node takes one connection for each input its interface declares (ADR-032). */
 export function portsFor(node: PipelineNode) {
   const entry = catalogEntry(node.type)
   if (node.type === 'task') {
     const inputs = (node.interface as { inputs?: Record<string, unknown> } | undefined)?.inputs
-    const takesInput = Boolean(inputs && 'input' in inputs)
-    return { input: takesInput, output: true, maxInputs: takesInput ? 1 : 0 }
+    const maxInputs = Object.keys(inputs ?? {}).length
+    return { input: maxInputs > 0, output: true, maxInputs }
   }
   return { input: entry.input, output: entry.output, maxInputs: entry.maxInputs }
 }

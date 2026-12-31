@@ -150,6 +150,14 @@
         "condition": {
           "type": "boolean",
           "description": "Branch label for edges leaving a condition node. Requires ir_version 2.1 or 2.2; every edge leaving a condition node must carry one under either. Omitted entirely (never null) on ordinary edges."
+        },
+        "from_port": {
+          "$ref": "task-interface-v1.json#/$defs/identifier",
+          "description": "The output of a 'task' node that this edge comes from, one of its interface.outputs. Omitted for the one output of a node that names none. Requires the execution feature 'task-ports-v1'."
+        },
+        "to_port": {
+          "$ref": "task-interface-v1.json#/$defs/identifier",
+          "description": "The input of a 'task' node that this edge goes to, one of its interface.inputs. Omitted for the input 'input'. An input takes one edge. Requires the execution feature 'task-ports-v1'."
         }
       }
     },

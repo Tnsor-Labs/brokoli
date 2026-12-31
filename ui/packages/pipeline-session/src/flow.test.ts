@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PipelineNode } from '@brokoli/api'
-import { toFlowGraph } from './flow'
+import { toFlowEdges, toFlowGraph } from './flow'
 
 const src = (id: string): PipelineNode => ({
   id,
@@ -183,5 +183,39 @@ describe('toFlowGraph with mapped groups', () => {
     const graph = toFlowGraph([src('a'), sink('b')], [{ from: 'a', to: 'b' }])
     expect(graph.nodes.every((n) => n.type === 'brokoli' && !n.parentId)).toBe(true)
     expect(graph.nodes.map((n) => n.id).sort()).toEqual(['a', 'b'])
+  })
+})
+
+describe('the label of an edge', () => {
+  it('is its branch or the ports that it names', () => {
+    const edges = [
+      { from: 'a', to: 'b' },
+      { from: 'a', to: 'b', condition: false },
+      { from: 'a', to: 'b', from_port: 'orders' },
+      { from: 'a', to: 'b', to_port: 'paid' },
+      { from: 'a', to: 'b', from_port: 'orders', to_port: 'paid' },
+    ]
+    expect(toFlowEdges(edges).map((e) => e.label)).toEqual([
+      undefined,
+      'false',
+      'orders',
+      'to paid',
+      'orders to paid',
+    ])
+  })
+
+  it('is beside that of another edge between the same nodes', () => {
+    const edges = [
+      { from: 'a', to: 'b', from_port: 'orders' },
+      { from: 'a', to: 'b', from_port: 'refunds' },
+      { from: 'a', to: 'c', from_port: 'refunds' },
+    ]
+    const styles = toFlowEdges(edges).map((e) => [e.labelStyle, e.labelBgStyle])
+    const at = (y: number) => ({ transform: `translateY(${y}px)` })
+    expect(styles).toEqual([
+      [at(-10), at(-10)],
+      [at(10), at(10)],
+      [undefined, undefined],
+    ])
   })
 })

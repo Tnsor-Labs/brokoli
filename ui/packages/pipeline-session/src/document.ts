@@ -86,6 +86,45 @@ function reaches(edges: PipelineEdge[], from: string, target: string) {
   return false
 }
 
+/**
+ * The names an edge has to choose from on one side of a node: none when the
+ * node has only the one input or output that every node has.
+ */
+export function portNames(node: PipelineNode, side: 'inputs' | 'outputs'): string[] {
+  const usual = side === 'inputs' ? 'input' : 'result'
+  const declared = node.type === 'task' ? node.interface?.[side] : undefined
+  const names = Object.keys((declared as Record<string, unknown> | undefined) ?? {}).sort()
+  return names.length === 1 && names[0] === usual ? [] : names
+}
+
+export type EdgePorts = Pick<PipelineEdge, 'from_port' | 'to_port'>
+
+/** The ports a new edge between two nodes may name; `{}` stands for an edge that names none. */
+export function portChoices(
+  nodes: PipelineNode[],
+  edges: PipelineEdge[],
+  from: string,
+  to: string,
+) {
+  const source = nodes.find((n) => n.id === from)
+  const target = nodes.find((n) => n.id === to)
+  if (!source || !target) return []
+  const outputs = portNames(source, 'outputs')
+  const inputs = portNames(target, 'inputs')
+  const between = edges.filter((e) => e.from === from && e.to === to)
+  const choices: EdgePorts[] = []
+  for (const output of outputs.length ? outputs : [undefined])
+    for (const input of inputs.length ? inputs : [undefined]) {
+      // An input takes one edge. A node without named inputs may take each output once.
+      const taken = input
+        ? edges.some((e) => e.to === to && (e.to_port ?? 'input') === input)
+        : between.some((e) => (e.from_port ?? 'result') === (output ?? 'result'))
+      if (taken) continue
+      choices.push({ ...(output && { from_port: output }), ...(input && { to_port: input }) })
+    }
+  return choices
+}
+
 /** Why a connection is not allowed, or null when it is. */
 export function connectionProblem(
   nodes: PipelineNode[],
@@ -97,7 +136,10 @@ export function connectionProblem(
   const source = nodes.find((n) => n.id === from)
   const target = nodes.find((n) => n.id === to)
   if (!source || !target) return 'One of these nodes no longer exists.'
-  if (edges.some((e) => e.from === from && e.to === to)) return 'These nodes are already connected.'
+  if (!portChoices(nodes, edges, from, to).length)
+    return portNames(target, 'inputs').length
+      ? `Every input of ${target.name} is connected.`
+      : 'These nodes are already connected.'
   const sp = portsFor(source)
   const tp = portsFor(target)
   if (!sp.output) return `${source.name} has no output to connect.`

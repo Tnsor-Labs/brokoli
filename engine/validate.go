@@ -104,9 +104,6 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 		if e.From == e.To {
 			ve.Add(fmt.Sprintf("Self-loop on node: %s", e.From))
 		}
-		if namesPorts(e) {
-			ve.Add(unroutableEdge(e))
-		}
 		if e.Condition != nil {
 			if !models.IRVersionAtLeast(p.IRVersion, models.ConditionalEdgesIRVersion) {
 				ve.Add(fmt.Sprintf("Conditional edge %s -> %s requires pipeline IR %s or later", e.From, e.To, models.ConditionalEdgesIRVersion))
@@ -120,12 +117,6 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 		}
 	}
 
-	for _, n := range p.Nodes {
-		if namedOutputs(n) != nil {
-			ve.Add(fmt.Sprintf("Node %q names its outputs (%s), which this server cannot route: it does not advertise the %q execution feature",
-				n.Name, strings.Join(outputPortsOf(n), ", "), models.FeatureTaskPortsV1))
-		}
-	}
 	for _, problem := range portProblems(p.Nodes, p.Edges) {
 		ve.Add(problem)
 	}

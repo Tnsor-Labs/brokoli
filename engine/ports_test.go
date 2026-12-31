@@ -145,11 +145,14 @@ func TestMappedGroupRefusesPorts(t *testing.T) {
 			t.Errorf("%+v: %v", e, errs)
 		}
 	}
+	group.Edges = []models.Edge{{From: "a", To: "b"}}
+	group.Nodes[1] = portTask("b", nil, []string{"orders", "refunds"})
+	if errs := mappedGroupErrors(group); !slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, "names its outputs (orders, refunds)") }) {
+		t.Errorf("a step that names its outputs: %v", errs)
+	}
 }
 
-// Of a pipeline whose ports are right, the server says only that it cannot
-// route them yet.
-func TestValidate_SoundPortsHaveOneProblem(t *testing.T) {
+func TestValidate_SoundPortsHaveNoProblem(t *testing.T) {
 	orders := portTask("orders", []string{"rows"}, []string{"result"})
 	orders.Config = map[string]any{"task_bundle": map[string]any{}}
 	p := &models.Pipeline{
@@ -165,11 +168,11 @@ func TestValidate_SoundPortsHaveOneProblem(t *testing.T) {
 		}
 		return about
 	}
-	if got := problems("rows"); len(got) != 1 || !strings.Contains(got[0], models.FeatureTaskPortsV1) {
+	if got := problems("rows"); len(got) != 0 {
 		t.Errorf("sound ports: %q", got)
 	}
-	if got := problems("row"); len(got) != 2 {
-		t.Errorf("an unknown port: %q, want it and the missing feature", got)
+	if got := problems("row"); len(got) != 1 {
+		t.Errorf("an unknown port: %q, want one problem", got)
 	}
 }
 
@@ -407,15 +410,6 @@ func TestATaskThatNamesItsOutputs(t *testing.T) {
 	mapped.Config = map[string]any{"map": map[string]any{}}
 	if got := portProblems([]models.Node{mapped}, nil); len(got) != 1 || !strings.Contains(got[0], "is mapped, and a mapped step has one result") {
 		t.Errorf("mapped: %q", got)
-	}
-	for _, tc := range []struct {
-		outputs []string
-		want    bool
-	}{{[]string{"orders"}, true}, {[]string{"result", "orders"}, true}, {[]string{"result"}, false}, {nil, false}} {
-		p := &models.Pipeline{Name: "p", IRVersion: models.CurrentIRVersion, Nodes: []models.Node{portTask("t", nil, tc.outputs)}}
-		if got := strings.Contains(strings.Join(ValidatePipeline(p).Errors, "\n"), "names its outputs"); got != tc.want {
-			t.Errorf("the outputs %q are refused: %v, want %v", tc.outputs, got, tc.want)
-		}
 	}
 	res := nodeExecutionResult{ports: map[string]nodeExecutionResult{"b": {}, "a": {}}}
 	if _, err := res.onlyOutput(); err == nil || !strings.Contains(err.Error(), "outputs a, b") {

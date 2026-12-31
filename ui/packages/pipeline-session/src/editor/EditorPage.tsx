@@ -67,11 +67,13 @@ import {
   duplicateNode,
   nextFreePosition,
   nodeWarnings,
+  portChoices,
   NODE_HEIGHT,
   NODE_WIDTH,
 } from '../document'
 import { nodeTypes, type FlowNode } from '../NodeCard'
 import { edgeId, toFlowEdges } from '../flow'
+import { PortsModal } from '../panels/PortsModal'
 import { NodeInspector } from '../forms/NodeInspector'
 import { CodeViewModal } from '../panels/CodeViewModal'
 import { Overview } from '../panels/Overview'
@@ -160,6 +162,7 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
   const [preview, setPreview] = useState<DryRunResponse | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [showCode, setShowCode] = useState(false)
+  const [connecting, setConnecting] = useState<{ from: string; to: string } | null>(null)
   const [branch, setBranch] = useState<{ from: string; to: string } | null>(null)
   const [confirmClone, setConfirmClone] = useState(false)
   const [flowNodes, setFlowNodes] = useState<FlowNode[]>([])
@@ -315,7 +318,10 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
     if (problem) return toast.warning('Not connected', problem)
     if (nodeById.get(c.source)?.type === 'condition')
       return setBranch({ from: c.source, to: c.target })
-    addEdge({ from: c.source, to: c.target })
+    const edge = { from: c.source, to: c.target }
+    const choices = portChoices(doc.nodes, doc.edges, edge.from, edge.to)
+    if (choices.length > 1) return setConnecting(edge)
+    addEdge({ ...edge, ...choices[0] })
   }
 
   const onNodesChange = (changes: NodeChange<FlowNode>[]) => {
@@ -916,6 +922,15 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
           })()}
           dirty={dirty}
           onClose={() => setShowCode(false)}
+        />
+      )}
+      {connecting && (
+        <PortsModal
+          from={nodeNames[connecting.from] ?? connecting.from}
+          to={nodeNames[connecting.to] ?? connecting.to}
+          choices={portChoices(doc.nodes, doc.edges, connecting.from, connecting.to)}
+          onClose={() => setConnecting(null)}
+          onConnect={(ports) => (addEdge({ ...connecting, ...ports }), setConnecting(null))}
         />
       )}
       {branch && (

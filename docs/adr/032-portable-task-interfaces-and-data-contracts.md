@@ -1269,3 +1269,31 @@ The dispatcher makes the choice, and a remote work order carries only
 the chosen kind. A declaring pipeline whose parameters all resolve to
 nothing must still send no strings: its empty typed map does not survive
 the work order's JSON, and a worker given only strings would pass them.
+
+## Update (2026-12-30): named ports run, and `task-ports-v1` is advertised
+
+Until now the server refused every edge that named a port, because the
+engine kept one output per step
+([#1338](https://github.com/Tnsor-Labs/brokoli/issues/1338)). It now keeps
+one per port, and the server advertises `task-ports-v1`. What holds:
+
+- **Only `task` nodes have named ports.** Every other node has its one
+  output, `result`, and its inputs are what they were: an edge into it that
+  names another port is refused. A mapped task has its one input and one
+  result, and the steps inside a `group` may not name ports.
+- **A task with other outputs than `result` returns a mapping** from each
+  declared name to a value. A required name that is missing, or a name that
+  is not declared, fails the step. A task with only `result` returns the value
+  itself, as before.
+- **Validation of ports is about the graph:** an edge names a port that the
+  node has, a required input has an edge, no input has more than one (a
+  `union` before the task makes one of several), and the types of the two
+  ports are assignable.
+- **An output is stored, resumed, previewed and recorded per port.** The
+  records of a step with only `result` have the form that they had, so runs
+  from before this update read the same.
+- **A worker returns all outputs of a step in one dataset**, with a column
+  that says which output a row is of. The transport did not change, but a
+  worker that does not know the column would hand it on as data. A step that
+  names an output or an input therefore needs a worker that advertises
+  `task-ports-v1`.

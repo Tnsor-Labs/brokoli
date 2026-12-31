@@ -21,6 +21,13 @@ reconstruct from git archaeology.
   goes to a worker that has any of them. Such a job went to any worker, and failed there. Workers of an older version get jobs as
   before. #1341. _hc12r_
 
+- **A task may have several outputs, and name its inputs.** A `task` step whose interface names more than one output returns a value for
+  each, and an edge says with `from_port` and `to_port` which output goes to which input. The editor asks when there is a choice, and
+  shows the names on the edge. A step that runs again after a failure, the preview of a run, its records and its lineage know each
+  output. The server says what is wrong with a name: one that the task does not have, a required input without an edge, or two edges
+  into one input. Servers that have it advertise `task-ports-v1`, and only workers of this version get such tasks. Pipelines without
+  names are as before. #1338. _hc12r_
+
 - **A pipeline says whether its runs may overlap.** `overlap` is `allow`, as before, `wait` or `skip`: a run that is to
   start while another one has not ended then waits for its turn, or is recorded as blocked. It is in the schedule settings
   of the editor and holds for every way a run starts. See `docs/overlapping-runs.md`. _hc12r_
@@ -28,8 +35,7 @@ reconstruct from git archaeology.
 ### Changed
 
 - **Port names inside a mapped group are refused.** They were ignored, so the next step got the default output in place of the one that
-  the edge named. Elsewhere they were refused already, and the server now also says what is wrong with them: a port that the task does
-  not have, a required one without an edge, or two edges into one. _hc12r_
+  the edge named. _hc12r_
 - **A run from the queue executes the version of the pipeline it was accepted with.** It took the pipeline as it was when
   a worker got to it, while the run's page showed the version it was accepted with. A stored version no longer says which
   organization and workspace a pipeline is in: that is what is true now. _hc12r_

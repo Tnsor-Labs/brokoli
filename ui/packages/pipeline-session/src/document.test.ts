@@ -15,6 +15,7 @@ import {
   NODE_HEIGHT,
   NODE_WIDTH,
   patchConfig,
+  portChoices,
   sanitizeTags,
   joinOutputSchema,
   outputSchemaForNode,
@@ -490,5 +491,56 @@ describe('arrangeStacked', () => {
     expect(arrangeStacked(one, [])).toBe(one)
     const spread = [node('a', 'source_db'), node('b', 'transform', { position: { x: 0, y: 200 } })]
     expect(arrangeStacked(spread, [])).toBe(spread)
+  })
+})
+
+describe('connections that name ports', () => {
+  const ports = (...names: string[]) => Object.fromEntries(names.map((name) => [name, {}]))
+  const task = (id: string, inputs: string[], outputs: string[]) =>
+    node(id, 'task', { interface: { inputs: ports(...inputs), outputs: ports(...outputs) } })
+  const nodes = [
+    task('split', ['input'], ['refunds', 'orders']),
+    task('report', ['paid', 'returned'], ['result']),
+    task('one', ['input'], ['result']),
+    task('rows', ['rows'], ['result']),
+    node('src', 'source_file'),
+    node('all', 'union'),
+  ]
+
+  it('names nothing between nodes that have one input and one output', () => {
+    expect(portChoices(nodes, [], 'src', 'split')).toEqual([{}])
+    expect(portChoices(nodes, [], 'one', 'all')).toEqual([{}])
+    expect(portChoices(nodes, [{ from: 'one', to: 'all' }], 'one', 'all')).toEqual([])
+  })
+
+  it('names the only input when it is not the usual one', () => {
+    expect(portChoices(nodes, [], 'src', 'rows')).toEqual([{ to_port: 'rows' }])
+    expect(connectionProblem(nodes, [], 'src', 'rows')).toBeNull()
+  })
+
+  it('offers each output with each input that is free', () => {
+    expect(portChoices(nodes, [], 'split', 'report')).toHaveLength(4)
+    const first: PipelineEdge = {
+      from: 'split',
+      to: 'report',
+      from_port: 'orders',
+      to_port: 'paid',
+    }
+    expect(portChoices(nodes, [first], 'split', 'report')).toEqual([
+      { from_port: 'orders', to_port: 'returned' },
+      { from_port: 'refunds', to_port: 'returned' },
+    ])
+    expect(connectionProblem(nodes, [first], 'split', 'report')).toBeNull()
+    const both = [first, { ...first, from_port: 'refunds', to_port: 'returned' }]
+    expect(connectionProblem(nodes, both, 'split', 'report')).toBe(
+      'Every input of report is connected.',
+    )
+  })
+
+  it('takes each output once into a node without named inputs', () => {
+    const first: PipelineEdge = { from: 'split', to: 'all', from_port: 'orders' }
+    expect(portChoices(nodes, [first], 'split', 'all')).toEqual([{ from_port: 'refunds' }])
+    const both = [first, { from: 'split', to: 'all', from_port: 'refunds' }]
+    expect(connectionProblem(nodes, both, 'split', 'all')).toMatch(/already/)
   })
 })

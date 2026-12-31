@@ -139,13 +139,11 @@ const IRGroupsVersion = "2.3"
 // an old entry when formally deprecating it.
 var SupportedIRVersions = []string{"2.0", ConditionalEdgesIRVersion, TaskInterfaceIRVersion, IRGroupsVersion}
 
-// FeatureTaskPortsV1 is ADR-032 section 12's execution feature for
-// port-aware interfaces and edges. Deliberately NOT in
-// SupportedExecutionFeatures: this host parses port names but cannot
-// route by them, and the honesty rule for that list is that a feature
-// appears only when a pipeline using it RUNS. Named as a constant so
-// validation refuses ports against the same string the capabilities
-// endpoint would advertise if it were ever supported.
+// FeatureTaskPortsV1 is ADR-032 section 12's execution feature for named
+// inputs and outputs: a 'task' node may declare several of each, and an edge
+// says which it connects. A server from before it connects the one result with
+// the one input instead, so an SDK must not send such a pipeline to it. A
+// worker advertises the same name as a capability, for the same reason.
 const FeatureTaskPortsV1 = "task-ports-v1"
 
 // FeatureGenerators is the execution feature for apply_pipelines. It is not
@@ -161,6 +159,11 @@ const FeatureGenerators = "pipeline-generators"
 // list, and the code fails on it, so an SDK must not send such a node to it. A
 // worker advertises the same name as a capability, for the same reason.
 const FeatureTaskTables = "task-tables-v1"
+
+// WorkerFeatures are the execution features that a worker advertises as
+// capabilities. A job that needs one goes only to a worker that has said it
+// has it, since one from before the feature would run the job wrong.
+var WorkerFeatures = []string{FeatureGenerators, FeatureTaskTables, FeatureTaskPortsV1}
 
 // SupportedExecutionFeatures names the pipeline semantics this host can
 // actually EXECUTE, advertised at /api/capabilities (ADR-014 rule 5) so
@@ -215,10 +218,7 @@ var SupportedExecutionFeatures = []string{
 	// (docs/schema/task-interface-v1.json), not a numbered ADR step,
 	// because it gates SDK emission of that schema, not the step
 	// number -- an SDK checks capabilities, not ADR rollout progress.
-	// Distinct from the separate, not-yet-built "task-ports-v1" (ADR-032
-	// section 12), which would additionally require port-identity fields
-	// on models.Edge; this feature covers only the node/pipeline-level
-	// fields that already exist and validate today.
+	// Distinct from FeatureTaskPortsV1, for the names of ports on edges.
 	"task-interface-v1",
 	// ADR-033 rollout phase 2b (#439 step 5): a 'task' IR node whose
 	// config carries a task_bundle (task-bundle/v2) reference executes
@@ -242,6 +242,7 @@ var SupportedExecutionFeatures = []string{
 	// which is a different question from whether it will be accepted.
 	"task-parameters-v1",
 	FeatureTaskTables,
+	FeatureTaskPortsV1,
 	// ADR-050 phase 1 (#967): a node's `map` block runs it once per item
 	// of an upstream node, in parallel, with keys, limits and a failure
 	// policy. A server from before it ignored the block and ran the node
@@ -617,15 +618,8 @@ type Edge struct {
 	Condition *bool  `json:"condition,omitempty"`
 
 	// FromPort/ToPort name the specific output and input ports this edge
-	// connects (ADR-032 section 6). Parsed rather than ignored so the
-	// engine can REFUSE them: port routing is not implemented, and
-	// "task-ports-v1" is deliberately absent from
-	// SupportedExecutionFeatures because of that. Without these fields
-	// Go dropped them silently as unknown JSON, and an author wiring
-	// from_port "metrics" to to_port "orders" got the default
-	// result -> input edge instead -- the wrong data, downstream, with
-	// nothing to notice it by. Reading them is what lets validation say
-	// no (engine/validate.go).
+	// connects (ADR-032 section 6). Empty means "result" and "input", which
+	// every step has unless it declares others.
 	FromPort string `json:"from_port,omitempty"`
 	ToPort   string `json:"to_port,omitempty"`
 }
