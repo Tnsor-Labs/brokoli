@@ -61,6 +61,8 @@ reconstruct from git archaeology.
 - **Signing in while the database fails.** The server answered `invalid credentials` when it could not read the user, logged nothing,
   and counted it as a wrong password, so that five tries locked the account. When it could not count the wrong passwords, it said that
   the account was locked for 15 minutes. It answers 503 in both cases, logs the error, and counts nothing. _hc12r_
+- **TypeScript code steps get the declared parameters.** `parameters` was there in Python only. A TypeScript step of a pipeline with typed
+  parameters ran without them, and nothing said so. _hc12r_
 - **A Java bundle does not ask for a newer Java because of a variant.** `brokoli bundle jvm` counted the classes under
   `META-INF/versions`, which Java only loads from a jar. A project with a class for Java 21 there could not run on a server with
   Java 17. #1405. _hc12r_
