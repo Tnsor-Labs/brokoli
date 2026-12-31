@@ -181,17 +181,15 @@ var ErrCredentialsUnresolved = errors.New("connection credentials could not be r
 
 // InstanceAttemptStore records a locally run mapped item's bookkeeping in
 // two transactions instead of six separate writes: StartInstanceAttempt
-// writes its instance row and creates, claims and acks its execution
-// attempt; SettleInstanceAttempt records its outcome on both. The
-// statements and their checks (the claim's compare-and-swap, the fencing
-// generation on ack and settle) are exactly the separate methods'; only
-// the commits are fewer. Each item paid a commit per statement, and with a
+// writes its instance row and starts its execution attempt;
+// SettleInstanceAttempt records its outcome on both. The checks (the claim's
+// compare-and-swap, the fencing generation on settle) are exactly the
+// separate methods'; only the commits are fewer. Each item paid a commit per statement, and with a
 // node mapped over many items those commits were most of the item's cost
 // (#967 benchmark). Optional: a store without it gets the separate calls.
 type InstanceAttemptStore interface {
-	// StartInstanceAttempt inserts ei, creates a (queued, idempotent on its
-	// key), claims it for claimedBy under lease and acks it. claimed is
-	// false when the claim found the attempt already claimed or terminal;
+	// StartInstanceAttempt inserts ei and starts a, like StartAttemptTx.
+	// claimed is false when the claim found the attempt already claimed or terminal;
 	// what was written before a refused claim is kept, as with the separate
 	// calls.
 	StartInstanceAttempt(ei *models.ExpansionInstance, a *models.ExecutionAttempt, claimedBy string, lease time.Duration) (generation int64, claimed bool, err error)
@@ -227,10 +225,16 @@ type ExecutionAttemptStore interface {
 	// reclaimed the attempt after the lease lapsed.
 	RenewLease(runID, nodeID, instanceKey string, attempt int, claimedBy string, fencingGeneration int64, leaseDuration time.Duration) (ok bool, err error)
 
-	// AckAttempt marks a claimed attempt as started, fencing-checked.
-	// Re-acknowledging an attempt already in the started state under the
-	// same fencing generation is a no-op success.
-	AckAttempt(runID, nodeID, instanceKey string, attempt int, claimedBy string, fencingGeneration int64) error
+	// StartAttemptTx creates an attempt that claimedBy holds and has started,
+	// or takes one that is there already under the rules of ClaimAttempt.
+	// It is part of the transaction that records what is started. claimed is
+	// false, without an error, when the attempt has ended or is held.
+	StartAttemptTx(tx *sql.Tx, a *models.ExecutionAttempt, claimedBy string, lease time.Duration) (generation int64, claimed bool, err error)
+
+	// SettleAttemptTx is CompleteAttempt or FailAttempt, by the status to, in
+	// the transaction that records the outcome. When the generation refuses it,
+	// the error is no failure of the transaction, which can go on.
+	SettleAttemptTx(tx *sql.Tx, runID, nodeID, instanceKey string, attempt int, generation int64, to models.AttemptStatus, errMsg string) error
 
 	// CompleteAttempt marks an attempt completed, fencing-checked. Settling
 	// an attempt that is already completed is a no-op success (safe

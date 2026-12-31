@@ -39,6 +39,7 @@ type faultInjectingStore struct {
 	failAddToDLQ                 bool
 	failAppendEventTx            bool
 	failAppendEventType          models.RunEventType
+	failAppendEventNode          string // empty means every node
 	failCreateExecutionAttemptTx bool
 }
 
@@ -71,6 +72,13 @@ func (f *faultInjectingStore) UpdateNodeRun(nr *models.NodeRun) error {
 	return f.SQLiteStore.UpdateNodeRun(nr)
 }
 
+func (f *faultInjectingStore) UpdateNodeRunTx(tx *sql.Tx, nr *models.NodeRun) error {
+	if f.failUpdateNodeRun {
+		return errInjected
+	}
+	return f.SQLiteStore.UpdateNodeRunTx(tx, nr)
+}
+
 func (f *faultInjectingStore) SaveNodePreview(runID, nodeID string, preview store.NodePreview) error {
 	if f.failSaveNodePreview {
 		return errInjected
@@ -86,7 +94,7 @@ func (f *faultInjectingStore) AddToDLQ(pipelineID, runID, nodeID, nodeName, errM
 }
 
 func (f *faultInjectingStore) AppendEventTx(tx *sql.Tx, e *models.RunEvent) error {
-	if f.failAppendEventTx || (f.failAppendEventType != "" && f.failAppendEventType == e.EventType) {
+	if f.failAppendEventTx || (f.failAppendEventType == e.EventType && (f.failAppendEventNode == "" || f.failAppendEventNode == e.NodeID)) {
 		return errInjected
 	}
 	return f.SQLiteStore.AppendEventTx(tx, e)
@@ -153,6 +161,59 @@ func newFaultTestEngine(t *testing.T) (*Engine, *faultInjectingStore, *store.SQL
 		}
 	})
 	return eng, fault, real, pipeline.ID
+}
+
+// The record of a step, its claim and its event are stored together. What a
+// crash leaves is then the state before or after, and nothing in between.
+func TestAStepItsClaimAndItsEventAreStoredTogether(t *testing.T) {
+	for event, want := range map[models.RunEventType]struct {
+		record  models.RunStatus     // empty for none
+		attempt models.AttemptStatus // empty for none
+	}{
+		models.AttemptStarted:   {"", ""},
+		models.AttemptCompleted: {models.RunStatusRunning, models.AttemptStatusStarted},
+		models.AttemptFailed:    {models.RunStatusRunning, models.AttemptStatusStarted},
+	} {
+		t.Run(string(event), func(t *testing.T) {
+			eng, fault, real, pipelineID := newFaultTestEngine(t)
+			if event == models.AttemptFailed {
+				pipeline, err := real.GetPipeline(pipelineID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pipeline.Nodes[0].Config["path"] = filepath.Join(t.TempDir(), "missing.csv")
+				if err := real.UpdatePipeline(pipeline); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fault.failAppendEventType = event
+			run, err := eng.RunPipeline(pipelineID)
+			if !errors.Is(err, errInjected) || run == nil {
+				t.Fatalf("run %+v, error %v, want the injected one", run, err)
+			}
+			records, err := real.ListNodeRunsByRun(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var record models.RunStatus
+			if len(records) > 0 {
+				record = records[0].Status
+			}
+			attempts, err := real.ListExecutionAttemptsByRun(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var attempt models.AttemptStatus
+			for _, a := range attempts {
+				if a.NodeID == "source" {
+					attempt = a.Status
+				}
+			}
+			if record != want.record || attempt != want.attempt {
+				t.Errorf("the record is %q and the attempt %q, want %q and %q", record, attempt, want.record, want.attempt)
+			}
+		})
+	}
 }
 
 func TestRunnerSurfacesCreateNodeRunFailure(t *testing.T) {

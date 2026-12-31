@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"reflect"
 	"sync"
@@ -231,36 +232,95 @@ func TestClaimAttemptCannotReclaimTerminalAttempt(t *testing.T) {
 	})
 }
 
-func TestAckAttemptIsIdempotentAndFencingChecked(t *testing.T) {
+// An attempt starts when it is new, waits, or was left by its holder, and
+// under a higher generation each time. Held or ended, it stays as it is.
+func TestStartAttemptTx(t *testing.T) {
 	recentRunsStores(t, func(t *testing.T, st Store, prefix string) {
-		s := st.(attemptStore)
-		seedRunForAttempts(t, s, prefix+"pipe-ack", prefix+"run-ack")
-		createAttempt(t, s, prefix+"run-ack", "node-a", 0)
+		s, run := st.(attemptStore), prefix+"run-start"
+		seedRunForAttempts(t, s, prefix+"pipe-start", run)
+		start := func(node, by string, lease time.Duration) (generation int64, claimed bool) {
+			t.Helper()
+			must(t, s.WithTx(func(tx *sql.Tx) (err error) {
+				generation, claimed, err = s.StartAttemptTx(tx, &models.ExecutionAttempt{RunID: run, NodeID: node, IdempotencyKey: "key of " + by}, by, lease)
+				return err
+			}))
+			return generation, claimed
+		}
+		check := func(node, by, key string, status models.AttemptStatus, generation int64) {
+			t.Helper()
+			a, err := s.GetExecutionAttempt(run, node, "", 0)
+			if err != nil || a.Status != status || a.ClaimedBy != by || a.FencingGeneration != generation || a.IdempotencyKey != key || a.CreatedAt.IsZero() {
+				t.Errorf("%s: the attempt is %+v, %v", node, a, err)
+			}
+		}
 
-		gen, ok, err := s.ClaimAttempt(prefix+"run-ack", "node-a", "", 0, "worker-1", time.Hour)
+		if generation, claimed := start("new", "one", time.Hour); !claimed || generation != 1 {
+			t.Fatalf("new: generation %d, %v", generation, claimed)
+		}
+		check("new", "one", "key of one", models.AttemptStatusStarted, 1)
+		if _, claimed := start("new", "two", time.Hour); claimed {
+			t.Error("a held attempt was taken")
+		}
+		check("new", "one", "key of one", models.AttemptStatusStarted, 1)
+
+		createAttempt(t, s, run, "queued", 0)
+		if generation, claimed := start("queued", "one", -time.Second); !claimed || generation != 1 {
+			t.Errorf("queued: generation %d, %v", generation, claimed)
+		}
+		if generation, claimed := start("queued", "two", time.Hour); !claimed || generation != 2 {
+			t.Errorf("left by its holder: generation %d, %v", generation, claimed)
+		}
+		if a, err := s.GetExecutionAttempt(run, "queued", "", 0); err != nil || a.ClaimedBy != "two" || a.IdempotencyKey == "key of two" {
+			t.Errorf("a taken attempt is %+v, %v, want the key it was made with", a, err)
+		}
+
+		must(t, s.CompleteAttempt(run, "queued", "", 0, 2))
+		if _, claimed := start("queued", "three", time.Hour); claimed {
+			t.Error("an attempt that has ended was started again")
+		}
+	})
+}
+
+// The outcome of an attempt commits with the change that it belongs to, and a
+// generation that no longer holds is refused without ending the transaction.
+func TestSettleAttemptTx(t *testing.T) {
+	recentRunsStores(t, func(t *testing.T, st Store, prefix string) {
+		s, run := st.(attemptStore), prefix+"run-settle-tx"
+		seedRunForAttempts(t, s, prefix+"pipe-settle-tx", run)
+		createAttempt(t, s, run, "n", 0)
+		generation, ok, err := s.ClaimAttempt(run, "n", "", 0, "one", time.Hour)
 		if err != nil || !ok {
-			t.Fatalf("claim: ok=%v err=%v", ok, err)
+			t.Fatal(ok, err)
+		}
+		event := func(tx *sql.Tx) error {
+			return st.AppendEventTx(tx, &models.RunEvent{RunID: run, EventType: models.AttemptFailed})
 		}
 
-		if err := s.AckAttempt(prefix+"run-ack", "node-a", "", 0, "worker-1", gen); err != nil {
-			t.Fatalf("AckAttempt: %v", err)
+		undone := errors.New("the rest failed")
+		if err := s.WithTx(func(tx *sql.Tx) error {
+			must(t, s.SettleAttemptTx(tx, run, "n", "", 0, generation, models.AttemptStatusFailed, "no"))
+			return undone
+		}); !errors.Is(err, undone) {
+			t.Fatal(err)
 		}
-		got, err := s.GetExecutionAttempt(prefix+"run-ack", "node-a", "", 0)
-		if err != nil {
-			t.Fatalf("GetExecutionAttempt: %v", err)
-		}
-		if got.Status != models.AttemptStatusStarted {
-			t.Fatalf("status after ack = %q, want started", got.Status)
-		}
-
-		// Re-acking with the same (still-current) fencing generation is a no-op.
-		if err := s.AckAttempt(prefix+"run-ack", "node-a", "", 0, "worker-1", gen); err != nil {
-			t.Fatalf("re-AckAttempt: %v", err)
+		if a, err := s.GetExecutionAttempt(run, "n", "", 0); err != nil || a.Status != models.AttemptStatusClaimed {
+			t.Errorf("after a rollback the attempt is %+v, %v", a, err)
 		}
 
-		// Acking with a stale fencing generation must error.
-		if err := s.AckAttempt(prefix+"run-ack", "node-a", "", 0, "worker-1", gen+99); err == nil {
-			t.Fatal("AckAttempt with wrong fencing generation succeeded, want error")
+		var refused error
+		must(t, s.WithTx(func(tx *sql.Tx) error {
+			refused = s.SettleAttemptTx(tx, run, "n", "", 0, generation+1, models.AttemptStatusFailed, "no")
+			return event(tx)
+		}))
+		if events, err := st.ListEventsByRun(run); refused == nil || err != nil || len(events) != 1 {
+			t.Errorf("refused %v, events %v, %v: want a refusal and the event", refused, events, err)
+		}
+
+		must(t, s.WithTx(func(tx *sql.Tx) error {
+			return s.SettleAttemptTx(tx, run, "n", "", 0, generation, models.AttemptStatusFailed, "no")
+		}))
+		if a, err := s.GetExecutionAttempt(run, "n", "", 0); err != nil || a.Status != models.AttemptStatusFailed || a.Error != "no" {
+			t.Errorf("the attempt is %+v, %v", a, err)
 		}
 	})
 }
@@ -374,9 +434,6 @@ func TestAProcessThatLostItsClaimCannotChangeTheAttempt(t *testing.T) {
 		}{{"one", old}, {"two", old}, {"one", current}} {
 			if ok, err := s.RenewLease(run, "n", "", 0, holder.name, holder.generation, time.Hour); ok || err != nil {
 				t.Errorf("%v renewed the lease: %v, %v", holder, ok, err)
-			}
-			if err := s.AckAttempt(run, "n", "", 0, holder.name, holder.generation); err == nil {
-				t.Errorf("%v started the attempt", holder)
 			}
 		}
 		if s.CompleteAttempt(run, "n", "", 0, old) == nil || s.FailAttempt(run, "n", "", 0, old, "late") == nil {

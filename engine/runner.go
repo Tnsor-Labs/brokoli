@@ -116,9 +116,8 @@ type Runner struct {
 	traceID       string                          // distributed tracing correlation ID
 	executors     []extensions.NodeExecutor       // enterprise: external executors (K8s, Docker)
 	notifier      extensions.NotificationProvider // enterprise: Slack, PagerDuty, etc.
-	// instanceID is this Runner's Engine's InstanceID (Tnsor-Labs/brokoli#90
-	// M3) — the claimedBy identity passed to store.ExecutionAttemptStore's
-	// ClaimAttempt/AckAttempt when the node dispatch loop wires through it.
+	// instanceID is that of the Runner's Engine. It holds the claims of the
+	// attempts that this Runner starts.
 	instanceID string
 
 	// instanceJobQueue is this Runner's Engine's InstanceJobQueue (ADR-017),
@@ -1222,6 +1221,22 @@ func (r *Runner) appendEvent(ev models.RunEvent) {
 		return
 	}
 	r.metrics.incrEventsAppended()
+}
+
+// storeWithEvent makes a change to the store and appends the event about it:
+// both or neither.
+func (r *Runner) storeWithEvent(ev models.RunEvent, change func(*sql.Tx) error) error {
+	ev.Payload.Error = r.redact(ev.Payload.Error)
+	err := r.store.WithTx(func(tx *sql.Tx) error {
+		if err := change(tx); err != nil {
+			return err
+		}
+		return r.store.AppendEventTx(tx, &ev)
+	})
+	if err == nil {
+		r.metrics.incrEventsAppended()
+	}
+	return err
 }
 
 func (r *Runner) log(nodeID string, level models.LogLevel, format string, args ...any) {

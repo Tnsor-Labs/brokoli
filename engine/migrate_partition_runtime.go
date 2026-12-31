@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"maps"
 	"strings"
@@ -126,24 +125,8 @@ func (r *Runner) runMigratePartition(ctx context.Context, node models.Node, atte
 	var fencing int64
 	if as, ok := r.store.(store.ExecutionAttemptStore); ok && !r.dryRun {
 		attempts = as
-		if err := r.store.WithTx(func(tx *sql.Tx) error {
-			return attempts.CreateExecutionAttemptTx(tx, &models.ExecutionAttempt{
-				RunID: r.run.ID, NodeID: node.ID, InstanceKey: key, Attempt: attempt,
-				Status: models.AttemptStatusQueued, IdempotencyKey: fmt.Sprintf("%s:%s:%s:%d", r.run.ID, node.ID, key, attempt),
-			})
-		}); err != nil {
-			return nil, fmt.Errorf("persist partition attempt: %w", err)
-		}
-		var claimed bool
-		fencing, claimed, err = attempts.ClaimAttempt(r.run.ID, node.ID, key, attempt, r.instanceID, store.DefaultLeaseDuration)
-		if err != nil || !claimed {
-			if err == nil {
-				err = fmt.Errorf("partition attempt already claimed or terminal")
-			}
-			return nil, err
-		}
-		if err := attempts.AckAttempt(r.run.ID, node.ID, key, attempt, r.instanceID, fencing); err != nil {
-			return nil, err
+		if fencing, err = r.startAttempt(attempts, node.ID, key, attempt); err != nil {
+			return nil, fmt.Errorf("start partition attempt: %w", err)
 		}
 	}
 
