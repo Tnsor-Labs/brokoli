@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 )
 
 // Pipeline represents a data processing pipeline with its nodes and edges.
@@ -540,6 +542,9 @@ func (p *Pipeline) Validate() error {
 		if len(parts) != 2 {
 			return fmt.Errorf("invalid SLA deadline format, expected HH:MM")
 		}
+	}
+	if err := taskinterface.ValidateParameters(p.Parameters); err != nil {
+		return err
 	}
 	// Check for duplicate node IDs
 	seen := make(map[string]bool)

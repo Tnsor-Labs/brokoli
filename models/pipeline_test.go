@@ -275,3 +275,16 @@ func TestPipelineValidate_IR21ConditionGraphFailsClosed(t *testing.T) {
 		t.Fatalf("unsupported condition expression error = %v", err)
 	}
 }
+
+func TestPipelineValidate_ParameterDefaults(t *testing.T) {
+	p := &Pipeline{Name: "p", IRVersion: "2.2", Parameters: map[string]any{
+		"n": map[string]any{"type": map[string]any{"kind": "int64"}, "default": 3.0},
+	}}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	p.Parameters["n"].(map[string]any)["default"] = "x"
+	if err := p.Validate(); err == nil || !strings.Contains(err.Error(), `parameter "n"`) {
+		t.Fatalf("a default of another type was saved: %v", err)
+	}
+}
