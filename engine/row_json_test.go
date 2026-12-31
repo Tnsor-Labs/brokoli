@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"math/rand/v2"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -142,6 +143,25 @@ func TestAScriptEmitsAFewRows(t *testing.T) {
 			} else if !reflect.DeepEqual(got, want) {
 				t.Errorf("pool %s, %q: got %#v, want %#v", on, script, got, want)
 			}
+		}
+	}
+}
+
+func TestANodeScriptGetsACellWhereItsColumnIs(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	for _, n := range []int{3, fileModeThreshold} {
+		ds := &common.DataSet{Columns: []string{"zone", "id", "city"}}
+		for i := range n {
+			ds.Rows = append(ds.Rows, common.DataRow{"zone": "z", "id": int64(i), "city": "Maputo"})
+		}
+		out, _, err := ExecuteCodeNodeContext(t.Context(), "for await (const row of rows) emit({...row, added: 1});", ds, map[string]any{"language": "typescript"}, nil, nil, 60)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(out.Columns, " "); got != "zone id city added" || len(out.Rows) != n {
+			t.Errorf("%d rows with the columns %q, want %d", len(out.Rows), got, n)
 		}
 	}
 }

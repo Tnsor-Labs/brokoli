@@ -178,7 +178,7 @@ func TestANaNInEveryOtherPlaceRowsAreWritten(t *testing.T) {
 	t.Run("a stream", func(t *testing.T) {
 		var out bytes.Buffer
 		e := newNDJSONStreamEncoder(&out)
-		if n, err := e.WriteBatch(ds); n != 1 || err != nil || e.Close(false) != nil || out.String() != `{"list":[1,"-Inf"],"v":"NaN"}`+"\n" {
+		if n, err := e.WriteBatch(ds); n != 1 || err != nil || e.Close(false) != nil || out.String() != `{"v":"NaN","list":[1,"-Inf"]}`+"\n" {
 			t.Errorf("%d, %v: %s", n, err, out.String())
 		}
 	})
