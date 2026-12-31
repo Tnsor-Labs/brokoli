@@ -43,6 +43,8 @@ reconstruct from git archaeology.
 - **The health of a pipeline is that of its last 30 days.** On the dashboard it was over all runs there ever were, so years of success
   hid a week of failures, and the page took longer with every run. `GET /api/pipelines/summary?days=30` counts the runs of that time.
   Without `days` it counts all of them, as before. _hc12r_
+- **A Python step that edits its rows and emits them takes about 30% less time in the script.** Each row was turned into text twice,
+  once for the output and once so that a second loop over `rows` sees the edit. _hc12r_
 
 ### Fixed
 

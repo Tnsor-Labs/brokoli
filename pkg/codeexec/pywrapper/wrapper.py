@@ -243,6 +243,7 @@ class _Pass:
         self.nested = None      # that row's line, if it has a list or an object
         self.group = None       # the _Group that row is in
         self.at = -1            # that row's place in the group
+        self.emitted = None     # that row's text, if emit wrote it as it is now
 
     @property
     def index(self):
@@ -265,6 +266,7 @@ class _Pass:
             # to put the edit. Refusing is the only honest answer available:
             # writing it anywhere else would be inventing an ordering.
             raise _MutationAfterPass()
+        self.emitted = None
         if self.jf is None:
             self._keep_edits()
 
@@ -304,11 +306,11 @@ class _Pass:
             if self.jf is None and self.edited():
                 self._keep_edits()
             if self.jf is not None:
-                self.jf.write((_encode_row(self.live) + "\n").encode())
+                self.jf.write(((self.emitted or _encode_row(self.live)) + "\n").encode())
             for other in self.view._open:
                 if other is not self and other.live is self.live:
                     self.live._pass = other
-        self.live = self.nested = None
+        self.live = self.nested = self.emitted = None
 
     def finish(self):
         self.settle()
@@ -389,6 +391,7 @@ def _rows_from(path, start=0):
 class _InList:
     """The _pass of a row that is in the list _LazyRows loaded: an edit of
     the row is an edit of the list, whenever it is made."""
+    jf = None
     @staticmethod
     def _touched(row):
         pass
@@ -619,6 +622,11 @@ def emit(row):
     if not _emit_state["mode"]:
         begin_emit()
     _text = _encode_row(row)    # now: the script may change the row afterwards
+    _pass = getattr(row, "_pass", None)
+    if _pass is not None and _pass.jf and _pass.live is row and "[" not in _text and _text.find("{", 1) < 0:
+        # The pass has edits, so it writes this row too. A row does not notice an
+        # edit inside one of its values, so not if it has a list or an object.
+        _pass.emitted = _text
     if not _output_ndjson:
         _emit_state["few"].append(_text)
     else:
