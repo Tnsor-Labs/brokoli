@@ -111,7 +111,7 @@ func TestATableInTheStoreIsCopied(t *testing.T) {
 	} {
 		for _, port := range []taskinterface.PortValue{{}, datasetPortWithRow(t, `{"kind":"record","fields":[{"name":"c","type":{"kind":"unknown"},"required":true}]}`)} {
 			input, stored := storedArrow(t, outputs, c.record)
-			staged, err := input.stageAs(t.Context(), inputAsTable, t.TempDir(), "input", port)
+			staged, err := input.stageAs(t.Context(), inputAsTable, t.TempDir(), acceptsRows(port))
 			if err != nil || staged.Codec != CodecArrowIPC || staged.As != inputAsTable {
 				t.Fatalf("%s: staged %+v, %v", name, staged, err)
 			}
@@ -137,7 +137,7 @@ func TestATableFromRows(t *testing.T) {
 	rows[streamBatchRows]["n"] = 0.5 // whole numbers until the second batch
 	rows[len(rows)-1]["late"] = "x"
 	ds := &common.DataSet{Columns: []string{"n", "late"}, Rows: rows}
-	staged, err := inputInMemory(ds).stageAs(t.Context(), inputAsTable, t.TempDir(), "input", taskinterface.PortValue{})
+	staged, err := inputInMemory(ds).stageAs(t.Context(), inputAsTable, t.TempDir(), noContract)
 	if err != nil || staged.Codec != CodecArrowIPC {
 		t.Fatalf("staged %+v, %v", staged, err)
 	}
@@ -151,7 +151,7 @@ func TestATableFromRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	staged, err = inputInStore(outputs, ref).stageAs(t.Context(), inputAsTable, t.TempDir(), "input", taskinterface.PortValue{})
+	staged, err = inputInStore(outputs, ref).stageAs(t.Context(), inputAsTable, t.TempDir(), noContract)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestATableFromRows(t *testing.T) {
 			t.Fatal(err)
 		}
 		stored := inputInStore(outputs, &artifact.DatasetRef{ArtifactRef: *blob, Format: format, Columns: ds.Columns, RowCount: int64(len(rows))})
-		staged, err := stored.stageAs(t.Context(), inputAsTable, t.TempDir(), "input", taskinterface.PortValue{})
+		staged, err := stored.stageAs(t.Context(), inputAsTable, t.TempDir(), noContract)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +192,7 @@ func TestATableFromRows(t *testing.T) {
 	// No Arrow type holds a list, at the start or later.
 	for _, at := range []int{0, len(rows) - 1} {
 		rows[at]["late"] = []any{int64(1)}
-		staged, err = inputInMemory(ds).stageAs(t.Context(), inputAsTable, t.TempDir(), "input", taskinterface.PortValue{})
+		staged, err = inputInMemory(ds).stageAs(t.Context(), inputAsTable, t.TempDir(), noContract)
 		if err != nil || staged.Codec != CodecNDJSON || staged.As != inputAsTable {
 			t.Fatalf("a list in row %d: staged %+v, %v", at, staged, err)
 		}
@@ -280,7 +280,7 @@ func TestATableForAWorker(t *testing.T) {
 				*fetches = 0
 				var files [2][]byte
 				for i, input := range []*taskInput{c.input, there} {
-					staged, err := input.stageAs(t.Context(), inputAsTable, t.TempDir(), "input", port)
+					staged, err := input.stageAs(t.Context(), inputAsTable, t.TempDir(), acceptsRows(port))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -309,7 +309,7 @@ func TestATableForAWorker(t *testing.T) {
 		t.Fatalf("stored as %q, %v", format, err)
 	}
 	there, _, _ := fetched(t, blobs, digest, format, bad.columns)
-	if _, err := there.stageAs(t.Context(), inputAsTable, t.TempDir(), "input", noNulls); !errors.Is(err, ErrTaskInputContractViolation) {
+	if _, err := there.stageAs(t.Context(), inputAsTable, t.TempDir(), acceptsRows(noNulls)); !errors.Is(err, ErrTaskInputContractViolation) {
 		t.Errorf("a null that the contract refuses: %v", err)
 	}
 
@@ -352,7 +352,7 @@ func arrowWithTimes(w io.Writer, rows []common.DataRow, size int) error {
 
 func TestATableThatIsNoInputOrRefused(t *testing.T) {
 	empty := inputInMemory(&common.DataSet{Columns: []string{"a", "b"}})
-	staged, err := empty.stageAs(t.Context(), inputAsTable, t.TempDir(), "input", taskinterface.PortValue{})
+	staged, err := empty.stageAs(t.Context(), inputAsTable, t.TempDir(), noContract)
 	if err != nil || staged.Path == "" {
 		t.Fatalf("without rows: staged %+v, %v", staged, err)
 	}
@@ -365,7 +365,7 @@ func TestATableThatIsNoInputOrRefused(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(reader.Columns(), []string{"a", "b"}) {
 		t.Errorf("a table without rows has the columns %v, %v", reader.Columns(), err)
 	}
-	if staged, err := (*taskInput)(nil).stageAs(t.Context(), inputAsTable, t.TempDir(), "input", taskinterface.PortValue{}); staged != (taskharness.InputFile{}) || err != nil {
+	if staged, err := (*taskInput)(nil).stageAs(t.Context(), inputAsTable, t.TempDir(), noContract); staged != (taskharness.InputFile{}) || err != nil {
 		t.Errorf("no input: staged %+v, %v", staged, err)
 	}
 
@@ -374,12 +374,12 @@ func TestATableThatIsNoInputOrRefused(t *testing.T) {
 	number := oneRecord(t, arrow.PrimitiveTypes.Int64, func(b array.Builder) { b.(*array.Int64Builder).Append(1) })
 	stored, _ := storedArrow(t, outputs, number)
 	for name, input := range map[string]*taskInput{"copied": stored, "encoded": inputInMemory(&common.DataSet{Columns: []string{"c"}, Rows: []common.DataRow{{"c": int64(1)}}})} {
-		if _, err := input.stageAs(t.Context(), inputAsTable, t.TempDir(), "input", port); !errors.Is(err, ErrTaskInputContractViolation) {
+		if _, err := input.stageAs(t.Context(), inputAsTable, t.TempDir(), acceptsRows(port)); !errors.Is(err, ErrTaskInputContractViolation) {
 			t.Errorf("%s: a row that the contract refuses: %v", name, err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := input.stageAs(ctx, inputAsTable, t.TempDir(), "input", taskinterface.PortValue{}); name == "copied" && !errors.Is(err, context.Canceled) {
+		if _, err := input.stageAs(ctx, inputAsTable, t.TempDir(), noContract); name == "copied" && !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: given up: %v", name, err)
 		}
 	}

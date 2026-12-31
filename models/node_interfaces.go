@@ -48,6 +48,16 @@ func mustParseInterface(doc string) map[string]any {
 //     control-flow nodes; deferred rather than guessed.
 //   - sql_generate, code: not yet investigated / genuinely not knowable
 //     ahead of a schema-derivation mechanism (code) respectively.
+//   - bash: what it prints is a table, a text or nothing, by its config.
+//   - task: each node says its own, as does the bundle that it runs.
+//   - group: its steps have theirs, and the edges go to those.
+//   - project, aggregate, filter: a dataset in and out, but a step that gives
+//     one value may lead to them today. An entry would refuse that edge, also
+//     in pipelines that are stored.
+//   - call, apply_pipelines: they need no input and take what comes, and call
+//     returns what the other pipeline does.
+//
+// A new node type needs an entry, or a reason here (ADR-032 section 12, step 6).
 var NodeTypeInterfaces = map[NodeType]map[string]any{
 	NodeTypeSourceFile: mustParseInterface(`{
 		"contract": "brokoli.task-interface/v1",

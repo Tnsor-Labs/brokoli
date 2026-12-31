@@ -146,7 +146,7 @@ const inputDatasetFilename = "input.ndjson"
 // The codec is the one that outputs are read in (ADR-033 section 8's
 // baseline): what one task writes, another reads. NDJSON does not say the order
 // of the columns, and a cell that a row lacks stays absent.
-func (in *taskInput) stage(ctx context.Context, dir, name string, port taskinterface.PortValue) (string, error) {
+func (in *taskInput) stage(ctx context.Context, dir string, contract func() *rowContract) (string, error) {
 	if in == nil {
 		return "", nil
 	}
@@ -155,11 +155,17 @@ func (in *taskInput) stage(ctx context.Context, dir, name string, port taskinter
 	if err != nil {
 		return "", fmt.Errorf("write task input: %w", err)
 	}
-	contract := newRowContract(port, in.count, taskinterface.DirectionInput, name, ErrTaskInputContractViolation)
-	if err = errors.Join(in.encode(ctx, f, contract), f.Close()); err != nil {
+	if err = errors.Join(in.encode(ctx, f, contract()), f.Close()); err != nil {
 		return "", err
 	}
 	return path, nil
+}
+
+// say writes a line about the attempt to the log of the run.
+func (a *taskAttempt) say(line string) {
+	if line != "" && a.handlers.OnLog != nil {
+		a.handlers.OnLog(taskharness.Log{Level: "info", Message: line})
+	}
 }
 
 // stageInputs writes the input of each port into a folder of its own in dir.
@@ -177,10 +183,16 @@ func (a *taskAttempt) stageInputs(ctx context.Context, as, dir string) ([]taskha
 		if err != nil {
 			return nil, fmt.Errorf("write task input: %w", err)
 		}
-		file, err := in.stageAs(ctx, as, own, name, port)
+		var contract *rowContract
+		file, err := in.stageAs(ctx, as, own, func() *rowContract {
+			contract = newRowContract(port, in.count, taskinterface.DirectionInput, name, ErrTaskInputContractViolation)
+			return contract
+		})
 		if err != nil {
 			return nil, err
 		}
+		a.say(contract.coverage())
+		file.Port = name
 		files = append(files, file)
 	}
 	return files, nil

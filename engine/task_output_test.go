@@ -151,6 +151,74 @@ func TestStoringWhatATaskWrote(t *testing.T) {
 	}
 }
 
+// A run that succeeds says so when it checked only a sample of the rows.
+func TestTheLogSaysWhichRowsWereChecked(t *testing.T) {
+	skipIfNoPython3(t)
+	typed := map[string]any{"value": map[string]any{"kind": "dataset", "row": map[string]any{
+		"kind": "record", "fields": []any{map[string]any{"name": "n", "type": map[string]any{"kind": "int64"}, "required": true}},
+	}}}
+	untyped := map[string]any{"value": map[string]any{"kind": "dataset"}}
+	run := func(t *testing.T, rows int, stored bool, out map[string]any) []string {
+		t.Helper()
+		e := newTaskEngine(t)
+		if stored {
+			e.eng.StreamThresholdBytes = 100
+		}
+		path := filepath.Join(t.TempDir(), "in.json")
+		objects := make([]string, rows)
+		for i := range objects {
+			objects[i] = fmt.Sprintf(`{"n":%d}`, i)
+		}
+		if err := os.WriteFile(path, []byte("["+strings.Join(objects, ",")+"]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pipe := &models.Pipeline{ID: "sample", Name: "sample", Enabled: true, OrgID: taskOrg, Nodes: []models.Node{
+			{ID: "in", Type: models.NodeTypeSourceFile, Config: map[string]any{"path": path}},
+			{ID: "task", Type: models.NodeTypeTask, Config: map[string]any{
+				"max_retries": 0.0,
+				"task_bundle": map[string]any{"digest": e.bundle(t, "def run(input):\n    return input\n"), "format": taskbundlev2.Format},
+			}, Interface: map[string]any{
+				"contract": "brokoli.task-interface/v1",
+				"inputs":   map[string]any{"input": typed}, "outputs": map[string]any{"result": out},
+			}},
+		}, Edges: []models.Edge{{From: "in", To: "task"}}}
+		if err := e.s.CreatePipeline(pipe); err != nil {
+			t.Fatal(err)
+		}
+		finished, _ := e.eng.RunPipeline(pipe.ID)
+		if finished.Status != models.RunStatusSuccess {
+			t.Fatalf("the run failed: %s", finished.Error)
+		}
+		logs, err := e.s.GetLogs(finished.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var said []string
+		for _, line := range logs {
+			if line.Message == "" || strings.HasPrefix(line.Message, "checked ") {
+				said = append(said, line.NodeID+": "+line.Message)
+			}
+		}
+		return said
+	}
+	const how = " against its type: the first 1000, and every 10th after them"
+	both := []string{
+		`task: checked 1051 of the 1505 rows of the input "input"` + how,
+		`task: checked 1051 of the 1505 rows of the output "result"` + how,
+	}
+	for _, stored := range []bool{false, true} {
+		if said := run(t, 1505, stored, typed); !slices.Equal(said, both) {
+			t.Errorf("stored %v: %q", stored, said)
+		}
+		if said := run(t, 1000, stored, typed); said != nil {
+			t.Errorf("stored %v: every row was checked, and the log says %q", stored, said)
+		}
+		if said := run(t, 1505, stored, untyped); !slices.Equal(said, both[:1]) {
+			t.Errorf("stored %v, with a type for the input only: %q", stored, said)
+		}
+	}
+}
+
 // The order is that of the text, whatever the keys and the values are: a key
 // that is read in two ways would be a column that is missing.
 func TestTheColumnsOfOddRows(t *testing.T) {

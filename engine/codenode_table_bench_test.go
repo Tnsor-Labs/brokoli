@@ -11,7 +11,6 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
-	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 )
 
 // BenchmarkScriptOnATable is the same step on rows and on a table, from the
@@ -101,7 +100,7 @@ func BenchmarkTableForAWorker(b *testing.B) {
 				if format != "" {
 					there = inputInStore(&nodeOutputs{blobs: blobs}, &artifact.DatasetRef{ArtifactRef: *blob, Format: format, Columns: ref.Columns, RowCount: ref.RowCount})
 				}
-				staged, err := there.stageAs(b.Context(), inputAsTable, b.TempDir(), "input", taskinterface.PortValue{})
+				staged, err := there.stageAs(b.Context(), inputAsTable, b.TempDir(), noContract)
 				if err != nil || staged.Codec != CodecArrowIPC {
 					b.Fatalf("%+v, %v", staged, err)
 				}

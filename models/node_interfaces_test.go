@@ -14,6 +14,7 @@ package models_test
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -42,20 +43,20 @@ func TestNodeTypeInterfacesValidateAgainstSchema(t *testing.T) {
 	}
 }
 
-// TestNodeTypeInterfacesExcludedTypesAreDeliberate documents, in a form a
-// test can pin, that the exclusions models/node_interfaces.go's doc
-// comment names are still actually excluded -- catching an accidental
-// removal of the comment without removing the (still-wrong) entry, or
-// vice versa.
-func TestNodeTypeInterfacesExcludedTypesAreDeliberate(t *testing.T) {
+// Every node type has an interface, or a reason in the comment on
+// NodeTypeInterfaces why it has none. A new one that has neither fails here.
+func TestEveryNodeTypeHasAnInterfaceOrAReason(t *testing.T) {
 	excluded := []models.NodeType{
 		models.NodeTypeSourceAPI, models.NodeTypeJoin, models.NodeTypeDBT,
 		models.NodeTypeWait, models.NodeTypeSQLGenerate, models.NodeTypeCode,
-		models.NodeTypeBash,
+		models.NodeTypeBash, models.NodeTypeTask, models.NodeTypeGroup,
+		models.NodeTypeProject, models.NodeTypeAggregate, models.NodeTypeFilter,
+		models.NodeTypeCall, models.NodeTypeApplyPipelines,
 	}
-	for _, nt := range excluded {
-		if _, ok := models.NodeTypeInterfaces[nt]; ok {
-			t.Errorf("%s has a NodeTypeInterfaces entry now -- update the exclusion doc comment in models/node_interfaces.go (and this test) in the same change", nt)
+	for _, nodeType := range models.AllNodeTypes {
+		_, has := models.NodeTypeInterfaces[nodeType]
+		if has == slices.Contains(excluded, nodeType) {
+			t.Errorf("%s: has an interface: %v. It needs one, or a place in this list and a reason in models/node_interfaces.go, and not both", nodeType, has)
 		}
 	}
 }
