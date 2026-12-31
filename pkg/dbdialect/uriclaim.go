@@ -106,10 +106,14 @@ func (sqlited) URIClaims() []URIClaim {
 
 // SQLiteBusyTimeoutMS is how long a SQLite connection waits for another
 // writer's lock before failing with SQLITE_BUSY. SQLite's own default is 0,
-// so without it two writers to one file -- the parallel ranges of a
-// partitioned migrate (#834) -- fail the moment they overlap. Same value the
-// metadata store opens its own database with.
-const SQLiteBusyTimeoutMS = 5000
+// so without it two writers to one file, such as the parallel ranges of a
+// partitioned migrate (#834), fail the moment they overlap.
+//
+// It has to outlast what holds the lock: a step that loads a large table in one
+// transaction, or several writers that keep taking the lock before this one,
+// since SQLite gives nobody a turn. It cannot be longer than an attempt gets to
+// stop, because nothing interrupts it: a cancelled step sits it out.
+const SQLiteBusyTimeoutMS = 30_000
 
 // SQLiteDSN adds a busy timeout to a SQLite DSN that does not set one. A DSN
 // that already names busy_timeout keeps its own value, and one whose query
