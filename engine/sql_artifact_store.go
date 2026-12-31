@@ -202,6 +202,9 @@ const (
 	readArtifactPostgres = `SELECT columns_json, data FROM artifacts WHERE run_id = $1 AND node_id = $2 AND instance_key = $3`
 	readArtifactSQLite   = `SELECT columns_json, data FROM artifacts WHERE run_id = ? AND node_id = ? AND instance_key = ?`
 
+	hasArtifactPostgres = `SELECT EXISTS (SELECT 1 FROM artifacts WHERE run_id = $1 AND node_id = $2 AND instance_key = $3)`
+	hasArtifactSQLite   = `SELECT EXISTS (SELECT 1 FROM artifacts WHERE run_id = ? AND node_id = ? AND instance_key = ?)`
+
 	deleteRunArtifactsPostgres = `DELETE FROM artifacts WHERE run_id = $1`
 	deleteRunArtifactsSQLite   = `DELETE FROM artifacts WHERE run_id = ?`
 )
@@ -357,6 +360,18 @@ func (s *SQLArtifactStore) ReadArtifact(runID, nodeID, instanceKey string) (*com
 		return nil, fmt.Errorf("read artifact: decode: %w", err)
 	}
 	return ds, nil
+}
+
+// HasArtifact implements artifactFinder.
+func (s *SQLArtifactStore) HasArtifact(runID, nodeID, instanceKey string) (found bool, err error) {
+	query := hasArtifactSQLite
+	if s.dialect == "postgres" {
+		query = hasArtifactPostgres
+	}
+	if err := s.db.QueryRow(query, runID, nodeID, instanceKey).Scan(&found); err != nil {
+		return false, fmt.Errorf("look for artifact: %w", err)
+	}
+	return found, nil
 }
 
 // DeleteRunArtifacts implements ArtifactStore. Also clears any spill

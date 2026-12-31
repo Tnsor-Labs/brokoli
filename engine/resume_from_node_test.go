@@ -459,52 +459,6 @@ func TestResumeRunFromNode_ConditionNodeDecidesAgain(t *testing.T) {
 	}
 }
 
-// TestDropReusedOutcomes pins the contract that the three maps
-// reusableOutcomes produces are cleared together for every node that is
-// going to execute again.
-//
-// This is tested directly rather than only end to end on purpose. Against
-// today's call graph only the succeeded deletion has observable effect,
-// because the other two maps are subsets of it and are read only behind
-// the skipNodes branch a dropped node no longer enters. An end-to-end test
-// therefore cannot distinguish the other two deletions from nothing at
-// all, which is precisely why the invariant is stated and checked here.
-func TestDropReusedOutcomes(t *testing.T) {
-	reRun := map[string]bool{"b": true, "c": true}
-	succeeded := map[string]bool{"a": true, "b": true, "c": true}
-	// "b" decided false. Presence is checked with the two-value form
-	// throughout, because a stored false is a real decision and plain
-	// truthiness would pass here whether or not the entry was removed.
-	conditionResults := map[string]bool{"a": true, "b": false}
-	artifactSourceRunIDs := map[string]string{"a": "run-1", "b": "run-1", "c": "run-1"}
-
-	dropReusedOutcomes(reRun, succeeded, conditionResults, artifactSourceRunIDs)
-
-	for _, id := range []string{"b", "c"} {
-		if _, ok := succeeded[id]; ok {
-			t.Errorf("succeeded still holds %q: it would be restored instead of executing again", id)
-		}
-		if _, ok := conditionResults[id]; ok {
-			t.Errorf("conditionResults still holds %q: a re-executing condition node must not carry the earlier run's routing decision", id)
-		}
-		if _, ok := artifactSourceRunIDs[id]; ok {
-			t.Errorf("artifactSourceRunIDs still holds %q: a re-executing node must not resolve its output to an ancestor run", id)
-		}
-	}
-
-	// Nodes outside the re-run set keep every entry they had, so this
-	// cannot pass by clearing the maps wholesale.
-	if _, ok := succeeded["a"]; !ok {
-		t.Error("succeeded lost \"a\", which is upstream of the chosen node and must still be reused")
-	}
-	if _, ok := conditionResults["a"]; !ok {
-		t.Error("conditionResults lost \"a\": an untouched condition node keeps its decision")
-	}
-	if artifactSourceRunIDs["a"] != "run-1" {
-		t.Errorf("artifactSourceRunIDs[\"a\"] = %q, want \"run-1\"", artifactSourceRunIDs["a"])
-	}
-}
-
 func TestDescendantsInclusive(t *testing.T) {
 	// A diamond: d is reachable from a by two paths and must appear once.
 	// The self-edge and the back edge make this graph cyclic, which

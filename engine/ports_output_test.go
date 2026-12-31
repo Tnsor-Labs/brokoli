@@ -296,23 +296,23 @@ def run():
 			}
 
 			again := runnerForOneNode(t, task, "first", "second", "both", "join", "sink", "alone")
-			again.skipNodes, again.resumedFromRunID = map[string]bool{"split": true}, r.run.ID
+			again.reused = map[string]reusedNode{"split": {runID: r.run.ID}}
 			check(t, again)
 
 			// The run that resumed has the outputs too, for one that resumes it.
 			third := runnerForOneNode(t, task, "first", "second", "both", "join", "sink", "alone")
-			third.skipNodes, third.resumedFromRunID = map[string]bool{"split": true}, again.run.ID
+			third.reused = map[string]reusedNode{"split": {runID: again.run.ID}}
 			check(t, third)
 
 			// An output that a step needs and that is not there is an error. One
 			// that no step reads is not.
 			gone := runnerForOneNode(t, task, "first")
 			gone.orgID, gone.artifactStore, gone.pipe.Edges = taskOrg, NewLocalDiskArtifactStore(t.TempDir()), edges[:1]
-			gone.skipNodes, gone.resumedFromRunID = map[string]bool{"split": true}, r.run.ID
+			gone.reused = map[string]reusedNode{"split": {runID: r.run.ID}}
 			if err := gone.artifactStore.WriteArtifact(r.run.ID, "split", artifactKey("refunds"), &common.DataSet{Columns: []string{"id"}}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := gone.executeNode(task, gone.newOutputs(), []edgeResolution{edgeActive}, time.Now()); err == nil || !strings.Contains(err.Error(), "non-resumable") {
+			if _, err := gone.executeNode(task, gone.newOutputs(), []edgeResolution{edgeActive}, time.Now()); err == nil || !strings.Contains(err.Error(), "cannot be read") {
 				t.Errorf("a resume without the output that the next step reads: %v", err)
 			}
 		})
@@ -368,7 +368,7 @@ func TestWhatIsKnownOfANamedOutput(t *testing.T) {
 	}
 
 	// A run that is woken reads back what the step had, one output at a time.
-	r.skipNodes = map[string]bool{"split": true}
+	r.reused = map[string]reusedNode{"split": {runID: r.run.ID}}
 	for port, n := range map[string]int{"orders": 2, "refunds": 3} {
 		if err := r.artifactStore.WriteArtifact(r.run.ID, "split", artifactKey(port), rows(n)); err != nil {
 			t.Fatal(err)
