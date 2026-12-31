@@ -15,22 +15,54 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
-// reusedNode is a node that a run does not execute, because it succeeded in a
-// run before it, or before this one parked.
-type reusedNode struct {
-	// runID is the run that has its output.
-	runID string
-	// decision is a condition node's (IR 2.1). It is kept, so that a resume
-	// cannot take another branch after variables or run metadata change.
-	decision *bool
+// ResumePlan is what a run that goes on from an earlier one has to know of it.
+// It is part of RunOptions, and is JSON so that a host which executes runs on
+// other machines can send it there: a worker that has no access to the earlier
+// run decides nothing itself.
+type ResumePlan struct {
+	FromRunID string `json:"from_run_id"`
+	// FromNode is the node that somebody asked to resume from, if they did.
+	FromNode string `json:"from_node,omitempty"`
+	// PipelineVersion is the one that the earlier run executed.
+	PipelineVersion int `json:"pipeline_version"`
+	// Reused are the nodes that do not execute again, by their ids.
+	Reused map[string]ReusedNode `json:"reused,omitempty"`
 }
+
+// ReusedNode is a node that a run does not execute, because it succeeded in a
+// run before it, or before this one parked.
+type ReusedNode struct {
+	// RunID is the run that has its output.
+	RunID string `json:"run_id"`
+	// Decision is a condition node's (IR 2.1). It is kept, so that a resume
+	// cannot take another branch after variables or run metadata change.
+	Decision *bool `json:"decision,omitempty"`
+}
+
+// events are those to record with a new run. A run that goes on to fail also
+// says why it started where it did, and a worker reads from it where to start.
+func (p *ResumePlan) events(runID string) []*models.RunEvent {
+	if p == nil || p.FromNode == "" {
+		return nil
+	}
+	return []*models.RunEvent{{RunID: runID, NodeID: p.FromNode, EventType: models.RunEventResumedFromNode}}
+}
+
+// ResumePlace is where a resumed run executes.
+type ResumePlace int
+
+const (
+	ResumeHere    ResumePlace = iota // in this process
+	ResumeOnQueue                    // JobQueue's workers
+	ResumeByHost                     // where StartRun puts it
+)
 
 // reusableNodes walks a run's lineage (ResumedFromRunID chain) and answers
 // which nodes have a durable outcome that can be reused. Shared by ResumeRun
 // and WakeParkedRun (#399) -- a woken run continues exactly the way a resume
 // does, minus the new run row.
-func (e *Engine) reusableNodes(pipe *models.Pipeline, oldRun *models.Run) (map[string]reusedNode, error) {
-	nodes := make(map[string]reusedNode)
+func (e *Engine) reusableNodes(pipe *models.Pipeline, oldRun *models.Run) (map[string]ReusedNode, error) {
+	nodes := make(map[string]ReusedNode)
 	conditionNodes := make(map[string]bool)
 	unresolvedNodes := make(map[string]bool)
 	for _, node := range pipe.Nodes {
@@ -83,12 +115,12 @@ func (e *Engine) reusableNodes(pipe *models.Pipeline, oldRun *models.Run) (map[s
 			metadata := reuseEvents[nodeID]
 			reusable := nr.Status == models.RunStatusSuccess || (nr.Status == models.RunStatusSkipped && metadata.reused)
 			if reusable {
-				node := reusedNode{runID: lineageRun.ID}
+				node := ReusedNode{RunID: lineageRun.ID}
 				if conditionNodes[nodeID] && models.IRVersionAtLeast(pipe.IRVersion, models.ConditionalEdgesIRVersion) {
 					if metadata.condition == nil {
 						return nil, fmt.Errorf("cannot resume: condition node %s has no durable routing decision", nodeID)
 					}
-					node.decision = metadata.condition
+					node.Decision = metadata.condition
 				}
 				nodes[nodeID] = node
 			}
@@ -125,58 +157,37 @@ func (e *Engine) ResumeRun(runID string, opts ResumeOptions) (string, error) {
 	if e.closing() {
 		return "", ErrEngineClosed
 	}
-	runner, err := e.resumeRunner(runID, opts.FromNode)
+	ready, run, err := e.planResume(runID, opts.FromNode)
 	if err != nil {
 		return "", err
 	}
 	// #241: a resume is a retry of an existing run, whoever asked for it.
-	triggeredBy := &models.RunAttribution{}
+	run.TriggeredBy = &models.RunAttribution{}
 	if opts.RequestedBy != nil {
-		*triggeredBy = *opts.RequestedBy
+		*run.TriggeredBy = *opts.RequestedBy
 	}
-	triggeredBy.Kind = models.RunTriggerKindRetry
+	run.TriggeredBy.Kind = models.RunTriggerKindRetry
+	run.RunID = common.NewID()
 
-	id := common.NewID()
-	// Recorded at once: a run that goes on to fail also says why it started
-	// where it did, and a worker reads from it where to start.
-	var events []*models.RunEvent
-	if opts.FromNode != "" {
-		events = append(events, &models.RunEvent{RunID: id, NodeID: opts.FromNode, EventType: models.RunEventResumedFromNode})
+	place := e.resumePlace(ready.pipe)
+	if place == ResumeByHost {
+		return run.RunID, e.StartRun(ready.pipe.ID, run)
 	}
-
-	if e.queuesResumed(runner.pipe) {
-		capabilities, err := e.ConnResolver.PipelineRequiredCapabilities(runner.pipe)
-		if err != nil {
-			return "", fmt.Errorf("pipeline worker requirements: %w", err)
-		}
-		return e.enqueueRun(runner.pipe, &models.Run{
-			ID:                id,
-			PipelineID:        runner.pipe.ID,
-			Status:            models.RunStatusPending,
-			PipelineVersion:   runner.pipelineVersion,
-			OrgID:             runner.orgID,
-			Params:            runner.params,
-			Parameters:        runner.parameters,
-			ResumedFromRunID:  runner.resumedFromRunID,
-			DataIntervalStart: runner.intervalStart,
-			DataIntervalEnd:   runner.intervalEnd,
-		}, capabilities, triggeredBy, events...)
-	}
-
-	runner.triggeredBy = triggeredBy
-	return e.startInProcess(runner, id, events...)
+	return e.startAsync(ready, place == ResumeOnQueue, nil, run)
 }
 
-// queuesResumed reports whether a resumed run of pipe goes to a worker.
-func (e *Engine) queuesResumed(pipe *models.Pipeline) bool {
+func (e *Engine) resumePlace(pipe *models.Pipeline) ResumePlace {
+	place := ResumeHere
 	switch {
-	case e.JobQueue == nil, IsGenerator(pipe) && e.generatorsRefused():
-		return false
-	case e.StartRun == nil:
-		return true
-	default:
-		return e.QueuesResumed != nil && e.QueuesResumed(pipe)
+	case e.StartRun == nil && e.JobQueue != nil:
+		place = ResumeOnQueue
+	case e.StartRun != nil && e.PlaceResumed != nil:
+		place = e.PlaceResumed(pipe)
 	}
+	if place == ResumeOnQueue && (e.JobQueue == nil || IsGenerator(pipe) && e.generatorsRefused()) {
+		return ResumeHere
+	}
+	return place
 }
 
 // queuedResumeRunner is the runner of a resumed run that came from the queue.
@@ -191,7 +202,11 @@ func (e *Engine) queuedResumeRunner(accepted *models.Run) (*Runner, error) {
 			fromNode = event.NodeID
 		}
 	}
-	return e.resumeRunner(accepted.ResumedFromRunID, fromNode)
+	ready, opts, err := e.planResume(accepted.ResumedFromRunID, fromNode)
+	if err != nil {
+		return nil, err
+	}
+	return ready.runner(e, opts), nil
 }
 
 // ResumeOptions says how ResumeRun resumes.
@@ -268,24 +283,24 @@ func descendantsInclusive(pipe *models.Pipeline, start string) map[string]bool {
 	return seen
 }
 
-// resumeRunner prepares the run that ResumeRun starts. An empty fromNodeID is
-// the plain resume.
-func (e *Engine) resumeRunner(runID, fromNodeID string) (*Runner, error) {
+// planResume prepares the run that ResumeRun starts: what it executes, and the
+// options that start it. An empty fromNodeID is the plain resume.
+func (e *Engine) planResume(runID, fromNodeID string) (ready *runnable, opts RunOptions, err error) {
 	oldRun, err := e.store.GetRun(runID)
 	if err != nil {
-		return nil, fmt.Errorf("get run: %w", err)
+		return nil, opts, fmt.Errorf("get run: %w", err)
 	}
 	if fromNodeID == "" {
 		if oldRun.Status != models.RunStatusFailed {
-			return nil, fmt.Errorf("can only resume failed runs (current: %s)", oldRun.Status)
+			return nil, opts, fmt.Errorf("can only resume failed runs (current: %s)", oldRun.Status)
 		}
 	} else if err := resumeFromNodeStatusError(oldRun.Status); err != nil {
-		return nil, err
+		return nil, opts, err
 	}
 
 	pipe, err := e.resolvePipelineForRun(oldRun.PipelineID, oldRun.PipelineVersion)
 	if err != nil {
-		return nil, fmt.Errorf("resolve pipeline definition for resume: %w", err)
+		return nil, opts, fmt.Errorf("resolve pipeline definition for resume: %w", err)
 	}
 
 	// Prefer the exact version oldRun was pinned to. For a legacy run with
@@ -313,40 +328,38 @@ func (e *Engine) resumeRunner(runID, fromNodeID string) (*Runner, error) {
 			}
 		}
 		if !known {
-			return nil, fmt.Errorf("cannot resume from node %q: the pipeline version this run executed (version %d) has no such node", fromNodeID, oldRun.PipelineVersion)
+			return nil, opts, fmt.Errorf("cannot resume from node %q: the pipeline version this run executed (version %d) has no such node", fromNodeID, oldRun.PipelineVersion)
 		}
 		reRun = descendantsInclusive(pipe, fromNodeID)
 	}
 
 	reused, err := e.reusableNodes(pipe, oldRun)
 	if err != nil {
-		return nil, err
+		return nil, opts, err
 	}
-	maps.DeleteFunc(reused, func(id string, _ reusedNode) bool { return reRun[id] })
+	maps.DeleteFunc(reused, func(id string, _ ReusedNode) bool { return reRun[id] })
 
-	runner := e.newRunRunner(pipe)
-	runner.orgID = pipe.OrgID
-	runner.reused = reused
-	runner.params = oldRun.Params
-	runner.parameters = oldRun.Parameters
-	runner.resumedFromRunID = oldRun.ID
-	// ADR-028: a resume processes the slice the failed run was
-	// responsible for, so the original's data interval carries over. The
-	// TRIGGER deliberately does not -- a resumed run with trigger
-	// "scheduled" would collide with the original on the scheduled-
-	// dispatch unique index, and ResumedFromRunID already records the
-	// provenance a resume has.
-	runner.intervalStart = oldRun.DataIntervalStart
-	runner.intervalEnd = oldRun.DataIntervalEnd
-	runner.pipelineVersion = newRunVersion
-	return runner, nil
+	ready = &runnable{pipe: pipe, version: newRunVersion, parameters: oldRun.Parameters}
+	return ready, RunOptions{
+		Params:      oldRun.Params,
+		TypedParams: oldRun.Parameters,
+		// ADR-028: a resume processes the slice the failed run was
+		// responsible for, so the original's data interval carries over. The
+		// TRIGGER deliberately does not -- a resumed run with trigger
+		// "scheduled" would collide with the original on the scheduled-
+		// dispatch unique index, and ResumedFromRunID already records the
+		// provenance a resume has.
+		DataIntervalStart: oldRun.DataIntervalStart,
+		DataIntervalEnd:   oldRun.DataIntervalEnd,
+		Resume:            &ResumePlan{FromRunID: oldRun.ID, FromNode: fromNodeID, PipelineVersion: newRunVersion, Reused: reused},
+	}, nil
 }
 
 // reuseNode stands in for a node that succeeded in the run being resumed.
 // Its output is restored for the nodes after it, never left out: they would
 // run against an empty dataset (Tnsor-Labs/brokoli#8).
 func (r *Runner) reuseNode(node models.Node, outputs *nodeOutputs, readyAt time.Time) (*bool, error) {
-	decision := r.reused[node.ID].decision
+	decision := r.reused[node.ID].Decision
 	if r.recorded[node.ID] && !r.outputIsUsed(node) {
 		return decision, nil // a run may be woken often, and its outputs may be large
 	}
@@ -434,7 +447,7 @@ func (r *Runner) executes(nodeID string) bool {
 // this run reads it, which would otherwise get an empty dataset, and
 // restored=false when none does, as after a sink.
 func (r *Runner) restoreSkippedNodeOutput(node models.Node, port string) (ds *common.DataSet, restored bool, err error) {
-	runID := r.reused[node.ID].runID
+	runID := r.reused[node.ID].RunID
 	if r.artifactStore == nil {
 		err = errors.New("no artifact store is configured")
 	} else {
@@ -466,20 +479,20 @@ func (r *Runner) runAgainWhatIsLost() error {
 	for _, wave := range slices.Backward(waves) {
 		for _, node := range wave {
 			reused, ok := r.reused[node.ID]
-			if !ok || !r.lost(node, reused.runID) {
+			if !ok || !r.lost(node, reused.RunID) {
 				continue
 			}
 			if !nodeCannotWriteExternally(node) {
 				return fmt.Errorf("the output of node %s (%s) in run %s is gone, and the node may have written something, so it is not run again by itself: resume from this node, or start a new run",
-					node.Name, node.ID, reused.runID)
+					node.Name, node.ID, reused.RunID)
 			}
-			r.log(node.ID, models.LogLevelInfo, "Running node %s again: its output in run %s is gone", node.Name, reused.runID)
+			r.log(node.ID, models.LogLevelInfo, "Running node %s again: its output in run %s is gone", node.Name, reused.RunID)
 			delete(r.reused, node.ID)
-			if reused.decision != nil {
+			if reused.Decision != nil {
 				if r.decided == nil {
 					r.decided = make(map[string]bool)
 				}
-				r.decided[node.ID] = *reused.decision
+				r.decided[node.ID] = *reused.Decision
 			}
 		}
 	}

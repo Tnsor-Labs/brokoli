@@ -1,10 +1,13 @@
 package store
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
 
@@ -22,6 +25,7 @@ func TestConnectorStateSQLite(t *testing.T) {
 	}
 	defer s.Close()
 	testConnectorState(t, s)
+	testConnectorStateOfAResumedRun(t, s)
 }
 
 func TestConnectorStatePostgres(t *testing.T) {
@@ -35,6 +39,7 @@ func TestConnectorStatePostgres(t *testing.T) {
 	}
 	defer s.Close()
 	testConnectorState(t, s)
+	testConnectorStateOfAResumedRun(t, s)
 }
 
 func testConnectorState(t *testing.T, s connectorStates) {
@@ -97,5 +102,54 @@ func testConnectorState(t *testing.T, s connectorStates) {
 	}
 	if err := s.DeleteConnectorState(pipeline, "src", "refunds"); err != nil {
 		t.Error(err)
+	}
+}
+
+// A resumed run delivers what the runs before it read, so their cursors move
+// with it, and those of a run that only failed do not.
+func testConnectorStateOfAResumedRun(t *testing.T, s interface {
+	connectorStates
+	Store
+}) {
+	t.Helper()
+	pipeline := common.NewID()
+	first, second, third, other, failed := common.NewID(), common.NewID(), common.NewID(), common.NewID(), common.NewID()
+	now := time.Now().UTC()
+	if err := s.CreatePipeline(&models.Pipeline{ID: pipeline, Name: pipeline, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []models.Run{{ID: first}, {ID: second, ResumedFromRunID: first}, {ID: third, ResumedFromRunID: second}, {ID: other}, {ID: failed}} {
+		run.PipelineID, run.Status, run.StartedAt = pipeline, models.RunStatusFailed, &now
+		if err := s.CreateRun(&run); err != nil {
+			t.Fatal(err)
+		}
+		if run.ID == third {
+			continue // it repeats no source
+		}
+		if err := s.StageConnectorState(run.ID, pipeline, "src", run.ID, `"`+run.ID+`"`, "h"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := func(run string, applied map[string]bool) {
+		t.Helper()
+		if err := s.CommitConnectorState(run); err != nil {
+			t.Fatal(err)
+		}
+		for run, want := range applied {
+			if _, _, ok, err := s.GetConnectorState(pipeline, "src", run); err != nil || ok != want {
+				t.Errorf("the cursor of run %s is applied = %v (%v), want %v", run, ok, err, want)
+			}
+		}
+	}
+	commit(other, map[string]bool{other: true, first: false, second: false, failed: false})
+	commit(third, map[string]bool{first: true, second: true, failed: false})
+	var pending int
+	db, ok := s.RawDB().(*sql.DB)
+	if !ok {
+		t.Fatalf("the database is a %T", s.RawDB())
+	}
+	// The ids are this test's own, so no placeholder of either dialect is needed.
+	if err := db.QueryRow(`SELECT COUNT(*) FROM plugin_connector_state_pending WHERE pipeline_id = '` + pipeline + `'`).Scan(&pending); err != nil || pending != 1 {
+		t.Errorf("%d cursors are kept aside (%v), want the one of the failed run", pending, err)
 	}
 }

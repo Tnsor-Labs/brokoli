@@ -39,21 +39,31 @@ func (s sqlStore) StageConnectorState(runID, pipelineID, nodeID, stream, state, 
 	return err
 }
 
-// CommitConnectorState applies the cursors a run put aside, now that it has
-// succeeded.
+// ofRunAndThoseItResumed selects the pending cursors of a run and of the runs
+// it goes on from, whose sources it reuses. UNION ends a loop in that chain.
+const ofRunAndThoseItResumed = `WHERE run_id IN (
+	WITH RECURSIVE lineage (id) AS (
+		SELECT CAST(? AS TEXT)
+		UNION
+		SELECT runs.resumed_from_run_id FROM runs JOIN lineage ON runs.id = lineage.id
+		WHERE runs.resumed_from_run_id <> ''
+	) SELECT id FROM lineage)`
+
+// CommitConnectorState applies the cursors that a run, and the runs it was
+// resumed from, put aside, now that it has succeeded.
 func (s sqlStore) CommitConnectorState(runID string) error {
 	return s.WithTx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(
 			rewritePlaceholders(s.dialect, `INSERT INTO plugin_connector_state (pipeline_id, node_id, stream, state, config_hash, updated_at)
 			 SELECT pipeline_id, node_id, stream, state, config_hash, ?
-			 FROM plugin_connector_state_pending WHERE run_id = ?
+			 FROM plugin_connector_state_pending `+ofRunAndThoseItResumed+`
 			 ON CONFLICT (pipeline_id, node_id, stream)
 			 DO UPDATE SET state = EXCLUDED.state, config_hash = EXCLUDED.config_hash, updated_at = EXCLUDED.updated_at`),
 			s.at(time.Now()), runID,
 		); err != nil {
 			return err
 		}
-		_, err := tx.Exec(rewritePlaceholders(s.dialect, `DELETE FROM plugin_connector_state_pending WHERE run_id = ?`), runID)
+		_, err := tx.Exec(rewritePlaceholders(s.dialect, `DELETE FROM plugin_connector_state_pending `+ofRunAndThoseItResumed), runID)
 		return err
 	})
 }

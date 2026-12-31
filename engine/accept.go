@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"database/sql"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -25,7 +26,7 @@ import (
 // overlap another run. A waiting one has its turn later: the scheduler wakes it
 // then and offers it to WakeHandoff.
 func (e *Engine) AcceptRun(pipelineID string, opts RunOptions) (*models.Run, error) {
-	ready, err := e.loadRunnable(pipelineID, opts.TypedParams)
+	ready, err := e.loadRunnable(pipelineID, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -39,14 +40,27 @@ func (e *Engine) AcceptRun(pipelineID string, opts RunOptions) (*models.Run, err
 		return nil, err
 	}
 	if takes {
-		if held, err := e.recordInTurn(pipe, run, opts.TriggeredBy); err != nil || held {
+		if held, err := e.recordInTurn(pipe, run, opts.TriggeredBy, opts.Resume.events(run.ID)...); err != nil || held {
 			return run, err
 		}
 	} else if err := e.store.CreateRun(run); err != nil {
 		return nil, fmt.Errorf("create run: %w", err)
 	}
 	recordRunAttribution(e.store, run.ID, opts.TriggeredBy)
+	for _, event := range opts.Resume.events(run.ID) {
+		e.appendEvent(event)
+	}
 	return run, nil
+}
+
+// PipelineFor is the pipeline that AcceptRun would accept a run of, for a host
+// that has to send it somewhere. It is refused for the same reasons.
+func (e *Engine) PipelineFor(pipelineID string, opts RunOptions) (*models.Pipeline, error) {
+	ready, err := e.loadRunnable(pipelineID, opts)
+	if err != nil {
+		return nil, err
+	}
+	return ready.pipe, nil
 }
 
 // recordInTurn records a run of a pipeline whose runs take turns. Until it is
@@ -70,8 +84,12 @@ func (e *Engine) recordInTurn(pipe *models.Pipeline, run *models.Run, by *models
 
 // blockedByDependency records run as blocked if a dependency of its pipeline
 // is not satisfied. It is still a run somebody asked for, and the one most
-// likely to prompt "who triggered this and why did it not go?".
+// likely to prompt "who triggered this and why did it not go?". A resumed run
+// is not blocked: the run it goes on from was let through.
 func (e *Engine) blockedByDependency(pipe *models.Pipeline, run *models.Run, by *models.RunAttribution) (bool, error) {
+	if run.ResumedFromRunID != "" {
+		return false, nil
+	}
 	now := time.Now().UTC()
 	ok, _, reason := CheckDependencies(e.store, pipe, now)
 	if ok {
@@ -112,7 +130,12 @@ type runnable struct {
 // loadRunnable refuses a draft, which skips validation when it is saved and
 // would otherwise run as it is (#107), a pipeline that is not valid, and
 // parameters that are not those it declares. No run is recorded for them.
-func (e *Engine) loadRunnable(pipelineID string, typedParams map[string]any) (*runnable, error) {
+func (e *Engine) loadRunnable(pipelineID string, opts RunOptions) (*runnable, error) {
+	if plan := opts.Resume; plan != nil {
+		// It was let through when the earlier run started.
+		pipe, err := e.resolvePipelineForRun(pipelineID, plan.PipelineVersion)
+		return &runnable{pipe: pipe, version: plan.PipelineVersion, parameters: opts.TypedParams}, err
+	}
 	pipe, err := e.store.GetPipeline(pipelineID)
 	if err != nil {
 		return nil, fmt.Errorf("get pipeline: %w", err)
@@ -127,7 +150,7 @@ func (e *Engine) loadRunnable(pipelineID string, typedParams map[string]any) (*r
 	// ADR-032 section 3 rule 4. A pipeline that declares no parameters is not
 	// affected by those it is given.
 	if len(pipe.Parameters) > 0 {
-		if r.parameters, err = taskinterface.ResolveParameters(pipe.Parameters, typedParams); err != nil {
+		if r.parameters, err = taskinterface.ResolveParameters(pipe.Parameters, opts.TypedParams); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrParameterResolution, err)
 		}
 	}
@@ -151,5 +174,8 @@ func (p *runnable) runner(e *Engine, opts RunOptions, requiredCapabilities ...[]
 	r.parentNodeID = opts.ParentNodeID
 	r.intervalStart = opts.DataIntervalStart
 	r.intervalEnd = opts.DataIntervalEnd
+	if plan := opts.Resume; plan != nil {
+		r.resumedFromRunID, r.reused = plan.FromRunID, maps.Clone(plan.Reused)
+	}
 	return r
 }

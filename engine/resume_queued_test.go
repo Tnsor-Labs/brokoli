@@ -128,7 +128,12 @@ func TestAHostSaysWhetherAResumedRunIsQueued(t *testing.T) {
 		t.Fatalf("queued without being told to: %+v", queue.jobs)
 	}
 
-	eng.QueuesResumed = func(pipe *models.Pipeline) bool { return pipe.ID == "p" }
+	eng.PlaceResumed = func(pipe *models.Pipeline) ResumePlace {
+		if pipe.ID == "p" {
+			return ResumeOnQueue
+		}
+		return ResumeHere
+	}
 	if _, err := eng.ResumeRun(failed.ID, ResumeOptions{}); err != nil {
 		t.Fatal(err)
 	}
