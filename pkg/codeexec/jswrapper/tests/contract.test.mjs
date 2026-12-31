@@ -39,6 +39,36 @@ test("gives the declared parameters beside the text ones", async () => {
   assert.deepEqual(none.rows, [{ both: [{ region: "eu" }, {}, true] }]);
 });
 
+test("takes a list or a generator of rows without their columns", async () => {
+  const run = (value, overrides) => executeContract(message(`output_data = ${value};`, overrides));
+  const list = await run('[{ b: 1, a: 2 }, { a: 3, late: 4 }]');
+  assert.deepEqual(list, { mode: "inline", columns: ["b", "a", "late"], rows: [{ b: 1, a: 2 }, { a: 3, late: 4 }], rows_written: 2 });
+  assert.deepEqual((await run('(function* () { yield { id: 2 }; })()')).columns, ["id"]);
+  assert.deepEqual((await run('(async function* () { yield { id: 2 }; })()')).rows, [{ id: 2 }]);
+  const empty = await run("[]");
+  assert.deepEqual([empty.columns, empty.rows], [["id"], []], "an empty list keeps the columns of the input");
+  assert.deepEqual((await run("[]", { input: { mode: "none" } })).columns, []);
+  const both = await run('Object.assign([7], { columns: ["id"], rows: [{ id: 5 }] })');
+  assert.deepEqual([both.columns, both.rows], [["id"], [{ id: 5 }]], "an object that names its rows is not a list of them");
+  await assert.rejects(run("[null]"), /row 1 of the output is not an object/);
+  await assert.rejects(run("[{ id: 1 }, 7]"), /row 2 of the output is not an object/);
+  await assert.rejects(run("[[1, 2]]"), /row 1 of the output is not an object/);
+  await assert.rejects(run("'text'"), /output_data must be a list of rows/);
+  await assert.rejects(run("({ columns: ['id'] })"), /output_data.rows must be an array/);
+});
+
+test("writes a list of rows to the file of the output", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "brokoli-rows-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const inputPath = path.join(dir, "in.ndjson");
+  const outputPath = path.join(dir, "out.ndjson");
+  fs.writeFileSync(inputPath, '{"id":1}\n{"id":2}\n');
+  const staged = { input: { mode: "ndjson", path: inputPath, columns: ["id"] }, output: { mode: "ndjson", path: outputPath } };
+  const output = await executeContract(message("output_data = rows.map((r) => ({ id: r.id, twice: r.id * 2 }));", staged));
+  assert.deepEqual([output.mode, output.columns, output.rows_written], ["ndjson", ["id", "twice"], 2]);
+  assert.equal(fs.readFileSync(outputPath, "utf8"), '{"id":1,"twice":2}\n{"id":2,"twice":4}\n');
+});
+
 test("honors mutable rows and drains generators", async () => {
   const mutated = await executeContract(message("rows[0].id = 7;"));
   assert.equal(mutated.rows[0].id, 7);

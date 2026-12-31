@@ -80,6 +80,30 @@ function rowIterator(value) {
   throw new ContractError("user_exception", "output_data.rows must be an array, Iterable, or AsyncIterable");
 }
 
+// isRows says whether a script's output is the rows themselves, without their
+// columns: a list, or a generator.
+function isRows(output) {
+  return !("rows" in output) && Boolean(output[Symbol.iterator] || output[Symbol.asyncIterator]);
+}
+
+// collectColumns gives back what to call with each row, and the columns after
+// that: those of the first row, and after them what only a later one has.
+// Without rows they are those of the input.
+function collectColumns(ofInput) {
+  const seen = new Set();
+  let count = 0;
+  return {
+    add(row) {
+      count++;
+      if (row === null || typeof row !== "object" || Array.isArray(row)) {
+        throw new ContractError("user_exception", `row ${count} of the output is not an object with a value for each column`);
+      }
+      for (const column of Object.keys(row)) seen.add(column);
+    },
+    columns: () => seen.size > 0 ? [...seen] : ofInput,
+  };
+}
+
 export async function executeContract(message, hooks = {}) {
   const input = message.input || {};
   const output = message.output || {};
@@ -261,8 +285,9 @@ export async function executeContract(message, hooks = {}) {
     }
 
     if (!outputData || typeof outputData !== "object") {
-      throw new ContractError("user_exception", "output_data must be an object with columns and rows");
+      throw new ContractError("user_exception", "output_data must be a list of rows, or an object with columns and rows");
     }
+    const found = isRows(outputData) ? collectColumns(input.columns) : null;
     const resolvedColumns = Array.isArray(outputData.columns) ? [...outputData.columns] : [];
     if (!inline && outputData === defaultOutput && !rowsAccessed) {
       try {
@@ -276,15 +301,16 @@ export async function executeContract(message, hooks = {}) {
       }
     }
 
-    const iterator = rowIterator(outputData.rows);
+    const iterator = rowIterator(found ? outputData : outputData.rows);
     if (inline) {
       const rows = [];
       for (;;) {
         const next = await awaitWithinDeadline(iterator.next());
         if (next.done) break;
+        found?.add(next.value);
         rows.push(JSON.parse(serializeRow(next.value)));
       }
-      return { mode: "inline", columns: resolvedColumns, rows, rows_written: rows.length };
+      return { mode: "inline", columns: found?.columns() ?? resolvedColumns, rows, rows_written: rows.length };
     }
 
     let fd;
@@ -294,6 +320,7 @@ export async function executeContract(message, hooks = {}) {
       for (;;) {
         const next = await awaitWithinDeadline(iterator.next());
         if (next.done) break;
+        found?.add(next.value);
         fs.writeSync(fd, `${serializeRow(next.value)}\n`);
         rowsWritten++;
       }
@@ -304,7 +331,7 @@ export async function executeContract(message, hooks = {}) {
       if (fd !== undefined) fs.closeSync(fd);
     }
     hooks.progress?.(95, `Wrote ${rowsWritten} rows via NDJSON`);
-    return { mode: "ndjson", path: output.path, columns: resolvedColumns, rows_written: rowsWritten };
+    return { mode: "ndjson", path: output.path, columns: found?.columns() ?? resolvedColumns, rows_written: rowsWritten };
   } catch (error) {
     const classified = userError(error);
     if (!classified.stack && error?.stack) classified.stack = error.stack;
