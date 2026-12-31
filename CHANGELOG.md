@@ -47,7 +47,8 @@ reconstruct from git archaeology.
   has a new digest. #1341. _hc12r_
 - **The store checks a task bundle.** Size, digest and manifest were checked by the upload endpoints, so another caller of
   `PutTaskBundle` or `PutTaskBundleV2` could store what no worker can unpack. Both return `store.ErrTaskBundleInvalid` for it now, and
-  the endpoints answer 400 as before. _hc12r_
+  the endpoints answer 400 as before. A host that deploys pipelines itself can use `Pipeline.TaskBundles()`, and `PutBundle` and
+  `MissingBundles` of `store.TaskBundles`, which take a bundle of either format the way a step names it. _hc12r_
 - **Steps that stand alone.** Two jobs that have nothing to do with each other can be in one pipeline. A `bash` or `dbt` step and a
   plugin step of the kind `action`, such as a Flink job, need no edge any more, like `migrate` and `call` before them. They were
   refused as disconnected. Any other step without an edge still is. _hc12r_

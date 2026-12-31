@@ -10,6 +10,8 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskbundle"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
 )
 
 func TestPlansAndPreviewsOnBothDatabases(t *testing.T) {
@@ -123,6 +125,51 @@ func TestTaskBundlesOnBothDatabases(t *testing.T) {
 		}
 		if _, err := db.GetTaskBundleV2(org, taskBundlesV1.digestOf(archives[taskBundlesV1.table])); !errors.Is(err, ErrTaskBundleV2NotFound) {
 			t.Errorf("an archive of the first format is found as the second: %v", err)
+		}
+	})
+}
+
+func TestBundlesByReference(t *testing.T) {
+	recentRunsStores(t, func(t *testing.T, s Store, prefix string) {
+		db, org := sqlStoreOf(t, s), prefix+"org"
+		t.Cleanup(func() {
+			for _, b := range []taskBundles{taskBundlesV1, taskBundlesV2} {
+				_, _ = db.exec(`DELETE FROM `+b.table+` WHERE org_id = ?`, org)
+			}
+		})
+		one, two := testBundles(t), testBundlesV2(t)
+		v1 := models.TaskBundleRef{Digest: taskbundle.DigestOf(one), Format: taskbundle.Format}
+		v2 := models.TaskBundleRef{Digest: taskbundlev2.DigestOf(two), Format: taskbundlev2.Format}
+		swapped := models.TaskBundleRef{Digest: v1.Digest, Format: v2.Format}
+		unknown := models.TaskBundleRef{Digest: v1.Digest, Format: "task-bundle/9"}
+		all := []models.TaskBundleRef{unknown, v2, swapped, v1}
+
+		missing := func(org string, want ...models.TaskBundleRef) {
+			t.Helper()
+			if got, err := db.MissingBundles(org, all); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("missing %v (%v), want %v", got, err, want)
+			}
+		}
+		missing(org, all...)
+		for ref, archive := range map[models.TaskBundleRef][]byte{v1: one, v2: two} {
+			must(t, CheckBundle(ref, archive))
+		}
+		missing(org, all...) // a check stores nothing
+		for ref, archive := range map[models.TaskBundleRef][]byte{v1: one, v2: two} {
+			if created, err := db.PutBundle(org, ref, archive); !created || err != nil {
+				t.Errorf("%s: created %v, %v", ref.Format, created, err)
+			}
+		}
+		missing(org, unknown, swapped)
+		missing(org+"2", all...)
+
+		for _, ref := range []models.TaskBundleRef{unknown, swapped} {
+			if _, err := db.PutBundle(org, ref, one); !errors.Is(err, ErrTaskBundleInvalid) {
+				t.Errorf("%s was stored: %v", ref.Format, err)
+			}
+			if err := CheckBundle(ref, one); !errors.Is(err, ErrTaskBundleInvalid) {
+				t.Errorf("%s passes the check: %v", ref.Format, err)
+			}
 		}
 	})
 }

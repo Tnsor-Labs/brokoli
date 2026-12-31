@@ -942,6 +942,16 @@ type TaskBundleStore interface {
 	GetTaskBundle(orgID, digest string) ([]byte, error)
 }
 
+// TaskBundles keeps the archives of both formats, named as a step names them. It
+// is for a host that deploys a pipeline and its bundles itself, and does not
+// need to know which of the two stores above has which.
+type TaskBundles interface {
+	// PutBundle is PutTaskBundle or PutTaskBundleV2, after the format.
+	PutBundle(orgID string, ref models.TaskBundleRef, archive []byte) (bool, error)
+	// MissingBundles are those that orgID does not have, in the order given.
+	MissingBundles(orgID string, refs []models.TaskBundleRef) ([]models.TaskBundleRef, error)
+}
+
 // ErrTaskBundleInvalid reports that an archive cannot be stored as it is: a
 // client error (400), of either format.
 var ErrTaskBundleInvalid = errors.New("the task bundle is not valid")
