@@ -1,12 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { Braces, CornerDownLeft, Keyboard, LogOut, Moon, Plug, Search, Sun, Workflow, type LucideIcon } from 'lucide-react'
 import { connectionApi, pipelineApi, variableApi } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { keys, paths } from '@brokoli/pipelines'
-import { Kbd, cx, errorMessage, useTheme } from '@brokoli/ui'
+import { Kbd, cx, errorMessage, useSettled, useTheme } from '@brokoli/ui'
 import { cycle, rank, splitMatch, type ShellAction, type ShellPage } from './commands'
 import { openOverlay } from './overlay'
 
@@ -46,11 +46,9 @@ function Label({ text, query }: { text: string; query: string }) {
 }
 
 /*
- * Search palette. Pipelines, connections and variables come from the same
- * cached lists the pages use, so anything created or deleted in this session
- * shows up at once; the previous palette loaded them once per page load and
- * never again, and broke outright on multi-tenant servers where the pipeline
- * list is paginated.
+ * Search palette. The server looks for pipelines. Connections and variables
+ * come from the same cached lists the pages use, so anything created or
+ * deleted in this session shows up at once.
  */
 export function CommandPalette({ pages, actions, onClose }: { pages: ShellPage[]; actions: ShellAction[]; onClose: () => void }) {
   const navigate = useNavigate()
@@ -62,7 +60,16 @@ export function CommandPalette({ pages, actions, onClose }: { pages: ShellPage[]
   const input = useRef<HTMLInputElement>(null)
   // Cached results show at once; each opening also refetches, so items changed elsewhere (another tab, the API) are current.
   const fresh = { refetchOnMount: 'always' as const }
-  const pipelines = useQuery({ queryKey: keys.summary, queryFn: pipelineApi.summary, ...fresh })
+  // A workspace can have thousands of pipelines, so the server looks for them. Those of the text before stay until its answer.
+  const wanted = { page: 1, page_size: 100, q: useSettled(query.trim(), 150) }
+  const pipelines = useQuery({
+    queryKey: keys.summaryPage(wanted),
+    queryFn: ({ signal }) => pipelineApi.summaryPage(wanted, signal),
+    enabled: Boolean(wanted.q),
+    placeholderData: keepPreviousData,
+    ...fresh,
+  })
+  const answered = wanted.q === query.trim() && !pipelines.isPlaceholderData
   const connections = useQuery({ queryKey: ['connections'], queryFn: connectionApi.list, ...fresh })
   const variables = useQuery({ queryKey: ['variables'], queryFn: variableApi.list, ...fresh })
 
@@ -117,7 +124,7 @@ export function CommandPalette({ pages, actions, onClose }: { pages: ShellPage[]
       ...actions.map(
         (a): Item => ({ id: `action:${a.id}`, kind: 'action', label: a.label, keywords: a.keywords, icon: CornerDownLeft, run: () => go(a.to) }),
       ),
-      ...(pipelines.data ?? []).map(
+      ...(pipelines.data?.items ?? []).map(
         (p): Item => ({
           id: `pipeline:${p.id}`,
           kind: 'pipeline',
@@ -156,11 +163,12 @@ export function CommandPalette({ pages, actions, onClose }: { pages: ShellPage[]
       const own = all.filter((i) => i.kind === g.kind)
       // With nothing typed, offer pages and actions rather than a wall of every pipeline.
       const matches = q ? rank(q, own) : g.kind === 'page' || g.kind === 'action' ? own : []
-      return { ...g, items: matches.slice(0, PER_GROUP), more: Math.max(0, matches.length - PER_GROUP) }
+      const found = g.kind === 'pipeline' && answered ? (pipelines.data?.total ?? 0) : matches.length
+      return { ...g, items: matches.slice(0, PER_GROUP), more: Math.max(0, found - PER_GROUP) }
     }).filter((g) => g.items.length)
     // `go` and the callbacks only close over stable values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pages, actions, query, theme, pipelines.data, connections.data, variables.data])
+  }, [pages, actions, query, theme, pipelines.data, answered, connections.data, variables.data])
 
   const flat = groups.flatMap((g) => g.items)
   const current = flat[Math.min(active, flat.length - 1)]
@@ -184,7 +192,10 @@ export function CommandPalette({ pages, actions, onClose }: { pages: ShellPage[]
   }
 
   const sources: { label: string; q: { isPending: boolean; isError: boolean; error: unknown } }[] = [
-    { label: 'Pipelines', q: pipelines },
+    {
+      label: 'Pipelines',
+      q: { ...pipelines, isPending: pipelines.isPending || (!answered && !groups.some((g) => g.kind === 'pipeline')) },
+    },
     { label: 'Connections', q: connections },
     { label: 'Variables', q: variables },
   ]

@@ -42,7 +42,7 @@ export function HomePage() {
         </section>
       ) : (
         <div className="cm-home-stack">
-          <FailedRuns failed={needs.failed} now={now} />
+          <FailedRuns failed={needs.failed} total={needs.failedTotal} now={now} />
           <ToReview changes={needs.changes} now={now} />
         </div>
       )}
@@ -50,7 +50,15 @@ export function HomePage() {
   )
 }
 
-function FailedRuns({ failed, now }: { failed: PipelineSummary[]; now: number }) {
+function FailedRuns({
+  failed,
+  total,
+  now,
+}: {
+  failed: PipelineSummary[]
+  total: number
+  now: number
+}) {
   return (
     <section className="cm-home-card" aria-labelledby="cm-home-failed">
       <div className="cm-home-head">
@@ -76,6 +84,12 @@ function FailedRuns({ failed, now }: { failed: PipelineSummary[]; now: number })
               </Link>
             </li>
           ))}
+          {total > failed.length && (
+            <li className="cm-home-none">
+              These are the newest {failed.length} of {total}. The others are on{' '}
+              <Link to={paths.list}>Pipelines</Link>.
+            </li>
+          )}
         </ul>
       )}
     </section>

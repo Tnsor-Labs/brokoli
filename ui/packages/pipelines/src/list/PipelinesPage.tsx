@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { Copy, Download, FileUp, History, LayoutGrid, Pause, PencilLine, Play, Plus, Trash2, Workflow } from 'lucide-react'
-import { downloadText, pipelineApi, schedulerApi, type PipelineSummary } from '@brokoli/api'
+import { downloadText, pipelineApi, schedulerApi, type PipelineSummary, type PipelineSummaryPage, type PipelineSummaryQuery } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import {
   Badge,
@@ -26,10 +26,11 @@ import {
   formatRelative,
   statusMeta,
   toDate,
+  useSettled,
   useToast,
   type MenuItem,
 } from '@brokoli/ui'
-import { ACTIVE, FAILURE, SUCCESS, keys, paths } from '../keys'
+import { ACTIVE, keys, paths } from '../keys'
 import { useNow, useRunActivity } from '../live'
 import { CreatePipelineModal } from './CreatePipelineModal'
 import { DeletePipelineFlow } from './DeletePipelineFlow'
@@ -64,28 +65,6 @@ function readView(): View {
 
 const lastStatus = (p: PipelineSummary) => (p.last_run_status || '').toLowerCase()
 
-function inScope(p: PipelineSummary, scope: Scope) {
-  const paused = p.enabled === false
-  if (scope === 'all') return true
-  if (scope === 'paused') return paused
-  if (paused) return false
-  const s = lastStatus(p)
-  if (scope === 'healthy') return SUCCESS.has(s)
-  if (scope === 'failing') return FAILURE.has(s)
-  if (scope === 'active') return ACTIVE.has(s)
-  return s === ''
-}
-
-function compareBy(sort: Sort) {
-  const time = (v?: string) => toDate(v)?.getTime() ?? -Infinity
-  return (a: PipelineSummary, b: PipelineSummary) => {
-    if (sort === 'last_run') return time(b.last_run_at) - time(a.last_run_at) || a.name.localeCompare(b.name)
-    if (sort === 'updated') return time(b.updated_at) - time(a.updated_at)
-    if (sort === 'nodes') return (b.node_count ?? 0) - (a.node_count ?? 0) || a.name.localeCompare(b.name)
-    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-  }
-}
-
 /** Drops separators that would lead, trail or double up after permission filtering. */
 function tidy(items: (MenuItem | false)[]): MenuItem[] {
   const out: MenuItem[] = []
@@ -119,11 +98,21 @@ export function PipelinesPage() {
   const queryClient = useQueryClient()
   const toast = useToast()
   const now = useNow()
-  const summary = useQuery({ queryKey: keys.summary, queryFn: pipelineApi.summary })
   const scheduler = useQuery({ queryKey: keys.scheduler, queryFn: schedulerApi.status })
   const [view, setView] = useState<View>(readView)
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
+  const query: PipelineSummaryQuery = {
+    page,
+    page_size: PAGE_SIZE,
+    q: useSettled(search.trim()),
+    tag: view.tag,
+    health: view.scope === 'all' ? undefined : view.scope,
+    sort: view.sort,
+  }
+  const queryKey = keys.summaryPage(query)
+  // The rows stay while the next page is on its way.
+  const summary = useQuery({ queryKey, queryFn: ({ signal }) => pipelineApi.summaryPage(query, signal), placeholderData: keepPreviousData })
   const [creating, setCreating] = useState(false)
   const [deleting, setDeleting] = useState<PipelineSummary | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -143,8 +132,9 @@ export function PipelinesPage() {
       e.preventDefault()
       searchRef.current?.focus()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    // On the way down, before the shell, which opens its own search for a "/" that nobody took.
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
   const update = (patch: Partial<View>) => {
@@ -152,24 +142,17 @@ export function PipelinesPage() {
     setPage(1)
   }
 
-  const all = useMemo(() => summary.data ?? [], [summary.data])
+  const list = summary.data
+  const rows = list?.items ?? []
+  const tags = list?.tags ?? []
+  const counts = list?.health ?? {}
+  const all = Object.values(counts).reduce((sum, n) => sum + n, 0)
   const nextRun = useMemo(() => new Map((scheduler.data ?? []).map((e) => [e.pipeline_id, e.next_run])), [scheduler.data])
-  const tags = useMemo(() => [...new Set(all.flatMap((p) => p.tags ?? []))].sort(), [all])
-  const counts = useMemo(() => Object.fromEntries(SCOPES.map((s) => [s, all.filter((p) => inScope(p, s)).length])) as Record<Scope, number>, [all])
   const tagMissing = Boolean(view.tag) && !tags.includes(view.tag) && summary.isSuccess
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return all
-      .filter((p) => inScope(p, view.scope))
-      .filter((p) => !view.tag || (p.tags ?? []).includes(view.tag))
-      .filter((p) => !q || `${p.name} ${p.description ?? ''} ${(p.tags ?? []).join(' ')}`.toLowerCase().includes(q))
-      .sort(compareBy(view.sort))
-  }, [all, view, search])
-
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const current = Math.min(page, pageCount)
-  const rows = filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
+  // The last page can go away under its reader, with the last pipeline on it.
+  const lastPage = list && !summary.isPlaceholderData ? Math.max(1, list.pages) : page
+  if (page > lastPage) setPage(lastPage)
 
   const saveView = () => {
     try {
@@ -195,9 +178,11 @@ export function PipelinesPage() {
         // The server decodes the full document strictly, so read it, flip the flag, write it back.
         const full = await pipelineApi.get(p.id)
         const saved = await pipelineApi.update(p.id, { ...full, enabled: !full.enabled })
-        queryClient.setQueryData<PipelineSummary[]>(keys.summary, (list) =>
-          list?.map((x) => (x.id === p.id ? { ...x, enabled: saved.enabled } : x)),
+        queryClient.setQueryData<PipelineSummaryPage>(
+          queryKey,
+          (old) => old && { ...old, items: old.items.map((x) => (x.id === p.id ? { ...x, enabled: saved.enabled } : x)) },
         )
+        void queryClient.invalidateQueries({ queryKey: keys.summary })
         void queryClient.invalidateQueries({ queryKey: keys.scheduler })
         toast.success(saved.enabled ? `${p.name} enabled` : `${p.name} paused`)
       } catch (e) {
@@ -292,12 +277,12 @@ export function PipelinesPage() {
 
   const firstLoad = summary.isPending
   const scopeOptions = [
-    { value: 'all' as const, label: 'All', count: counts.all },
-    { value: 'healthy' as const, label: 'Healthy', count: counts.healthy },
-    { value: 'failing' as const, label: 'Failing', count: counts.failing },
-    { value: 'active' as const, label: 'Running', count: counts.active },
-    { value: 'never' as const, label: 'Never run', count: counts.never },
-    { value: 'paused' as const, label: 'Paused', count: counts.paused },
+    { value: 'all' as const, label: 'All', count: all },
+    { value: 'healthy' as const, label: 'Healthy', count: counts.healthy ?? 0 },
+    { value: 'failing' as const, label: 'Failing', count: counts.failing ?? 0 },
+    { value: 'active' as const, label: 'Running', count: counts.active ?? 0 },
+    { value: 'never' as const, label: 'Never run', count: counts.never ?? 0 },
+    { value: 'paused' as const, label: 'Paused', count: counts.paused ?? 0 },
   ]
 
   return (
@@ -340,7 +325,7 @@ export function PipelinesPage() {
         </Callout>
       )}
 
-      {!summary.isError && summary.isSuccess && all.length === 0 ? (
+      {!summary.isError && summary.isSuccess && all === 0 ? (
         <div className="bk-list-empty">
           <EmptyState
             icon={<Workflow size={20} aria-hidden="true" />}
@@ -362,7 +347,7 @@ export function PipelinesPage() {
           </EmptyState>
         </div>
       ) : (
-        (firstLoad || all.length > 0) && (
+        (firstLoad || all > 0) && (
           <section className="bk-list" aria-label="Pipeline inventory">
             <div className="bk-list-scopes">
               <SegmentedControl label="Filter by health" options={scopeOptions} value={view.scope} onChange={(scope) => update({ scope })} />
@@ -417,7 +402,7 @@ export function PipelinesPage() {
                   <Skeleton key={i} height={22} />
                 ))}
               </div>
-            ) : filtered.length === 0 ? (
+            ) : rows.length === 0 ? (
               <div className="bk-table-wrap">
                 <EmptyState
                   title="No pipelines match these filters"
@@ -432,7 +417,7 @@ export function PipelinesPage() {
                     </Button>
                   }
                 >
-                  {all.length} pipeline{all.length === 1 ? '' : 's'} in the workspace; none match the current search, health filter or tag.
+                  {all} pipeline{all === 1 ? '' : 's'} in the workspace; none match the current search, health filter or tag.
                 </EmptyState>
               </div>
             ) : (
@@ -547,7 +532,7 @@ export function PipelinesPage() {
                     </tbody>
                   </table>
                 </div>
-                <Pagination page={current} pageSize={PAGE_SIZE} total={filtered.length} onPage={setPage} label="pipelines" />
+                <Pagination page={page} pageSize={PAGE_SIZE} total={list?.total ?? 0} onPage={setPage} label="pipelines" />
               </>
             )}
           </section>

@@ -222,6 +222,36 @@ export interface PipelineSummary {
   run_history: string[] | null
 }
 
+/** How the newest run of a pipeline went. */
+export type LastRunGroup = 'healthy' | 'failing' | 'active' | 'never'
+
+export interface PipelineSummaryQuery {
+  /** Counted from 1. */
+  page: number
+  page_size?: number
+  /** In the name, the description or a tag. */
+  q?: string
+  tag?: string
+  /** `paused` is a pipeline that is not enabled, however its newest run went. */
+  health?: LastRunGroup | 'paused'
+  /** The newest run, also that of a paused pipeline. */
+  last_run?: LastRunGroup
+  sort?: 'name' | 'last_run' | 'updated' | 'nodes'
+}
+
+export interface PipelineSummaryPage {
+  items: PipelineSummary[]
+  /** Of the query, on all pages. */
+  total: number
+  page: number
+  page_size: number
+  pages: number
+  /** All pipelines of the workspace, whatever the query. Those whose newest run was cancelled are under ''. */
+  health: Record<string, number>
+  /** Every tag in the workspace. */
+  tags: string[]
+}
+
 export interface SchedulerEntry {
   pipeline_id: string
   pipeline_name: string
