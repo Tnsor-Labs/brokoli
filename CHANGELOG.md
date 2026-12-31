@@ -15,6 +15,9 @@ reconstruct from git archaeology.
 
 - **The live state is looked through faster for runs that can go.** With 2,000 runs in it, the regular pass takes 3.2 ms
   where it took 5.1, and nothing else can use the state meanwhile. A new run in a full state takes about a quarter less. _hc12r_
+- **Runs end faster on a server with many pipelines.** Each run that ended read all pipelines to find those that wait for it. An
+  index has them now. With 5,000 pipelines on PostgreSQL a server finishes about 115 small runs a second where it finished 60, as many
+  as with 100 pipelines. The index is added with the first start. _hc12r_
 
 ## [0.37.0] - 2026-12-31
 

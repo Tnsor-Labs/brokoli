@@ -506,6 +506,9 @@ type PipelineStore interface {
 	// detection, save-time validation, reverse-lookup, and the /dependency-graph endpoint —
 	// it's a single query and skips loading multi-KB nodes/edges JSON blobs.
 	ListPipelineDepsByOrg(orgID string) ([]models.PipelineDepSummary, error)
+	// ListDependentsByOrg is ListPipelineDepsByOrg without the pipelines that depend on no
+	// other. Every run that ends asks which pipelines it starts, and most start none.
+	ListDependentsByOrg(orgID string) ([]models.PipelineDepSummary, error)
 }
 
 // RunStore persists pipeline runs and the queries recovery and the

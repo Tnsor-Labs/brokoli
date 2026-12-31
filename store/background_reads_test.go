@@ -23,6 +23,20 @@ func TestTheWaitingRunsAreCountedFromUnfinishedRuns(t *testing.T) {
 
 func readsOnlyUnfinishedRuns(t *testing.T, query string) {
 	t.Helper()
+	usesIndex(t, query, "idx_runs_unfinished", `DROP INDEX idx_runs_pipeline_status, idx_runs_pipeline; ALTER TABLE runs DROP CONSTRAINT runs_pkey CASCADE`)
+}
+
+// Every run that ends asks which pipelines it starts, so the cost must not
+// follow the number of pipelines.
+func TestTheDependentsAreReadFromTheirIndex(t *testing.T) {
+	usesIndex(t, `SELECT id, depends_on FROM pipelines WHERE ('org' = '' OR org_id = 'org') AND `+dependentPipelines+` ORDER BY id`,
+		"idx_pipelines_dependents", `ALTER TABLE pipelines DROP CONSTRAINT pipelines_pkey CASCADE`)
+}
+
+// usesIndex checks that both databases can answer query from the index. others
+// drops the indexes that Postgres could take instead while the tables are empty.
+func usesIndex(t *testing.T, query, index, others string) {
+	t.Helper()
 
 	t.Run("sqlite", func(t *testing.T) {
 		rows, err := aggregateTestStore(t).db.Query("EXPLAIN QUERY PLAN " + query)
@@ -42,8 +56,8 @@ func readsOnlyUnfinishedRuns(t *testing.T, query string) {
 		if err := rows.Err(); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(plan, "idx_runs_unfinished") {
-			t.Errorf("the query does not use idx_runs_unfinished:\n%s", plan)
+		if !strings.Contains(plan, index) {
+			t.Errorf("the query does not use %s:\n%s", index, plan)
 		}
 	})
 	t.Run("postgres", func(t *testing.T) {
@@ -55,15 +69,15 @@ func readsOnlyUnfinishedRuns(t *testing.T, query string) {
 		defer tx.Rollback() //nolint:errcheck // read only
 		// An empty table is cheapest to read whole; the question is
 		// whether the index can answer.
-		if _, err := tx.Exec(`SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off; DROP INDEX idx_runs_pipeline_status, idx_runs_pipeline; ALTER TABLE runs DROP CONSTRAINT runs_pkey CASCADE`); err != nil {
+		if _, err := tx.Exec(`SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off; ` + others); err != nil {
 			t.Fatal(err)
 		}
 		rows, err := tx.Query("EXPLAIN " + query)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if plan := readPlan(t, rows); !strings.Contains(plan, "idx_runs_unfinished") {
-			t.Errorf("the query does not use idx_runs_unfinished:\n%s", plan)
+		if plan := readPlan(t, rows); !strings.Contains(plan, index) {
+			t.Errorf("the query does not use %s:\n%s", index, plan)
 		}
 	})
 }

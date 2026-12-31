@@ -98,6 +98,7 @@ func (s *SQLiteStore) migrations() []migration {
 		{version: 13, name: "row counts above 32 bits", apply: addRowCounts64SQLite},
 		{version: 14, name: "run turns", apply: addRunTurnsSQLite},
 		{version: 15, name: "previews of named outputs", apply: addPreviewOutputsSQLite},
+		{version: 16, name: "dependent pipelines index", apply: addDependentsIndex},
 	}
 }
 

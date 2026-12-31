@@ -2,6 +2,8 @@ package store
 
 import (
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,6 +85,46 @@ func testListPipelineDepsByOrg(t *testing.T, s Store) {
 			t.Errorf("leaked org-b pipeline %s", sum.ID)
 		}
 	}
+}
+
+func TestListDependentsByOrg(t *testing.T) {
+	recentRunsStores(t, func(t *testing.T, s Store, _ string) {
+		now := time.Now().UTC()
+		rule := []models.DependencyRule{{PipelineID: "dep-none", State: models.DepStateSucceeded, Mode: models.DepModeTrigger}}
+		for _, p := range []models.Pipeline{
+			{ID: "dep-none", OrgID: "dep-a"},
+			{ID: "dep-empty", OrgID: "dep-a", DependsOn: []string{}, DependencyRules: []models.DependencyRule{}},
+			{ID: "dep-legacy", OrgID: "dep-a", DependsOn: []string{"dep-none"}},
+			{ID: "dep-rule", OrgID: "dep-a", DependencyRules: rule},
+			{ID: "dep-other", OrgID: "dep-b", DependencyRules: rule},
+		} {
+			p.Name, p.CreatedAt, p.UpdatedAt = p.ID, now, now
+			if err := s.CreatePipeline(&p); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.DeletePipeline(p.ID) })
+		}
+		for org, want := range map[string][]string{
+			"dep-a": {"dep-legacy", "dep-rule"}, "dep-b": {"dep-other"}, "dep-c": nil, "": {"dep-legacy", "dep-other", "dep-rule"},
+		} {
+			got, err := s.ListDependentsByOrg(org)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, sum := range got {
+				if strings.HasPrefix(sum.ID, "dep-") {
+					ids = append(ids, sum.ID)
+				}
+				if len(sum.EffectiveDependencies()) != 1 {
+					t.Errorf("%s has the dependencies %v", sum.ID, sum.EffectiveDependencies())
+				}
+			}
+			if !slices.Equal(ids, want) {
+				t.Errorf("the dependents of %q are %v, want %v", org, ids, want)
+			}
+		}
+	})
 }
 
 func TestGetLatestRunsByPipelineIDs_BatchAndDistinct(t *testing.T) {
