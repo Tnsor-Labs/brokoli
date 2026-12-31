@@ -79,11 +79,11 @@ func (f *faultInjectingStore) UpdateNodeRunTx(tx *sql.Tx, nr *models.NodeRun) er
 	return f.SQLiteStore.UpdateNodeRunTx(tx, nr)
 }
 
-func (f *faultInjectingStore) SaveNodePreview(runID, nodeID string, preview store.NodePreview) error {
+func (f *faultInjectingStore) SaveNodePreviewTx(tx *sql.Tx, runID, nodeID string, preview store.NodePreview) error {
 	if f.failSaveNodePreview {
 		return errInjected
 	}
-	return f.SQLiteStore.SaveNodePreview(runID, nodeID, preview)
+	return f.SQLiteStore.SaveNodePreviewTx(tx, runID, nodeID, preview)
 }
 
 func (f *faultInjectingStore) AddToDLQ(pipelineID, runID, nodeID, nodeName, errMsg, payload string) error {
@@ -171,7 +171,7 @@ func TestAStepItsClaimAndItsEventAreStoredTogether(t *testing.T) {
 		attempt models.AttemptStatus // empty for none
 	}{
 		models.AttemptStarted:   {"", ""},
-		models.AttemptCompleted: {models.RunStatusRunning, models.AttemptStatusStarted},
+		models.AttemptCompleted: {models.RunStatusFailed, models.AttemptStatusFailed}, // which is stored after the success was not
 		models.AttemptFailed:    {models.RunStatusRunning, models.AttemptStatusStarted},
 	} {
 		t.Run(string(event), func(t *testing.T) {

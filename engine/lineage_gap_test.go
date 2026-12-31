@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -40,11 +41,11 @@ func (s *lineageFailingStore) SaveNodeProfile(runID, nodeID, profileJSON, schema
 	return s.Store.SaveNodeProfile(runID, nodeID, profileJSON, schemaJSON, driftJSON)
 }
 
-func (s *lineageFailingStore) SaveNodeProvenance(p *models.NodeProvenance) error {
+func (s *lineageFailingStore) SaveNodeProvenanceTx(tx *sql.Tx, p *models.NodeProvenance) error {
 	if s.provenanceErr != nil {
 		return s.provenanceErr
 	}
-	return s.Store.SaveNodeProvenance(p)
+	return s.Store.SaveNodeProvenanceTx(tx, p)
 }
 
 // runWithLineageStore runs a two-node pipeline so announce-once is

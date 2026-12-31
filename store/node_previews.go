@@ -81,6 +81,14 @@ func (s storedPreview) preview() (p NodePreview, err error) {
 // whether they are all there are and how many there are in full; a preview
 // with more rows than NodePreviewRowLimit is cut here in any case.
 func (s sqlStore) SaveNodePreview(runID, nodeID string, preview NodePreview) error {
+	return s.saveNodePreview(s.db, runID, nodeID, preview)
+}
+
+func (s sqlStore) SaveNodePreviewTx(tx *sql.Tx, runID, nodeID string, preview NodePreview) error {
+	return s.saveNodePreview(tx, runID, nodeID, preview)
+}
+
+func (s sqlStore) saveNodePreview(db execer, runID, nodeID string, preview NodePreview) error {
 	first, err := preview.stored()
 	if err != nil {
 		return err
@@ -99,12 +107,12 @@ func (s sqlStore) SaveNodePreview(runID, nodeID string, preview NodePreview) err
 	if first.TotalRows != nil {
 		total32, total64 = count32(*first.TotalRows), count64(*first.TotalRows)
 	}
-	_, err = s.exec(`INSERT INTO node_previews (run_id, node_id, columns, rows, truncated, total_rows, total_rows_64, output_name, more_outputs)
+	_, err = db.Exec(rewritePlaceholders(s.dialect, `INSERT INTO node_previews (run_id, node_id, columns, rows, truncated, total_rows, total_rows_64, output_name, more_outputs)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (run_id, node_id) DO UPDATE SET
 			columns = excluded.columns, rows = excluded.rows, truncated = excluded.truncated,
 			total_rows = excluded.total_rows, total_rows_64 = excluded.total_rows_64,
-			output_name = excluded.output_name, more_outputs = excluded.more_outputs`,
+			output_name = excluded.output_name, more_outputs = excluded.more_outputs`),
 		runID, nodeID, jsonText(first.Columns), jsonText(first.Rows), first.Truncated, total32, total64, first.Output, jsonText(moreJSON))
 	return wrapStoreErr("SaveNodePreview", nodeID, err)
 }

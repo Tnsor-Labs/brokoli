@@ -654,6 +654,7 @@ type NodePreview struct {
 // PreviewStore persists per-node data previews for the editor.
 type PreviewStore interface {
 	SaveNodePreview(runID, nodeID string, preview NodePreview) error
+	SaveNodePreviewTx(tx *sql.Tx, runID, nodeID string, preview NodePreview) error
 	GetNodePreview(runID, nodeID string) (NodePreview, error)
 }
 
@@ -834,6 +835,7 @@ type CountStore interface {
 	// would be a second path that has to be remembered, which is exactly
 	// how run_attribution's rows came to outlive their runs.
 	SaveNodeProvenance(p *models.NodeProvenance) error
+	SaveNodeProvenanceTx(tx *sql.Tx, p *models.NodeProvenance) error
 	GetRunProvenance(runID string) ([]models.NodeProvenance, error)
 
 	// CountRunsByStatus totals runs per status across the whole

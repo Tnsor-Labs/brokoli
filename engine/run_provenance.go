@@ -30,20 +30,17 @@ import (
 // Nothing is recorded for a dry run, which by definition did not consume
 // or produce anything.
 
-// recordNodeProvenance writes one node's execution record.
+// provenanceOf is the record of a node that succeeded, once outputs has its
+// output: one that returned rows in memory has a digest only after they are
+// spilled, and its consumer records that digest.
 //
-// Called after a successful execution, where the output is known. A
-// failed node is deliberately not recorded: its output either does not
-// exist or is the partial result of an attempt nothing downstream
-// consumed, and a record of it would be an attestation of bytes that
-// never became anybody's input. A dbt step is the exception, for the
-// relations that it built before it failed (runDBT): those are
-// in the database for anybody to read.
-func (r *Runner) recordNodeProvenance(node models.Node, outputs *nodeOutputs, edgeStates []edgeResolution, result nodeExecutionResult) {
-	if !r.recordsProvenance() {
-		return
-	}
-	record := &models.NodeProvenance{NodeID: node.ID, Inputs: r.inputFacts(node, outputs, edgeStates), Relations: result.relations}
+// A failed node is deliberately not recorded: its output either does not exist
+// or is the partial result of an attempt nothing downstream consumed, and a
+// record of it would be an attestation of bytes that never became anybody's
+// input. A dbt step is the exception, for the relations that it built before
+// it failed (runDBT): those are in the database for anybody to read.
+func (r *Runner) provenanceOf(node models.Node, outputs *nodeOutputs, edgeStates []edgeResolution, result nodeExecutionResult) *models.NodeProvenance {
+	record := &models.NodeProvenance{RunID: r.run.ID, RecordedAt: time.Now().UTC(), NodeID: node.ID, Inputs: r.inputFacts(node, outputs, edgeStates), Relations: result.relations}
 	if result.ports == nil {
 		record.Output = outputFact(result, outputs, node.ID)
 	}
@@ -53,7 +50,7 @@ func (r *Runner) recordNodeProvenance(node models.Node, outputs *nodeOutputs, ed
 			record.Outputs = append(record.Outputs, *fact)
 		}
 	}
-	r.saveProvenance(record)
+	return record
 }
 
 // outputFact describes what a node returned and outputs keeps under key.
@@ -68,25 +65,13 @@ func outputFact(result nodeExecutionResult, outputs *nodeOutputs, key string) *m
 	return datasetFact("", result.output, ref)
 }
 
-func (r *Runner) recordsProvenance() bool {
-	return !r.dryRun && r.run != nil && r.run.ID != ""
-}
-
-// saveProvenance stores a record of a node of this run.
+// saveProvenance stores a record of a node of this run that has not succeeded.
 func (r *Runner) saveProvenance(record *models.NodeProvenance) {
-	provStore, ok := r.store.(interface {
-		SaveNodeProvenance(*models.NodeProvenance) error
-	})
-	if !ok || !r.recordsProvenance() {
+	if r.dryRun {
 		return
 	}
 	record.RunID, record.RecordedAt = r.run.ID, time.Now().UTC()
-	if err := provStore.SaveNodeProvenance(record); err != nil {
-		// Was a log.Printf, which went to the process log and was never
-		// associated with the run -- unreachable from the run even with
-		// debug logging on.
-		r.noteLineageGap(lineageProvenance, record.NodeID, err)
-	}
+	r.noteLineageGap(lineageProvenance, record.NodeID, r.store.SaveNodeProvenance(record))
 }
 
 // inputFacts describes every upstream dataset this execution consumed.

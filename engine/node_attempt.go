@@ -22,6 +22,10 @@ import (
 // "timeout". A var so a test can shrink it.
 var defaultNodeTimeout = 30 * time.Minute
 
+// attemptRenewInterval is how often the claim on a running attempt is renewed.
+// A var so a test can shrink it.
+var attemptRenewInterval = store.DefaultRenewInterval
+
 // maxAttemptStopGrace caps how long a timed-out attempt is given to
 // stop before its node fails without a retry. The grace is the node's
 // own timeout, up to this.
@@ -100,6 +104,9 @@ type nodeAttempt struct {
 	// without that capability (Tnsor-Labs/brokoli#90 M3).
 	leases store.ExecutionAttemptStore
 	fence  int64
+	// stopRenewing ends the renewal of the claim, and waits for one that is
+	// under way: it must not come after the claim was given up.
+	stopRenewing func()
 	// span records nothing in a preview.
 	span trace.Span
 }
@@ -112,7 +119,7 @@ func (r *Runner) beginAttempt(node preparedNode, number int, readyAt time.Time) 
 	a := &nodeAttempt{
 		r: r, node: node, number: number,
 		key:  nodeAttemptIdempotencyKey(r.run.ID, node.ID, number),
-		span: trace.SpanFromContext(context.Background()),
+		span: trace.SpanFromContext(context.Background()), stopRenewing: func() {},
 		record: &models.NodeRun{
 			ID: common.NewID(), RunID: r.run.ID, NodeID: node.ID, Attempt: number,
 			Status: models.RunStatusRunning, StartedAt: &startedAt, ReadyAt: &readyAt,
@@ -221,11 +228,18 @@ func (r *Runner) startAttempt(leases store.ExecutionAttemptStore, nodeID, instan
 }
 
 // persistEnd stores how the attempt ended, in its record, in the run's
-// history and in its claim: a crash cannot leave one without the others.
-func (a *nodeAttempt) persistEnd(event models.RunEvent, to models.AttemptStatus) error {
+// history and in its claim, and what else belongs to its end: a crash cannot
+// leave one without the others.
+func (a *nodeAttempt) persistEnd(event models.RunEvent, to models.AttemptStatus, also ...func(*sql.Tx) error) error {
+	a.stopRenewing()
 	r, node := a.r, a.node
 	var refused error
 	if err := r.storeWithEvent(event, func(tx *sql.Tx) error {
+		for _, store := range also {
+			if err := store(tx); err != nil {
+				return err
+			}
+		}
 		if err := r.store.UpdateNodeRunTx(tx, a.record); err != nil {
 			return err
 		}
@@ -250,8 +264,19 @@ func (e *stillRunningError) Error() string {
 	return fmt.Sprintf("node timed out after %s and was still running %s later, so it was not retried: a retry alongside it could write twice", e.timeout, e.grace)
 }
 
-// execute runs the node's work and records how long it took.
+// execute runs the node's work and records how long it took. The claim is
+// renewed until the attempt has ended in the store: keeping a large output
+// takes time too.
 func (a *nodeAttempt) execute(in *nodeInputs, outputs *nodeOutputs, timeout time.Duration) (nodeExecutionResult, error) {
+	if a.leases != nil {
+		ctx, cancel := context.WithCancel(a.r.ctx)
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			a.r.renewAttemptLease(ctx, a.leases, a.node.ID, "", a.number, a.fence)
+		}()
+		a.stopRenewing = func() { cancel(); <-stopped }
+	}
 	result, err := a.runWithTimeout(in, outputs, timeout)
 	crashAt(crashPointAfterNodeExecutionBeforePersist, a.node.ID)
 	a.record.DurationMs = time.Since(*a.record.StartedAt).Milliseconds()
@@ -266,13 +291,6 @@ func (a *nodeAttempt) execute(in *nodeInputs, outputs *nodeOutputs, timeout time
 // context.
 func (a *nodeAttempt) runWithTimeout(in *nodeInputs, outputs *nodeOutputs, timeout time.Duration) (nodeExecutionResult, error) {
 	r := a.r
-	leaseCtx, release := context.WithCancel(r.ctx)
-	defer release()
-	if a.leases != nil {
-		// Also while the attempt waits for a connection slot.
-		go r.renewAttemptLease(leaseCtx, a.leases, a.node.ID, "", a.number, a.fence)
-	}
-
 	// The wait for a slot (#398) is not the node running, so the timeout
 	// starts after it.
 	freeSlots, err := r.acquireConnectionSlots(r.ctx, a.node)
@@ -282,7 +300,7 @@ func (a *nodeAttempt) runWithTimeout(in *nodeInputs, outputs *nodeOutputs, timeo
 		}
 		return nodeExecutionResult{}, err
 	}
-	ctx, stop := context.WithTimeout(leaseCtx, timeout)
+	ctx, stop := context.WithTimeout(r.ctx, timeout)
 	defer stop()
 
 	type outcome struct {
@@ -402,31 +420,29 @@ func (a *nodeAttempt) routes() bool {
 		models.IRVersionAtLeast(a.r.pipe.IRVersion, models.ConditionalEdgesIRVersion)
 }
 
-// succeed records a finished attempt and hands on its output. An error means
-// that this could not be done, and ends the node.
-func (a *nodeAttempt) succeed(result nodeExecutionResult, in *nodeInputs, outputs *nodeOutputs) (err error) {
+// succeed hands on the output of a finished attempt and records it. The output
+// comes first: a crash must not leave a node that is done and whose output is
+// not there. An error means that this could not be done, and ends the node.
+func (a *nodeAttempt) succeed(result nodeExecutionResult, in *nodeInputs, outputs *nodeOutputs) error {
 	r, node := a.r, a.node
-	defer func() { a.endSpan(err) }()
-
 	r.saveNodeProfile(node.ID, result)
 	a.countRows(result, in)
-	a.record.Status = models.RunStatusSuccess
-	if !r.dryRun {
-		if err := a.persistSuccess(result.condition); err != nil {
-			return err
+	shown, err := a.keepOutput(result, in, outputs)
+	if err != nil {
+		return errors.Join(err, a.fail(err))
+	}
+	if r.dryRun {
+		if shown != nil {
+			a.show(*shown)
 		}
+	} else if err := a.persistSuccess(result.condition, shown, r.provenanceOf(node.Node, outputs, in.edges, result)); err != nil {
+		return errors.Join(err, a.fail(err))
 	}
 	crashAt(crashPointAfterNodeCompletionPersist, node.ID)
+	a.endSpan(nil)
 	if a.number > 0 {
 		a.log(models.LogLevelInfo, nil, "Succeeded after %d retries", a.number)
 	}
-	if err := a.keepOutput(result, in, outputs); err != nil {
-		return err
-	}
-	// After the output is stored in every form: a node that returned rows in
-	// memory has a digest only once they are spilled, and its consumer
-	// records that digest.
-	r.recordNodeProvenance(node.Node, outputs, in.edges, result)
 	a.announceSuccess(result)
 	return nil
 }
@@ -454,23 +470,50 @@ func (a *nodeAttempt) countRows(result nodeExecutionResult, in *nodeInputs) {
 	}
 }
 
-// persistSuccess stores the success. A node whose success is not stored is
-// not done.
-func (a *nodeAttempt) persistSuccess(decision *bool) error {
-	node := a.node
-	if err := a.persistEnd(a.event(models.AttemptCompleted, models.RunEventPayload{
-		Status:          models.RunStatusSuccess,
-		RowCount:        a.record.RowCount,
-		DurationMs:      a.record.DurationMs,
-		RowsPerSec:      a.record.RowsPerSec,
-		ConditionResult: decision,
-	}), models.AttemptStatusCompleted); err != nil {
-		if a.routes() {
-			return fmt.Errorf("persist successful condition %s with routing decision: %w", node.Name, err)
+// persistSuccess stores the success with the preview and the provenance of what
+// the node made. A node whose success is not stored is not done.
+func (a *nodeAttempt) persistSuccess(decision *bool, shown *store.NodePreview, provenance *models.NodeProvenance) error {
+	r, node := a.r, a.node
+	a.record.Status = models.RunStatusSuccess
+	var gap error
+	save := func(tx *sql.Tx) error {
+		if gap == nil {
+			if gap = r.store.SaveNodeProvenanceTx(tx, provenance); gap != nil {
+				return gap
+			}
 		}
+		if shown != nil {
+			if err := r.store.SaveNodePreviewTx(tx, r.run.ID, node.ID, *shown); err != nil {
+				return a.previewError(err)
+			}
+		}
+		return nil
+	}
+	end := func() error {
+		return a.persistEnd(a.event(models.AttemptCompleted, models.RunEventPayload{
+			Status:          models.RunStatusSuccess,
+			RowCount:        a.record.RowCount,
+			DurationMs:      a.record.DurationMs,
+			RowsPerSec:      a.record.RowsPerSec,
+			ConditionResult: decision,
+		}), models.AttemptStatusCompleted, save)
+	}
+	err := end()
+	if gap != nil {
+		// Lineage does not decide whether a node is done, but a failed
+		// statement undoes its transaction, so this is one without it.
+		if err = end(); err == nil {
+			r.noteLineageGap(lineageProvenance, node.ID, gap)
+		}
+	}
+	switch {
+	case err == nil:
+		return nil
+	case a.routes():
+		return fmt.Errorf("persist successful condition %s with routing decision: %w", node.Name, err)
+	default:
 		return fmt.Errorf("persist successful node attempt for %s (attempt %d): %w", node.Name, a.number, err)
 	}
-	return nil
 }
 
 // announceSuccess tells the log, the page and the metrics.
@@ -511,6 +554,7 @@ func (a *nodeAttempt) announceSuccess(result nodeExecutionResult) {
 // fail. The lease is dropped, so whoever wakes the run can claim the attempt
 // without waiting for it to expire.
 func (a *nodeAttempt) park(signal *WaitParkError) error {
+	a.stopRenewing()
 	r := a.r
 	a.record.Status = models.RunStatusWaiting
 	if err := r.store.UpdateNodeRun(a.record); err != nil {
