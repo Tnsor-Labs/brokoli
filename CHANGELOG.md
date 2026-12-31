@@ -18,6 +18,16 @@ reconstruct from git archaeology.
   `health`, `last_run`) and sorts (`sort`). With 5,000 pipelines and a million runs on PostgreSQL a page is 12 KB in about 0.13 seconds,
   where the whole summary is 2.3 MB in 0.8. Without `page` the answer is what it was. _hc12r_
 
+### Changed
+
+- **The pipeline list, Home and the search load only what they show.** Each read all pipelines with their run counts, and Home did so again
+  every few seconds on every page while runs came and went. With 3,000 pipelines the answer is 11 KB now. Home lists the newest 25
+  pipelines whose latest run failed, and says how many there are. _hc12r_
+
+### Fixed
+
+- **`/` on the pipeline list goes to its search field.** After coming from another page it opened the search of the whole application too. _hc12r_
+
 ## [0.38.0] - 2026-12-31
 
 ### Changed

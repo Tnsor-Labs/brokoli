@@ -50,6 +50,8 @@ import type {
   PipelineCreate,
   PipelineGrid,
   PipelineSummary,
+  PipelineSummaryPage,
+  PipelineSummaryQuery,
   PipelineTemplate,
   PipelineVersion,
   Plugin,
@@ -181,6 +183,12 @@ export const pipelineApi = {
     request<PipelineSummary[] | null>(`/pipelines/summary?days=${summaryDays}`).then(
       (d) => d ?? [],
     ),
+  /** One page of the summary, searched and sorted by the server. */
+  summaryPage: (query: PipelineSummaryQuery, signal?: AbortSignal) =>
+    request<PipelineSummaryPage>('/pipelines/summary', {
+      query: { days: summaryDays, ...query },
+      signal,
+    }),
   list: () => request<Pipeline[] | { items: Pipeline[] }>('/pipelines').then(items),
   get: (id: string) => request<Pipeline>(`/pipelines/${enc(id)}`),
   create: (body: PipelineCreate) => request<Pipeline>('/pipelines', { json: body }),

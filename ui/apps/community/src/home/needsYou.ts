@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { pipelineApi, type PipelineSummary, type WorkspaceChange } from '@brokoli/api'
+import { pipelineApi, type PipelineSummaryQuery, type WorkspaceChange } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { keys, useThrottledActivity } from '@brokoli/pipelines'
 
@@ -10,13 +10,12 @@ import { keys, useThrottledActivity } from '@brokoli/pipelines'
  * the same queries, so the number by Home is what Home shows.
  */
 
-const FAILED = new Set(['failed', 'error', 'timeout'])
-
-/** Pipelines whose latest run failed, newest failure first. */
-export function failedPipelines(summary: PipelineSummary[]): PipelineSummary[] {
-  return summary
-    .filter((p) => FAILED.has(p.last_run_status))
-    .sort((a, b) => (b.last_run_at ?? '').localeCompare(a.last_run_at ?? ''))
+/** The pipelines whose latest run failed, newest failure first. More than a screen of them is a list to look through on Pipelines. */
+const failing: PipelineSummaryQuery = {
+  page: 1,
+  page_size: 25,
+  last_run: 'failing',
+  sort: 'last_run',
 }
 
 /** Open changes, the ones that can still be applied first. */
@@ -36,8 +35,8 @@ export function useNeedsYou() {
   const session = useSession()
   const enabled = session.status === 'authenticated'
   const summary = useQuery({
-    queryKey: keys.summary,
-    queryFn: pipelineApi.summary,
+    queryKey: keys.summaryPage(failing),
+    queryFn: ({ signal }) => pipelineApi.summaryPage(failing, signal),
     enabled,
     refetchInterval: 60_000,
   })
@@ -49,14 +48,16 @@ export function useNeedsYou() {
     retry: false,
   })
   return useMemo(() => {
-    const failed = failedPipelines(summary.data ?? [])
+    const failed = summary.data?.items ?? []
+    const failedTotal = summary.data?.total ?? 0
     const review = changesToReview(changes.data ?? [])
     return {
       failed,
+      failedTotal,
       changes: review,
       ready: !summary.isPending && !changes.isPending,
       errors: [summary.isError && 'runs', changes.isError && 'changes'].filter(Boolean) as string[],
-      total: failed.length + review.length,
+      total: failedTotal + review.length,
     }
   }, [
     summary.data,

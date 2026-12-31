@@ -1,5 +1,9 @@
+import type { PipelineSummaryQuery } from '@brokoli/api'
+
 export const keys = {
+  /** Also the start of every page's key, so what makes this stale makes them stale. */
   summary: ['pipelines', 'summary'] as const,
+  summaryPage: (query: PipelineSummaryQuery) => ['pipelines', 'summary', query] as const,
   scheduler: ['scheduler', 'status'] as const,
   templates: ['templates'] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
