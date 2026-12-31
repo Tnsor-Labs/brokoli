@@ -441,6 +441,56 @@ if rows[0]["id"] in (2, "2") and not os.path.exists(%[1]q):
 	}
 }
 
+// The item whose called run failed calls again when the group is tried again,
+// in whichever process that is, and the other items keep what they have.
+func TestARetryOfAGroupCallsAgainForTheItemThatFailed(t *testing.T) {
+	for _, policy := range []string{"continue", "fail"} {
+		t.Run(policy, func(t *testing.T) {
+			g := newParkedGroup(t)
+			// One at a time, so the second run that starts is that of item 2.
+			call := g.child("child", fmt.Sprintf(`
+with open(%[1]q, "a") as f: f.write("x")
+if len(open(%[1]q).read()) == 2: raise SystemExit("not this time")
+output_data = {"columns": [], "rows": []}
+`, filepath.Join(g.dir, "count")))
+			group := g.group("grp", "items", map[string]any{"on_item_failure": policy, "max_parallel": float64(1)}, call)
+			group.Config["max_retries"], group.Config["retry_delay"] = float64(1), float64(1)
+			g.create("p", "id\n1\n2\n3\n", group)
+			run := g.run("p")
+			if run.Status != models.RunStatusSuccess {
+				t.Fatalf("run %s: %s", run.Status, run.Error)
+			}
+			if rows := g.out("p"); len(rows) != 3 {
+				t.Errorf("rows %q", rows)
+			}
+			if ids, err := g.st.ChildRunIDs(run.ID); err != nil || len(ids) != 4 {
+				t.Errorf("%d runs were started, %v, want 4", len(ids), err)
+			}
+		})
+	}
+}
+
+// What fails is the node after the call, so the called run is not repeated.
+func TestARetryOfAGroupKeepsACalledRunThatSucceeded(t *testing.T) {
+	g := newParkedGroup(t)
+	call := g.child("child", `output_data = {"columns": [], "rows": []}`)
+	group := g.group("grp", "items", map[string]any{"on_item_failure": "continue", "max_parallel": float64(1)}, call)
+	group.Config["max_retries"], group.Config["retry_delay"] = float64(1), float64(1)
+	group.Nodes[2].Config["script"] = fmt.Sprintf(`
+with open(%[1]q, "a") as f: f.write("x")
+if len(open(%[1]q).read()) == 1: raise SystemExit("not this time")
+output_data = {"columns": ["id"], "rows": [{"id": 1}]}
+`, filepath.Join(g.dir, "count"))
+	g.create("p", "id\n1\n2\n", group)
+	run := g.run("p")
+	if run.Status != models.RunStatusSuccess {
+		t.Fatalf("run %s: %s", run.Status, run.Error)
+	}
+	if ids, err := g.st.ChildRunIDs(run.ID); err != nil || len(ids) != 2 {
+		t.Errorf("%d runs were started, %v, want 2", len(ids), err)
+	}
+}
+
 // The wait of an item is over by the time its group is tried again.
 func TestAnItemGoesOnInTheRetryOfItsGroup(t *testing.T) {
 	g := newParkedGroup(t)

@@ -182,6 +182,7 @@ type Runner struct {
 	// waitInPlace: see Engine.WaitInPlace. waitingSince: see waitDeadline.
 	waitInPlace  bool
 	waitingSince sync.Map // item scope and node ID -> time.Time
+	failedCalls  sync.Map // the child runs that a `call` has failed with
 
 	// What a woken run goes on with: the attempts that parked, by node, and
 	// the items of its mapped nodes (group_park.go). parkedItems has the

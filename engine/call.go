@@ -126,7 +126,7 @@ func callNodeErrors(node models.Node) []string {
 
 // runCall is the call node's handler. On first execution it starts the child
 // and parks; woken once the child is terminal, it emits the child's result
-// (or fails if the child did not succeed).
+// (or fails if the child did not succeed, and a retry starts another child).
 func (r *Runner) runCall(ctx context.Context, node models.Node) (*common.DataSet, error) {
 	cfg, err := parseCallConfig(node)
 	if err != nil {
@@ -138,9 +138,8 @@ func (r *Runner) runCall(ctx context.Context, node models.Node) (*common.DataSet
 	if err != nil {
 		return nil, err
 	}
-
 	if child == nil {
-		// First execution: start the child and park on it.
+		// The first execution, or a retry: start the child and park on it.
 		if r.callStarter == nil {
 			return nil, fmt.Errorf("call node %q: this process cannot start child runs", node.Name)
 		}
@@ -155,6 +154,7 @@ func (r *Runner) runCall(ctx context.Context, node models.Node) (*common.DataSet
 			return nil, fmt.Errorf("call node %q: %w", node.Name, err)
 		}
 		r.log(node.ID, models.LogLevelInfo, "Started child run %s of pipeline %q; waiting for it to finish", childID, cfg.PipelineID)
+		r.waitingSince.Store(callerID(ctx, node), time.Now().UTC()) // the time limit is that of one child
 		return nil, r.parkOnChild(ctx, node, childID)
 	}
 
@@ -165,13 +165,17 @@ func (r *Runner) runCall(ctx context.Context, node models.Node) (*common.DataSet
 		return nil, r.parkOnChild(ctx, node, child.ID)
 	}
 	if child.Status != models.RunStatusSuccess {
+		r.failedCalls.Store(child.ID, struct{}{})
 		return nil, fmt.Errorf("call node %q: child run %s finished %s", node.Name, child.ID, child.Status)
 	}
 	r.log(node.ID, models.LogLevelInfo, "Child run %s succeeded", child.ID)
 	return callResultDataset(child, cfg.PipelineID), nil
 }
 
-// calledRun is the run that a call node has started, or nil.
+// calledRun is the run that a call node has started and still has to answer
+// for, or nil. A run that is under way or has succeeded is never started again.
+// One that failed counts for the attempt that waited for it, and the next
+// attempt starts another.
 func (r *Runner) calledRun(ctx context.Context, node models.Node) (*models.Run, error) {
 	runs, ok := r.store.(store.ChildRunStore)
 	if !ok {
@@ -180,6 +184,19 @@ func (r *Runner) calledRun(ctx context.Context, node models.Node) (*models.Run, 
 	child, err := runs.ChildRun(r.run.ID, callerID(ctx, node))
 	if err != nil {
 		return nil, fmt.Errorf("call node %q: finding the child run: %w", node.Name, err)
+	}
+	if child == nil || child.Status == models.RunStatusSuccess || !isTerminalRunStatus(child.Status) {
+		return child, nil
+	}
+	_, failedHere := r.failedCalls.Load(child.ID)
+	waited := true
+	if scope := itemScope(ctx); scope != "" {
+		// An item of a group may have failed before the run was woken, and be
+		// tried again after that. It has no progress to go on from then.
+		_, waited = r.itemProgress.Load(scope)
+	}
+	if failedHere || !waited {
+		return nil, nil
 	}
 	return child, nil
 }

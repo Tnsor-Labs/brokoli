@@ -2,6 +2,8 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -178,6 +180,61 @@ func TestCallNodeFailsWhenChildFails(t *testing.T) {
 	if got.Status != models.RunStatusFailed {
 		t.Fatalf("parent status = %s, want failed (its child failed)", got.Status)
 	}
+}
+
+// Each attempt at a call runs the pipeline again, and has the whole time limit
+// for it.
+func TestARetryOfACallStartsAnotherRun(t *testing.T) {
+	for name, tc := range map[string]struct {
+		succeeds int // the child run that does
+		children int
+		want     models.RunStatus
+	}{
+		"the third run succeeds": {3, 3, models.RunStatusSuccess},
+		"none of them does":      {9, 3, models.RunStatusFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newParkedGroup(t)
+			call := g.child("child", failsUntil(filepath.Join(g.dir, "count"), tc.succeeds))
+			call.ID, call.Name = "call", "Call"
+			call.Config["max_retries"], call.Config["retry_delay"] = float64(2), float64(1)
+			now := time.Now().UTC()
+			if err := g.st.CreatePipeline(&models.Pipeline{ID: "p", Name: "p", Enabled: true, CreatedAt: now, UpdatedAt: now, Nodes: []models.Node{call}}); err != nil {
+				t.Fatal(err)
+			}
+			run := g.run("p")
+			if run.Status != tc.want {
+				t.Errorf("the run ended %s: %s", run.Status, run.Error)
+			}
+			children, err := g.st.ChildRunIDs(run.ID)
+			if err != nil || len(children) != tc.children {
+				t.Errorf("%d runs were started, %v, want %d", len(children), err, tc.children)
+			}
+		})
+	}
+}
+
+func TestARetriedCallHasItsWholeTimeLimit(t *testing.T) {
+	g := newParkedGroup(t)
+	call := g.child("child", "output_data = {}")
+	call.ID, call.Name = "call", "Call"
+	r := g.eng.newRunRunner(&models.Pipeline{ID: "p"})
+	r.run = &models.Run{ID: "run"}
+	r.waitingSince.Store("call", time.Now().Add(-2*callTimeoutDefault)) // the first attempt began long ago
+	_, err := r.runCall(t.Context(), call)
+	if parked, ok := errors.AsType[*WaitParkError](err); !ok || time.Until(parked.Deadline) < callTimeoutDefault-time.Minute {
+		t.Errorf("runCall returned %v, want it to wait for the new run", err)
+	}
+}
+
+// failsUntil is a script that counts its runs in the file at path, and fails
+// before the given one.
+func failsUntil(path string, run int) string {
+	return fmt.Sprintf(`
+with open(%[1]q, "a") as f: f.write("x")
+if len(open(%[1]q).read()) < %[2]d: raise SystemExit("not yet")
+output_data = {"columns": [], "rows": []}
+`, path, run)
 }
 
 func TestCancellingParentCancelsChild(t *testing.T) {
