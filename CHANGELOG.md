@@ -86,6 +86,9 @@ reconstruct from git archaeology.
   not, so `n: int` with the default `"x"` gave the task a text. Saving a pipeline now refuses it, and a declaration that cannot be read
   too, which failed at the first run. `null` stays allowed for each type. Pipelines that are stored already run as before.
   An `int64` of more than 64 bits is refused as well, wherever one is checked. _hc12r_
+- **A retry of a call runs the pipeline again.** With `max_retries` on a `call` step, each retry found the run that had failed and
+  failed with it at once. It starts another one now, with the whole time limit. In a mapped group with retries only the items
+  whose run failed call again. _hc12r_
 - **No warning for every run that waits.** With a shared queue, each server logged `pending-run redispatch enqueue failed` once a minute
   for every run that had waited for more than two minutes. The run was in the queue, and nothing was wrong with it. _hc12r_
 - **A task after a step that found no rows.** It was called without its input, so a Python task ended the run with `missing 1 required
