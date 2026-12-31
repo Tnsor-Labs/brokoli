@@ -51,6 +51,18 @@ func BenchmarkEvict(b *testing.B) {
 	}
 }
 
+// Most of the time there is nothing to remove, and the state is locked while it
+// is looked for.
+func BenchmarkEvictNothing(b *testing.B) {
+	srv := busyServer(2000)
+	b.ReportAllocs()
+	for b.Loop() {
+		if n := srv.State.EvictCompleted(24 * time.Hour); n != 0 {
+			b.Fatal(n)
+		}
+	}
+}
+
 func BenchmarkStateMemory(b *testing.B) {
 	var before, after runtime.MemStats
 	for b.Loop() {
