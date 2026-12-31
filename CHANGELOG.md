@@ -58,6 +58,11 @@ reconstruct from git archaeology.
   plugin step of the kind `action`, such as a Flink job, need no edge any more, like `migrate` and `call` before them. They were
   refused as disconnected. Any other step without an edge still is. _hc12r_
 
+### Security
+
+- The web interface uses `react-router` 7.18.8. The version before has three published advisories. They are about rendering pages on
+  a server, which Brokoli does not do. _hc12r_
+
 ### Removed
 
 - `docs/schema/worker-capabilities-v1.json` and `taskruntime.Match`, which nothing used. What a worker can do is a list of tags, and
