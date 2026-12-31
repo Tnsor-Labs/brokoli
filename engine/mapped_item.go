@@ -105,45 +105,22 @@ func (r *Runner) openItem(item mappedItem, timeoutSec int) (*itemRecord, error) 
 }
 
 func (rec *itemRecord) claim(lease time.Duration) error {
-	item, runID, holder := rec.item, rec.r.run.ID, rec.r.instanceID
-	attempt := item.executionAttempt(runID, models.AttemptStatusQueued)
-	refused := fmt.Errorf("claim execution attempt for expansion instance %d: already claimed or terminal", item.index)
-
+	item := rec.item
 	if rec.both != nil {
-		fencing, claimed, err := rec.both.StartInstanceAttempt(rec.instance, attempt, holder, lease)
+		fencing, claimed, err := rec.both.StartInstanceAttempt(rec.instance, item.executionAttempt(rec.r.run.ID, models.AttemptStatusQueued), rec.r.instanceID, lease)
 		if err != nil {
 			return fmt.Errorf("start expansion instance %d: %w", item.index, err)
 		}
 		if !claimed {
-			return refused
+			return fmt.Errorf("claim execution attempt for expansion instance %d: already claimed or terminal", item.index)
 		}
 		rec.fencing = fencing
 		return nil
 	}
-
 	if rec.instances != nil {
 		if err := rec.instances.CreateExpansionInstance(rec.instance); err != nil {
 			return fmt.Errorf("persist expansion instance %d: %w", item.index, err)
 		}
-	}
-	if rec.attempts == nil {
-		return nil
-	}
-	if err := rec.r.store.WithTx(func(tx *sql.Tx) error {
-		return rec.attempts.CreateExecutionAttemptTx(tx, attempt)
-	}); err != nil {
-		return fmt.Errorf("persist execution attempt for expansion instance %d: %w", item.index, err)
-	}
-	fencing, claimed, err := rec.attempts.ClaimAttempt(runID, item.node.ID, item.key, item.attempt, holder, lease)
-	if err != nil {
-		return fmt.Errorf("claim execution attempt for expansion instance %d: %w", item.index, err)
-	}
-	if !claimed {
-		return refused
-	}
-	rec.fencing = fencing
-	if err := rec.attempts.AckAttempt(runID, item.node.ID, item.key, item.attempt, holder, fencing); err != nil {
-		return fmt.Errorf("ack execution attempt for expansion instance %d: %w", item.index, err)
 	}
 	return nil
 }
@@ -167,27 +144,19 @@ func (rec *itemRecord) park() error {
 // settle records how the item ended. The item has run, so a store that fails
 // here changes nothing about its result.
 func (rec *itemRecord) settle(rows int, failure error) {
-	item, runID := rec.item, rec.r.run.ID
+	item := rec.item
 	rec.instance.Status, rec.instance.RowCount = models.RunStatusSuccess, rows
 	if failure != nil {
 		rec.instance.Status, rec.instance.Error = models.RunStatusFailed, failure.Error()
 	}
 	var instanceErr, attemptErr error
-	if rec.both != nil {
+	switch {
+	case rec.both != nil:
+		// The server that takes a worker's result has done this already for a
+		// remote item. Once more does nothing.
 		instanceErr, attemptErr = rec.both.SettleInstanceAttempt(rec.instance, item.key, rec.fencing)
-	} else {
-		if rec.instances != nil {
-			instanceErr = rec.instances.UpdateExpansionInstance(rec.instance)
-		}
-		switch {
-		case rec.attempts == nil:
-		case failure != nil:
-			attemptErr = rec.attempts.FailAttempt(runID, item.node.ID, item.key, item.attempt, rec.fencing, failure.Error())
-		default:
-			// The server that takes a worker's result has done this already for
-			// a remote item. Once more does nothing.
-			attemptErr = rec.attempts.CompleteAttempt(runID, item.node.ID, item.key, item.attempt, rec.fencing)
-		}
+	case rec.instances != nil:
+		instanceErr = rec.instances.UpdateExpansionInstance(rec.instance)
 	}
 	if instanceErr != nil {
 		rec.r.log(item.node.ID, models.LogLevelWarning, "failed to persist the outcome of expansion instance %d: %v", item.index, instanceErr)

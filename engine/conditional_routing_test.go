@@ -562,7 +562,7 @@ func TestConditionSuccessAndDecisionRollbackTogether(t *testing.T) {
 	if err := real.CreatePipeline(pipeline); err != nil {
 		t.Fatal(err)
 	}
-	fault := &faultInjectingStore{SQLiteStore: real, failAppendEventType: models.AttemptCompleted}
+	fault := &faultInjectingStore{SQLiteStore: real, failAppendEventType: models.AttemptCompleted, failAppendEventNode: "check"}
 	runner := NewRunner(fault, nil, pipeline, nil, nil, []extensions.NodeExecutor{newRoutingTestExecutor()}, nil, "", nil)
 	run, err := runner.Execute()
 	if err == nil || !strings.Contains(err.Error(), "with routing decision") {

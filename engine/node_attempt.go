@@ -159,71 +159,86 @@ func (r *Runner) beginAttempt(node preparedNode, number int, readyAt time.Time) 
 	default:
 		a.log(models.LogLevelInfo, nil, "Retry attempt %d for node: %s", number, node.Name)
 	}
-
-	if a.leases != nil {
-		// Checked against the fence, like the claim: when it fails, someone
-		// else holds the lease, and running anyway would run it twice.
-		if err := a.leases.AckAttempt(r.run.ID, node.ID, "", number, r.instanceID, a.fence); err != nil {
-			err = fmt.Errorf("ack execution attempt for %s (attempt %d): %w", node.Name, number, err)
-			a.endSpan(err)
-			return nil, err
-		}
-	}
 	return a, nil
 }
 
-// persistStart stores the attempt as running and claims it. The record and
-// the claim are created in one transaction, like a run and its place in the
-// queue.
+// persistStart stores the attempt as running, claims it and notes it in the
+// run's history: all of it or nothing.
 //
 // The lease is short and is renewed while the attempt runs (execute). A
 // process that died stops renewing it, so recovery can take the attempt over
 // within seconds, whatever the node's own timeout is.
 func (a *nodeAttempt) persistStart(woken bool) error {
 	r, node := a.r, a.node
-	leases, ok := r.store.(store.ExecutionAttemptStore)
-	if !ok {
-		store := r.store.CreateNodeRun
-		if woken {
-			store = r.store.UpdateNodeRun
-		}
-		if err := store(a.record); err != nil {
-			return fmt.Errorf("persist node attempt for %s (attempt %d): %w", node.Name, a.number, err)
-		}
-	} else {
-		if err := r.store.WithTx(func(tx *sql.Tx) error {
-			store := r.store.CreateNodeRunTx
-			if woken {
-				store = r.store.UpdateNodeRunTx
-			}
-			if err := store(tx, a.record); err != nil {
-				return err
-			}
-			return leases.CreateExecutionAttemptTx(tx, &models.ExecutionAttempt{
-				RunID: r.run.ID, NodeID: node.ID, Attempt: a.number,
-				Status: models.AttemptStatusQueued, IdempotencyKey: a.key,
-			})
-		}); err != nil {
-			return fmt.Errorf("persist node attempt for %s (attempt %d): %w", node.Name, a.number, err)
-		}
-		fence, claimed, err := leases.ClaimAttempt(r.run.ID, node.ID, "", a.number, r.instanceID, store.DefaultLeaseDuration)
-		if err != nil {
-			return fmt.Errorf("claim execution attempt for %s (attempt %d): %w", node.Name, a.number, err)
-		}
-		if !claimed {
-			// It was created a moment ago, so nobody else can have it.
-			return fmt.Errorf("claim execution attempt for %s (attempt %d): already claimed or terminal", node.Name, a.number)
-		}
-		a.leases, a.fence = leases, fence
-	}
-	r.appendEvent(a.event(models.AttemptStarted, models.RunEventPayload{
+	leases, _ := r.store.(store.ExecutionAttemptStore)
+	var fence int64
+	if err := r.storeWithEvent(a.event(models.AttemptStarted, models.RunEventPayload{
 		Status:    models.RunStatusRunning,
 		StartedAt: a.record.StartedAt,
 		ReadyAt:   a.record.ReadyAt,
 		QueueMs:   a.record.QueueMs,
 		TraceID:   a.record.TraceID,
 		SpanID:    a.record.SpanID,
-	}))
+	}), func(tx *sql.Tx) error {
+		save := r.store.CreateNodeRunTx
+		if woken {
+			save = r.store.UpdateNodeRunTx
+		}
+		if err := save(tx, a.record); err != nil || leases == nil {
+			return err
+		}
+		var err error
+		fence, err = r.startAttemptTx(tx, leases, &models.ExecutionAttempt{RunID: r.run.ID, NodeID: node.ID, Attempt: a.number, IdempotencyKey: a.key})
+		return err
+	}); err != nil {
+		return fmt.Errorf("persist node attempt for %s (attempt %d): %w", node.Name, a.number, err)
+	}
+	a.leases, a.fence = leases, fence
+	return nil
+}
+
+// startAttemptTx claims an attempt for this runner and returns the generation
+// it is held under.
+func (r *Runner) startAttemptTx(tx *sql.Tx, leases store.ExecutionAttemptStore, attempt *models.ExecutionAttempt) (int64, error) {
+	fence, claimed, err := leases.StartAttemptTx(tx, attempt, r.instanceID, store.DefaultLeaseDuration)
+	if err == nil && !claimed {
+		err = errors.New("the attempt has ended or somebody else runs it")
+	}
+	return fence, err
+}
+
+// startAttempt starts the attempt of one part of a node: a page, a partition.
+func (r *Runner) startAttempt(leases store.ExecutionAttemptStore, nodeID, instanceKey string, number int) (fence int64, err error) {
+	err = r.store.WithTx(func(tx *sql.Tx) error {
+		var err error
+		fence, err = r.startAttemptTx(tx, leases, &models.ExecutionAttempt{
+			RunID: r.run.ID, NodeID: nodeID, InstanceKey: instanceKey, Attempt: number,
+			IdempotencyKey: fmt.Sprintf("%s:%s:%s:%d", r.run.ID, nodeID, instanceKey, number),
+		})
+		return err
+	})
+	return fence, err
+}
+
+// persistEnd stores how the attempt ended, in its record, in the run's
+// history and in its claim: a crash cannot leave one without the others.
+func (a *nodeAttempt) persistEnd(event models.RunEvent, to models.AttemptStatus) error {
+	r, node := a.r, a.node
+	var refused error
+	if err := r.storeWithEvent(event, func(tx *sql.Tx) error {
+		if err := r.store.UpdateNodeRunTx(tx, a.record); err != nil {
+			return err
+		}
+		if a.leases != nil {
+			refused = a.leases.SettleAttemptTx(tx, r.run.ID, node.ID, "", a.number, a.fence, to, a.record.Error)
+		}
+		return nil
+	}); err != nil {
+		return errors.Join(err, refused) // a failed statement fails the ones after it
+	}
+	if refused != nil { // the record above is what counts
+		r.log(node.ID, models.LogLevelWarning, "Failed to settle execution attempt %d as %s (harmless, the node's result is stored): %v", a.number, to, refused)
+	}
 	return nil
 }
 
@@ -442,39 +457,18 @@ func (a *nodeAttempt) countRows(result nodeExecutionResult, in *nodeInputs) {
 // persistSuccess stores the success. A node whose success is not stored is
 // not done.
 func (a *nodeAttempt) persistSuccess(decision *bool) error {
-	r, node := a.r, a.node
-	completed := a.event(models.AttemptCompleted, models.RunEventPayload{
+	node := a.node
+	if err := a.persistEnd(a.event(models.AttemptCompleted, models.RunEventPayload{
 		Status:          models.RunStatusSuccess,
 		RowCount:        a.record.RowCount,
 		DurationMs:      a.record.DurationMs,
 		RowsPerSec:      a.record.RowsPerSec,
 		ConditionResult: decision,
-	})
-	if a.routes() {
-		// The decision is only in the event, so it is stored with the
-		// success or not at all.
-		if err := r.store.WithTx(func(tx *sql.Tx) error {
-			if err := r.store.UpdateNodeRunTx(tx, a.record); err != nil {
-				return err
-			}
-			return r.store.AppendEventTx(tx, &completed)
-		}); err != nil {
+	}), models.AttemptStatusCompleted); err != nil {
+		if a.routes() {
 			return fmt.Errorf("persist successful condition %s with routing decision: %w", node.Name, err)
 		}
-		r.metrics.incrEventsAppended()
-	} else {
-		if err := r.store.UpdateNodeRun(a.record); err != nil {
-			return fmt.Errorf("persist successful node attempt for %s (attempt %d): %w", node.Name, a.number, err)
-		}
-		r.appendEvent(completed)
-	}
-	if a.leases != nil {
-		// Before crashPointAfterNodeCompletionPersist: a crash there must
-		// not leave a live lease on a finished attempt, which recovery would
-		// wait for. The record above is what counts, so this may fail.
-		if err := a.leases.CompleteAttempt(r.run.ID, node.ID, "", a.number, a.fence); err != nil {
-			r.log(node.ID, models.LogLevelWarning, "Failed to settle execution attempt %d as completed (node already succeeded; harmless — recovery reclaims it): %v", a.number, err)
-		}
+		return fmt.Errorf("persist successful node attempt for %s (attempt %d): %w", node.Name, a.number, err)
 	}
 	return nil
 }
@@ -549,24 +543,17 @@ func (a *nodeAttempt) fail(cause error) error {
 		r.recordDryRun(&DryRunNodeResult{NodeID: node.ID, Name: node.Name, Status: string(models.RunStatusFailed), Error: rec.Error})
 		return nil
 	}
-	if err := r.store.UpdateNodeRun(rec); err != nil {
+	if err := a.persistEnd(a.event(models.AttemptFailed, models.RunEventPayload{
+		Status: models.RunStatusFailed, DurationMs: rec.DurationMs, Error: rec.Error,
+	}), models.AttemptStatusFailed); err != nil {
 		a.endSpan(err)
 		return fmt.Errorf("node %s (%s) failed: %v; persist failed node attempt (attempt %d): %w", node.Name, node.ID, cause, a.number, err)
 	}
-	r.appendEvent(a.event(models.AttemptFailed, models.RunEventPayload{
-		Status: models.RunStatusFailed, DurationMs: rec.DurationMs, Error: rec.Error,
-	}))
 	a.endSpan(cause)
 	r.metrics.incrAttemptsFailed()
 	common.SLog().Warn("node attempt failed",
 		common.RunAttr(r.run.ID), common.NodeAttr(node.ID), common.AttemptAttr(a.number),
 		"error", rec.Error, "duration_ms", rec.DurationMs)
-	if a.leases != nil {
-		// As in persistSuccess, the record above is what counts.
-		if err := a.leases.FailAttempt(r.run.ID, node.ID, "", a.number, a.fence, rec.Error); err != nil {
-			r.log(node.ID, models.LogLevelWarning, "Failed to settle execution attempt %d as failed (node already marked failed; harmless — recovery reclaims it): %v", a.number, err)
-		}
-	}
 	return nil
 }
 

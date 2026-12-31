@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"database/sql"
 	"fmt"
 	"math/rand/v2"
 	"strconv"
@@ -208,24 +207,9 @@ func (r *Runner) claimRemoteInstanceAttempt(nodeID, instanceKey string, attempt 
 	if !ok {
 		return nil, 0, fmt.Errorf("pagination instance dispatch: store does not support execution attempts")
 	}
-	idempotencyKey := fmt.Sprintf("%s:%s:%s:%d", r.run.ID, nodeID, instanceKey, attempt)
-	if err := r.store.WithTx(func(tx *sql.Tx) error {
-		return attemptStore.CreateExecutionAttemptTx(tx, &models.ExecutionAttempt{
-			RunID: r.run.ID, NodeID: nodeID, InstanceKey: instanceKey, Attempt: attempt,
-			Status: models.AttemptStatusQueued, IdempotencyKey: idempotencyKey,
-		})
-	}); err != nil {
-		return nil, 0, fmt.Errorf("persist pagination instance %s attempt %d: %w", instanceKey, attempt, err)
-	}
-	gen, claimed, err := attemptStore.ClaimAttempt(r.run.ID, nodeID, instanceKey, attempt, r.instanceID, store.DefaultLeaseDuration)
+	gen, err := r.startAttempt(attemptStore, nodeID, instanceKey, attempt)
 	if err != nil {
-		return nil, 0, fmt.Errorf("claim pagination instance %s attempt %d: %w", instanceKey, attempt, err)
-	}
-	if !claimed {
-		return nil, 0, fmt.Errorf("pagination instance %s attempt %d was already claimed", instanceKey, attempt)
-	}
-	if err := attemptStore.AckAttempt(r.run.ID, nodeID, instanceKey, attempt, r.instanceID, gen); err != nil {
-		return nil, 0, fmt.Errorf("ack pagination instance %s attempt %d: %w", instanceKey, attempt, err)
+		return nil, 0, fmt.Errorf("start pagination instance %s attempt %d: %w", instanceKey, attempt, err)
 	}
 	return attemptStore, gen, nil
 }

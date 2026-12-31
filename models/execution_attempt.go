@@ -20,8 +20,8 @@ const (
 	// acknowledged starting work.
 	AttemptStatusClaimed AttemptStatus = "claimed"
 
-	// AttemptStatusStarted means the claiming worker acknowledged (via
-	// AckAttempt) that it has begun executing the attempt.
+	// AttemptStatusStarted means that the holder of the claim has begun
+	// executing the attempt (StartAttemptTx).
 	AttemptStatusStarted AttemptStatus = "started"
 
 	// AttemptStatusCompleted is terminal: the attempt finished successfully.
@@ -82,9 +82,9 @@ type ExecutionAttempt struct {
 	// up after losing its lease can detect it via a stale generation).
 	LeaseExpiresAt *time.Time `json:"lease_expires_at,omitempty"`
 
-	// FencingGeneration increments on every successful ClaimAttempt. Callers
-	// present the generation they were granted back to RenewLease/
-	// AckAttempt/CompleteAttempt/FailAttempt; a mismatch means the caller's
+	// FencingGeneration increments on every successful claim. Callers present
+	// the generation they were granted back to RenewLease, CompleteAttempt
+	// and FailAttempt; a mismatch means the caller's
 	// lease was reclaimed by someone else and its work must not be trusted.
 	FencingGeneration int64 `json:"fencing_generation"`
 

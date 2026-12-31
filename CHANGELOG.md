@@ -21,6 +21,10 @@ reconstruct from git archaeology.
 - **Runs end faster on a server with many pipelines.** Each run that ended read all pipelines to find those that wait for it. An
   index has them now. With 5,000 pipelines on PostgreSQL a server finishes about 115 small runs a second where it finished 60, as many
   as with 100 pipelines. The index is added with the first start. _hc12r_
+- **A step is written in two transactions where it took seven.** Its record, its claim and its entry in the history of the run are stored
+  together when it starts, and again when it ends. A pipeline of three small steps takes 21 ms on PostgreSQL where it took 28, and a
+  server finishes 134 of them a second where it finished 108. A crash can no longer leave a step that is done in one of the three and
+  runs in another. _hc12r_
 - **Answers are compressed.** The server sends JSON, text and the files of the interface with gzip to a client that accepts it. The list
   of 5,000 pipelines is 44 KB where it was 1.3 MB. A server behind a proxy that compresses sends the same as before. _hc12r_
 - **The health of a pipeline is that of its last 30 days.** On the dashboard it was over all runs there ever were, so years of success
