@@ -18,7 +18,6 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskharness"
-	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 )
 
 // A task gets its rows as a list, or as one Arrow table when its node says
@@ -64,40 +63,38 @@ func requireTables(payload *taskbundlev2.Payload) error {
 }
 
 // stageAs is stage, or stageTable for a task that takes a table.
-func (in *taskInput) stageAs(ctx context.Context, as, dir, name string, port taskinterface.PortValue) (taskharness.InputFile, error) {
+func (in *taskInput) stageAs(ctx context.Context, as, dir string, contract func() *rowContract) (taskharness.InputFile, error) {
 	if as == inputAsTable && in != nil {
-		return in.stageTable(ctx, dir, name, port)
+		return in.stageTable(ctx, dir, contract)
 	}
-	path, err := in.stage(ctx, dir, name, port)
+	path, err := in.stage(ctx, dir, contract)
 	if err != nil || path == "" {
 		return taskharness.InputFile{}, err
 	}
-	return taskharness.InputFile{Port: name, Path: path, Codec: CodecNDJSON, As: inputAsRows}, nil
+	return taskharness.InputFile{Path: path, Codec: CodecNDJSON, As: inputAsRows}, nil
 }
 
 // stageTable is stage for a task that takes a table. Rows that no Arrow type
 // holds, such as lists, are NDJSON, and the harness makes the table.
-func (in *taskInput) stageTable(ctx context.Context, dir, name string, port taskinterface.PortValue) (taskharness.InputFile, error) {
+func (in *taskInput) stageTable(ctx context.Context, dir string, contract func() *rowContract) (taskharness.InputFile, error) {
 	path := filepath.Join(dir, tableDatasetFilename)
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- dir is this attempt's own folder, and O_EXCL refuses a file that is there
 	if err != nil {
 		return taskharness.InputFile{}, fmt.Errorf("write task input: %w", err)
 	}
-	format, err := in.writeTable(ctx, f, func() *rowContract {
-		return newRowContract(port, in.count, taskinterface.DirectionInput, name, ErrTaskInputContractViolation)
-	})
+	format, err := in.writeTable(ctx, f, contract)
 	if err = errors.Join(err, f.Close()); err != nil {
 		return taskharness.InputFile{}, err
 	}
 	if format != "" {
-		return taskharness.InputFile{Port: name, Path: path, Codec: CodecArrowIPC, As: inputAsTable}, nil
+		return taskharness.InputFile{Path: path, Codec: CodecArrowIPC, As: inputAsTable}, nil
 	}
 	// Its own file: the first one is left as it is, with some of the rows.
-	path, err = in.stage(ctx, dir, name, port)
+	path, err = in.stage(ctx, dir, contract)
 	if err != nil {
 		return taskharness.InputFile{}, err
 	}
-	return taskharness.InputFile{Port: name, Path: path, Codec: CodecNDJSON, As: inputAsTable}, nil
+	return taskharness.InputFile{Path: path, Codec: CodecNDJSON, As: inputAsTable}, nil
 }
 
 // writeTable writes the rows to f as Arrow streams, one after the other: a new

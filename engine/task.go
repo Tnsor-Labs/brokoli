@@ -1269,18 +1269,24 @@ func (a *taskAttempt) output(ctx context.Context, name string, out taskOutputPor
 }
 
 func (a *taskAttempt) datasetOutput(name string, staged *stagedDataset, port taskinterface.PortValue) (nodeExecutionResult, error) {
-	contract := func(count int64) *rowContract {
-		return newRowContract(port, count, taskinterface.DirectionOutput, name, ErrTaskOutputContractViolation)
-	}
 	if a.outputs != nil && staged.size >= min(a.outputs.streamThreshold, maxTaskDatasetBytes) {
-		ref, err := staged.store(a.outputs, contract(-1))
+		contract := newRowContract(port, -1, taskinterface.DirectionOutput, name, ErrTaskOutputContractViolation)
+		ref, err := staged.store(a.outputs, contract)
+		if err == nil {
+			a.say(contract.coverage())
+		}
 		return nodeExecutionResult{outputRef: ref}, err
 	}
 	ds, err := staged.inMemory()
-	if err == nil {
-		err = contract(int64(len(ds.Rows))).checkAll(ds.Rows)
+	if err != nil {
+		return nodeExecutionResult{}, err
 	}
-	return outputExecutionResult(ds, err)
+	contract := newRowContract(port, int64(len(ds.Rows)), taskinterface.DirectionOutput, name, ErrTaskOutputContractViolation)
+	if err := contract.checkAll(ds.Rows); err != nil {
+		return nodeExecutionResult{}, err
+	}
+	a.say(contract.coverage())
+	return nodeExecutionResult{output: ds}, nil
 }
 
 func scalarOutput(name string, value any, port taskinterface.PortValue) (*common.DataSet, error) {

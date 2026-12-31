@@ -187,10 +187,19 @@ func decodeTaskRows(r io.Reader, codec string) (*common.DataSet, error) {
 	return ds, err
 }
 
+// acceptsRows makes contracts for an input with such a port.
+func acceptsRows(port taskinterface.PortValue) func() *rowContract {
+	return func() *rowContract {
+		return newRowContract(port, -1, taskinterface.DirectionInput, "input", ErrTaskInputContractViolation)
+	}
+}
+
+func noContract() *rowContract { return nil }
+
 // stageTaskRows writes rows for a task with such a port.
 func stageTaskRows(t *testing.T, port taskinterface.PortValue, ds *common.DataSet) error {
 	t.Helper()
-	_, err := inputInMemory(ds).stage(t.Context(), t.TempDir(), "input", port)
+	_, err := inputInMemory(ds).stage(t.Context(), t.TempDir(), acceptsRows(port))
 	return err
 }
 

@@ -622,6 +622,13 @@ offset), never random coverage. Input validation occurs before user code
 observes a value, and output validation occurs before the trusted worker commits
 it. Security-critical policy requires `full`.
 
+*Update of 2026-12-31.* The server reads rows once, wherever they are, so it has the
+rule for a one-pass stream everywhere: the first 1,000 rows and every tenth after
+them, by index. The offset is not derived from a digest, since the first rows are
+checked anyway and the choice is the same for each retry without one. The log of
+the run has a line for each input and output whose rows were not all checked, with
+both numbers. A mode cannot be chosen for a port yet.
+
 ### 11. Contract evolution and deployment compatibility
 
 Every deployed pipeline version stores the normalized interface and its

@@ -28,6 +28,9 @@ reconstruct from git archaeology.
   into one input. Servers that have it advertise `task-ports-v1`, and only workers of this version get such tasks. Pipelines without
   names are as before. #1338. _hc12r_
 
+- **The log says when only some rows were checked.** The rows of a `task` step are checked against the type that its interface gives
+  them: the first 1,000, and every tenth after them. A run that succeeded said nothing of this. There is a line now for each input and
+  output with rows that were not checked, with both numbers. _hc12r_
 - **A pipeline says whether its runs may overlap.** `overlap` is `allow`, as before, `wait` or `skip`: a run that is to
   start while another one has not ended then waits for its turn, or is recorded as blocked. It is in the schedule settings
   of the editor and holds for every way a run starts. See `docs/overlapping-runs.md`. _hc12r_

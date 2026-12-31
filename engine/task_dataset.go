@@ -377,6 +377,7 @@ type rowContract struct {
 	direction taskinterface.Direction
 	port      string
 	violation error // the sentinel of a row that does not conform
+	seen      int64
 	checked   int
 }
 
@@ -403,7 +404,11 @@ func newRowContract(port taskinterface.PortValue, count int64, direction taskint
 // valid"), which is why CheckedRows and Mode are carried on the failure
 // rather than implied.
 func (c *rowContract) check(i int64, row common.DataRow) error {
-	if c == nil || i >= maxFullValidationRows && i%sampleValidationRate != 0 {
+	if c == nil {
+		return nil
+	}
+	c.seen++
+	if i >= maxFullValidationRows && i%sampleValidationRate != 0 {
 		return nil
 	}
 	c.checked++
@@ -419,6 +424,17 @@ func (c *rowContract) check(i int64, row common.DataRow) error {
 	// read what section 10 requires a report to carry (mode, checked row
 	// count, contract path).
 	return fmt.Errorf("%w: %w", c.violation, failure)
+}
+
+// coverage says which rows were checked, or nothing if all of them were. The log
+// of a run has it, since a run that succeeds would otherwise read as if every
+// row were known to conform.
+func (c *rowContract) coverage() string {
+	if c == nil || c.seen == int64(c.checked) {
+		return ""
+	}
+	return fmt.Sprintf("checked %d of the %d rows of the %s %q against its type: the first %d, and every %dth after them",
+		c.checked, c.seen, c.direction, c.port, maxFullValidationRows, sampleValidationRate)
 }
 
 // checkAll checks the rows of a dataset in memory.
