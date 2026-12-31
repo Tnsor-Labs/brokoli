@@ -71,6 +71,9 @@ reconstruct from git archaeology.
 - **Signing in while the database fails.** The server answered `invalid credentials` when it could not read the user, logged nothing,
   and counted it as a wrong password, so that five tries locked the account. When it could not count the wrong passwords, it said that
   the account was locked for 15 minutes. It answers 503 in both cases, logs the error, and counts nothing. _hc12r_
+- **Several steps that write to one SQLite file.** A step waited five seconds for another one that wrote to the same file, and failed with
+  `database is locked` when that one loaded a large table. It waits up to 30 seconds. `?_pragma=busy_timeout(...)` in the URI sets
+  another limit, as before. _hc12r_
 - **TypeScript code steps get the declared parameters.** `parameters` was there in Python only. A TypeScript step of a pipeline with typed
   parameters ran without them, and nothing said so. _hc12r_
 - **A Java bundle does not ask for a newer Java because of a variant.** `brokoli bundle jvm` counted the classes under
