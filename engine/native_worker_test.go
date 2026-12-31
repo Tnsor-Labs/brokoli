@@ -94,7 +94,7 @@ func helperLauncher(mode string) NativeWorkerLauncher {
 	return NativeWorkerLauncher{
 		Executable: os.Args[0],
 		Args:       []string{"-test.run=^TestNativeWorkerHelperProcess$"},
-		Env:        []string{"BROKOLI_NATIVE_WORKER_HELPER=" + mode},
+		Env:        []string{"BROKOLI_NATIVE_WORKER_HELPER=" + mode, "BROKOLI_ARTIFACT_DIR=" + os.Getenv("BROKOLI_ARTIFACT_DIR")},
 		DriverDir:  os.TempDir(),
 	}
 }

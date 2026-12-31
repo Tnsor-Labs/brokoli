@@ -16,7 +16,23 @@ import (
 // pkg/fetchers' own dedicated test suites. Production code is
 // unaffected: this only changes fetchers.outboundPolicy inside this
 // package's test binary.
+//
+// An engine that a test does not give an artifact folder uses one that is
+// removed at the end. The default is in the working folder, which here is the
+// source of this package, and the blobs of every run would stay in it. A process
+// that a test starts keeps the folder of the one that recovers its runs.
 func TestMain(m *testing.M) {
 	fetchers.SetOutboundPolicyForTesting(netguard.Policy{AllowLoopback: true})
-	os.Exit(m.Run())
+	const folder = "BROKOLI_ARTIFACT_DIR"
+	if os.Getenv(folder) != "" {
+		os.Exit(m.Run())
+	}
+	dir, err := os.MkdirTemp("", "brokoli-engine-test-artifacts-")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv(folder, dir)
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
 }
