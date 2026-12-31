@@ -72,6 +72,10 @@ reconstruct from git archaeology.
 - **The columns of a task keep their order.** Rows that a task returned as objects got their columns in alphabetical order, so a CSV
   file had them in another order than the same function in a code step gives. They are in the order in which the task wrote them, and
   a column that only a later row has comes after them. Tables that a task returns kept their order before. _hc12r_
+- **The default of a parameter has to fit its type.** A value that starts a run was checked against the declared type and a default was
+  not, so `n: int` with the default `"x"` gave the task a text. Saving a pipeline now refuses it, and a declaration that cannot be read
+  too, which failed at the first run. `null` stays allowed for each type. Pipelines that are stored already run as before.
+  An `int64` of more than 64 bits is refused as well, wherever one is checked. _hc12r_
 - **No warning for every run that waits.** With a shared queue, each server logged `pending-run redispatch enqueue failed` once a minute
   for every run that had waited for more than two minutes. The run was in the queue, and nothing was wrong with it. _hc12r_
 - **A task after a step that found no rows.** It was called without its input, so a Python task ended the run with `missing 1 required

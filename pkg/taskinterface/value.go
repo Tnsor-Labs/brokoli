@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"regexp"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -164,6 +165,9 @@ func validateInt64Value(raw any, t Type, path string) error {
 	}
 	if !canonicalInt64Pattern.MatchString(s) {
 		return fmt.Errorf("%s: %q is not a canonical int64 string", path, s)
+	}
+	if _, err := strconv.ParseInt(s, 10, 64); err != nil {
+		return fmt.Errorf("%s: %s does not fit in 64 bits", path, s)
 	}
 	n, err := parseCanonicalNumber(s)
 	if err != nil {
