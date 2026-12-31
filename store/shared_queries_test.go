@@ -177,6 +177,9 @@ func TestRunAggregatesOfAScope(t *testing.T) {
 			for _, r := range rows {
 				out[strings.TrimPrefix(r.PipelineID, prefix)+r.Day+" "+r.Status] = r.Count
 			}
+			if len(out) != len(rows) {
+				t.Errorf("%v has a group twice", rows)
+			}
 			return out
 		}
 		for name, test := range map[string]struct{ got, want map[string]int }{
@@ -185,6 +188,7 @@ func TestRunAggregatesOfAScope(t *testing.T) {
 			"some pipelines of it":          {counts(s.AggregateRunsByPipelineStatus(now, RunScope{OrgID: org.OrgID, PipelineIDs: []string{prefix + "p2", prefix + "p3"}})), map[string]int{"p2 success": 1}},
 			"pipelines of any workspace w1": {counts(s.AggregateRunsByPipelineStatus(now, RunScope{WorkspaceID: prefix + "w1"})), map[string]int{"p1 success": 2, "p1 failed": 1, "p3 success": 1}},
 			"days in UTC":                   {counts(s.AggregateRunsByDayStatus(now, 0, ws)), map[string]int{"2026-03-01 success": 1, "2026-03-02 success": 1, "2026-03-01 failed": 1}},
+			"days of two pipelines":         {counts(s.AggregateRunsByDayStatus(now, 0, org)), map[string]int{"2026-03-01 success": 2, "2026-03-02 success": 1, "2026-03-01 failed": 1}},
 			"days two hours east":           {counts(s.AggregateRunsByDayStatus(now, 120, ws)), map[string]int{"2026-03-02 success": 2, "2026-03-02 failed": 1}},
 		} {
 			if !maps.Equal(test.got, test.want) {

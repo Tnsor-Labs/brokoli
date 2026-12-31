@@ -40,7 +40,9 @@ type RunScope struct {
 }
 
 // dayBucketExpr returns SQL bucketing started_at into a calendar day at a
-// fixed offset from UTC.
+// fixed offset from UTC: the day to group by, and its text as 2026-12-31.
+// Writing the text once for each day, and not for each run, is most of what
+// PostgreSQL has to do here.
 //
 // The offset is minutes, not a zone name, because a zone name means
 // different offsets on different days and the two dialects do not agree
@@ -53,16 +55,16 @@ type RunScope struct {
 // today's offset. For a seven-day series that misplaces at most the runs
 // in one hour of one day per year, which is a better trade than depending
 // on each dialect's zone database agreeing with Go's.
-func dayBucketExpr(dialect string, offsetMinutes int) string {
+func dayBucketExpr(dialect string, offsetMinutes int) (day, text string) {
 	if dialect == "postgres" {
 		// AT TIME ZONE 'UTC' first, so the answer does not depend on the
 		// session's TimeZone setting.
-		return fmt.Sprintf(
-			"to_char((started_at AT TIME ZONE 'UTC') + make_interval(mins => %d), 'YYYY-MM-DD')",
-			offsetMinutes)
+		day = fmt.Sprintf("CAST((started_at AT TIME ZONE 'UTC') + make_interval(mins => %d) AS date)", offsetMinutes)
+		return day, "to_char(" + day + ", 'YYYY-MM-DD')"
 	}
 	// SQLite stores started_at as RFC 3339 text.
-	return fmt.Sprintf("substr(datetime(started_at, '%+d minutes'), 1, 10)", offsetMinutes)
+	day = fmt.Sprintf("substr(datetime(started_at, '%+d minutes'), 1, 10)", offsetMinutes)
+	return day, day
 }
 
 // filter is the condition that keeps a query on runs to the scope, written
@@ -93,23 +95,26 @@ func (sc RunScope) tenant() (string, []any) {
 }
 
 func (s sqlStore) AggregateRunsByPipelineStatus(since time.Time, scope RunScope) ([]RunAggregate, error) {
-	return s.runAggregates("''", "pipeline_id", since, scope)
+	return s.runAggregates("pipeline_id", "'', pipeline_id", since, scope)
 }
 
 func (s sqlStore) AggregateRunsByDayStatus(since time.Time, offsetMinutes int, scope RunScope) ([]RunAggregate, error) {
-	return s.runAggregates(dayBucketExpr(s.dialect, offsetMinutes), "''", since, scope)
+	day, text := dayBucketExpr(s.dialect, offsetMinutes)
+	return s.runAggregates(day, text+", ''", since, scope)
 }
 
 // runAggregates runs one grouped count, by day or by pipeline. Grouping by
 // both would multiply rows for no caller: the day series is a total and the
-// pipeline series is a single window.
-func (s sqlStore) runAggregates(day, pipeline string, since time.Time, scope RunScope) ([]RunAggregate, error) {
+// pipeline series is a single window. The columns have no names, because a name
+// in GROUP BY is that of the table's column where both exist: with an empty
+// text AS pipeline_id the day series was grouped by pipeline too.
+func (s sqlStore) runAggregates(group, dayAndPipeline string, since time.Time, scope RunScope) ([]RunAggregate, error) {
 	filter, args := scope.filter()
 	return collect(s, func(row scanner) (*RunAggregate, error) {
 		var a RunAggregate
 		return &a, row.Scan(&a.Day, &a.PipelineID, &a.Status, &a.Count)
-	}, `SELECT `+day+` AS day, `+pipeline+` AS pipeline_id, status, COUNT(*) AS n
-		FROM runs WHERE started_at >= ?`+filter+` GROUP BY day, pipeline_id, status`, append([]any{s.at(since)}, args...)...)
+	}, `SELECT `+dayAndPipeline+`, status, COUNT(*)
+		FROM runs WHERE started_at >= ?`+filter+` GROUP BY `+group+`, status`, append([]any{s.at(since)}, args...)...)
 }
 
 // ListRunIDsByStatus lists the ids of runs in one status, newest first.

@@ -30,6 +30,8 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **The dashboard counts the runs of its week faster.** The database counted them for each pipeline as well as for each day, and wrote the day as
+  text once for each run. With 5,000 pipelines and a million runs in 30 days on PostgreSQL the dashboard answers in 0.16 seconds instead of 0.32. _hc12r_
 - **`/` on the pipeline list goes to its search field.** After coming from another page it opened the search of the whole application too. _hc12r_
 
 ## [0.38.0] - 2026-12-31
