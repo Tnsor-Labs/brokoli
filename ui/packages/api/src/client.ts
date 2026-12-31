@@ -124,7 +124,8 @@ export function clearSession() {
   storage()?.removeItem(TOKEN_KEY)
 }
 
-export type Query = Record<string, string | number | boolean | null | undefined>
+/** A list is sent as one parameter for each of its values. */
+export type Query = Record<string, string | number | boolean | string[] | null | undefined>
 
 export type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD'
@@ -159,6 +160,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 export function buildUrl(path: string, query?: Query) {
   const qs = query
     ? Object.entries(query)
+        .flatMap(([k, v]) =>
+          Array.isArray(v) ? v.map((one) => [k, one] as const) : [[k, v] as const],
+        )
         .filter(([, v]) => v !== undefined && v !== null && v !== '')
         .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
         .join('&')

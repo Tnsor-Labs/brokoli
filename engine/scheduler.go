@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -659,20 +661,39 @@ func (s *Scheduler) SyncPipeline(pipelineID, pipelineName, schedule string, enab
 	}
 }
 
-// Status returns info about all active schedules.
+// Status returns info about all active schedules, the next to fire first.
 func (s *Scheduler) Status() []ScheduleInfo {
+	return s.Upcoming(0, func(string) bool { return true })
+}
+
+// Upcoming is the schedules that fire next, of the pipelines that are wanted.
+// There are at most limit of them, or all with 0.
+func (s *Scheduler) Upcoming(limit int, wanted func(pipelineID string) bool) []ScheduleInfo {
 	s.mu.Lock()
-	infos := make([]ScheduleInfo, 0, len(s.entries))
-	ids := make([]string, 0, len(s.entries))
+	infos := []ScheduleInfo{}
 	next := make(map[cron.EntryID]time.Time, len(s.entries))
 	for _, e := range s.cron.Entries() { // cron.Entry copies all of them for each one
 		next[e.ID] = e.Next
 	}
 	for pid, e := range s.entries {
-		infos = append(infos, ScheduleInfo{PipelineID: pid, PipelineName: e.name, Schedule: e.schedule, NextRun: next[e.id]})
-		ids = append(ids, pid)
+		if wanted(pid) {
+			infos = append(infos, ScheduleInfo{PipelineID: pid, PipelineName: e.name, Schedule: e.schedule, NextRun: next[e.id]})
+		}
 	}
 	s.mu.Unlock()
+	slices.SortFunc(infos, func(a, b ScheduleInfo) int {
+		if a.NextRun.IsZero() != b.NextRun.IsZero() { // never fires again
+			return cmp.Compare(b.NextRun.Unix(), a.NextRun.Unix())
+		}
+		return cmp.Or(a.NextRun.Compare(b.NextRun), cmp.Compare(a.PipelineID, b.PipelineID))
+	})
+	if limit > 0 {
+		infos = infos[:min(limit, len(infos))]
+	}
+	ids := make([]string, len(infos))
+	for i, info := range infos {
+		ids[i] = info.PipelineID
+	}
 
 	// One query, made after releasing s.mu: a firing schedule takes the
 	// same lock, and one query per pipeline under it held every schedule

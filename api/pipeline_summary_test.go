@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
@@ -74,7 +76,7 @@ func getSummary(t *testing.T, s store.Store) (int, []summaryEntry) {
 func getSummaryOf(t *testing.T, s store.Store, query string) (int, []summaryEntry) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	pipelineSummaryHandler(s)(rec, httptest.NewRequest(http.MethodGet, "/api/pipelines/summary"+query, nil))
+	pipelineSummaryHandler(s, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/pipelines/summary"+query, nil))
 	var out []summaryEntry
 	if rec.Code == http.StatusOK {
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
@@ -176,7 +178,7 @@ type summaryPage struct {
 func getSummaryPage(t *testing.T, s store.Store, query string) (code int, page summaryPage) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	pipelineSummaryHandler(s)(rec, httptest.NewRequest(http.MethodGet, "/api/pipelines/summary?page="+query, nil))
+	pipelineSummaryHandler(s, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/pipelines/summary?page="+query, nil))
 	if rec.Code == http.StatusOK {
 		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
 			t.Fatalf("decode %s: %v", rec.Body.String(), err)
@@ -212,6 +214,7 @@ func TestAPageOfThePipelineSummary(t *testing.T) {
 		"3&page_size=2":                {"p3", 5, 3},
 		"4&page_size=2":                {"", 5, 3},
 		"1&q=QUIET&page_size=3":        {"p0 p1 p2", 4, 2},
+		"1&id=p1&id=p3&id=gone":        {"p1 p3", 2, 1},
 		"1&tag=calm&health=never":      {"p1 p2 p3", 3, 1},
 		"1&health=paused&sort=updated": {"busy p0", 2, 1},
 		"1&last_run=failing&days=30":   {"busy", 1, 1},
@@ -249,5 +252,61 @@ func TestAPageOfThePipelineSummary(t *testing.T) {
 	t.Cleanup(func() { OrgResolverFunc = resolver })
 	if code, page := getSummaryPage(t, base, "1"); code != http.StatusOK || page.Items == nil || len(page.Items)+page.Total+len(page.Health)+len(page.Tags) != 0 {
 		t.Errorf("without an organization: status %d, %+v", code, page)
+	}
+}
+
+// An item of a page has its runs of the last day and its next run too, and the
+// next schedules can be asked for alone.
+func TestAPageOfTheSummaryHasTheLastDayAndTheNextRun(t *testing.T) {
+	s := newOrgCheckStore(t)
+	eng := engine.NewEngine(s)
+	t.Cleanup(func() { _ = eng.Close(context.Background()) })
+	sched := engine.NewScheduler(eng, s, nil)
+	seedSummaryPipeline(t, s, 2, 1)
+	soon := time.Now().UTC().Add(time.Hour)
+	for id, schedule := range map[string]string{"daily": fmt.Sprintf("%d %d * * *", soon.Minute(), soon.Hour()), "never": "0 0 30 2 *", "yearly": "0 0 1 1 *", "draft": "0 0 1 1 *"} {
+		if err := s.CreatePipeline(&models.Pipeline{ID: id, Name: id, WorkspaceID: models.DefaultWorkspaceID, Enabled: true, Draft: id == "draft", Schedule: schedule}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sched.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sched.Stop)
+	old := time.Now().UTC().AddDate(0, 0, -2)
+	if err := s.CreateRun(&models.Run{ID: "old", PipelineID: "daily", Status: models.RunStatusFailed, StartedAt: &old}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	pipelineSummaryHandler(s, sched)(rec, httptest.NewRequest(http.MethodGet, "/api/pipelines/summary?page=1&sort=attention&days=30", nil))
+	var page struct {
+		Enabled, Drafts int
+		Items           []struct {
+			ID         string
+			RunsFailed int        `json:"runs_failed"`
+			LastDay    runCounts  `json:"last_day"`
+			NextRun    *time.Time `json:"next_run"`
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	got := []string{}
+	for _, p := range page.Items {
+		got = append(got, fmt.Sprint(p.ID, " ", p.RunsFailed, " ", p.LastDay, " ", p.NextRun != nil))
+	}
+	want := []string{"busy 1 {3 2 1 0} false", "daily 1 {0 0 0 0} true", "never 0 {0 0 0 0} false", "yearly 0 {0 0 0 0} true", "draft 0 {0 0 0 0} false"}
+	if !slices.Equal(got, want) || page.Enabled != 3 || page.Drafts != 1 {
+		t.Errorf("the page has %q, %d enabled and %d drafts, want %q, 3 and 1", got, page.Enabled, page.Drafts, want)
+	}
+
+	for query, want := range map[string]int{"": 3, "?limit=1": 1} {
+		rec := httptest.NewRecorder()
+		schedulerStatusHandler(sched, s)(rec, httptest.NewRequest(http.MethodGet, "/api/scheduler/status"+query, nil))
+		var infos []engine.ScheduleInfo
+		if err := json.Unmarshal(rec.Body.Bytes(), &infos); err != nil || len(infos) != want || infos[0].PipelineID != "daily" && infos[0].PipelineID != "yearly" {
+			t.Errorf("%q: %s, want %d schedules, the next one first", query, rec.Body, want)
+		}
 	}
 }

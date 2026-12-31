@@ -3,8 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Play } from 'lucide-react'
 import { observeApi, pipelineApi, schedulerApi, type DashboardStats, type PipelineSummary } from '@brokoli/api'
-import { keys, paths, useLiveConnected, useNow, useThrottledActivity } from '@brokoli/pipelines'
-import { Button, Callout, Dot, IconButton, Page, PageHeader, Skeleton, errorMessage, formatDateTime, formatNumber, formatRelative } from '@brokoli/ui'
+import { failingPipelines, keys, paths, useLiveConnected, useNow, useThrottledActivity } from '@brokoli/pipelines'
+import { Button, Callout, Dot, IconButton, Page, PageHeader, Skeleton, errorMessage, formatDateTime, formatNumber, formatRelative, toDate } from '@brokoli/ui'
 import { HeatmapGrid } from '../calendar/Heatmap'
 import { buildHeatmap } from '../calendar/heatmapData'
 import { Stat, rateTone } from '../Stat'
@@ -13,7 +13,7 @@ import { FleetTable, nextLabel } from './FleetTable'
 import { Panel } from './Panel'
 import { RecentRuns } from './RecentRuns'
 import { useRunActions } from './actions'
-import { firstLine, fleetRows, needsAttention, upcoming } from './model'
+import { firstLine } from './model'
 import '../observe.css'
 
 function Sparkline({ trends }: { trends: NonNullable<DashboardStats['trends']> }) {
@@ -30,7 +30,7 @@ function Sparkline({ trends }: { trends: NonNullable<DashboardStats['trends']> }
   )
 }
 
-function NeedsAttention({ failing, now }: { failing: PipelineSummary[]; now: number }) {
+function NeedsAttention({ failing, total, now }: { failing: PipelineSummary[]; total: number; now: number }) {
   const actions = useRunActions()
   if (!failing.length)
     return (
@@ -39,7 +39,7 @@ function NeedsAttention({ failing, now }: { failing: PipelineSummary[]; now: num
       </div>
     )
   return (
-    <Panel title="Needs attention" subtitle="Pipelines whose latest run failed" count={failing.length} tone="danger" className="ob-attention">
+    <Panel title="Needs attention" subtitle="Pipelines whose latest run failed" count={total} tone="danger" className="ob-attention">
       <ul className="ob-rows">
         {failing.map((p) => (
           <li key={p.id} className="ob-rows-row ob-attention-row">
@@ -70,6 +70,11 @@ function NeedsAttention({ failing, now }: { failing: PipelineSummary[]; now: num
           </li>
         ))}
       </ul>
+      {total > failing.length && (
+        <p className="ob-empty-line">
+          These are the newest {failing.length} of {total}. The others are in the list of pipelines below.
+        </p>
+      )}
     </Panel>
   )
 }
@@ -117,8 +122,9 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
   const now = useNow(15_000)
   const live = useLiveConnected()
   const stats = useQuery({ queryKey: ['observe', 'dashboard'], queryFn: observeApi.dashboard })
-  const summary = useQuery({ queryKey: keys.summary, queryFn: pipelineApi.summary })
-  const schedule = useQuery({ queryKey: keys.scheduler, queryFn: schedulerApi.status })
+  // Also the counts of all pipelines, whatever the page is of.
+  const summary = useQuery({ queryKey: keys.summaryPage(failingPipelines), queryFn: ({ signal }) => pipelineApi.summaryPage(failingPipelines, signal) })
+  const schedule = useQuery({ queryKey: keys.scheduler, queryFn: () => schedulerApi.upcoming(6) })
   const activity = useQuery({ queryKey: ['observe', 'calendar', 365], queryFn: () => observeApi.calendar(365), staleTime: 60_000 })
 
   // /api/dashboard is expensive on the server; at most one refresh every 5 seconds while runs are busy.
@@ -129,32 +135,41 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
   }, 5_000)
   useThrottledActivity(() => void activity.refetch(), 60_000)
 
-  const pipelines = useMemo(() => summary.data ?? [], [summary.data])
   const s = stats.data
-  const failing = useMemo(() => needsAttention(pipelines), [pipelines])
-  const rows = useMemo(() => fleetRows(pipelines, s?.pipeline_rollups ?? [], schedule.data ?? []), [pipelines, s, schedule.data])
-  const next = useMemo(() => upcoming(schedule.data ?? [], new Set(pipelines.map((p) => p.id)), 6), [schedule.data, pipelines])
+  const { health, enabled, drafts } = summary.data ?? { health: {}, enabled: 0, drafts: 0 }
+  const pipelines = Object.values(health).reduce((sum, n) => sum + n, 0)
+  // A schedule that never fires again has the zero time.
+  const next = (schedule.data ?? []).filter((e) => (toDate(e.next_run)?.getTime() ?? 0) > 0)
   const heat = useMemo(() => buildHeatmap(activity.data ?? [], 365, now), [activity.data, now])
   const rate = s ? s.success_rate_24h : null
-  const enabled = pipelines.filter((p) => p.enabled && !p.draft).length
-  const drafts = pipelines.filter((p) => p.draft).length
   const delta = s ? s.runs_today - s.runs_yesterday : 0
 
   return (
     <Page wide>
-      <PageHeader
-        eyebrow="Observe"
-        title="Dashboard"
-        description="Run health across every pipeline, updated as runs start and finish."
-        meta={<LiveState live={live} />}
-      />
+      <PageHeader eyebrow="Observe" title="Dashboard" description="Run health across every pipeline, updated as runs start and finish." meta={<LiveState live={live} />} />
       {summary.isError && (
-        <Callout tone="danger" title="Pipelines could not be loaded" action={<Button size="sm" onClick={() => void summary.refetch()}>Try again</Button>}>
+        <Callout
+          tone="danger"
+          title="Pipelines could not be loaded"
+          action={
+            <Button size="sm" onClick={() => void summary.refetch()}>
+              Try again
+            </Button>
+          }
+        >
           {errorMessage(summary.error)}
         </Callout>
       )}
       {stats.isError && (
-        <Callout tone="danger" title="Run statistics could not be loaded" action={<Button size="sm" onClick={() => void stats.refetch()}>Try again</Button>}>
+        <Callout
+          tone="danger"
+          title="Run statistics could not be loaded"
+          action={
+            <Button size="sm" onClick={() => void stats.refetch()}>
+              Try again
+            </Button>
+          }
+        >
           {errorMessage(stats.error)}
         </Callout>
       )}
@@ -167,15 +182,25 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
           </div>
           <Skeleton height={280} />
         </div>
-      ) : summary.isSuccess && !pipelines.length ? (
+      ) : summary.isSuccess && !pipelines ? (
         <Welcome />
       ) : (
         <>
           {banner}
-          {summary.isSuccess && <NeedsAttention failing={failing} now={now} />}
+          {summary.data && <NeedsAttention failing={summary.data.items} total={summary.data.total} now={now} />}
           <div className="ob-kpis">
-            <Stat label="Failed, 24 hours" value={s ? formatNumber(s.runs_24h_failed) : '-'} foot={s ? (s.runs_24h_failed ? 'See the runs below' : 'None') : undefined} tone={s?.runs_24h_failed ? 'danger' : 'neutral'} />
-            <Stat label="Running now" value={s ? formatNumber(s.runs_running) : '-'} foot={s ? (s.runs_running ? 'In flight' : 'Idle') : undefined} tone={s?.runs_running ? 'running' : 'neutral'} />
+            <Stat
+              label="Failed, 24 hours"
+              value={s ? formatNumber(s.runs_24h_failed) : '-'}
+              foot={s ? (s.runs_24h_failed ? 'See the runs below' : 'None') : undefined}
+              tone={s?.runs_24h_failed ? 'danger' : 'neutral'}
+            />
+            <Stat
+              label="Running now"
+              value={s ? formatNumber(s.runs_running) : '-'}
+              foot={s ? (s.runs_running ? 'In flight' : 'Idle') : undefined}
+              tone={s?.runs_running ? 'running' : 'neutral'}
+            />
             <Stat
               label="Success, 24 hours"
               value={rate === null ? '-' : `${rate}%`}
@@ -191,8 +216,8 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
             />
             <Stat
               label="Pipelines"
-              value={formatNumber(pipelines.length)}
-              foot={`${enabled} enabled, ${pipelines.length - enabled - drafts} paused${drafts ? `, ${drafts} draft${drafts === 1 ? '' : 's'}` : ''}`}
+              value={formatNumber(pipelines)}
+              foot={`${enabled} enabled, ${pipelines - enabled - drafts} paused${drafts ? `, ${drafts} draft${drafts === 1 ? '' : 's'}` : ''}`}
             />
             <Stat label="Last 7 days" value={s?.trends ? formatNumber(s.trends.reduce((n, t) => n + t.total, 0)) : '-'} foot="Runs per day">
               {s?.trends && <Sparkline trends={s.trends} />}
@@ -226,7 +251,7 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
                   <ul className="ob-rows">
                     {s.top_failing.map((t) => (
                       <li key={t.pipeline_id} className="ob-rows-row ob-split-row">
-                        <Link to={paths.runs(t.pipeline_id)}>{t.name || pipelines.find((p) => p.id === t.pipeline_id)?.name || t.pipeline_id}</Link>
+                        <Link to={paths.runs(t.pipeline_id)}>{t.name || t.pipeline_id}</Link>
                         <span className="ob-small ob-danger">{t.fail_count} failed</span>
                       </li>
                     ))}
@@ -237,8 +262,8 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
             </div>
           </div>
           {summary.isSuccess && (
-            <Panel title="Pipelines" subtitle={`${pipelines.length} in total`} action={<Link to="/pipelines">Manage pipelines</Link>}>
-              <FleetTable rows={rows} now={now} />
+            <Panel title="Pipelines" subtitle={`${pipelines} in total`} action={<Link to="/pipelines">Manage pipelines</Link>}>
+              <FleetTable count={pipelines} now={now} />
             </Panel>
           )}
           <Panel title="Activity" subtitle="Runs per day over the last year" action={<Link to="/calendar">Open the calendar</Link>}>

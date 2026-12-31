@@ -33,7 +33,7 @@ func TestAPageOfPipelinesIsAPartOfTheList(t *testing.T) {
 		}
 		var all []entry
 		for i := range 60 {
-			p := models.Pipeline{ID: fmt.Sprintf("%sp%02d", prefix, i), OrgID: org, WorkspaceID: workspace, Enabled: rng.IntN(4) > 0,
+			p := models.Pipeline{ID: fmt.Sprintf("%sp%02d", prefix, i), OrgID: org, WorkspaceID: workspace, Enabled: rng.IntN(4) > 0, Draft: rng.IntN(5) == 0,
 				Name: pick(words) + " " + pick(words), Description: pick(words), CreatedAt: base, UpdatedAt: base.Add(time.Duration(rng.IntN(20)) * time.Hour)}
 			for range rng.IntN(3) {
 				p.Tags = append(p.Tags, pick(words))
@@ -91,23 +91,55 @@ func TestAPageOfPipelinesIsAPartOfTheList(t *testing.T) {
 			}
 			return e.group
 		}
-		wantHealth, wantTags := map[string]int{}, map[string]bool{}
+		attention := func(e entry) int64 {
+			switch {
+			case e.group == PipelineFailing:
+				return 0
+			case e.group == PipelineActive:
+				return 1
+			case e.p.Enabled && !e.p.Draft:
+				return 2
+			}
+			return 3
+		}
+		wantHealth, wantTags, wantNames := map[string]int{}, map[string]bool{}, map[string]string{}
+		enabled, drafts := 0, 0
 		for _, e := range all {
+			wantNames[e.p.ID] = e.p.Name
+			if e.p.Draft {
+				drafts++
+			} else if e.p.Enabled {
+				enabled++
+			}
 			wantHealth[health(e)]++
 			for _, tag := range e.p.Tags {
 				wantTags[tag] = true
 			}
 		}
 
+		names, err := Scoped(s, tenancy.OrgOnly(org, workspace, "")).PipelineNames()
+		if err != nil || !maps.Equal(names, wantNames) {
+			t.Errorf("the names are %v (%v), want %v", names, err, wantNames)
+		}
+		// Without organizations the workspace alone decides.
+		if names, err := s.PipelineNames("", prefix+"elsewhere"); err != nil || len(names) != 5 {
+			t.Errorf("the other workspace has %d names (%v), want 5", len(names), err)
+		}
+
 		nonEmpty := 0
 		for range 400 {
 			q := PipelineQuery{PageParams: NewPageParams(1+rng.IntN(3), 1+rng.IntN(20)),
-				Sort: pick([]string{"", PipelinesByName, PipelinesByLastRun, PipelinesByUpdate, PipelinesByNodes})}
+				Sort: pick([]string{"", PipelinesByName, PipelinesByLastRun, PipelinesByUpdate, PipelinesByNodes, PipelinesByAttention})}
 			if rng.IntN(2) == 0 {
 				q.Search = pick([]string{"ORDERS", "0%", "a_b", "_", "%", `\`, " \u00c9T\u00c9 ", "s 1", "<", "nothing"})
 			}
 			if rng.IntN(3) == 0 {
 				q.Tag = pick(words)
+			}
+			if rng.IntN(4) == 0 {
+				for range 1 + rng.IntN(30) { // also one of another workspace
+					q.IDs = append(q.IDs, fmt.Sprintf("%sp%02d", prefix, rng.IntN(60)))
+				}
 			}
 			if rng.IntN(3) == 0 {
 				q.Health = pick([]string{PipelineHealthy, PipelineFailing, PipelineActive, PipelineNeverRun, PipelinePaused})
@@ -120,12 +152,16 @@ func TestAPageOfPipelinesIsAPartOfTheList(t *testing.T) {
 			has := func(text string) bool { return strings.Contains(strings.ToLower(text), search) }
 			want = slices.DeleteFunc(want, func(e entry) bool {
 				return !(has(e.p.Name) || has(e.p.Description) || slices.ContainsFunc(e.p.Tags, has)) ||
+					q.IDs != nil && !slices.Contains(q.IDs, e.p.ID) ||
 					q.Tag != "" && !slices.Contains(e.p.Tags, q.Tag) ||
 					q.Health != "" && health(e) != q.Health || q.LastRun != "" && e.group != q.LastRun
 			})
 			page, err := Scoped(s, tenancy.OrgOnly(org, workspace, "")).PipelinePage(q)
 			if err != nil {
 				t.Fatalf("%+v: %v", q, err)
+			}
+			if page.Enabled != enabled || page.Drafts != drafts {
+				t.Fatalf("%d enabled and %d drafts, want %d and %d", page.Enabled, page.Drafts, enabled, drafts)
 			}
 			if page.Total != len(want) || !maps.Equal(page.Health, wantHealth) || !slices.Equal(slices.Sorted(slices.Values(page.Tags)), slices.Sorted(maps.Keys(wantTags))) {
 				t.Fatalf("%+v: %d in total, health %v, tags %q; want %d, %v, %v", q, page.Total, page.Health, page.Tags, len(want), wantHealth, wantTags)
@@ -141,6 +177,8 @@ func TestAPageOfPipelinesIsAPartOfTheList(t *testing.T) {
 					return -e.p.UpdatedAt.Unix()
 				case PipelinesByNodes:
 					return -int64(len(e.p.Nodes))
+				case PipelinesByAttention:
+					return attention(e)
 				}
 				return 0
 			}
@@ -163,14 +201,14 @@ func TestAPageOfPipelinesIsAPartOfTheList(t *testing.T) {
 		}
 
 		// All pages together have each pipeline once, in the order of their names.
-		var names, ids []string
+		var sorted, ids []string
 		for n := 1; n <= 8; n++ {
 			page, err := s.PipelinePage(org, workspace, PipelineQuery{PageParams: NewPageParams(n, 7)})
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, p := range page.Items {
-				names, ids = append(names, strings.ToLower(p.Name)), append(ids, p.ID)
+				sorted, ids = append(sorted, strings.ToLower(p.Name)), append(ids, p.ID)
 			}
 		}
 		if slices.Sort(ids); len(slices.Compact(ids)) != len(all) {
@@ -178,7 +216,7 @@ func TestAPageOfPipelinesIsAPartOfTheList(t *testing.T) {
 		}
 		// Every database puts these in the same order, whatever its language.
 		var firsts []string
-		for _, name := range names {
+		for _, name := range sorted {
 			if first, _, _ := strings.Cut(name, " "); first == "daily" || first == "orders" || first == "z" {
 				firsts = append(firsts, first)
 			}
@@ -186,7 +224,7 @@ func TestAPageOfPipelinesIsAPartOfTheList(t *testing.T) {
 		if !slices.IsSorted(firsts) || len(slices.Compact(firsts)) != 3 {
 			t.Errorf("the names begin with %q", firsts)
 		}
-		for _, q := range []PipelineQuery{{Health: "well"}, {LastRun: PipelinePaused}, {Sort: "id"}} {
+		for _, q := range []PipelineQuery{{Health: "well"}, {IDs: make([]string, 101)}, {LastRun: PipelinePaused}, {Sort: "id"}} {
 			q.PageParams = NewPageParams(1, 5)
 			if _, err := s.PipelinePage(org, workspace, q); err == nil {
 				t.Errorf("%+v is accepted", q)

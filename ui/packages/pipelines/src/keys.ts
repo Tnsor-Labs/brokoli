@@ -20,6 +20,14 @@ export const keys = {
   nodeStats: (id: string) => ['pipeline', id, 'node-stats'] as const,
 }
 
+/** The pipelines whose latest run failed, newest failure first, for Home and the dashboard. More than a screen of them is a list to look through on Pipelines. */
+export const failingPipelines: PipelineSummaryQuery = {
+  page: 1,
+  page_size: 25,
+  last_run: 'failing',
+  sort: 'last_run',
+}
+
 export const paths = {
   list: '/pipelines',
   runs: (id: string, runId?: string) =>

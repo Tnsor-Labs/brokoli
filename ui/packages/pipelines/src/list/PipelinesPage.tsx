@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { Copy, Download, FileUp, History, LayoutGrid, Pause, PencilLine, Play, Plus, Trash2, Workflow } from 'lucide-react'
-import { downloadText, pipelineApi, schedulerApi, type PipelineSummary, type PipelineSummaryPage, type PipelineSummaryQuery } from '@brokoli/api'
+import { downloadText, pipelineApi, type PipelineSummary, type PipelineSummaryPage, type PipelineSummaryQuery } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import {
   Badge,
@@ -98,7 +98,6 @@ export function PipelinesPage() {
   const queryClient = useQueryClient()
   const toast = useToast()
   const now = useNow()
-  const scheduler = useQuery({ queryKey: keys.scheduler, queryFn: schedulerApi.status })
   const [view, setView] = useState<View>(readView)
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -147,7 +146,6 @@ export function PipelinesPage() {
   const tags = list?.tags ?? []
   const counts = list?.health ?? {}
   const all = Object.values(counts).reduce((sum, n) => sum + n, 0)
-  const nextRun = useMemo(() => new Map((scheduler.data ?? []).map((e) => [e.pipeline_id, e.next_run])), [scheduler.data])
   const tagMissing = Boolean(view.tag) && !tags.includes(view.tag) && summary.isSuccess
 
   // The last page can go away under its reader, with the last pipeline on it.
@@ -183,7 +181,6 @@ export function PipelinesPage() {
           (old) => old && { ...old, items: old.items.map((x) => (x.id === p.id ? { ...x, enabled: saved.enabled } : x)) },
         )
         void queryClient.invalidateQueries({ queryKey: keys.summary })
-        void queryClient.invalidateQueries({ queryKey: keys.scheduler })
         toast.success(saved.enabled ? `${p.name} enabled` : `${p.name} paused`)
       } catch (e) {
         toast.error(`Could not ${p.enabled ? 'pause' : 'enable'} ${p.name}`, e)
@@ -442,7 +439,7 @@ export function PipelinesPage() {
                     <tbody>
                       {rows.map((p) => {
                         const status = lastStatus(p)
-                        const next = nextRun.get(p.id)
+                        const next = p.next_run
                         const running = ACTIVE.has(status)
                         const runBlocked = p.draft
                           ? 'Drafts cannot run. Publish it from the editor first.'

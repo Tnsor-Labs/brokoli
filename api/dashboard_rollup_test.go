@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -51,8 +52,13 @@ func seedRuns(t *testing.T, s store.Store, pipelineID, name string, n int, statu
 
 func getDashboard(t *testing.T, s store.Store) map[string]any {
 	t.Helper()
+	return getDashboardOf(t, s, "")
+}
+
+func getDashboardOf(t *testing.T, s store.Store, query string) map[string]any {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	dashboardHandler(s)(rec, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
+	dashboardHandler(s)(rec, httptest.NewRequest(http.MethodGet, "/dashboard"+query, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body: %s", rec.Code, rec.Body.String())
 	}
@@ -161,5 +167,36 @@ func TestDashboardHandler_PipelineRollupsExcludeOlderThan24h(t *testing.T) {
 	rollups, _ := d["pipeline_rollups"].([]any)
 	if len(rollups) != 0 {
 		t.Errorf("pipeline_rollups = %+v, want none — every run is two days old", rollups)
+	}
+}
+
+// Without the pipelines, the dashboard says the same about the runs, and has
+// only the rollups of the pipelines that its recent runs are of.
+func TestDashboardHandler_WithoutThePipelines(t *testing.T) {
+	s := newDashboardTestStore(t)
+	seedRuns(t, s, "quiet", "quiet", 2, models.RunStatusFailed, 20*time.Hour)
+	seedRuns(t, s, "busy", "busy", dashboardRecentRunsSample+5, models.RunStatusSuccess, time.Hour)
+
+	whole, short := getDashboardOf(t, s, "?pipelines=true"), getDashboardOf(t, s, "?pipelines=false")
+	if n := len(whole["pipelines"].([]any)); n != 2 || len(whole["pipeline_rollups"].([]any)) != 2 {
+		t.Fatalf("the whole dashboard has %d pipelines and rollups %v, want 2 of each", n, whole["pipeline_rollups"])
+	}
+	if _, has := short["pipelines"]; has {
+		t.Error("the pipelines are in the answer")
+	}
+	rollups := short["pipeline_rollups"].([]any)
+	if len(rollups) != 1 || rollups[0].(map[string]any)["name"] != "busy" {
+		t.Errorf("the rollups are %v, want that of busy alone", rollups)
+	}
+	for _, answer := range []map[string]any{whole, short} {
+		delete(answer, "pipelines")
+		delete(answer, "pipeline_rollups")
+	}
+	if !reflect.DeepEqual(whole, short) || short["top_failing"].([]any)[0].(map[string]any)["name"] != "quiet" {
+		t.Errorf("without the pipelines: %v\nwith them: %v", short, whole)
+	}
+	empty := getDashboard(t, newDashboardTestStore(t))
+	if list, ok := empty["pipelines"].([]any); !ok || len(list) != 0 {
+		t.Errorf("a server without pipelines answers with %v, want an empty list", empty["pipelines"])
 	}
 }

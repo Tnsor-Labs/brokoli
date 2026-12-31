@@ -1,22 +1,14 @@
 import { useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { pipelineApi, type PipelineSummaryQuery, type WorkspaceChange } from '@brokoli/api'
+import { pipelineApi, type WorkspaceChange } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { keys, useThrottledActivity } from '@brokoli/pipelines'
+import { failingPipelines, keys, useThrottledActivity } from '@brokoli/pipelines'
 
 /*
  * What needs a person (Home): pipelines whose latest run failed, and
  * changes waiting for a decision. The sidebar counts the same things, from
  * the same queries, so the number by Home is what Home shows.
  */
-
-/** The pipelines whose latest run failed, newest failure first. More than a screen of them is a list to look through on Pipelines. */
-const failing: PipelineSummaryQuery = {
-  page: 1,
-  page_size: 25,
-  last_run: 'failing',
-  sort: 'last_run',
-}
 
 /** Open changes, the ones that can still be applied first. */
 export function changesToReview(changes: WorkspaceChange[]): WorkspaceChange[] {
@@ -35,8 +27,8 @@ export function useNeedsYou() {
   const session = useSession()
   const enabled = session.status === 'authenticated'
   const summary = useQuery({
-    queryKey: keys.summaryPage(failing),
-    queryFn: ({ signal }) => pipelineApi.summaryPage(failing, signal),
+    queryKey: keys.summaryPage(failingPipelines),
+    queryFn: ({ signal }) => pipelineApi.summaryPage(failingPipelines, signal),
     enabled,
     refetchInterval: 60_000,
   })

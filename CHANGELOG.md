@@ -15,14 +15,18 @@ reconstruct from git archaeology.
 
 - **The summary of the pipelines can be asked for in pages.** `GET /api/pipelines/summary?page=1` answers with one page of at most 100
   pipelines (`page_size`, 25 if it is not given), the number of pipelines in each state of health and all tags. The database searches (`q`), filters (`tag`,
-  `health`, `last_run`) and sorts (`sort`). With 5,000 pipelines and a million runs on PostgreSQL a page is 12 KB in about 0.13 seconds,
+  `health`, `last_run`, `id`) and sorts (`sort`). With 5,000 pipelines and a million runs on PostgreSQL a page is 12 KB in about 0.13 seconds,
   where the whole summary is 2.3 MB in 0.8. Without `page` the answer is what it was. _hc12r_
+- **The dashboard and the schedules without the parts that grow with the number of pipelines.** `GET /api/dashboard?pipelines=false` leaves out the
+  list of pipelines, and `GET /api/scheduler/status?limit=6` has the six schedules that fire next. Schedules now come in that order, where they had none. _hc12r_
 
 ### Changed
 
 - **The pipeline list, Home and the search load only what they show.** Each read all pipelines with their run counts, and Home did so again
   every few seconds on every page while runs came and went. With 3,000 pipelines the answer is 11 KB now. Home lists the newest 25
   pipelines whose latest run failed, and says how many there are. _hc12r_
+- **The dashboard loads a page of pipelines too.** It read all of them twice, and every schedule, at most every five seconds while runs came and went.
+  Its table has ten pipelines at a time, those that need attention first. _hc12r_
 
 ### Fixed
 

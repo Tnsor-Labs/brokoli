@@ -242,6 +242,14 @@ func (x ScopedStore) PipelinePage(q PipelineQuery) (PipelinePage, error) {
 	return x.st.PipelinePage(x.scope.OrgID, x.scope.Workspace, q)
 }
 
+// PipelineNames is the names of the current workspace's pipelines.
+func (x ScopedStore) PipelineNames() (map[string]string, error) {
+	if !x.scope.Valid() {
+		return map[string]string{}, nil
+	}
+	return x.st.PipelineNames(x.scope.OrgID, x.scope.Workspace)
+}
+
 // PipelinesAfter is one page of the current workspace's pipelines in an
 // organization, starting after the pipeline afterID, and whether there are
 // more.
