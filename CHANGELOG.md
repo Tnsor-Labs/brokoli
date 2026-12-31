@@ -82,6 +82,8 @@ reconstruct from git archaeology.
 - **The columns of a task keep their order.** Rows that a task returned as objects got their columns in alphabetical order, so a CSV
   file had them in another order than the same function in a code step gives. They are in the order in which the task wrote them, and
   a column that only a later row has comes after them. Tables that a task returns kept their order before. _hc12r_
+- **No step waits in a run that is over.** When a run was cancelled or failed while a step waited, the step stayed `waiting`, and so did
+  the items of a mapped group. They are `cancelled` now. _hc12r_
 - **The default of a parameter has to fit its type.** A value that starts a run was checked against the declared type and a default was
   not, so `n: int` with the default `"x"` gave the task a text. Saving a pipeline now refuses it, and a declaration that cannot be read
   too, which failed at the first run. `null` stays allowed for each type. Pipelines that are stored already run as before.

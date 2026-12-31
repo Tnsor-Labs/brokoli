@@ -26,6 +26,9 @@ func testCancelWaitingRun(t *testing.T, s Store) {
 		if err := s.CreateRun(&models.Run{ID: id, PipelineID: pid, Status: status, StartedAt: &now}); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.CreateNodeRun(&models.NodeRun{ID: id + "-n", RunID: id, NodeID: "wait", Status: models.RunStatusWaiting, StartedAt: &now}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	mk(pid+"-w", models.RunStatusWaiting)
 	mk(pid+"-r", models.RunStatusRunning)
@@ -33,8 +36,12 @@ func testCancelWaitingRun(t *testing.T, s Store) {
 	if ok, err := canceller.CancelWaitingRun(pid+"-w", now); err != nil || !ok {
 		t.Fatalf("cancel waiting run: %v %v", ok, err)
 	}
-	if got, _ := s.GetRun(pid + "-w"); got.Status != models.RunStatusCancelled || got.FinishedAt == nil {
+	got, _ := s.GetRun(pid + "-w")
+	if got.Status != models.RunStatusCancelled || got.FinishedAt == nil {
 		t.Fatalf("waiting run after cancel = %s (finished %v)", got.Status, got.FinishedAt)
+	}
+	if step := got.NodeRuns[0]; step.Status != models.RunStatusCancelled || step.Error == "" {
+		t.Errorf("the step it waited at is %s (%q)", step.Status, step.Error)
 	}
 	if claimed, _ := s.ClaimWaitingRun(pid + "-w"); claimed {
 		t.Fatal("a cancelled run was woken")
@@ -42,8 +49,16 @@ func testCancelWaitingRun(t *testing.T, s Store) {
 	if ok, err := canceller.CancelWaitingRun(pid+"-r", now); err != nil || ok {
 		t.Fatalf("cancel of a running run through CancelWaitingRun = %v %v, want false", ok, err)
 	}
-	if got, _ := s.GetRun(pid + "-r"); got.Status != models.RunStatusRunning {
-		t.Fatalf("running run changed to %s", got.Status)
+	got, _ = s.GetRun(pid + "-r")
+	if got.Status != models.RunStatusRunning || got.NodeRuns[0].Status != models.RunStatusWaiting {
+		t.Fatalf("running run changed to %s, and its step to %s", got.Status, got.NodeRuns[0].Status)
+	}
+	got.Status, got.FinishedAt = models.RunStatusFailed, &now
+	if err := s.UpdateRun(got); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.GetRun(pid + "-r"); got.NodeRuns[0].Status != models.RunStatusCancelled {
+		t.Errorf("the step of a run that failed is %s", got.NodeRuns[0].Status)
 	}
 }
 

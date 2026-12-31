@@ -62,9 +62,28 @@ func (s sqlStore) UpdateRun(r *models.Run) error {
 	if err != nil {
 		return wrapStoreErr("UpdateRun", r.ID, fmt.Errorf("marshal params: %w", err))
 	}
-	return wrapStoreErr("UpdateRun", r.ID, s.change("run", r.ID,
+	if err := s.change("run", r.ID,
 		`UPDATE runs SET status = ?, started_at = ?, finished_at = ?, trace_id = ?, error = ?, params = ? WHERE id = ?`,
-		string(r.Status), s.atOrNull(r.StartedAt), s.atOrNull(r.FinishedAt), r.TraceID, r.Error, string(params), r.ID))
+		string(r.Status), s.atOrNull(r.StartedAt), s.atOrNull(r.FinishedAt), r.TraceID, r.Error, string(params), r.ID); err != nil {
+		return wrapStoreErr("UpdateRun", r.ID, err)
+	}
+	return wrapStoreErr("UpdateRun", r.ID, s.endWaitingSteps(r.ID, r.Status))
+}
+
+// endWaitingSteps closes the records of the steps, and of the items of mapped
+// steps, that a run which is over was waiting at. Nothing runs them any more,
+// so nothing else would.
+func (s sqlStore) endWaitingSteps(runID string, ended models.RunStatus) error {
+	if ended != models.RunStatusFailed && ended != models.RunStatusCancelled {
+		return nil
+	}
+	for _, table := range []string{"node_runs", "expansion_instances"} {
+		if _, err := s.exec(`UPDATE `+table+` SET status = ?, error = ? WHERE run_id = ? AND status = ?`,
+			string(models.RunStatusCancelled), "the run ended while this waited", runID, string(models.RunStatusWaiting)); err != nil {
+			return fmt.Errorf("close what the run waited at: %w", err)
+		}
+	}
+	return nil
 }
 
 // GetRun returns a run with its parameters and node runs.
@@ -191,6 +210,10 @@ func (s sqlStore) FailWaitingRun(runID string, finishedAt time.Time, errMsg stri
 }
 
 func (s sqlStore) endRun(op, runID string, from, to models.RunStatus, finishedAt time.Time, errMsg string) (bool, error) {
-	return s.won(s.db, op, runID, `UPDATE runs SET status = ?, finished_at = ?, error = ? WHERE id = ? AND status = ?`,
+	won, err := s.won(s.db, op, runID, `UPDATE runs SET status = ?, finished_at = ?, error = ? WHERE id = ? AND status = ?`,
 		string(to), s.at(finishedAt), errMsg, runID, string(from))
+	if !won || err != nil {
+		return won, err
+	}
+	return true, wrapStoreErr(op, runID, s.endWaitingSteps(runID, to))
 }
