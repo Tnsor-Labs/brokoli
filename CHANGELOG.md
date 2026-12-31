@@ -133,6 +133,10 @@ reconstruct from git archaeology.
   They read all rows into memory, and a run whose data was over the worker's memory budget failed with "too large to
   materialize". They work on a batch at a time now, and a sort with too many rows uses the disk. A deduplicate needs memory for
   its keys only. #330. _hc12r_
+- **Live updates on a busy server.** The live state holds 100,000 keys, a few for each run and step. When it was full it refused new
+  runs without a word, and held runs that had finished up to half an hour before. Those make room now, and after them the runs that
+  have been quiet the longest, which the log says. A run whose end never arrived is dropped after a day without news; it was
+  counted as running until a restart. _hc12r_
 - **Small steps take less work.** To store the preview of a step, the server decoded up to a thousand rows of its output and kept 50.
   It decodes 50 now. A run of 8 steps with 1,000 rows each needs 15% less processor time. _hc12r_
 - **Rows that a dbt node leaves in the database are read a batch at a time** by a node on another server

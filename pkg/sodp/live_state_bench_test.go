@@ -63,3 +63,23 @@ func BenchmarkStateMemory(b *testing.B) {
 		runtime.KeepAlive(srv)
 	}
 }
+
+// A full state takes the keys of new runs, with the time that making room for
+// them needs.
+func BenchmarkNewRunInAFullState(b *testing.B) {
+	for name, ended := range map[string]string{"finished": time.Now().Format(time.RFC3339), "under way": ""} {
+		b.Run(name, func(b *testing.B) {
+			s := NewStateStore()
+			for i := 0; len(s.entries) < s.maxKeys; i++ {
+				s.Apply(fmt.Sprintf("runs.old%d", i/10), map[string]any{"status": "success", "finished_at": ended})
+				s.Apply(fmt.Sprintf("runs.old%d.nodes.n%d", i/10, i), map[string]any{"status": "completed"})
+			}
+			i := 0
+			for b.Loop() {
+				i++
+				s.Apply(fmt.Sprintf("runs.new%d", i/10), map[string]any{"status": "success", "finished_at": ended})
+				s.Apply(fmt.Sprintf("runs.new%d.nodes.n%d", i/10, i), map[string]any{"status": "completed"})
+			}
+		})
+	}
+}
