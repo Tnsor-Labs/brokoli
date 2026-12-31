@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -55,21 +54,18 @@ type ndjsonColumn struct {
 	key string // its name as JSON, with the colon
 }
 
-// ndjsonColumnsOf is the order encoding/json gives the keys of a row: by name.
-// The last of two columns with one name is the one a row has.
+// ndjsonColumnsOf is the columns in their order, as rowJSON has them. Of two with
+// one name, a row has the value of the last, where the first one is.
 func ndjsonColumnsOf(schema *arrow.Schema) []ndjsonColumn {
-	last := map[string]int{}
+	columns := make([]ndjsonColumn, 0, schema.NumFields())
+	place := make(map[string]int, schema.NumFields())
 	for at, field := range schema.Fields() {
-		last[field.Name] = at
-	}
-	names := make([]string, 0, len(last))
-	for name := range last {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	columns := make([]ndjsonColumn, len(names))
-	for i, name := range names {
-		columns[i] = ndjsonColumn{at: last[name], key: string(appendJSONText(nil, name)) + ":"}
+		if i, again := place[field.Name]; again {
+			columns[i].at = at
+			continue
+		}
+		place[field.Name] = len(columns)
+		columns = append(columns, ndjsonColumn{at: at, key: jsonKey(field.Name)})
 	}
 	return columns
 }

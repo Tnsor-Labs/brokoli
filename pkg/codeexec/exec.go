@@ -28,7 +28,7 @@ type Request struct {
 	Timeout         time.Duration
 	Interpreter     string // resolved python; required
 	Limits          Limits
-	InlineRows      []map[string]any
+	InlineRows      []json.RawMessage // see ExecInput.Rows
 	InputColumns    []string
 	InputNDJSON     string
 	InputArrow      string // like InputNDJSON, as Arrow streams

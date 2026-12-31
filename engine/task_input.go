@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -110,8 +109,8 @@ func (in *taskInput) collect(ctx context.Context) (*common.DataSet, error) {
 // way that no harness knows.
 func (in *taskInput) encode(ctx context.Context, w io.Writer, contract *rowContract) error {
 	buf := bufio.NewWriterSize(w, encodeBufferSize)
-	enc := json.NewEncoder(buf)
-	enc.SetEscapeHTML(false)
+	encoder := rowJSON{spell: func(b common.Binary) any { return b.Tagged() }}
+	var line []byte
 	var n int64
 	for row, err := range in.rows(ctx) {
 		if err != nil {
@@ -120,9 +119,11 @@ func (in *taskInput) encode(ctx context.Context, w io.Writer, contract *rowContr
 		if err := contract.check(n, row); err != nil {
 			return err
 		}
-		row, _ = common.TagBytes(row)
-		if err := common.WriteJSON(row, enc.Encode); err != nil { // Encode writes its own newline
+		if line, err = encoder.append(line[:0], in.columns, row); err != nil {
 			return fmt.Errorf("write task input: row %d: %w", n, err)
+		}
+		if _, err := buf.Write(append(line, '\n')); err != nil {
+			return fmt.Errorf("write task input: %w", err)
 		}
 		n++
 	}
@@ -144,8 +145,8 @@ const inputDatasetFilename = "input.ndjson"
 // and not be called as if no step came before it.
 //
 // The codec is the one that outputs are read in (ADR-033 section 8's
-// baseline): what one task writes, another reads. NDJSON does not say the order
-// of the columns, and a cell that a row lacks stays absent.
+// baseline): what one task writes, another reads. A cell that a row lacks stays
+// absent.
 func (in *taskInput) stage(ctx context.Context, dir string, contract func() *rowContract) (string, error) {
 	if in == nil {
 		return "", nil

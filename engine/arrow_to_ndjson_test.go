@@ -2,7 +2,6 @@ package engine
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -140,12 +139,12 @@ func sameLines(t *testing.T, round int, got, want string) {
 func TestArrowBecomesTheNDJSONOfItsRows(t *testing.T) {
 	randomArrowStreams(t, func(round int, stream []byte) {
 		var want, got bytes.Buffer
-		encode := json.NewEncoder(&want).Encode
-		for _, row := range arrowRows(t, stream).Rows {
-			row, _ = common.MarkBytes(row)
-			if err := common.WriteJSON(row, encode); err != nil {
-				t.Fatal(err)
-			}
+		rows := newNDJSONStreamEncoder(&want)
+		if _, err := rows.WriteBatch(arrowRows(t, stream)); err != nil {
+			t.Fatal(err)
+		}
+		if err := rows.Close(false); err != nil {
+			t.Fatal(err)
 		}
 		ref := &artifact.DatasetRef{Format: artifact.FormatArrowIPC}
 		if err := writeRefAsNDJSON(ref, bytes.NewReader(stream), &got); err != nil {

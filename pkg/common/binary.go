@@ -33,7 +33,7 @@ func MarkBytes[M ~map[string]any](row M) (M, bool) {
 
 // TagBytes is MarkBytes with the form that a task's values have.
 func TagBytes[M ~map[string]any](row M) (M, bool) {
-	return replaceBytes(row, Binary.tagged)
+	return replaceBytes(row, Binary.Tagged)
 }
 
 func replaceBytes[M ~map[string]any, T any](row M, spell func(Binary) T) (M, bool) {
@@ -64,7 +64,8 @@ type taggedBytes struct {
 	Value []byte `json:"value"`
 }
 
-func (b Binary) tagged() taggedBytes {
+// Tagged is Marked with the form that a task's values have.
+func (b Binary) Tagged() any {
 	return taggedBytes{Kind: "bytes", Value: []byte(b)}
 }
 

@@ -17,8 +17,8 @@ import (
 // CodeNodeInput is what a script's wrapper reads from stdin: the few rows that
 // are not worth a file.
 type CodeNodeInput struct {
-	Columns []string         `json:"columns"`
-	Rows    []map[string]any `json:"rows"`
+	Columns []string          `json:"columns"`
+	Rows    []json.RawMessage `json:"rows"`
 }
 
 // CodeNodeOutput is the JSON structure expected from the Python script on stdout.
@@ -99,7 +99,11 @@ func ExecuteCodeNodeProgress(parent context.Context, script string, input *commo
 	switch {
 	case input == nil:
 	case len(input.Rows) < fileModeThreshold:
-		if s.stdin, err = json.Marshal(CodeNodeInput{Columns: input.Columns, Rows: markedRows(input)}); err != nil {
+		rows, err := rowsJSON(input)
+		if err != nil {
+			return nil, "", fmt.Errorf("marshal input: %w", err)
+		}
+		if s.stdin, err = json.Marshal(CodeNodeInput{Columns: input.Columns, Rows: rows}); err != nil {
 			return nil, "", fmt.Errorf("marshal input: %w", err)
 		}
 	default:

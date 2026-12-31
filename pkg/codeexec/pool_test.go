@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,11 +28,20 @@ func testPool(t *testing.T) *Pool {
 	return p
 }
 
+// rawRows is rows as a request has them.
+func rawRows(rows []map[string]any) []json.RawMessage {
+	raw := make([]json.RawMessage, len(rows))
+	for i, row := range rows {
+		raw[i], _ = json.Marshal(row) // cannot fail for what the tests have
+	}
+	return raw
+}
+
 func inlineReq(script string, rows []map[string]any, out string) Request {
 	return Request{
 		Script:       script,
 		Interpreter:  "python3",
-		InlineRows:   rows,
+		InlineRows:   rawRows(rows),
 		InputColumns: []string{"a"},
 		OutputNDJSON: out,
 		Timeout:      30 * time.Second,
@@ -46,7 +56,7 @@ func inlineTSReq(t *testing.T, script string, rows []map[string]any, out string)
 	}
 	return Request{
 		Language: "typescript", Script: script, Interpreter: node,
-		InlineRows: rows, InputColumns: []string{"a"}, OutputNDJSON: out, Timeout: 30 * time.Second,
+		InlineRows: rawRows(rows), InputColumns: []string{"a"}, OutputNDJSON: out, Timeout: 30 * time.Second,
 	}
 }
 
@@ -412,7 +422,7 @@ func TestReadFrameRefusesBadVersionAndOversize(t *testing.T) {
 func TestFrameRoundTrip(t *testing.T) {
 	var buf bytes.Buffer
 	msg := ExecMsg{ExecID: "x1", Script: "pass", TimeoutMs: 1000,
-		Input: ExecInput{Mode: "inline", Rows: []map[string]any{{"a": 1.0}}}}
+		Input: ExecInput{Mode: "inline", Rows: []json.RawMessage{json.RawMessage(`{"a":1}`)}}}
 	if err := WriteFrame(&buf, FrameExec, msg); err != nil {
 		t.Fatal(err)
 	}

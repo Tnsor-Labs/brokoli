@@ -32,9 +32,9 @@ func encodeNDJSON(w io.Writer, ds *common.DataSet) (marked bool, err error) {
 	enc := newNDJSONStreamEncoder(w)
 	rows, err := enc.WriteBatch(ds)
 	if err != nil {
-		return enc.marked, err
+		return enc.row.bytes, err
 	}
-	return enc.marked, enc.Close(rows == 0)
+	return enc.row.bytes, enc.Close(rows == 0)
 }
 
 // encodeBufferSize is the chunk size handed to the underlying writer.
@@ -60,17 +60,6 @@ func (b *NDJSONBatchReader) all() (*common.DataSet, error) {
 		}
 	}
 	return ds, nil
-}
-
-// markedRows is the few rows of ds as a script gets them outside a file, with
-// each cell of bytes marked and each NaN as text.
-func markedRows(ds *common.DataSet) []map[string]any {
-	rows := make([]map[string]any, len(ds.Rows))
-	for i, row := range ds.Rows {
-		row, _ = common.MarkBytes(row)
-		rows[i] = common.FloatsAsText(map[string]any(row)).(map[string]any)
-	}
-	return rows
 }
 
 // ReadNDJSON reads what WriteNDJSON or a script wrote.
@@ -288,9 +277,9 @@ func decodeRow(dec *json.Decoder, row *common.DataRow) error {
 // ndjsonStreamEncoder is encodeNDJSON for a dataset that arrives batch at a
 // time. The bytes are the same as for the batches in one dataset.
 type ndjsonStreamEncoder struct {
-	buf    *bufio.Writer
-	encode func(any) error // of a JSON encoder over buf
-	marked bool            // there was a cell of bytes
+	buf  *bufio.Writer
+	row  rowJSON
+	line []byte
 }
 
 func newNDJSONStreamEncoder(w io.Writer) *ndjsonStreamEncoder {
@@ -298,10 +287,7 @@ func newNDJSONStreamEncoder(w io.Writer) *ndjsonStreamEncoder {
 	// the reader consumes it — so encoding row-by-row costs one scheduler
 	// round-trip per row. For a 25k-row dataset that was 160ms of handoffs
 	// against 70ms buffered.
-	buf := bufio.NewWriterSize(w, encodeBufferSize)
-	enc := json.NewEncoder(buf)
-	enc.SetEscapeHTML(false) // Faster serialization
-	return &ndjsonStreamEncoder{buf: buf, encode: enc.Encode}
+	return &ndjsonStreamEncoder{buf: bufio.NewWriterSize(w, encodeBufferSize), row: rowJSON{spell: markBytes}}
 }
 
 // WriteBatch returns how many rows it wrote, so a caller counting rows
@@ -312,9 +298,11 @@ func (n *ndjsonStreamEncoder) WriteBatch(ds *common.DataSet) (int64, error) {
 	}
 	written := int64(0)
 	for _, row := range ds.Rows {
-		row, hasBytes := common.MarkBytes(row)
-		n.marked = n.marked || hasBytes
-		if err := common.WriteJSON(row, n.encode); err != nil {
+		var err error
+		if n.line, err = n.row.append(n.line[:0], ds.Columns, row); err != nil {
+			return written, err
+		}
+		if _, err := n.buf.Write(append(n.line, '\n')); err != nil {
 			return written, err
 		}
 		written++
