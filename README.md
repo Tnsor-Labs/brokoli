@@ -53,7 +53,7 @@ brokoli serve
 
 Open `http://localhost:8080`, create your admin account, choose the **Hello World** template, and click **Run**. You should have a successful run, an output CSV, and an execution record in a few minutes.
 
-For the complete first-success path, see the [five-minute getting started guide](https://docs-brokoli.orkestri.site/docs/getting-started/get-started).
+For the complete first-success path, see the [five-minute getting started guide](https://docs-brokoli.orkestri.site/getting-started/get-started).
 
 ### Option B: Download Binary
 
