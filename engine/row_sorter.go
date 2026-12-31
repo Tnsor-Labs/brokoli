@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -13,25 +14,16 @@ import (
 // as many as fit in its memory. More are written to the disk in runs that are
 // each in order, and the runs are merged at the end.
 type rowSorter struct {
-	rule   TransformRule
-	memory int64 // as estimateRowBytes counts it
-	most   int   // runs of one level: see spill
-
+	rule    TransformRule
+	memory  int64 // as estimateRowBytes counts it
 	columns []string
 	rows    []common.DataRow
 	bytes   int64
-	dir     string
-	runs    []sortedRun // in the order of their rows in the input
-}
-
-// sortedRun is a run, and how many times its rows have been merged.
-type sortedRun struct {
-	*rowSpool
-	level int
+	runs    sortedRuns[*rowSpool]
 }
 
 func newRowSorter(rule TransformRule, memory int64) *rowSorter {
-	return &rowSorter{rule: rule, memory: memory, most: openSpoolsMax}
+	return &rowSorter{rule: rule, memory: memory, runs: sortedRuns[*rowSpool]{most: openSpoolsMax}}
 }
 
 // add takes the rows of a batch. The caller must not use them again.
@@ -56,50 +48,33 @@ func (s *rowSorter) sorted() ([]common.DataRow, error) {
 	return ds.Rows, err
 }
 
-// spill writes the rows in memory to a run. When enough runs of a level are
-// there they become one of the next, so that few files are open at a time, and
-// no row is merged more often than there are levels.
+// spill writes the rows in memory to a run.
 func (s *rowSorter) spill(ctx context.Context) error {
 	rows, err := s.sorted()
 	if err != nil {
 		return err
 	}
-	if err := s.newRun(0, func(run *rowSpool) error {
+	run, err := s.newRun(func(write func(common.DataRow) error) error {
 		for _, row := range rows {
-			if err := run.write(joinInput{row: row}); err != nil {
+			if err := write(row); err != nil {
 				return err
 			}
 		}
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
-	for {
-		first, last := len(s.runs)-s.most, len(s.runs)-1
-		if first < 0 || s.runs[first].level != s.runs[last].level {
-			return nil
-		}
-		merged := slices.Clone(s.runs[first:])
-		s.runs = s.runs[:first]
-		err := s.newRun(merged[0].level+1, func(run *rowSpool) error {
-			return s.merge(ctx, merged, func(row common.DataRow) error { return run.write(joinInput{row: row}) })
-		})
-		for _, run := range merged {
-			run.discard()
-		}
-		if err != nil {
-			return err
-		}
-	}
+	return s.runs.add(run, func(runs []*rowSpool) (*rowSpool, error) {
+		return s.newRun(func(write func(common.DataRow) error) error { return s.merge(ctx, runs, write) })
+	})
 }
 
-func (s *rowSorter) newRun(level int, fill func(*rowSpool) error) error {
-	if s.dir == "" {
-		dir, err := os.MkdirTemp("", "brokoli-sort-")
-		if err != nil {
-			return err
-		}
-		s.dir = dir
+// newRun writes the rows that fill gives.
+func (s *rowSorter) newRun(fill func(write func(common.DataRow) error) error) (*rowSpool, error) {
+	dir, err := s.runs.folder()
+	if err != nil {
+		return nil, err
 	}
 	columns := slices.Clone(s.columns)
 	for _, column := range s.rule.Columns {
@@ -107,28 +82,27 @@ func (s *rowSorter) newRun(level int, fill func(*rowSpool) error) error {
 			columns = append(columns, column) // rows may have a value that no column is there for
 		}
 	}
-	run, err := newRowSpool(s.dir, columns)
+	run, err := newRowSpool(dir, columns)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	s.runs = append(s.runs, sortedRun{run, level})
-	return fill(run)
+	if err := fill(func(row common.DataRow) error { return run.write(joinInput{row: row}) }); err != nil {
+		run.discard()
+		return nil, err
+	}
+	return run, nil
 }
 
 // merge emits the rows of runs in order. Of rows that are equal, those of an
 // earlier run come first: a sort keeps the order they had.
-func (s *rowSorter) merge(ctx context.Context, runs []sortedRun, emit func(common.DataRow) error) error {
-	spools := make([]*rowSpool, len(runs))
-	for i, run := range runs {
-		spools[i] = run.rowSpool
-	}
+func (s *rowSorter) merge(ctx context.Context, runs []*rowSpool, emit func(common.DataRow) error) error {
 	keyOf := func(in joinInput) []sortKey { return sortKeysOf(in.row, s.rule.Columns, nil) }
-	return mergeSpools(ctx, spools, keyOf, s.rule.compareKeys, func(in joinInput) error { return emit(in.row) })
+	return mergeSpools(ctx, runs, keyOf, s.rule.compareKeys, func(in joinInput) error { return emit(in.row) })
 }
 
 // each emits all rows in order, in batches.
 func (s *rowSorter) each(ctx context.Context, emit func(*common.DataSet) error) error {
-	if len(s.runs) == 0 {
+	if len(s.runs.runs) == 0 {
 		rows, err := s.sorted()
 		if err != nil {
 			return err
@@ -157,7 +131,7 @@ func (s *rowSorter) each(ctx context.Context, emit func(*common.DataSet) error) 
 		batch = make([]common.DataRow, 0, streamBatchRows)
 		return err
 	}
-	if err := s.merge(ctx, s.runs, func(row common.DataRow) error {
+	if err := s.merge(ctx, s.runs.all(), func(row common.DataRow) error {
 		if batch = append(batch, row); len(batch) < streamBatchRows {
 			return nil
 		}
@@ -168,15 +142,72 @@ func (s *rowSorter) each(ctx context.Context, emit func(*common.DataSet) error) 
 	return flush()
 }
 
-// discard removes the runs from the disk.
-func (s *rowSorter) discard() {
+func (s *rowSorter) discard() { s.runs.discard() }
+
+// sortedRuns are the files of a sort, in the order that their rows had in the
+// input. When enough runs of a level are there they become one of the next, so
+// that few files are open at a time, and no row is merged more often than there
+// are levels.
+type sortedRuns[R interface{ discard() }] struct {
+	most int // of one level
+	dir  string
+	runs []sortedRun[R]
+}
+
+// sortedRun is a run, and how many times its rows have been merged.
+type sortedRun[R any] struct {
+	file  R
+	level int
+}
+
+// folder is where the files go. It is made when there is a first one.
+func (s *sortedRuns[R]) folder() (_ string, err error) {
+	if s.dir == "" {
+		s.dir, err = os.MkdirTemp("", "brokoli-sort-")
+	}
+	return s.dir, err
+}
+
+func (s *sortedRuns[R]) all() []R { return s.last(len(s.runs)) }
+
+func (s *sortedRuns[R]) last(n int) []R {
+	files := make([]R, 0, n)
+	for _, run := range s.runs[len(s.runs)-n:] {
+		files = append(files, run.file)
+	}
+	return files
+}
+
+// add takes a run with rows that come after those of the others. merge makes
+// one of several.
+func (s *sortedRuns[R]) add(file R, merge func([]R) (R, error)) error {
+	s.runs = append(s.runs, sortedRun[R]{file, 0})
+	for {
+		first, last := len(s.runs)-s.most, len(s.runs)-1
+		if first < 0 || s.runs[first].level != s.runs[last].level {
+			return nil
+		}
+		files, level := s.last(s.most), s.runs[last].level+1
+		merged, err := merge(files)
+		if err != nil {
+			return err
+		}
+		s.runs = append(s.runs[:first], sortedRun[R]{merged, level})
+		for _, file := range files {
+			file.discard()
+		}
+	}
+}
+
+// discard removes the files.
+func (s *sortedRuns[R]) discard() {
 	for _, run := range s.runs {
-		run.discard()
+		run.file.discard()
 	}
 	if s.dir == "" {
 		return
 	}
-	if err := os.RemoveAll(s.dir); err != nil {
+	if err := os.RemoveAll(s.dir); err != nil && !errors.Is(err, os.ErrNotExist) {
 		common.SLog().Warn("temporary files of a sort were not removed", "dir", s.dir, "error", err)
 	}
 }

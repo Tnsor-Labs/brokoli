@@ -25,6 +25,9 @@ reconstruct from git archaeology.
   together when it starts, and again when it ends. A pipeline of three small steps takes 21 ms on PostgreSQL where it took 28, and a
   server finishes 134 of them a second where it finished 108. A crash can no longer leave a step that is done in one of the three and
   runs in another. _hc12r_
+- **A sort takes half the time.** The `sort` rule made a row of every line of its input to put them in order. For an input that is stored
+  in columns it reads only those to sort by, and copies the others as they are, also when the rows do not fit in memory and go
+  through files. A million rows are sorted in 1.2 to 2.7 seconds where it took 3.2 to 6. The order is the same. _hc12r_
 - **Answers are compressed.** The server sends JSON, text and the files of the interface with gzip to a client that accepts it. The list
   of 5,000 pipelines is 44 KB where it was 1.3 MB. A server behind a proxy that compresses sends the same as before. _hc12r_
 - **The health of a pipeline is that of its last 30 days.** On the dashboard it was over all runs there ever were, so years of success

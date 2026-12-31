@@ -82,7 +82,7 @@ func openJoinRecords(outputs *nodeOutputs, side joinSide, columns []string, maxB
 		}
 		reader, c, err := outputs.OpenBatches(side.ref)
 		if err != nil {
-			return nil, fmt.Errorf("open join input: %w", err)
+			return nil, fmt.Errorf("open streamed input: %w", err)
 		}
 		batches, closer = reader.(*ArrowBatchReader), c
 	} else {
@@ -98,7 +98,7 @@ func openJoinRecords(outputs *nodeOutputs, side joinSide, columns []string, maxB
 		}
 		reader, err := NewArrowBatchReader(&content, nil)
 		if err != nil {
-			return nil, fmt.Errorf("open join input: %w", err)
+			return nil, fmt.Errorf("open streamed input: %w", err)
 		}
 		batches, closer = reader, io.NopCloser(nil)
 	}

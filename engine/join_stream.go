@@ -2,7 +2,6 @@ package engine
 
 import (
 	"cmp"
-	"container/heap"
 	"context"
 	"errors"
 	"fmt"
@@ -408,68 +407,13 @@ func drainSpool(ctx context.Context, spool *rowSpool, f func(joinInput) error) e
 // keys. Each spool is in that order by itself. Of rows whose keys are equal, those
 // of an earlier spool come first.
 func mergeSpools[K any](ctx context.Context, spools []*rowSpool, keyOf func(joinInput) K, compare func(a, b K) int, emit func(joinInput) error) error {
-	merge := &spoolHeap[K]{compare: compare}
+	sources := make([]rowSource[joinInput], len(spools))
 	for i, spool := range spools {
 		r, err := spool.rewind()
 		if err != nil {
 			return err
 		}
-		in, err := r.next()
-		if err == io.EOF {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		merge.heads = append(merge.heads, spoolHead[K]{in, keyOf(in), i, r})
+		sources[i] = r
 	}
-	heap.Init(merge)
-	for n := 0; len(merge.heads) > 0; n++ {
-		if n%joinBatchRows == 0 && ctx.Err() != nil {
-			return ctx.Err()
-		}
-		first := &merge.heads[0]
-		if err := emit(first.in); err != nil {
-			return err
-		}
-		in, err := first.r.next()
-		if err == io.EOF {
-			heap.Pop(merge)
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		first.in, first.key = in, keyOf(in)
-		heap.Fix(merge, 0)
-	}
-	return nil
-}
-
-// spoolHead is a spool and the next row it has.
-type spoolHead[K any] struct {
-	in    joinInput
-	key   K
-	spool int
-	r     *rowSpoolReader
-}
-
-type spoolHeap[K any] struct {
-	heads   []spoolHead[K]
-	compare func(a, b K) int
-}
-
-func (h *spoolHeap[K]) Len() int { return len(h.heads) }
-func (h *spoolHeap[K]) Less(i, j int) bool {
-	if order := h.compare(h.heads[i].key, h.heads[j].key); order != 0 {
-		return order < 0
-	}
-	return h.heads[i].spool < h.heads[j].spool
-}
-func (h *spoolHeap[K]) Swap(i, j int) { h.heads[i], h.heads[j] = h.heads[j], h.heads[i] }
-func (h *spoolHeap[K]) Push(x any)    { h.heads = append(h.heads, x.(spoolHead[K])) }
-func (h *spoolHeap[K]) Pop() any {
-	last := h.heads[len(h.heads)-1]
-	h.heads = h.heads[:len(h.heads)-1]
-	return last
+	return mergeSorted(ctx, sources, keyOf, compare, emit)
 }

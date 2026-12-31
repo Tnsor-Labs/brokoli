@@ -61,13 +61,13 @@ func TestASortOnDiskIsTheSortInMemory(t *testing.T) {
 			}
 
 			sorter := newRowSorter(rule, c.memory)
-			sorter.most = c.most
+			sorter.runs.most = c.most
 			for batch := range slices.Chunk(rows, 1000) {
 				if err := sorter.add(t.Context(), &common.DataSet{Columns: want.Columns, Rows: batch}); err != nil {
 					t.Fatal(err)
 				}
-				if len(sorter.runs) > 12*c.most {
-					t.Fatalf("%d runs are open", len(sorter.runs))
+				if len(sorter.runs.runs) > 12*c.most {
+					t.Fatalf("%d runs are open", len(sorter.runs.runs))
 				}
 			}
 			if c.levels == 1 { // no run was merged, and none is smaller than it must be
@@ -75,21 +75,21 @@ func TestASortOnDiskIsTheSortInMemory(t *testing.T) {
 				for _, row := range rows {
 					size += estimateRowBytes(row)
 				}
-				if most := int(size/c.memory) + 1; len(sorter.runs) > most {
-					t.Errorf("memory %d: %d runs, want at most %d", c.memory, len(sorter.runs), most)
+				if most := int(size/c.memory) + 1; len(sorter.runs.runs) > most {
+					t.Errorf("memory %d: %d runs, want at most %d", c.memory, len(sorter.runs.runs), most)
 				}
 			}
-			if sorter.dir != "" {
-				if files := tempFiles(t, sorter.dir); len(files) != len(sorter.runs) {
-					t.Errorf("memory %d: %d files for %d runs", c.memory, len(files), len(sorter.runs))
+			if sorter.runs.dir != "" {
+				if files := tempFiles(t, sorter.runs.dir); len(files) != len(sorter.runs.runs) {
+					t.Errorf("memory %d: %d files for %d runs", c.memory, len(files), len(sorter.runs.runs))
 				}
 			}
 			level := 0
-			for _, run := range sorter.runs {
+			for _, run := range sorter.runs.runs {
 				level = max(level, run.level+1)
 			}
-			if level < c.levels || (c.levels == 0) != (len(sorter.runs) == 0) {
-				t.Errorf("memory %d: %d runs of %d levels, want %d levels", c.memory, len(sorter.runs), level, c.levels)
+			if level < c.levels || (c.levels == 0) != (len(sorter.runs.runs) == 0) {
+				t.Errorf("memory %d: %d runs of %d levels, want %d levels", c.memory, len(sorter.runs.runs), level, c.levels)
 			}
 			var got []any
 			if err := sorter.each(t.Context(), func(batch *common.DataSet) error {
