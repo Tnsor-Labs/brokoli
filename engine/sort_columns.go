@@ -1,20 +1,15 @@
 package engine
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"fmt"
-	"io"
 	"math"
-	"os"
 	"slices"
 	"unsafe"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
-	"github.com/apache/arrow-go/v18/arrow/ipc"
-	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/apache/arrow-go/v18/arrow/util"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
@@ -35,7 +30,7 @@ func sortOnColumns(ctx context.Context, outputs *nodeOutputs, input *artifact.Da
 	if side.rowCount() == 0 {
 		return nil, nil
 	}
-	records, err := openJoinRecords(outputs, side, input.Columns, math.MaxInt64)
+	records, err := openJoinRecords(outputs, side, input.Columns)
 	if records == nil || err != nil {
 		return nil, err
 	}
@@ -70,20 +65,6 @@ func sortOnColumns(ctx context.Context, outputs *nodeOutputs, input *artifact.Da
 		return next.finish(ctx)
 	})
 }
-
-// sortBatch is a batch of rows, and what they are sorted by.
-type sortBatch struct {
-	columns []arrow.Array
-	keys    []keyCells
-}
-
-// sortedRow is the place of a row.
-type sortedRow struct {
-	batch *sortBatch
-	row   int
-}
-
-func (r sortedRow) key(column int) sortKey { return r.batch.keys[column].at(r.row) }
 
 // keyCells is a column to sort by. Its keys are held only when it takes more
 // than a look at the cell to make them.
@@ -150,11 +131,11 @@ type columnSorter struct {
 	memory  int64
 	schema  *arrow.Schema
 	keys    []int // the columns to sort by
-	batches []*sortBatch
+	batches []*columnBatch
 	rows    int
 	bytes   int64
-	runs    sortedRuns[*columnRun]
-	cells   []array.Builder
+	runs    sortedRuns[*columnSpool]
+	rowGatherer
 }
 
 // newColumnSorter returns nil if the columns of the output are not those of the
@@ -164,7 +145,7 @@ func newColumnSorter(rule TransformRule, records *joinRecords, columns []string,
 	if len(columns) != schema.NumFields() || len(records.fields) != schema.NumFields() {
 		return nil
 	}
-	s := &columnSorter{rule: rule, memory: memoryBytes, schema: schema, runs: sortedRuns[*columnRun]{most: openSpoolsMax}}
+	s := &columnSorter{rule: rule, memory: memoryBytes, schema: schema, runs: sortedRuns[*columnSpool]{most: openSpoolsMax}, rowGatherer: newRowGatherer(schema)}
 	for _, column := range rule.Columns {
 		i, ok := records.fields[column]
 		if !ok {
@@ -172,17 +153,12 @@ func newColumnSorter(rule TransformRule, records *joinRecords, columns []string,
 		}
 		s.keys = append(s.keys, i)
 	}
-	for _, field := range schema.Fields() {
-		s.cells = append(s.cells, array.NewBuilder(memory.DefaultAllocator, field.Type))
-	}
 	return s
 }
 
-// batch returns a record with its keys. The record stays valid after its
-// reader has gone on.
-func (s *columnSorter) batch(record arrow.RecordBatch) (*sortBatch, error) {
-	record.Retain()
-	b := &sortBatch{columns: record.Columns(), keys: make([]keyCells, len(s.keys))}
+// batch returns a record with its keys. Nobody may release the record.
+func (s *columnSorter) batch(record arrow.RecordBatch) (*columnBatch, error) {
+	b := &columnBatch{columns: record.Columns(), keys: make([]keyCells, len(s.keys))}
 	for k, i := range s.keys {
 		var err error
 		if b.keys[k], err = newKeyCells(record.Column(i)); err != nil {
@@ -193,6 +169,7 @@ func (s *columnSorter) batch(record arrow.RecordBatch) (*sortBatch, error) {
 }
 
 func (s *columnSorter) add(ctx context.Context, record arrow.RecordBatch) error {
+	record.Retain() // its reader releases it
 	batch, err := s.batch(record)
 	if err != nil {
 		return err
@@ -214,7 +191,7 @@ func (s *columnSorter) add(ctx context.Context, record arrow.RecordBatch) error 
 
 // inMemory calls f with the rows in memory, in order and some at a time, and
 // then holds them no longer.
-func (s *columnSorter) inMemory(ctx context.Context, f func([]sortedRow) error) error {
+func (s *columnSorter) inMemory(ctx context.Context, f func([]placedRow) error) error {
 	places := make([]sortPlace, 0, s.rows)
 	batches := s.batches
 	for i, batch := range batches {
@@ -224,14 +201,14 @@ func (s *columnSorter) inMemory(ctx context.Context, f func([]sortedRow) error) 
 	}
 	s.batches, s.rows, s.bytes = nil, 0, 0
 	placeSorter{s.rule, func(p sortPlace, column int) sortKey { return batches[p.batch].keys[column].at(int(p.row)) }}.sort(places, 0, 0)
-	some := make([]sortedRow, 0, streamBatchRows)
+	some := make([]placedRow, 0, streamBatchRows)
 	for chunk := range slices.Chunk(places, streamBatchRows) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		some = some[:0]
 		for _, p := range chunk {
-			some = append(some, sortedRow{batches[p.batch], int(p.row)})
+			some = append(some, placedRow{batches[p.batch], int(p.row)})
 		}
 		if err := f(some); err != nil {
 			return err
@@ -240,131 +217,49 @@ func (s *columnSorter) inMemory(ctx context.Context, f func([]sortedRow) error) 
 	return nil
 }
 
-// gather returns columns with the cells of the given rows.
-func (s *columnSorter) gather(rows []sortedRow) []arrow.Array {
-	columns := make([]arrow.Array, len(s.cells))
-	for i, cells := range s.cells {
-		cells.Reserve(len(rows))
-		switch cells := cells.(type) {
-		case *array.BooleanBuilder:
-			gatherCells[*array.Boolean](cells, rows, i)
-		case *array.StringBuilder:
-			cells.ReserveData(gatheredBytes[*array.String](rows, i))
-			gatherCells[*array.String](cells, rows, i)
-		case *array.BinaryBuilder:
-			cells.ReserveData(gatheredBytes[*array.Binary](rows, i))
-			gatherCells[*array.Binary](cells, rows, i)
-		case *array.Int64Builder:
-			gatherCells[*array.Int64](cells, rows, i)
-		case *array.Float64Builder:
-			gatherCells[*array.Float64](cells, rows, i)
-		}
-		columns[i] = cells.NewArray()
-	}
-	return columns
-}
-
-func gatheredBytes[A interface{ ValueLen(int) int }](rows []sortedRow, column int) int {
-	n := 0
-	for _, r := range rows {
-		n += r.batch.columns[column].(A).ValueLen(r.row)
-	}
-	return n
-}
-
-func gatherCells[A interface {
-	arrow.Array
-	Value(int) T
-}, T any](to interface {
-	Append(T)
-	AppendNull()
-}, rows []sortedRow, column int) {
-	for _, r := range rows {
-		if from := r.batch.columns[column].(A); from.IsNull(r.row) {
-			to.AppendNull()
-		} else {
-			to.Append(from.Value(r.row))
-		}
-	}
-}
-
 // spill writes the rows in memory to a run.
 func (s *columnSorter) spill(ctx context.Context) error {
-	run, err := s.newRun(func(write func([]sortedRow) error) error { return s.inMemory(ctx, write) })
+	run, err := s.newRun(func(write func([]placedRow) error) error { return s.inMemory(ctx, write) })
 	if err != nil {
 		return err
 	}
-	return s.runs.add(run, func(runs []*columnRun) (*columnRun, error) {
-		return s.newRun(func(write func([]sortedRow) error) error { return s.merge(ctx, runs, write) })
+	return s.runs.add(run, func(runs []*columnSpool) (*columnSpool, error) {
+		return s.newRun(func(write func([]placedRow) error) error { return s.merge(ctx, runs, write) })
 	})
 }
 
 // newRun writes the rows that fill gives.
-func (s *columnSorter) newRun(fill func(write func([]sortedRow) error) error) (_ *columnRun, err error) {
+func (s *columnSorter) newRun(fill func(write func([]placedRow) error) error) (*columnSpool, error) {
 	dir, err := s.runs.folder()
 	if err != nil {
 		return nil, err
 	}
-	file, err := os.CreateTemp(dir, "columns-*")
+	run, err := newColumnSpool(dir, s.schema)
 	if err != nil {
 		return nil, err
 	}
-	run := &columnRun{file: file}
-	defer func() {
-		if err != nil {
-			run.discard()
-		}
-	}()
-	buffer := bufio.NewWriterSize(file, encodeBufferSize)
-	out := ipc.NewWriter(buffer, ipc.WithSchema(s.schema))
-	if err := fill(func(rows []sortedRow) error {
-		run.rows += len(rows)
-		return out.Write(array.NewRecordBatch(s.schema, s.gather(rows), int64(len(rows))))
-	}); err != nil {
+	if err = fill(func(rows []placedRow) error { return run.write(s.gather(rows)) }); err == nil {
+		err = run.close()
+	}
+	if err != nil {
+		run.discard()
 		return nil, err
 	}
-	if err := out.Close(); err != nil {
-		return nil, err
-	}
-	return run, buffer.Flush()
+	return run, nil
 }
 
 // merge calls write with the rows of all runs, in order and some at a time.
-func (s *columnSorter) merge(ctx context.Context, runs []*columnRun, write func([]sortedRow) error) error {
-	readers := make([]rowSource[sortedRow], len(runs))
-	for i, run := range runs {
-		if _, err := run.file.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-		src := bufio.NewReaderSize(run.file, encodeBufferSize)
-		records, err := ipc.NewReader(src, ipc.WithAllocator(memory.DefaultAllocator))
-		if err != nil {
-			return fmt.Errorf("read sorted rows: %w", err)
-		}
-		defer records.Release()
-		readers[i] = &columnRunReader{sorter: s, src: src, records: records, left: run.rows}
-	}
-	some := make([]sortedRow, 0, streamBatchRows)
-	if err := mergeSorted(ctx, readers, s.headOf, s.compareHeads, func(r sortedRow) error {
-		if some = append(some, r); len(some) < streamBatchRows {
-			return nil
-		}
-		err := write(some)
-		some = some[:0]
-		return err
-	}); err != nil || len(some) == 0 {
-		return err
-	}
-	return write(some)
+func (s *columnSorter) merge(ctx context.Context, runs []*columnSpool, write func([]placedRow) error) error {
+	return mergeColumnSpools(ctx, runs, s.batch, s.headOf, s.compareHeads, write)
 }
 
 // mergedRow is a row in a merge, with the prefix of its first key.
 type mergedRow struct {
-	sortedRow
+	placedRow
 	prefix uint64
 }
 
-func (s *columnSorter) headOf(r sortedRow) mergedRow {
+func (s *columnSorter) headOf(r placedRow) mergedRow {
 	return mergedRow{r, s.rule.prefixOf(r.key(0), 0)}
 }
 
@@ -377,24 +272,11 @@ func (s *columnSorter) compareHeads(a, b mergedRow) int {
 
 // each emits all rows in order, in batches that hold their cells in columns.
 func (s *columnSorter) each(ctx context.Context, emit func(rowBatch) error) error {
-	at := make([]int, streamBatchRows)
-	for i := range at {
-		at[i] = i
-	}
 	names := make([]string, s.schema.NumFields())
 	for i, field := range s.schema.Fields() {
 		names[i] = field.Name
 	}
-	write := func(rows []sortedRow) error {
-		batch := rowBatch{
-			DataSet: &common.DataSet{Columns: slices.Clone(names), Rows: make([]common.DataRow, len(rows))},
-			carried: make(map[string]carriedCells, len(names)),
-		}
-		for i, column := range s.gather(rows) {
-			batch.carried[names[i]] = carriedCells{column, at[:len(rows)]}
-		}
-		return emit(batch)
-	}
+	write := func(rows []placedRow) error { return emit(carriedBatch(slices.Clone(names), s.gather(rows))) }
 	if len(s.runs.runs) == 0 {
 		return s.inMemory(ctx, write)
 	}
@@ -410,47 +292,3 @@ func (s *columnSorter) each(ctx context.Context, emit func(rowBatch) error) erro
 }
 
 func (s *columnSorter) discard() { s.runs.discard() }
-
-// columnRun is a file of rows that are in order, as an Arrow stream.
-type columnRun struct {
-	file *os.File
-	rows int
-}
-
-func (r *columnRun) discard() {
-	_ = r.file.Close()
-	_ = os.Remove(r.file.Name())
-}
-
-type columnRunReader struct {
-	sorter  *columnSorter
-	src     io.Reader
-	records *ipc.Reader
-	left    int // rows that have not been read
-	batch   *sortBatch
-	row     int
-}
-
-// next returns the next row, or io.EOF after the last one that was written. A
-// file that ends before that is an error, never a short result.
-func (r *columnRunReader) next() (sortedRow, error) {
-	if r.left == 0 {
-		return sortedRow{}, io.EOF
-	}
-	for r.batch == nil || r.row == r.batch.columns[0].Len() {
-		if !r.records.Next() {
-			if err := arrowStreamEnd(r.records, r.src); err != nil {
-				return sortedRow{}, fmt.Errorf("read sorted rows: %w", err)
-			}
-			return sortedRow{}, fmt.Errorf("read sorted rows: %w", io.ErrUnexpectedEOF)
-		}
-		var err error
-		if r.batch, err = r.sorter.batch(r.records.RecordBatch()); err != nil {
-			return sortedRow{}, err
-		}
-		r.row = 0
-	}
-	r.left--
-	r.row++
-	return sortedRow{r.batch, r.row - 1}, nil
-}
