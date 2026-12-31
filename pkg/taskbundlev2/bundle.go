@@ -352,6 +352,20 @@ func PlatformMatches(osName, arch string) bool {
 	return osOK && archOK
 }
 
+// Verify reports what is wrong with an archive that a store is asked to keep.
+// It is Extract into a folder that is removed again, since the manifest gives
+// the size and digest of each file: a bundle that no worker could unpack is
+// refused where its author can see it, and not at the first run.
+func Verify(b []byte) error {
+	dir, err := os.MkdirTemp("", "brokoli-taskbundlev2-verify-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	_, err = Extract(b, dir)
+	return err
+}
+
 // Extract unpacks a task-bundle/v2 archive into destRoot and returns its
 // validated manifest, having confirmed every declared file is present
 // on disk with the size and digest the manifest claims (section 2 rule
