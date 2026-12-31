@@ -297,6 +297,8 @@ type ExpansionInstanceStore interface {
 	ListExpansionInstancesByRun(runID string) ([]models.ExpansionInstance, error)
 }
 
+const maxPageSize = 100
+
 // NewPageParams creates validated pagination parameters.
 // Defaults: page=1, page_size=25. Max page_size=100.
 func NewPageParams(page, pageSize int) PageParams {
@@ -306,9 +308,7 @@ func NewPageParams(page, pageSize int) PageParams {
 	if pageSize < 1 {
 		pageSize = 25
 	}
-	if pageSize > 100 {
-		pageSize = 100
-	}
+	pageSize = min(pageSize, maxPageSize)
 	return PageParams{Page: page, PageSize: pageSize}
 }
 
@@ -489,6 +489,7 @@ type PipelineStore interface {
 	// query. The database does the work, so a list of any length costs a client
 	// one page.
 	PipelinePage(orgID, workspaceID string, q PipelineQuery) (PipelinePage, error)
+	PipelineNames(orgID, workspaceID string) (map[string]string, error)
 	UpdatePipeline(p *models.Pipeline) error
 	// UpdatePipelineTx runs inside an existing transaction; for atomic cascades/decouples.
 	UpdatePipelineTx(tx *sql.Tx, p *models.Pipeline) error

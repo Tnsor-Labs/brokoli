@@ -143,7 +143,7 @@ func (a *apiRoutes) registerPipelines(r chi.Router) {
 	r.Put("/pipelines/by-pipeline-id/{pipeline_id}", ph.Upsert(a.requirePerm))
 	r.With(a.requirePerm(models.PermPipelinesDelete)).Delete("/pipelines/{id}", ph.Delete)
 	r.With(a.requirePerm(models.PermPipelinesExport)).Get("/pipelines/{id}/export", ph.Export)
-	r.Get("/pipelines/summary", pipelineSummaryHandler(a.store))
+	r.Get("/pipelines/summary", pipelineSummaryHandler(a.store, a.sched))
 	r.Post("/pipelines/bulk", ph.Bulk(a.requirePerm))
 	r.With(a.requirePerm(models.PermPipelinesCreate)).Post("/pipelines/import", ph.Import)
 	r.Get("/pipelines/{id}/validate", ph.Validate)

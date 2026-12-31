@@ -226,6 +226,8 @@ export interface PipelineSummary {
 export type LastRunGroup = 'healthy' | 'failing' | 'active' | 'never'
 
 export interface PipelineSummaryQuery {
+  /** These pipelines, at most 100. */
+  id?: string[]
   /** Counted from 1. */
   page: number
   page_size?: number
@@ -236,11 +238,18 @@ export interface PipelineSummaryQuery {
   health?: LastRunGroup | 'paused'
   /** The newest run, also that of a paused pipeline. */
   last_run?: LastRunGroup
-  sort?: 'name' | 'last_run' | 'updated' | 'nodes'
+  /** `attention` has failing pipelines first, then running, then enabled ones. */
+  sort?: 'name' | 'last_run' | 'updated' | 'nodes' | 'attention'
+}
+
+export interface PipelineSummaryItem extends PipelineSummary {
+  /** The runs that started in the last 24 hours. */
+  last_day: { total: number; success: number; failed: number; running: number }
+  next_run?: string
 }
 
 export interface PipelineSummaryPage {
-  items: PipelineSummary[]
+  items: PipelineSummaryItem[]
   /** Of the query, on all pages. */
   total: number
   page: number
@@ -248,6 +257,9 @@ export interface PipelineSummaryPage {
   pages: number
   /** All pipelines of the workspace, whatever the query. Those whose newest run was cancelled are under ''. */
   health: Record<string, number>
+  /** The enabled pipelines, without drafts. */
+  enabled: number
+  drafts: number
   /** Every tag in the workspace. */
   tags: string[]
 }
@@ -795,7 +807,7 @@ export interface DashboardStats {
   /** Failed runs per pipeline in the last top_failing_window_hours hours (core brokoli#610). */
   top_failing: { pipeline_id: string; name: string; fail_count: number }[] | null
   top_failing_window_hours: number
-  /** Only pipelines with at least one run in the last 24 hours. */
+  /** The last 24 hours of the pipelines in recent_runs. */
   pipeline_rollups:
     | {
         pipeline_id: string

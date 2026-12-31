@@ -287,7 +287,8 @@ export const templateApi = {
 }
 
 export const schedulerApi = {
-  status: () => request<SchedulerEntry[] | null>('/scheduler/status').then((d) => d ?? []),
+  /** The schedules that fire next, soonest first. */
+  upcoming: (limit: number) => request<SchedulerEntry[]>('/scheduler/status', { query: { limit } }),
   preview: (input: string, timezone: string, signal?: AbortSignal) =>
     request<SchedulePreview>('/schedule/preview', { json: { input, timezone, count: 3 }, signal }),
 }
@@ -472,7 +473,8 @@ export const notificationApi = {
 }
 
 export const observeApi = {
-  dashboard: () => request<DashboardStats>('/dashboard'),
+  /** Without the list of pipelines, which the pipeline summary has in pages. */
+  dashboard: () => request<DashboardStats>('/dashboard', { query: { pipelines: false } }),
   /** The server accepts 1 to 365 days and silently answers with 90 for anything else, so the value is clamped here. */
   calendar: (days: number) =>
     request<CalendarDay[] | null>('/runs/calendar', {

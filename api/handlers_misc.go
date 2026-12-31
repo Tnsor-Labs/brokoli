@@ -465,6 +465,14 @@ func listOutlinesForRequest(s store.Store, r *http.Request) ([]store.PipelineOut
 	return scopedStore(s, r).PipelineOutlines()
 }
 
+// pipelineNamesForRequest is the names of the same pipelines, by their id.
+func pipelineNamesForRequest(s store.Store, r *http.Request) (map[string]string, error) {
+	if seesNoPipelines(r) {
+		return map[string]string{}, nil
+	}
+	return scopedStore(s, r).PipelineNames()
+}
+
 // seesNoPipelines reports a person who is in no organization of a server
 // that has them.
 func seesNoPipelines(r *http.Request) bool {
@@ -508,12 +516,28 @@ type pipelineWithRuns struct {
 	RunHistory    []string `json:"run_history"`
 }
 
-// pipelineSummaryPage is one page of the summary. Health and Tags are those of
-// all pipelines of the workspace, so that a list can offer them as filters.
+// pipelineSummaryItem is a pipeline on a page of the summary.
+type pipelineSummaryItem struct {
+	pipelineWithRuns
+	LastDay runCounts  `json:"last_day"`
+	NextRun *time.Time `json:"next_run,omitempty"`
+}
+
+type runCounts struct {
+	Total   int `json:"total"`
+	Success int `json:"success"`
+	Failed  int `json:"failed"`
+	Running int `json:"running"`
+}
+
+// pipelineSummaryPage is one page of the summary. What is not in PageResult is
+// over all pipelines of the workspace, so that a list can offer its filters.
 type pipelineSummaryPage struct {
 	store.PageResult
-	Health map[string]int `json:"health"`
-	Tags   []string       `json:"tags"`
+	Health  map[string]int `json:"health"`
+	Enabled int            `json:"enabled"`
+	Drafts  int            `json:"drafts"`
+	Tags    []string       `json:"tags"`
 }
 
 // pipelineSummaryHandler handles GET /pipelines/summary: every pipeline the
@@ -525,7 +549,7 @@ type pipelineSummaryPage struct {
 // database; they were counted here over each pipeline's newest 200 runs,
 // so a busy pipeline was undercounted (#624). With ?days=30 they are over the
 // runs of that time, which takes as long however old the history is.
-func pipelineSummaryHandler(s store.Store) http.HandlerFunc {
+func pipelineSummaryHandler(s store.Store, sched *engine.Scheduler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		days, ok := daysOf(w, r, 0)
 		if !ok {
@@ -549,6 +573,7 @@ func pipelineSummaryHandler(s store.Store) http.HandlerFunc {
 		}
 
 		query := store.PipelineQuery{
+			IDs:    asked["id"],
 			Search: asked.Get("q"), Tag: asked.Get("tag"), Health: asked.Get("health"), LastRun: asked.Get("last_run"),
 			Sort: asked.Get("sort"), PageParams: ParsePageParams(r),
 		}
@@ -568,10 +593,55 @@ func pipelineSummaryHandler(s store.Store) http.HandlerFunc {
 		for _, p := range page.Items {
 			scope.PipelineIDs = append(scope.PipelineIDs, p.ID)
 		}
-		if results, ok := withRuns(w, s, page.Items, since, scope); ok {
-			writeJSON(w, http.StatusOK, pipelineSummaryPage{store.NewPageResult(results, page.Total, query.PageParams), page.Health, page.Tags})
+		results, ok := withRuns(w, s, page.Items, since, scope)
+		if !ok {
+			return
 		}
+		items, place := make([]pipelineSummaryItem, len(results)), make(map[string]int, len(results))
+		for i, p := range results {
+			items[i].pipelineWithRuns, place[p.ID] = p, i
+		}
+		if len(items) > 0 {
+			day, err := s.AggregateRunsByPipelineStatus(time.Now().UTC().Add(-dashboardWindow), scope)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "run counts unavailable")
+				return
+			}
+			for id, counts := range countRuns(day) {
+				if i, ok := place[id]; ok {
+					items[i].LastDay = counts
+				}
+			}
+		}
+		if sched != nil && len(items) > 0 {
+			for _, next := range sched.Upcoming(0, func(id string) bool { _, ok := place[id]; return ok }) {
+				if !next.NextRun.IsZero() {
+					items[place[next.PipelineID]].NextRun = &next.NextRun
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, pipelineSummaryPage{
+			store.NewPageResult(items, page.Total, query.PageParams), page.Health, page.Enabled, page.Drafts, page.Tags,
+		})
 	}
+}
+
+func countRuns(rows []store.RunAggregate) map[string]runCounts {
+	counts := map[string]runCounts{}
+	for _, row := range rows {
+		c := counts[row.PipelineID]
+		c.Total += row.Count
+		switch row.Status {
+		case "completed", "success":
+			c.Success += row.Count
+		case "failed":
+			c.Failed += row.Count
+		case "running":
+			c.Running += row.Count
+		}
+		counts[row.PipelineID] = c
+	}
+	return counts
 }
 
 // withRuns adds to each pipeline what the summary says about its runs. It
@@ -581,31 +651,18 @@ func withRuns(w http.ResponseWriter, s store.Store, pipelines []store.PipelineOu
 	if len(pipelines) == 0 {
 		return results, true
 	}
-	counts, err := s.AggregateRunsByPipelineStatus(since, scope)
+	rows, err := s.AggregateRunsByPipelineStatus(since, scope)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "run counts unavailable")
 		return nil, false
 	}
-	ids := make([]string, len(pipelines))
-	place := make(map[string]int, len(pipelines))
+	counts, ids := countRuns(rows), make([]string, len(pipelines))
 	for i, p := range pipelines {
-		results[i].PipelineSummary = toPipelineSummary(p)
-		ids[i], place[p.ID] = p.ID, i
-	}
-	for _, c := range counts {
-		i, ok := place[c.PipelineID]
-		if !ok {
-			continue
-		}
-		p := &results[i]
-		p.RunsTotal += c.Count
-		switch c.Status {
-		case "completed", "success":
-			p.RunsSuccess += c.Count
-		case "failed":
-			p.RunsFailed += c.Count
-		case "running":
-			p.RunsRunning += c.Count
+		c := counts[p.ID]
+		ids[i] = p.ID
+		results[i] = pipelineWithRuns{
+			PipelineSummary: toPipelineSummary(p),
+			RunsTotal:       c.Total, RunsSuccess: c.Success, RunsFailed: c.Failed, RunsRunning: c.Running,
 		}
 	}
 	recent, err := s.ListRecentRunsByPipelineIDs(ids, pipelineSummaryRecentRuns)
@@ -948,29 +1005,21 @@ func lineageHandler(s store.Store) http.HandlerFunc {
 // schedulerStatusHandler handles GET /scheduler/status: the schedules of
 // the pipelines this request lists. The scheduler holds every pipeline on
 // the server, and the list was returned whole, so any signed-in person saw
-// every organization's schedules (ADR-049).
+// every organization's schedules (ADR-049). The next to fire is the first, and
+// with ?limit=6 there are the next six.
 func schedulerStatusHandler(sched *engine.Scheduler, s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		out := []engine.ScheduleInfo{}
 		if sched == nil {
-			writeJSON(w, http.StatusOK, out)
+			writeJSON(w, http.StatusOK, []engine.ScheduleInfo{})
 			return
 		}
-		pipelines, err := listOutlinesForRequest(s, r)
+		names, err := pipelineNamesForRequest(s, r)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "could not list pipelines")
 			return
 		}
-		listed := make(map[string]bool, len(pipelines))
-		for _, p := range pipelines {
-			listed[p.ID] = true
-		}
-		for _, info := range sched.Status() {
-			if listed[info.PipelineID] {
-				out = append(out, info)
-			}
-		}
-		writeJSON(w, http.StatusOK, out)
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		writeJSON(w, http.StatusOK, sched.Upcoming(limit, func(id string) bool { _, ok := names[id]; return ok }))
 	}
 }
 

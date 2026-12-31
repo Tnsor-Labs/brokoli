@@ -36,7 +36,7 @@ const (
 // dashboardResponse is the body of GET /dashboard. A client should read the
 // counts from it and not derive them from RecentRuns, which is a sample.
 type dashboardResponse struct {
-	Pipelines       []PipelineSummary   `json:"pipelines"`
+	Pipelines       []PipelineSummary   `json:"pipelines,omitzero"`
 	RecentRuns      []dashboardRun      `json:"recent_runs"`
 	Trends          []dashboardDay      `json:"trends"`
 	TopFailing      []dashboardFailures `json:"top_failing"`
@@ -115,19 +115,30 @@ type dashboardRollup struct {
 // or of a count answers 500: zeroes with a 200 would present an outage as a
 // quiet system. The sample of recent runs is a convenience, so losing it is
 // logged and the rest is still served.
+//
+// With ?pipelines=false the list of pipelines is left out, and the rollups are
+// those of the pipelines in the sample: the parts that grow with the number of
+// pipelines, which the summary has in pages.
 func dashboardHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		pipelines, err := listOutlinesForRequest(s, r)
+		var names map[string]string
+		var summaries []PipelineSummary
+		var err error
+		short := r.URL.Query().Get("pipelines") == "false"
+		if short {
+			names, err = pipelineNamesForRequest(s, r)
+		} else {
+			var pipelines []store.PipelineOutline
+			pipelines, err = listOutlinesForRequest(s, r)
+			names, summaries = make(map[string]string, len(pipelines)), make([]PipelineSummary, len(pipelines))
+			for i, p := range pipelines {
+				names[p.ID], summaries[i] = p.Name, toPipelineSummary(p)
+			}
+		}
 		if err != nil {
 			log.Printf("dashboard: list pipelines: %v", err)
 			writeError(w, http.StatusInternalServerError, "pipelines unavailable")
 			return
-		}
-		names := make(map[string]string, len(pipelines))
-		summaries := make([]PipelineSummary, 0, len(pipelines))
-		for _, p := range pipelines {
-			names[p.ID] = p.Name
-			summaries = append(summaries, toPipelineSummary(p))
 		}
 
 		scope, now := requestRunScope(r), time.Now()
@@ -141,6 +152,9 @@ func dashboardHandler(s store.Store) http.HandlerFunc {
 			log.Printf("dashboard: run counts: %v", err)
 			writeError(w, http.StatusInternalServerError, "run counts unavailable")
 			return
+		}
+		if short {
+			resp.PipelineRollups = slices.DeleteFunc(resp.PipelineRollups, func(p dashboardRollup) bool { return p.LastStatus == "" })
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}

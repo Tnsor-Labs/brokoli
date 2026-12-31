@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,5 +81,40 @@ func TestSchedulerStatusReadsLastRunsOnceOutsideTheLock(t *testing.T) {
 		if info.LastRun != want {
 			t.Errorf("%s: LastRun = %q, want %q", info.PipelineID, info.LastRun, want)
 		}
+	}
+}
+
+func TestUpcomingIsTheSchedulesThatFireNext(t *testing.T) {
+	st, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "sched.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	sched := NewScheduler(drainEngineOnCleanup(t, NewEngine(st)), st, &fakeLeaderElector{leader: true})
+	// In ten hours, in one, in five; "never" is a day that no year has.
+	now := time.Now().UTC()
+	in := func(hours int) string {
+		at := now.Add(time.Duration(hours) * time.Hour)
+		return fmt.Sprintf("%d %d * * *", at.Minute(), at.Hour())
+	}
+	for id, schedule := range map[string]string{"late": in(10), "soon": in(1), "later": in(5), "theirs": in(2), "never": "0 0 30 2 *"} {
+		if err := sched.Register(id, id, schedule, "UTC"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sched.cron.Start() // sets when each fires next
+	t.Cleanup(sched.Stop)
+	mine := func(id string) bool { return id != "theirs" }
+	for limit, want := range map[int]string{0: "soon later late never", 2: "soon later", 9: "soon later late never"} {
+		var got []string
+		for _, info := range sched.Upcoming(limit, mine) {
+			got = append(got, info.PipelineID)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("the next %d are %q, want %q", limit, got, want)
+		}
+	}
+	if none := sched.Upcoming(0, func(string) bool { return false }); none == nil || len(none) != 0 {
+		t.Errorf("none wanted: %v, want an empty list", none)
 	}
 }
