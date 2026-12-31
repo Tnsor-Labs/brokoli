@@ -1,6 +1,10 @@
 package sodp
 
 import (
+	"cmp"
+	"log"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -10,12 +14,17 @@ import (
 const (
 	defaultDeltaLogCap = 1000
 	defaultMaxKeys     = 100_000 // hard cap on total state keys
+
+	// abandonedAfter is when a run counts as over that never said so. The
+	// server that ran it may have died, or the message was lost.
+	abandonedAfter = 24 * time.Hour
 )
 
 // stateEntry is a versioned value in the state store.
 type stateEntry struct {
 	Value   any
 	Version uint64
+	changed time.Time
 }
 
 // StateStore is a thread-safe, versioned key-value store with an append-only
@@ -27,6 +36,7 @@ type StateStore struct {
 	global  atomic.Uint64       // global monotonic version
 	logCap  int                 // max delta entries per key
 	maxKeys int                 // hard cap on total keys
+	full    time.Time           // when the log last said that a key was refused
 }
 
 // ringLog keeps the last cap delta entries. O(1) append, O(n) scan for
@@ -89,8 +99,8 @@ func (s *StateStore) Apply(key string, newValue any) *DeltaEntry {
 	defer s.mu.Unlock()
 
 	old, exists := s.entries[key]
-	if !exists && len(s.entries) >= s.maxKeys {
-		return nil // hard cap reached — refuse new keys silently
+	if !exists && !s.makeRoom(key) {
+		return nil
 	}
 
 	ops := Diff(old.Value, newValue)
@@ -99,7 +109,7 @@ func (s *StateStore) Apply(key string, newValue any) *DeltaEntry {
 	}
 
 	ver := s.global.Add(1)
-	s.entries[key] = stateEntry{Value: newValue, Version: ver}
+	s.entries[key] = stateEntry{Value: newValue, Version: ver, changed: time.Now()}
 
 	entry := DeltaEntry{Key: key, Version: ver, Ops: ops}
 	s.appendDelta(key, entry)
@@ -114,7 +124,10 @@ func (s *StateStore) Append(key string, element any, maxLen int) *DeltaEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	old := s.entries[key]
+	old, exists := s.entries[key]
+	if !exists && !s.makeRoom(key) {
+		return nil
+	}
 	var slice []any
 	if old.Value != nil {
 		slice, _ = old.Value.([]any)
@@ -134,7 +147,7 @@ func (s *StateStore) Append(key string, element any, maxLen int) *DeltaEntry {
 	}
 
 	ver := s.global.Add(1)
-	s.entries[key] = stateEntry{Value: newSlice, Version: ver}
+	s.entries[key] = stateEntry{Value: newSlice, Version: ver, changed: time.Now()}
 
 	entry := DeltaEntry{Key: key, Version: ver, Ops: ops}
 	s.appendDelta(key, entry)
@@ -238,52 +251,146 @@ func (s *StateStore) appendDelta(key string, entry DeltaEntry) {
 	ring.push(entry)
 }
 
-// EvictCompleted removes run state (and all child keys) for runs whose
-// "finished_at" timestamp is older than the given TTL. This prevents
-// indefinite memory growth from accumulated completed/failed runs.
-// Returns the number of keys evicted.
+// EvictCompleted removes the runs that finished longer than ttl ago, and those
+// that have not changed for abandonedAfter. It returns how many keys that were.
 func (s *StateStore) EvictCompleted(ttl time.Duration) int {
-	cutoff := time.Now().Add(-ttl)
-	evicted := 0
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// First pass: find completed runs past TTL, by their top-level keys
+	now := time.Now()
 	dead := make(map[string]bool)
+	for _, run := range s.runs() {
+		finished := !run.finished.IsZero() && run.finished.Before(now.Add(-ttl))
+		if finished || run.changed.Before(now.Add(-abandonedAfter)) {
+			dead[run.id] = true
+		}
+	}
+	return s.drop(dead)
+}
+
+// makeRoom reports whether the store can take a new key. When it is full, the
+// runs that finished first go until a tenth of it is free. If that is not
+// enough, so do the runs under way that have not changed for the longest time,
+// until a hundredth is. The run that the key is of stays (the caller must hold
+// the write lock).
+func (s *StateStore) makeRoom(key string) bool {
+	excess := len(s.entries) + 1 - s.maxKeys
+	if excess <= 0 {
+		return true
+	}
+	runs := s.runs()
+	slices.SortFunc(runs, func(a, b *runUse) int {
+		if a.finished.IsZero() != b.finished.IsZero() {
+			if a.finished.IsZero() {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(a.finished.Compare(b.finished), a.changed.Compare(b.changed))
+	})
+	own, _ := runOfKey(key)
+	dead := make(map[string]bool)
+	underWay, freed := 0, 0
+	for _, run := range runs {
+		share := 10
+		if run.finished.IsZero() {
+			share = 100
+		}
+		if freed >= excess+s.maxKeys/share {
+			break
+		}
+		if run.id == own {
+			continue
+		}
+		dead[run.id] = true
+		freed += run.keys
+		if run.finished.IsZero() {
+			underWay++
+		}
+	}
+	s.drop(dead)
+	fits := len(s.entries) < s.maxKeys
+	if now := time.Now(); (underWay > 0 || !fits) && now.Sub(s.full) > time.Minute {
+		s.full = now
+		log.Printf("sodp: the live state is full (%d keys): it no longer follows %d runs that are under way, and has room for new ones: %t", s.maxKeys, underWay, fits)
+	}
+	return fits
+}
+
+// runUse is what the store holds of one run. All its keys go together.
+type runUse struct {
+	id       string
+	keys     int
+	changed  time.Time // when the last of them did
+	finished time.Time // zero while it is under way
+}
+
+// runs returns what the store holds of each run (the caller must hold a lock).
+func (s *StateStore) runs() []*runUse {
+	byID := make(map[string]*runUse)
+	var runs []*runUse
 	for k, entry := range s.entries {
-		id, isRun := strings.CutPrefix(k, "runs.")
-		if !isRun || strings.Contains(id, ".") {
+		id, isRun := runOfKey(k)
+		if !isRun {
 			continue
 		}
-		m, ok := entry.Value.(map[string]any)
-		if !ok {
-			continue
+		run := byID[id]
+		if run == nil {
+			run = &runUse{id: id}
+			byID[id] = run
+			runs = append(runs, run)
 		}
-		status, _ := m["status"].(string)
-		if status != "success" && status != "failed" && status != "cancelled" {
-			continue
+		run.keys++
+		if entry.changed.After(run.changed) {
+			run.changed = entry.changed
 		}
-		finishedStr, _ := m["finished_at"].(string)
-		if finished, err := time.Parse(time.RFC3339, finishedStr); err == nil && finished.Before(cutoff) {
-			dead[id] = true
+		if len(k) == len(runsPrefix)+len(id) {
+			run.finished = finishedAt(entry.Value)
 		}
 	}
-	if len(dead) == 0 {
-		return 0
-	}
+	return runs
+}
 
-	// Second pass: delete run key and all children (nodes, logs)
-	for k := range s.entries {
-		rest, isRun := strings.CutPrefix(k, "runs.")
-		if id, _, _ := strings.Cut(rest, "."); isRun && dead[id] {
-			delete(s.entries, k)
-			delete(s.deltas, k)
-			evicted++
+const runsPrefix = "runs."
+
+// runOfKey is the id of the run that a key is of.
+func runOfKey(key string) (id string, isRun bool) {
+	rest, isRun := strings.CutPrefix(key, runsPrefix)
+	if !isRun {
+		return "", false
+	}
+	id, _, _ = strings.Cut(rest, ".")
+	return id, true
+}
+
+// finishedAt is when the run with this state ended, or zero.
+func finishedAt(state any) time.Time {
+	run, _ := state.(map[string]any)
+	switch run["status"] {
+	case "success", "failed", "cancelled":
+		text, _ := run["finished_at"].(string)
+		if at, err := time.Parse(time.RFC3339, text); err == nil {
+			return at
 		}
 	}
+	return time.Time{}
+}
 
-	return evicted
+// drop removes all keys of the given runs, and the history of keys that are
+// gone. It returns the number of keys (the caller must hold the write lock).
+func (s *StateStore) drop(runs map[string]bool) int {
+	before := len(s.entries)
+	if len(runs) > 0 {
+		maps.DeleteFunc(s.entries, func(key string, _ stateEntry) bool {
+			id, isRun := runOfKey(key)
+			return isRun && runs[id]
+		})
+	}
+	maps.DeleteFunc(s.deltas, func(key string, _ *ringLog) bool {
+		_, exists := s.entries[key]
+		return !exists
+	})
+	return before - len(s.entries)
 }
 
 // hasPrefix checks if key starts with prefix followed by a dot separator.
