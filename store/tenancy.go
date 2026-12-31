@@ -234,6 +234,14 @@ func (x ScopedStore) PipelineOutlines() ([]PipelineOutline, error) {
 	return x.st.ListPipelineOutlinesIn(x.scope.OrgID, x.scope.Workspace)
 }
 
+// PipelinePage is one page of the current workspace's pipelines.
+func (x ScopedStore) PipelinePage(q PipelineQuery) (PipelinePage, error) {
+	if !x.scope.Valid() {
+		return PipelinePage{Items: []PipelineOutline{}, Health: map[string]int{}, Tags: []string{}}, nil
+	}
+	return x.st.PipelinePage(x.scope.OrgID, x.scope.Workspace, q)
+}
+
 // PipelinesAfter is one page of the current workspace's pipelines in an
 // organization, starting after the pipeline afterID, and whether there are
 // more.

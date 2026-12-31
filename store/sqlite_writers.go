@@ -2,12 +2,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"strings"
 	"time"
-
-	"modernc.org/sqlite"
 )
 
 // SQLite lets one connection write at a time. A connection that finds the
@@ -57,11 +56,21 @@ func (q *writerQueue) acquire(ctx context.Context) (release func(), err error) {
 // writerQueue.
 type sqliteConnector struct {
 	dsn    string
-	driver sqlite.Driver
+	driver driver.Driver
 	queue  *writerQueue
 }
 
-func (c *sqliteConnector) Driver() driver.Driver { return &c.driver }
+// sqliteDriver is the driver that the package registers, since only that one
+// has the functions that are made for SQLite in Go.
+var sqliteDriver = func() driver.Driver {
+	db, err := sql.Open("sqlite", "") // connects to nothing
+	if err != nil {
+		panic(err)
+	}
+	return db.Driver()
+}()
+
+func (c *sqliteConnector) Driver() driver.Driver { return c.driver }
 
 func (c *sqliteConnector) Connect(context.Context) (driver.Conn, error) {
 	conn, err := c.driver.Open(c.dsn)

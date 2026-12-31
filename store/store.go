@@ -485,6 +485,10 @@ type PipelineStore interface {
 	// of every pipeline, unless the nodes are what you need.
 	ListPipelineOutlines() ([]PipelineOutline, error)
 	ListPipelineOutlinesIn(orgID, workspaceID string) ([]PipelineOutline, error)
+	// PipelinePage is one page of those, in the order and with the filters of the
+	// query. The database does the work, so a list of any length costs a client
+	// one page.
+	PipelinePage(orgID, workspaceID string, q PipelineQuery) (PipelinePage, error)
 	UpdatePipeline(p *models.Pipeline) error
 	// UpdatePipelineTx runs inside an existing transaction; for atomic cascades/decouples.
 	UpdatePipelineTx(tx *sql.Tx, p *models.Pipeline) error
