@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -82,7 +83,7 @@ func TestARunDoesNotWaitForAllOfAnotherTenant(t *testing.T) {
 
 type refusesRuns struct{ *store.SQLiteStore }
 
-func (refusesRuns) CreateRun(*models.Run) error { return errInjected }
+func (refusesRuns) CreateRunTx(*sql.Tx, *models.Run) error { return errInjected }
 
 func TestARunThatCannotBeRecordedGivesItsSlotBack(t *testing.T) {
 	st := newExpansionTestStore(t, "refused").(*store.SQLiteStore)

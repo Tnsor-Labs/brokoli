@@ -25,6 +25,10 @@ reconstruct from git archaeology.
   together when it starts, and again when it ends. A pipeline of three small steps takes 21 ms on PostgreSQL where it took 28, and a
   server finishes 134 of them a second where it finished 108. A crash can no longer leave a step that is done in one of the three and
   runs in another. _hc12r_
+- **A run and the event about it are stored together.** When a run started, ended, was parked, cancelled or recovered, its state was
+  stored first and the event after it. A process that stopped in between left a history without the end of the run, and recovery goes by
+  the history. It is one transaction now. With the changes to steps, a run of three small steps makes half of the transactions
+  that it made in v0.37.0. _hc12r_
 - **A sort takes half the time.** The `sort` rule made a row of every line of its input to put them in order. For an input that is stored
   in columns it reads only those to sort by, and copies the others as they are, also when the rows do not fit in memory and go
   through files. A million rows are sorted in 1.2 to 2.7 seconds where it took 3.2 to 6. The order is the same. _hc12r_

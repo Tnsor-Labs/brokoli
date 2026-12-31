@@ -491,17 +491,9 @@ func (r *Runner) succeedRun() error {
 	// interrupted, not this one; the run.recovery_requeued event keeps it.
 	r.run.Error = ""
 	crashAt(crashPointBeforeRunTerminalPersist, "")
-	if err := r.store.UpdateRun(r.run); err != nil {
+	if err := r.storeState(stateEvent(r.run, models.RunEventTerminal)); err != nil {
 		return fmt.Errorf("persist successful run: %w", err)
 	}
-	r.appendEvent(models.RunEvent{
-		RunID:     r.run.ID,
-		EventType: models.RunEventTerminal,
-		Payload: models.RunEventPayload{
-			Status:     models.RunStatusSuccess,
-			FinishedAt: r.run.FinishedAt,
-		},
-	})
 	crashAt(crashPointAfterRunTerminalPersist, "")
 	commitConnectorState(r.store, r.run)
 	r.emit(models.Event{Type: models.EventRunCompleted, RunID: r.run.ID, PipelineID: r.pipe.ID, Status: models.RunStatusSuccess})
@@ -1056,18 +1048,9 @@ func (r *Runner) finalizeCancelled() error {
 	// projection's value for this run too (RunEventCancelled sets
 	// run.Error from this payload).
 	r.run.Error = "cancelled"
-	if err := r.store.UpdateRun(r.run); err != nil {
+	if err := r.storeState(stateEvent(r.run, models.RunEventCancelled)); err != nil {
 		return fmt.Errorf("persist cancelled run: %w", err)
 	}
-	r.appendEvent(models.RunEvent{
-		RunID:     r.run.ID,
-		EventType: models.RunEventCancelled,
-		Payload: models.RunEventPayload{
-			Status:     models.RunStatusCancelled,
-			FinishedAt: r.run.FinishedAt,
-			Error:      r.run.Error,
-		},
-	})
 	r.emit(models.Event{Type: models.EventRunFailed, RunID: r.run.ID, PipelineID: r.pipe.ID, Status: models.RunStatusCancelled, Error: "cancelled"})
 	// No on_failure: a cancel is someone's decision, not a failure, and a
 	// hook that pages on failure would page for every cancel. It called
@@ -1101,18 +1084,9 @@ func (r *Runner) failRun(err error) error {
 	// alerts, notifications, the DLQ -- so it is the redacted message.
 	msg := r.redact(err.Error())
 	r.run.Error = msg
-	if persistErr := r.store.UpdateRun(r.run); persistErr != nil {
+	if persistErr := r.storeState(stateEvent(r.run, models.RunEventTerminal)); persistErr != nil {
 		return fmt.Errorf("run failed: %v; persist failed run: %w", msg, persistErr)
 	}
-	r.appendEvent(models.RunEvent{
-		RunID:     r.run.ID,
-		EventType: models.RunEventTerminal,
-		Payload: models.RunEventPayload{
-			Status:     models.RunStatusFailed,
-			FinishedAt: r.run.FinishedAt,
-			Error:      r.run.Error,
-		},
-	})
 	r.emit(models.Event{Type: models.EventRunFailed, RunID: r.run.ID, PipelineID: r.pipe.ID, Error: msg})
 	r.raiseFailureAlert(errors.New(msg))
 	// The URL is the pipeline author's, outside Brokoli: it gets the redacted message.
@@ -1201,12 +1175,8 @@ func (r *Runner) raiseFailureAlert(runErr error) {
 	}
 }
 
-// appendEvent persists a run/node-attempt lifecycle event to the durable
-// run_events log, dual-written alongside the CreateRun/UpdateRun/
-// CreateNodeRun/UpdateNodeRun calls above. Like AppendLog just below,
-// failures are logged rather than propagated — making this write
-// transactionally required (e.g. via an outbox) is tracked separately
-// (Tnsor-Labs/brokoli#7).
+// appendEvent appends an event that no record is stored with: storeWithEvent is
+// for one that is. A failure is logged, and the run goes on.
 func (r *Runner) appendEvent(ev models.RunEvent) {
 	ev.Payload.Error = r.redact(ev.Payload.Error)
 	if err := r.store.AppendEvent(&ev); err != nil {
@@ -1215,22 +1185,6 @@ func (r *Runner) appendEvent(ev models.RunEvent) {
 		return
 	}
 	r.metrics.incrEventsAppended()
-}
-
-// storeWithEvent makes a change to the store and appends the event about it:
-// both or neither.
-func (r *Runner) storeWithEvent(ev models.RunEvent, change func(*sql.Tx) error) error {
-	ev.Payload.Error = r.redact(ev.Payload.Error)
-	err := r.store.WithTx(func(tx *sql.Tx) error {
-		if err := change(tx); err != nil {
-			return err
-		}
-		return r.store.AppendEventTx(tx, &ev)
-	})
-	if err == nil {
-		r.metrics.incrEventsAppended()
-	}
-	return err
 }
 
 func (r *Runner) log(nodeID string, level models.LogLevel, format string, args ...any) {
@@ -1540,10 +1494,11 @@ func (r *Runner) workspaceID() string {
 func (r *Runner) startRun(now time.Time) error {
 	r.run = r.newRun(now)
 	crashAt(crashPointBeforeRunCreate, "")
-	if err := r.store.CreateRun(r.run); err != nil {
+	created := *createdEvent(r.run)
+	if err := r.storeWithEvent(created, func(tx *sql.Tx) error { return r.store.CreateRunTx(tx, r.run) }); err != nil {
 		return fmt.Errorf("create run: %w", err)
 	}
-	r.recordStart()
+	recordRunAttribution(r.store, r.run.ID, r.triggeredBy)
 	crashAt(crashPointAfterRunCreate, "")
 	return nil
 }

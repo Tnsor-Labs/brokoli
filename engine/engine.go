@@ -707,16 +707,11 @@ func (e *Engine) cancelLocalRun(runID string) bool {
 		now := time.Now()
 		run.Status = models.RunStatusCancelled
 		run.FinishedAt = &now
-		e.store.UpdateRun(run)
-		e.appendEvent(&models.RunEvent{
-			RunID:     runID,
-			EventType: models.RunEventCancelled,
-			Payload: models.RunEventPayload{
-				Status:     models.RunStatusCancelled,
-				FinishedAt: run.FinishedAt,
-				Error:      "cancelled by user",
-			},
-		})
+		event := stateEvent(run, models.RunEventCancelled)
+		event.Payload.Error = "cancelled by user"
+		if err := e.storeState(run, event); err != nil { // its Runner stores it too
+			common.SLog().Warn("store the cancel of a run", common.RunAttr(runID), "error", err)
+		}
 	}
 	e.emitCancelledEvent(runID, runner.pipe.ID, runner.pipe.Name)
 	return true
@@ -1182,18 +1177,9 @@ func (e *Engine) publish(accepted *models.Run, pipe *models.Pipeline, capabiliti
 		accepted.Status = models.RunStatusFailed
 		accepted.Error = "queue publication failed: " + err.Error()
 		accepted.FinishedAt = &now
-		if updateErr := e.store.UpdateRun(accepted); updateErr != nil {
+		if updateErr := e.storeState(accepted, stateEvent(accepted, models.RunEventTerminal)); updateErr != nil {
 			return fmt.Errorf("enqueue job: %v; mark run failed: %w", err, updateErr)
 		}
-		e.appendEvent(&models.RunEvent{
-			RunID:     accepted.ID,
-			EventType: models.RunEventTerminal,
-			Payload: models.RunEventPayload{
-				Status:     models.RunStatusFailed,
-				FinishedAt: accepted.FinishedAt,
-				Error:      accepted.Error,
-			},
-		})
 		return fmt.Errorf("enqueue job: %w", err)
 	}
 	e.appendEvent(&models.RunEvent{
@@ -1453,27 +1439,14 @@ func (e *Engine) failAcceptedRun(run *models.Run, cause error) (*models.Run, err
 	run.Status = models.RunStatusFailed
 	run.Error = cause.Error()
 	run.FinishedAt = &now
-	if err := e.store.UpdateRun(run); err != nil {
+	if err := e.storeState(run, stateEvent(run, models.RunEventTerminal)); err != nil {
 		return nil, fmt.Errorf("%v; persist failed run: %w", cause, err)
 	}
-	e.appendEvent(&models.RunEvent{
-		RunID:     run.ID,
-		EventType: models.RunEventTerminal,
-		Payload: models.RunEventPayload{
-			Status:     models.RunStatusFailed,
-			FinishedAt: run.FinishedAt,
-			Error:      run.Error,
-		},
-	})
 	e.endedWithoutRunner(run)
 	return run, cause
 }
 
-// appendEvent persists a run/node-attempt lifecycle event. Failures are
-// logged, not propagated — the events table is a dual-written, advisory
-// projection source alongside runs/node_runs for this PR; making event
-// persistence transactionally required is tracked as follow-up work
-// (Tnsor-Labs/brokoli#7).
+// appendEvent is Runner.appendEvent for a run that no runner has.
 func (e *Engine) appendEvent(ev *models.RunEvent) {
 	if err := e.store.AppendEvent(ev); err != nil {
 		atomic.AddInt64(&e.EventsAppendFailed, 1)

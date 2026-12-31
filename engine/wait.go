@@ -399,18 +399,9 @@ func (r *Runner) parkRun(p *WaitParkError) error {
 	}
 	r.run.Status = models.RunStatusWaiting
 	r.run.Error = ""
-	if err := r.store.UpdateRun(r.run); err != nil {
+	if err := r.storeState(parkedEvent(r.run, p)); err != nil {
 		return fmt.Errorf("persist waiting run: %w", err)
 	}
-	r.appendEvent(models.RunEvent{
-		RunID:     r.run.ID,
-		NodeID:    p.NodeID,
-		EventType: models.RunEventParked,
-		Payload: models.RunEventPayload{
-			Status: models.RunStatusWaiting,
-			Error:  "waiting on " + p.Condition.Type,
-		},
-	})
 	r.emit(models.Event{Type: models.EventRunWaiting, RunID: r.run.ID, PipelineID: r.pipe.ID, Status: models.RunStatusWaiting})
 	common.SLog().Info("run parked on wait node",
 		common.RunAttr(r.run.ID), common.PipelineAttr(r.pipe.ID),

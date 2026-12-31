@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -17,9 +18,9 @@ type slowCreateStore struct {
 	*store.SQLiteStore
 }
 
-func (s slowCreateStore) CreateRun(r *models.Run) error {
+func (s slowCreateStore) CreateRunTx(tx *sql.Tx, r *models.Run) error {
 	time.Sleep(300 * time.Millisecond)
-	return s.SQLiteStore.CreateRun(r)
+	return s.SQLiteStore.CreateRunTx(tx, r)
 }
 
 // TestAnAsyncRunExistsWhenItsIDIsReturned: the API answers 202 with the
