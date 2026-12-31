@@ -279,7 +279,7 @@ func (s *StateStore) makeRoom(key string) bool {
 		return true
 	}
 	runs := s.runs()
-	slices.SortFunc(runs, func(a, b *runUse) int {
+	slices.SortFunc(runs, func(a, b runUse) int {
 		if a.finished.IsZero() != b.finished.IsZero() {
 			if a.finished.IsZero() {
 				return 1
@@ -326,20 +326,21 @@ type runUse struct {
 }
 
 // runs returns what the store holds of each run (the caller must hold a lock).
-func (s *StateStore) runs() []*runUse {
-	byID := make(map[string]*runUse)
-	var runs []*runUse
+func (s *StateStore) runs() []runUse {
+	index := make(map[string]int) // of each run in runs
+	var runs []runUse
 	for k, entry := range s.entries {
 		id, isRun := runOfKey(k)
 		if !isRun {
 			continue
 		}
-		run := byID[id]
-		if run == nil {
-			run = &runUse{id: id}
-			byID[id] = run
-			runs = append(runs, run)
+		i, known := index[id]
+		if !known {
+			i = len(runs)
+			index[id] = i
+			runs = append(runs, runUse{id: id})
 		}
+		run := &runs[i]
 		run.keys++
 		if entry.changed.After(run.changed) {
 			run.changed = entry.changed
@@ -381,15 +382,21 @@ func finishedAt(state any) time.Time {
 func (s *StateStore) drop(runs map[string]bool) int {
 	before := len(s.entries)
 	if len(runs) > 0 {
-		maps.DeleteFunc(s.entries, func(key string, _ stateEntry) bool {
-			id, isRun := runOfKey(key)
-			return isRun && runs[id]
+		for key := range s.entries {
+			if id, isRun := runOfKey(key); isRun && runs[id] {
+				delete(s.entries, key)
+				delete(s.deltas, key)
+			}
+		}
+	}
+	// Every key has a history, so there are more of them only if a key is gone
+	// and its history is not, as after Delete.
+	if len(s.deltas) > len(s.entries) {
+		maps.DeleteFunc(s.deltas, func(key string, _ *ringLog) bool {
+			_, exists := s.entries[key]
+			return !exists
 		})
 	}
-	maps.DeleteFunc(s.deltas, func(key string, _ *ringLog) bool {
-		_, exists := s.entries[key]
-		return !exists
-	})
 	return before - len(s.entries)
 }
 
