@@ -382,6 +382,22 @@ func pipelineDependencyGraphHandler(s store.Store) http.HandlerFunc {
 // defaultCalendarDays is the window when the caller does not ask for one.
 const defaultCalendarDays = 90
 
+// daysOf is the days parameter of a request, or fallback without one. A value
+// that is no number in the range is answered with 400 and false: a client that
+// got the default for it would not know which window it shows.
+func daysOf(w http.ResponseWriter, r *http.Request, fallback int) (int, bool) {
+	given := r.URL.Query().Get("days")
+	if given == "" {
+		return fallback, true
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(given))
+	if err != nil || n < store.MinCalendarDays || n > store.MaxCalendarDays {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("days must be a whole number between %d and %d", store.MinCalendarDays, store.MaxCalendarDays))
+		return 0, false
+	}
+	return n, true
+}
+
 // calendarHandler handles GET /runs/calendar — returns run calendar data.
 //
 // Days are UTC calendar days. That is a deliberate choice rather than an
@@ -390,22 +406,9 @@ const defaultCalendarDays = 90
 // client rendering a grid must key it in UTC to line up (#611).
 func calendarHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		days := defaultCalendarDays
-		if d := r.URL.Query().Get("days"); d != "" {
-			// Parsed strictly. Sscanf ignored its error and ignored
-			// trailing characters, so "abc" silently became the default
-			// and "30junk" silently became 30, and an out-of-range value
-			// was silently replaced by 90. A client could not tell any of
-			// those from a request the server honoured, so it could not
-			// know which window it was drawing.
-			n, err := strconv.Atoi(strings.TrimSpace(d))
-			if err != nil || n < store.MinCalendarDays || n > store.MaxCalendarDays {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf(
-					"days must be a whole number between %d and %d",
-					store.MinCalendarDays, store.MaxCalendarDays))
-				return
-			}
-			days = n
+		days, ok := daysOf(w, r, defaultCalendarDays)
+		if !ok {
+			return
 		}
 
 		// The current workspace's runs where workspaces are kept apart
@@ -499,15 +502,24 @@ const pipelineSummaryRecentRuns = 5
 // pipeline that looks as if it never ran, presented an outage as a quiet
 // workspace (#591). The counts are over every run that started, from the
 // database; they were counted here over each pipeline's newest 200 runs,
-// so a busy pipeline was undercounted (#624).
+// so a busy pipeline was undercounted (#624). With ?days=30 they are over the
+// runs of that time, which takes as long however old the history is.
 func pipelineSummaryHandler(s store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		days, ok := daysOf(w, r, 0)
+		if !ok {
+			return
+		}
+		var since time.Time
+		if days > 0 {
+			since = time.Now().UTC().AddDate(0, 0, -days)
+		}
 		pipelinesList, err := listOutlinesForRequest(s, r)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "pipelines unavailable")
 			return
 		}
-		counts, err := s.AggregateRunsByPipelineStatus(time.Time{}, requestRunScope(r))
+		counts, err := s.AggregateRunsByPipelineStatus(since, requestRunScope(r))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "run counts unavailable")
 			return

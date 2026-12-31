@@ -23,6 +23,9 @@ reconstruct from git archaeology.
   as with 100 pipelines. The index is added with the first start. _hc12r_
 - **Answers are compressed.** The server sends JSON, text and the files of the interface with gzip to a client that accepts it. The list
   of 5,000 pipelines is 44 KB where it was 1.3 MB. A server behind a proxy that compresses sends the same as before. _hc12r_
+- **The health of a pipeline is that of its last 30 days.** On the dashboard it was over all runs there ever were, so years of success
+  hid a week of failures, and the page took longer with every run. `GET /api/pipelines/summary?days=30` counts the runs of that time.
+  Without `days` it counts all of them, as before. _hc12r_
 
 ## [0.37.0] - 2026-12-31
 

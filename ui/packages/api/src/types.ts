@@ -213,7 +213,7 @@ export interface PipelineSummary {
   last_run_status: string
   last_run_at?: string
   last_run_error?: string
-  /** Every run of the pipeline that started, counted by the database. */
+  /** The runs that started in the last `summaryDays`, counted by the database. */
   runs_total: number
   runs_success: number
   runs_failed: number

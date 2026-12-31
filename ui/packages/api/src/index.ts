@@ -35,6 +35,7 @@ export {
   runApi,
   schedulerApi,
   secretStoreApi,
+  summaryDays,
   templateApi,
 } from './endpoints'
 export type { DeleteResolve } from './endpoints'

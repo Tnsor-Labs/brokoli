@@ -55,8 +55,13 @@ type summaryEntry struct {
 
 func getSummary(t *testing.T, s store.Store) (int, []summaryEntry) {
 	t.Helper()
+	return getSummaryOf(t, s, "")
+}
+
+func getSummaryOf(t *testing.T, s store.Store, query string) (int, []summaryEntry) {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	pipelineSummaryHandler(s)(rec, httptest.NewRequest(http.MethodGet, "/api/pipelines/summary", nil))
+	pipelineSummaryHandler(s)(rec, httptest.NewRequest(http.MethodGet, "/api/pipelines/summary"+query, nil))
 	var out []summaryEntry
 	if rec.Code == http.StatusOK {
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
@@ -99,6 +104,36 @@ func TestPipelineSummaryCountsEveryRun(t *testing.T) {
 	}
 	if len(e.RunHistory) != 5 || e.RunHistory[0] != "failed" || e.LastRunStatus != "failed" {
 		t.Errorf("history=%v last=%q, want the five newest runs, newest failed", e.RunHistory, e.LastRunStatus)
+	}
+}
+
+// The counts can be those of the last days. The last run is the last one
+// however long ago it was.
+func TestPipelineSummaryCountsTheRunsOfTheLastDays(t *testing.T) {
+	s := newOrgCheckStore(t)
+	seedSummaryPipeline(t, s, 0, 0)
+	for id, run := range map[string]struct {
+		daysAgo int
+		status  models.RunStatus
+	}{"a": {40, models.RunStatusSuccess}, "b": {31, models.RunStatusSuccess}, "c": {29, models.RunStatusSuccess}, "d": {9, models.RunStatusFailed}} {
+		at := time.Now().UTC().AddDate(0, 0, -run.daysAgo)
+		if err := s.CreateRun(&models.Run{ID: id, PipelineID: "busy", Status: run.status, StartedAt: &at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for query, want := range map[string][3]int{"": {4, 3, 1}, "?days=30": {2, 1, 1}, "?days=10": {1, 0, 1}, "?days=5": {0, 0, 0}} {
+		code, got := getSummaryOf(t, s, query)
+		if code != http.StatusOK || len(got) != 1 {
+			t.Fatalf("%q: status=%d entries=%v", query, code, got)
+		}
+		if e := got[0]; [3]int{e.RunsTotal, e.RunsSuccess, e.RunsFailed} != want || e.LastRunStatus != "failed" || len(e.RunHistory) != 4 {
+			t.Errorf("%q: total, success and failed are %d, %d, %d, want %v; last run %q, history %v", query, e.RunsTotal, e.RunsSuccess, e.RunsFailed, want, e.LastRunStatus, e.RunHistory)
+		}
+	}
+	for _, query := range []string{"?days=0", "?days=-1", "?days=30d", "?days=99999"} {
+		if code, _ := getSummaryOf(t, s, query); code != http.StatusBadRequest {
+			t.Errorf("%s is answered with %d, want 400", query, code)
+		}
 	}
 }
 

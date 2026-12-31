@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PencilLine, Play } from 'lucide-react'
+import { summaryDays } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { paths } from '@brokoli/pipelines'
 import { Badge, Button, IconButton, SearchInput, StatusBadge, cx, formatDateTime, formatRelative, toDate } from '@brokoli/ui'
@@ -94,7 +95,7 @@ export function FleetTable({ rows, now }: { rows: FleetRow[]; now: number }) {
                   ) : (
                     <span
                       className={cx('ob-health', `is-${rateTone(health)}`)}
-                      title={`${p.runs_success} of ${p.runs_success + p.runs_failed} finished runs succeeded`}
+                      title={`${p.runs_success} of ${p.runs_success + p.runs_failed} finished runs in the last ${summaryDays} days succeeded`}
                     >
                       <i>
                         <b style={{ width: `${health}%` }} />
