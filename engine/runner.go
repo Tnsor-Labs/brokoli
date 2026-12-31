@@ -688,7 +688,7 @@ func (r *Runner) restoreInputs(node models.Node, outputs *nodeOutputs, edgeState
 // profiling CPU or a synchronous DB write to every successful node's
 // latency (and, since downstream nodes wait on this call's caller
 // returning, to the pipeline's own wall-clock time).
-func (r *Runner) saveNodeProfile(nodeID string, output *common.DataSet, outputRef *artifact.DatasetRef) {
+func (r *Runner) saveNodeProfile(nodeID string, result nodeExecutionResult) {
 	profiles, ok := r.store.(store.NodeProfileStore)
 	if !ok || r.dryRun {
 		return
@@ -706,20 +706,7 @@ func (r *Runner) saveNodeProfile(nodeID string, output *common.DataSet, outputRe
 			}
 		}()
 
-		var profile *DataProfile
-		if output != nil {
-			sample := *output
-			if len(sample.Rows) > 10000 {
-				sample.Rows = sample.Rows[:10000]
-			}
-			profile = ProfileDataSet(&sample)
-			profile.RowCount = len(output.Rows)
-		} else if outputRef != nil {
-			profile = &DataProfile{RowCount: int(outputRef.RowCount), ColumnCount: len(outputRef.Columns)}
-			for _, column := range outputRef.Columns {
-				profile.Columns = append(profile.Columns, ColumnProfile{Name: column, Type: "unknown"})
-			}
-		}
+		profile := profileOf(result)
 		if profile == nil {
 			return
 		}
@@ -733,6 +720,44 @@ func (r *Runner) saveNodeProfile(nodeID string, output *common.DataSet, outputRe
 			r.noteLineageGap(lineageProfile, nodeID, err)
 		}
 	}()
+}
+
+// profileOf is the profile of what a node returned, or nil when it returned no
+// rows that this process has seen.
+func profileOf(result nodeExecutionResult) *DataProfile {
+	switch {
+	case result.ports != nil:
+		all := &DataProfile{}
+		for _, port := range slices.Sorted(maps.Keys(result.ports)) {
+			one := profileOf(result.ports[port])
+			if one == nil {
+				continue
+			}
+			for _, column := range one.Columns {
+				column.Name, column.Output = port+"."+column.Name, port
+				all.Columns = append(all.Columns, column)
+			}
+			all.RowCount += one.RowCount
+			all.ColumnCount += one.ColumnCount
+			all.ProfilingMs += one.ProfilingMs
+		}
+		return all
+	case result.output != nil:
+		sample := *result.output
+		if len(sample.Rows) > 10000 {
+			sample.Rows = sample.Rows[:10000]
+		}
+		profile := ProfileDataSet(&sample)
+		profile.RowCount = len(result.output.Rows)
+		return profile
+	case result.outputRef != nil:
+		profile := &DataProfile{RowCount: int(result.outputRef.RowCount), ColumnCount: len(result.outputRef.Columns)}
+		for _, column := range result.outputRef.Columns {
+			profile.Columns = append(profile.Columns, ColumnProfile{Name: column, Type: "unknown"})
+		}
+		return profile
+	}
+	return nil
 }
 
 // renewAttemptLease keeps a node attempt's short execution-attempt lease

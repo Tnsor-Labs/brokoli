@@ -2,6 +2,7 @@ package engine
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -186,7 +188,7 @@ def run():
 			artifacts := NewLocalDiskArtifactStore(filepath.Join(dir, "artifacts"))
 			check := func(t *testing.T, r *Runner) {
 				r.orgID, r.pipe.OrgID, r.pipe.Edges, r.artifactStore = taskOrg, taskOrg, edges, artifacts
-				r.spillThreshold, r.streamThreshold = threshold, threshold
+				r.spillThreshold, r.streamThreshold, r.profileWG = threshold, threshold, &sync.WaitGroup{}
 				outputs := r.newOutputs()
 				for _, node := range []models.Node{task, code("first"), code("second"), both, join, sink, alone} {
 					if _, err := r.executeNode(node, outputs, slices.Repeat([]edgeResolution{edgeActive}, len(edges)), time.Now()); err != nil {
@@ -232,6 +234,54 @@ def run():
 				if nr.NodeID == "split" && nr.RowCount != 3 {
 					t.Errorf("the task has %d rows, want those of all its outputs, 3", nr.RowCount)
 				}
+			}
+
+			records, err := st.GetRunProvenance(r.run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			facts := map[string]string{}
+			digests := map[string]string{}
+			describe := func(facts []models.DatasetFact) string {
+				var all []string
+				for _, f := range facts {
+					all = append(all, fmt.Sprintf("%s.%s %v %d", f.Node, f.Port, f.Columns, f.RowCount))
+					if (f.Digest != "") != (threshold > 0) && f.RowCount > 0 {
+						t.Errorf("the record of %+v has a digest: %v", f, f.Digest != "")
+					}
+					if known, ok := digests[f.Port]; ok && known != f.Digest {
+						t.Errorf("the output %q has the digests %q and %q", f.Port, known, f.Digest)
+					}
+					digests[f.Port] = f.Digest
+				}
+				return strings.Join(all, ", ")
+			}
+			for _, record := range records {
+				if record.NodeID == "split" {
+					if record.Output != nil {
+						t.Errorf("a step that names its outputs has the one output %+v", record.Output)
+					}
+					facts["split"] = describe(record.Outputs)
+				} else {
+					facts[record.NodeID] = describe(record.Inputs)
+				}
+			}
+			for step, want := range map[string]string{
+				"split":  ".orders [id] 2, .refunds [id of] 1, .unused [] 0",
+				"second": "split.refunds [id of] 1",
+				"join":   "split.orders [id] 2, split.refunds [id of] 1",
+			} {
+				if facts[step] != want {
+					t.Errorf("%s was recorded with %s, want %s", step, facts[step], want)
+				}
+			}
+			r.profileWG.Wait()
+			var profile DataProfile
+			if raw, _, _, err := st.GetNodeProfile(r.run.ID, "split"); err != nil || json.Unmarshal([]byte(raw), &profile) != nil {
+				t.Fatal(err)
+			}
+			if len(profile.Columns) != 3 || profile.RowCount != 3 || profile.ColumnCount != 3 || profile.Columns[2].Name != "refunds.of" || profile.Columns[2].Output != "refunds" {
+				t.Errorf("the profile is %+v", profile)
 			}
 
 			preview, err := st.GetNodePreview(r.run.ID, "split")
@@ -297,6 +347,12 @@ func TestWhatIsKnownOfANamedOutput(t *testing.T) {
 	}
 	if facts := r.inputFacts(step, outputs, active); len(facts) != 2 || facts[0].RowCount != 2 || facts[0].Digest == "" || facts[1].RowCount != 3 {
 		t.Errorf("the step was made from %+v, want 2 stored rows and 3 others", facts)
+	}
+	if fact := outputFact(nodeExecutionResult{output: rows(2)}, outputs, outputKey("split", "orders")); fact.Digest != ref.Checksum {
+		t.Errorf("rows that were stored after the step returned them have the digest %q, want %q", fact.Digest, ref.Checksum)
+	}
+	if port := r.namedPort(models.Edge{From: "model", To: "join"}); port != "" {
+		t.Errorf("a step with one output has the output %q in the record", port)
 	}
 	edges := r.pipe.Edges
 	r.pipe.Edges = append(slices.Clone(edges), models.Edge{From: "split", FromPort: "orders", To: "join"})

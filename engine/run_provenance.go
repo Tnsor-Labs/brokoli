@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -41,21 +43,29 @@ func (r *Runner) recordNodeProvenance(node models.Node, outputs *nodeOutputs, ed
 	if !r.recordsProvenance() {
 		return
 	}
+	record := &models.NodeProvenance{NodeID: node.ID, Inputs: r.inputFacts(node, outputs, edgeStates), Relations: result.relations}
+	if result.ports == nil {
+		record.Output = outputFact(result, outputs, node.ID)
+	}
+	for _, port := range slices.Sorted(maps.Keys(result.ports)) {
+		if fact := outputFact(result.ports[port], outputs, outputKey(node.ID, port)); fact != nil {
+			fact.Port = port
+			record.Outputs = append(record.Outputs, *fact)
+		}
+	}
+	r.saveProvenance(record)
+}
+
+// outputFact describes what a node returned and outputs keeps under key.
+func outputFact(result nodeExecutionResult, outputs *nodeOutputs, key string) *models.DatasetFact {
 	// A node that returned rows in memory has no ref of its own; if the
 	// engine spilled them, the stored ref is in outputs, and its digest is
 	// the one the consumer of this dataset will record.
-	outputRef := result.outputRef
-	if outputRef == nil {
-		if ref, ok := outputs.GetRef(node.ID); ok {
-			outputRef = ref
-		}
+	ref := result.outputRef
+	if ref == nil {
+		ref, _ = outputs.GetRef(key)
 	}
-	r.saveProvenance(&models.NodeProvenance{
-		NodeID:    node.ID,
-		Inputs:    r.inputFacts(node, outputs, edgeStates),
-		Output:    datasetFact("", result.output, outputRef),
-		Relations: result.relations,
-	})
+	return datasetFact("", result.output, ref)
 }
 
 func (r *Runner) recordsProvenance() bool {
@@ -87,6 +97,10 @@ func (r *Runner) saveProvenance(record *models.NodeProvenance) {
 func (r *Runner) inputFacts(node models.Node, outputs *nodeOutputs, edgeStates []edgeResolution) []models.DatasetFact {
 	var facts []models.DatasetFact
 	seen := map[string]bool{}
+	add := func(edge models.Edge, fact models.DatasetFact) {
+		fact.Port = r.namedPort(edge)
+		facts = append(facts, fact)
+	}
 	for edgeIndex, edge := range r.pipe.Edges {
 		if edge.To != node.ID || edgeIndex >= len(edgeStates) || edgeStates[edgeIndex] != edgeActive {
 			continue
@@ -99,7 +113,7 @@ func (r *Runner) inputFacts(node models.Node, outputs *nodeOutputs, edgeStates [
 		seen[sourceKey(edge)] = true
 
 		if ref, ok := outputs.GetRef(sourceKey(edge)); ok && ref != nil {
-			facts = append(facts, *datasetFact(edge.From, nil, ref))
+			add(edge, *datasetFact(edge.From, nil, ref))
 			continue
 		}
 		// Held in memory: the row count and columns are known, the bytes
@@ -109,12 +123,23 @@ func (r *Runner) inputFacts(node models.Node, outputs *nodeOutputs, edgeStates [
 			// An upstream whose output cannot be read now is recorded by
 			// name with nothing else, rather than omitted. That it was an
 			// input is a fact; what it held is not one this can state.
-			facts = append(facts, models.DatasetFact{Node: edge.From})
+			add(edge, models.DatasetFact{Node: edge.From})
 			continue
 		}
-		facts = append(facts, *datasetFact(edge.From, ds, nil))
+		add(edge, *datasetFact(edge.From, ds, nil))
 	}
 	return facts
+}
+
+// namedPort is the output that e reads, or "" when the step has only the one
+// that every step has.
+func (r *Runner) namedPort(e models.Edge) string {
+	i := slices.IndexFunc(r.pipe.Nodes, func(n models.Node) bool { return n.ID == e.From })
+	if i < 0 || namedOutputs(r.pipe.Nodes[i]) == nil {
+		return ""
+	}
+	port, _ := edgePorts(e)
+	return port
 }
 
 // datasetFact describes one dataset, from whichever form is present.

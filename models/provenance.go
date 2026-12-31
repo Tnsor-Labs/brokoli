@@ -22,6 +22,10 @@ type DatasetFact struct {
 	// output fact, which belongs to the node recording it.
 	Node string `json:"node,omitempty"`
 
+	// Port is which output of its node this is, for a node that names its
+	// outputs. Empty for every other node, which has one.
+	Port string `json:"port,omitempty"`
+
 	// Digest is "sha256:<hex>" over the stored bytes, or EMPTY when the
 	// dataset was never written to the artifact store.
 	//
@@ -70,6 +74,10 @@ type NodeProvenance struct {
 	// Output is what this node produced, or nil for a node that produces
 	// no dataset -- a sink, a notify.
 	Output *DatasetFact `json:"output,omitempty"`
+
+	// Outputs is what a node that names its outputs produced, one fact for
+	// each of them. Such a node has no Output.
+	Outputs []DatasetFact `json:"outputs,omitempty"`
 
 	// Relations are the tables and views that a dbt step built, also when
 	// the step failed after that.
