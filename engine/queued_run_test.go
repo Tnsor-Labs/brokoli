@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -220,6 +221,52 @@ func TestRunPipelineAsyncMarksPublicationFailureTerminal(t *testing.T) {
 	}
 	if !strings.Contains(runs[0].Error, "queue unavailable") {
 		t.Fatalf("publication failure error = %q", runs[0].Error)
+	}
+}
+
+// The queue is away while a run is started, and comes back.
+func TestRunThatTheQueueDidNotTakeIsQueuedLater(t *testing.T) {
+	queue := &recordingJobQueue{enqueueErr: errors.New("queue unavailable")}
+	eng, s, pipelineID := newQueuedRunTestEngine(t, queue)
+	eng.StartPendingRedispatchSweep(10*time.Millisecond, 0)
+	t.Cleanup(func() { _ = eng.Close(t.Context()) })
+
+	runID, err := eng.RunPipelineAsync(pipelineID, map[string]string{"day": "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run, err := s.GetRun(runID); err != nil || run.Status != models.RunStatusPending || run.Error != "" {
+		t.Fatalf("run that waits for the queue = %+v, %v", run, err)
+	}
+	queue.mu.Lock()
+	queue.enqueueErr = nil
+	queue.mu.Unlock()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		queue.mu.Lock()
+		jobs := slices.Clone(queue.jobs)
+		queue.mu.Unlock()
+		if i := slices.IndexFunc(jobs, func(job extensions.RunJob) bool { return job.RunID == runID }); i >= 0 {
+			if jobs[i].Params["day"] != "1" {
+				t.Fatalf("queued without its parameters: %+v", jobs[i])
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the run was not queued after the queue came back")
+		}
+	}
+	if run, err := eng.ExecuteQueuedRun(runID, pipelineID, nil); err != nil || run.Status != models.RunStatusSuccess {
+		t.Fatalf("run = %+v, %v", run, err)
+	}
+}
+
+// The sweep would give it to any worker.
+func TestRunForCertainWorkersDoesNotWaitForTheSweep(t *testing.T) {
+	eng, _, pipelineID := newQueuedRunTestEngine(t, &recordingJobQueue{enqueueErr: errors.New("queue unavailable")})
+	eng.StartPendingRedispatchSweep(time.Hour, time.Hour)
+	t.Cleanup(func() { _ = eng.Close(t.Context()) })
+	if _, err := eng.RunPipelineAsyncWithCapabilities(pipelineID, []string{"gpu"}); err == nil {
+		t.Fatal("the run is accepted although only some workers can execute it")
 	}
 }
 

@@ -196,7 +196,9 @@ type Engine struct {
 	// owns — run executors and trigger-mode fan-out — so Close can wait
 	// for them instead of leaving them writing into stores and directories
 	// that are being torn down (Tnsor-Labs/brokoli#94).
-	shutdown  chan struct{}
+	shutdown chan struct{}
+	// sweeping says that StartPendingRedispatchSweep runs here.
+	sweeping  atomic.Bool
 	closeOnce sync.Once
 	bg        sync.WaitGroup
 	lineage   *lineageQueue
@@ -257,8 +259,15 @@ type Engine struct {
 	// and recovery would read that as "never started" and hand the run to
 	// somebody else, running it twice. NewEngine sets it to
 	// defaultRecoveryMinRunAge; zero disables the guard, which is what a
-	// test asserting the "genuinely orphaned, act now" path wants.
+	// test asserting the "genuinely orphaned, act now" path wants. Zero also
+	// disables the second look of confirmOwnerless.
 	RecoveryMinRunAge time.Duration
+
+	// ownerless is when recovery first saw that a run has no owner.
+	ownerless struct {
+		sync.Mutex
+		since map[string]time.Time
+	}
 
 	// ExternalRunClaim, when set, lets an embedder answer the one question
 	// recovery cannot answer from core's own tables: is this run owned by
@@ -1180,11 +1189,16 @@ func (e *Engine) recordDispatchTx(tx *sql.Tx, runID string) error {
 	return nil
 }
 
-// publish gives a pending run to the queue. A run that the queue does not
-// take has failed.
+// publish gives a pending run to the queue. If the queue does not take it, the
+// run stays pending for the redispatch sweep, or else it has failed.
 func (e *Engine) publish(accepted *models.Run, pipe *models.Pipeline, capabilities []string) error {
 	job := pipelineRunJob(accepted, pipe, slices.Clone(capabilities))
 	if err := e.JobQueue.Enqueue(job); err != nil {
+		if e.sweepWillPublish(pipe, capabilities) {
+			common.SLog().Warn("the queue did not take a run; it stays pending and is queued again",
+				common.RunAttr(accepted.ID), "error", err)
+			return nil
+		}
 		now := time.Now().UTC()
 		accepted.Status = models.RunStatusFailed
 		accepted.Error = "queue publication failed: " + err.Error()
@@ -1277,7 +1291,9 @@ func (e *Engine) ExecuteQueuedRun(runID, pipelineID string, params map[string]st
 	if e.closing() {
 		return nil, ErrEngineClosed
 	}
-	accepted, err := e.store.GetRun(runID)
+	// A job that fails goes back to the queue at once, and after a few times it
+	// is given up. So this waits for a database that is away.
+	accepted, err := e.getRunWhenReachable(runID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("%w: accepted run %s does not exist", ErrInvalidQueuedRun, runID)
@@ -1348,7 +1364,7 @@ func (e *Engine) ExecuteQueuedRun(runID, pipelineID string, params map[string]st
 	e.appendEvent(claimedEvent(accepted))
 
 	_, executeErr := e.executeAccepted(claimCtx, runner, accepted)
-	persisted, err := e.store.GetRun(runID)
+	persisted, err := e.getRunWhenReachable(runID)
 	if err != nil {
 		return nil, fmt.Errorf("verify terminal run state: %w", err)
 	}

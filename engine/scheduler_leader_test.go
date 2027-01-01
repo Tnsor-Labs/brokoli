@@ -188,7 +188,7 @@ func TestSchedulerCatchUpMissedRunsSkipsWhenNotLeader(t *testing.T) {
 // permanently orphaned — every other already-running process's own
 // one-shot startup recovery pass had already executed and correctly
 // deferred it (the lease still looked live at that exact moment, per
-// reconcileExecutionAttempts' own documented safety rule), and nothing
+// claimsOf' own documented safety rule), and nothing
 // ever checked again since RecoverNonTerminalRuns only ever ran once, at
 // process boot. Proves the scheduler leader's periodic sweep
 // (runReclaimSweep) picks up exactly that case on a later pass.

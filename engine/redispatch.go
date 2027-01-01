@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
@@ -45,6 +46,7 @@ func (e *Engine) StartPendingRedispatchSweep(interval, grace time.Duration) {
 	if e.JobQueue == nil {
 		return
 	}
+	e.sweeping.Store(true)
 	e.goBG(func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -64,6 +66,17 @@ func (e *Engine) StartPendingRedispatchSweep(interval, grace time.Duration) {
 			}
 		}
 	})
+}
+
+// sweepWillPublish reports whether the sweep puts a run of pipe that the queue
+// did not take on the queue later, for the same workers: it knows only what the
+// pipeline requires of them, and not what a caller asked for besides.
+func (e *Engine) sweepWillPublish(pipe *models.Pipeline, capabilities []string) bool {
+	if _, recorded := e.store.(store.ExecutionAttemptStore); !recorded || !e.sweeping.Load() {
+		return false
+	}
+	required, err := e.ConnResolver.PipelineRequiredCapabilities(pipe)
+	return err == nil && !slices.ContainsFunc(capabilities, func(c string) bool { return !slices.Contains(required, c) })
 }
 
 // redispatchPendingOnce re-enqueues every pending run whose committed

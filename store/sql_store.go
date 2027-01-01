@@ -214,7 +214,7 @@ func (s sqlStore) WithTx(fn func(*sql.Tx) error) error {
 	if err := fn(tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return committed(tx.Commit())
 }
 
 // GetSetting returns "" for a setting that was never made.

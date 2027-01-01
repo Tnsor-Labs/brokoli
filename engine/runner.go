@@ -681,23 +681,29 @@ func profileOf(result nodeExecutionResult) *DataProfile {
 
 // renewAttemptLease keeps the short claim on an attempt until ctx is done
 // (Tnsor-Labs/brokoli#90 M3). The interval is well below the length of the
-// claim, so one renewal that comes late does not cost it. When a renewal is
-// refused, somebody else took the attempt over, which only a recovery that
-// found this process dead does. That is logged and not more: the end of the
-// attempt is then refused in the same way.
+// claim, so one renewal that comes late does not cost it, and one that fails
+// is tried again: the database may be back. When a renewal is refused, somebody
+// else took the attempt over, which only a recovery that found this process
+// dead does. That is logged and not more: the end of the attempt is then
+// refused in the same way.
 func (r *Runner) renewAttemptLease(ctx context.Context, attemptStore store.ExecutionAttemptStore, nodeID, instanceKey string, attempt int, fencingGen int64) {
 	ticker := time.NewTicker(attemptRenewInterval)
 	defer ticker.Stop()
+	failing := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			ok, err := attemptStore.RenewLease(r.run.ID, nodeID, instanceKey, attempt, r.instanceID, fencingGen, store.DefaultLeaseDuration)
-			if err != nil || !ok {
-				r.log(nodeID, models.LogLevelWarning, "Failed to renew execution attempt lease for attempt %d (ok=%v): %v — a startup recovery pass may have reclaimed it", attempt, ok, err)
+			if err == nil && !ok {
+				r.log(nodeID, models.LogLevelWarning, "Attempt %d is no longer claimed by this process: recovery has ended it", attempt)
 				return
 			}
+			if err != nil && !failing {
+				r.log(nodeID, models.LogLevelWarning, "Failed to renew the claim on attempt %d, trying again: %v", attempt, err)
+			}
+			failing = err != nil
 		}
 	}
 }
@@ -751,7 +757,7 @@ func (r *Runner) persistSkippedOutcome(node models.Node, readyAt time.Time, reus
 			ArtifactRunID:   artifactRunID,
 		},
 	}
-	if err := r.store.WithTx(func(tx *sql.Tx) error {
+	if err := r.withTx(func(tx *sql.Tx) error {
 		if err := r.store.CreateNodeRunTx(tx, nr); err != nil {
 			return err
 		}

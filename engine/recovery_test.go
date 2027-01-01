@@ -401,7 +401,7 @@ func TestRecoverNonTerminalRunsMarksMidAttemptNodeAsNoRecoverablePath(t *testing
 // periodic reclaim sweep under real concurrent load: "source" just finished
 // successfully and "sink" has no execution_attempts row yet (the owning
 // process's Runner is in the brief in-process gap between completing one
-// node and claiming the next). reconcileExecutionAttempts alone sees no
+// node and claiming the next). claimsOf alone sees no
 // live lease at all in that instant, since the only two states its scan
 // covers are terminal (source, just completed) and never-claimed (sink) —
 // this must not be misread as an orphaned run, only as recent-enough

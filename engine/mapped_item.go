@@ -237,7 +237,7 @@ func (r *Runner) recordReusedItem(item mappedItem, out *common.DataSet) error {
 	if attempts, ok := r.store.(store.ExecutionAttemptStore); ok {
 		// Completed from the start, and with no fencing generation, because
 		// nobody claimed it.
-		if err := r.store.WithTx(func(tx *sql.Tx) error {
+		if err := r.withTx(func(tx *sql.Tx) error {
 			return attempts.CreateExecutionAttemptTx(tx, item.executionAttempt(r.run.ID, models.AttemptStatusCompleted))
 		}); err != nil {
 			r.log(item.node.ID, models.LogLevelWarning, "failed to persist execution attempt for reused expansion instance %d: %v", item.index, err)

@@ -67,7 +67,7 @@ func TestCrashRecoveryBaseline(t *testing.T) {
 		// at the moment this crash point fires. Non-empty for every crash
 		// point strictly between a node's attempt being claimed and that
 		// same attempt's Complete/FailAttempt call landing. For these,
-		// reconcileExecutionAttempts (engine/recovery.go) correctly defers
+		// claimsOf (engine/recovery.go) correctly defers
 		// on the FIRST recovery pass — a live lease might still belong to
 		// a genuinely live process — and only reclaims once that lease is
 		// made to look expired, exercised via assertCrashRecoveryDefersThenReclaims
@@ -275,7 +275,7 @@ func assertCrashEvents(t *testing.T, s *store.SQLiteStore, runID string, wantEve
 // assertCrashRecoveryDefersThenReclaims covers a crash point where the
 // crashed node's own attempt still holds a live, unexpired
 // store.ExecutionAttemptStore lease (Tnsor-Labs/brokoli#90 M3's claim/lease
-// wiring) at the exact moment the process dies. reconcileExecutionAttempts
+// wiring) at the exact moment the process dies. claimsOf
 // (engine/recovery.go) correctly refuses to touch the run on a first
 // recovery pass in that state — a live lease might still belong to a
 // genuinely live process elsewhere, the same guarantee
