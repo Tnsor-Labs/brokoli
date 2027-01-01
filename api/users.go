@@ -179,16 +179,7 @@ func NewUserStore(db *sql.DB) (*UserStore, error) {
 		}
 		return us.migrateSessions()
 	}
-	// Every process creates this table at startup; on Postgres they take
-	// turns under the store's migration lock rather than racing on the
-	// catalog (store.WithMigrationLock).
-	var err error
-	if us.dialect == "postgres" {
-		err = store.WithMigrationLock(db, createTable)
-	} else {
-		err = createTable()
-	}
-	if err != nil {
+	if err := createTables(db, us.dialect, createTable); err != nil {
 		return nil, err
 	}
 

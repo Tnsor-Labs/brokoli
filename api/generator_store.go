@@ -14,7 +14,6 @@ import (
 
 	"github.com/Tnsor-Labs/brokoli/engine"
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/store"
 )
 
 // GeneratorStore keeps who answers for each generator, and which pipelines
@@ -91,10 +90,7 @@ func NewGeneratorStore(db *sql.DB) (*GeneratorStore, error) {
 		}
 		return nil
 	}
-	if gs.dialect == "postgres" {
-		return gs, store.WithMigrationLock(db, create)
-	}
-	return gs, create()
+	return gs, createTables(db, gs.dialect, create)
 }
 
 func (gs *GeneratorStore) q(query string) string { return dialectQuery(gs.dialect, query) }

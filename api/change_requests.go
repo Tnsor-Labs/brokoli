@@ -34,7 +34,6 @@ import (
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
-	"github.com/Tnsor-Labs/brokoli/store"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -133,16 +132,7 @@ func NewChangeRequestStore(db *sql.DB) (*ChangeRequestStore, error) {
 		_, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_change_requests_pipeline ON change_requests (pipeline_id, created_at)`)
 		return err
 	}
-	// Every API process creates this at startup; on Postgres they take
-	// turns under the store's migration lock rather than racing on the
-	// catalog.
-	var err error
-	if cs.dialect == "postgres" {
-		err = store.WithMigrationLock(db, create)
-	} else {
-		err = create()
-	}
-	return cs, err
+	return cs, createTables(db, cs.dialect, create)
 }
 
 func (cs *ChangeRequestStore) q(query string) string { return dialectQuery(cs.dialect, query) }
