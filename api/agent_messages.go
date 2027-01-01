@@ -95,8 +95,9 @@ type MessageStore struct {
 // NewMessageStore creates the store and its tables.
 func NewMessageStore(db *sql.DB) (*MessageStore, error) {
 	ms := &MessageStore{db: db, dialect: detectUserStoreDialect(db)}
-	for _, stmt := range []string{
-		`CREATE TABLE IF NOT EXISTS agent_conversations (
+	create := func() error {
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS agent_conversations (
 			id TEXT PRIMARY KEY,
 			workspace_id TEXT NOT NULL,
 			agent_id TEXT NOT NULL,
@@ -105,10 +106,10 @@ func NewMessageStore(db *sql.DB) (*MessageStore, error) {
 			created_at TEXT NOT NULL,
 			last_message_at TEXT NOT NULL
 		)`,
-		// One conversation per agent and person in a workspace.
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_conversations_pair ON agent_conversations (agent_id, person_id, workspace_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_agent_conversations_person ON agent_conversations (person_id, workspace_id, last_message_at)`,
-		`CREATE TABLE IF NOT EXISTS agent_messages (
+			// One conversation per agent and person in a workspace.
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_conversations_pair ON agent_conversations (agent_id, person_id, workspace_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_agent_conversations_person ON agent_conversations (person_id, workspace_id, last_message_at)`,
+			`CREATE TABLE IF NOT EXISTS agent_messages (
 			id TEXT PRIMARY KEY,
 			conversation_id TEXT NOT NULL,
 			agent_id TEXT NOT NULL,
@@ -122,15 +123,17 @@ func NewMessageStore(db *sql.DB) (*MessageStore, error) {
 			created_at TEXT NOT NULL,
 			read_at TEXT NOT NULL DEFAULT ''
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_agent_messages_conversation ON agent_messages (conversation_id, created_at)`,
-		// What the rate limits count: an agent's messages by time.
-		`CREATE INDEX IF NOT EXISTS idx_agent_messages_agent ON agent_messages (agent_id, created_at)`,
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			return nil, fmt.Errorf("create message tables: %w", err)
+			`CREATE INDEX IF NOT EXISTS idx_agent_messages_conversation ON agent_messages (conversation_id, created_at)`,
+			// What the rate limits count: an agent's messages by time.
+			`CREATE INDEX IF NOT EXISTS idx_agent_messages_agent ON agent_messages (agent_id, created_at)`,
+		} {
+			if _, err := db.Exec(stmt); err != nil {
+				return fmt.Errorf("create message tables: %w", err)
+			}
 		}
+		return nil
 	}
-	return ms, nil
+	return ms, createTables(db, ms.dialect, create)
 }
 
 func (ms *MessageStore) q(query string) string { return dialectQuery(ms.dialect, query) }

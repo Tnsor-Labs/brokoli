@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/crypto"
-	"github.com/Tnsor-Labs/brokoli/store"
 )
 
 // Agent triggers (ADR-047): an agent identity subscribed to run events.
@@ -188,13 +187,7 @@ func NewTriggerStore(db *sql.DB, c *crypto.Config) (*TriggerStore, error) {
 		}
 		return createDeliveryTables(db)
 	}
-	var err error
-	if ts.dialect == "postgres" {
-		err = store.WithMigrationLock(db, create)
-	} else {
-		err = create()
-	}
-	return ts, err
+	return ts, createTables(db, ts.dialect, create)
 }
 
 func (ts *TriggerStore) q(query string) string { return dialectQuery(ts.dialect, query) }
