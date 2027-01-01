@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.40.0] - 2027-01-01
+
 ### Added
 
 - **A credential that is typed into a step gets a warning.** A password, token or key in a step's settings, headers, parameters or environment, and a
