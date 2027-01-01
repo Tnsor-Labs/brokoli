@@ -151,6 +151,10 @@ func (c *Connection) ExtraIsDriverOptions() bool {
 // yields no options rather than an error, because a connection with an
 // unreadable Extra should still connect with its declared host and credentials.
 func (c *Connection) driverOptions() url.Values {
+	return c.withTLSDefault(c.ownDriverOptions())
+}
+
+func (c *Connection) ownDriverOptions() url.Values {
 	allowed := driverOptionKeys[c.Type]
 	if len(allowed) == 0 || strings.TrimSpace(c.Extra) == "" {
 		return nil
@@ -254,8 +258,9 @@ func (c *Connection) IsDatabase() bool {
 //
 // Driver options come from the connection's Extra blob (see driverOptionKeys).
 // No option is applied by default, including sslmode: libpq's own default of
-// "prefer" is what an unconfigured connection gets, and an operator who needs
-// a guarantee sets sslmode explicitly.
+// "prefer" is what an unconfigured connection gets. An operator who needs a
+// guarantee sets BROKOLI_CONNECTIONS_TLS_BY_DEFAULT (withTLSDefault), or sslmode
+// on the connection.
 func (c *Connection) BuildURI() string {
 	switch c.Type {
 	case ConnTypePostgres:
