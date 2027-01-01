@@ -13,6 +13,10 @@ reconstruct from git archaeology.
 
 ### Added
 
+- **A credential that is typed into a step gets a warning.** A password, token or key in a step's settings, headers, parameters or environment, and a
+  password inside an address, are named in the editor and in the answer of `POST /api/pipelines/validate`, because everybody who can open the
+  pipeline can read them there. The value is not shown, references such as `${var.NAME}` are fine, and the pipeline still saves and runs. _hc12r_
+
 - **`GET /health/live`** says only that the process answers. Use it for the
   probe that restarts a process, such as the liveness probe of Kubernetes.
   `/health` also asks the database, so a probe that restarts on its answer

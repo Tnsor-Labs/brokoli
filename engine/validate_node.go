@@ -23,7 +23,7 @@ func ValidateNodes(nodes []models.Node) []NodeValidationResult {
 	var results []NodeValidationResult
 	writtenHere := sinkFilePaths(nodes)
 	for _, n := range nodes {
-		r := NodeValidationResult{NodeID: n.ID, NodeName: n.Name, Warnings: nodeWarnings(n)}
+		r := NodeValidationResult{NodeID: n.ID, NodeName: n.Name, Warnings: append(nodeWarnings(n), credentialWarnings(n)...)}
 		for _, problem := range checkNode(n).problems {
 			r.Errors = append(r.Errors, problem.text)
 		}

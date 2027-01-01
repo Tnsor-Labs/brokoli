@@ -105,6 +105,22 @@ echo '{"type":"problem","node_id":"load","level":"warn","message":"jobs are goin
 	}
 }
 
+// The warning is not an error, and a viewer gets it too.
+func TestValidatingNamesACredentialInAStep(t *testing.T) {
+	b := newAgentBed(t)
+	doc := strings.Replace(jobDoc, `"config":{`, `"config":{"api_token":"s3cr3t-Value",`, 1)
+	if doc == jobDoc {
+		t.Fatal("the document has no config to add a credential to")
+	}
+	for _, who := range []string{"eve", "vic"} {
+		got := b.validation(http.MethodPost, "/api/pipelines/validate", who, doc)
+		text := strings.Join(got.Warnings, "\n")
+		if !strings.Contains(text, "'api_token' has a credential") || strings.Contains(text, "s3cr3t-Value") {
+			t.Errorf("%s got %q", who, got.Warnings)
+		}
+	}
+}
+
 func TestAPluginThatDoesNotAnswerDoesNotMakeAPipelineInvalid(t *testing.T) {
 	b := newAgentBed(t)
 	checkedJobs(t, b, "exit 3")
