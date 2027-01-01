@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/pkg/plugins"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -287,26 +289,49 @@ func TestPluginChangesAreAudited(t *testing.T) {
 		sum := sha256.Sum256(archive)
 		return map[string]any{"version": "0.1.0", "archive_sha256": hex.EncodeToString(sum[:])}
 	}
-	step := func(handler http.HandlerFunc, body []byte, want int, action string, before, after []byte) {
+	step := func(handler http.HandlerFunc, body []byte, want int, action, source string, before, after []byte) {
 		t.Helper()
 		rec := httptest.NewRecorder()
 		handler(rec, withURLParam(httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)), "name", name))
 		if rec.Code != want {
 			t.Fatalf("%s answered %d, want %d: %s", action, rec.Code, want, rec.Body.String())
 		}
+		now := version(after)
+		if source != "" {
+			now["source"] = source
+		}
 		e := log.last(t, action, "plugin")
-		if e.ResourceID != name || !maps.Equal(e.Before, version(before)) || !maps.Equal(e.After, version(after)) {
-			t.Errorf("%s left %q from %v to %v, want from %v to %v", action, e.ResourceID, e.Before, e.After, version(before), version(after))
+		if e.ResourceID != name || !maps.Equal(e.Before, version(before)) || !maps.Equal(e.After, now) {
+			t.Errorf("%s left %q from %v to %v, want from %v to %v", action, e.ResourceID, e.Before, e.After, version(before), now)
 		}
 	}
-	step(h.Install, first, http.StatusCreated, "install", nil, first)
-	step(h.Install, second, http.StatusOK, "install", first, second)
-	step(h.Rollback, nil, http.StatusOK, "rollback", second, first)
-	n := len(log.entries)
+	step(h.Install, first, http.StatusCreated, "install", "upload", nil, first)
+	step(h.Install, second, http.StatusOK, "install", "upload", first, second)
+	step(h.Rollback, nil, http.StatusOK, "rollback", "", second, first)
+
+	// An index may be private, with its token in the address.
+	third := helloPyArchiveDescribed(t, "third")
+	serveIndexAndArchive(t, name, third, version(third)["archive_sha256"].(string))
+	index := os.Getenv(plugins.IndexEnvVar)
+	t.Setenv(plugins.IndexEnvVar, strings.Replace(index, "://", "://reader:s3cret@", 1)+"?token=s3cret#s3cret")
+	step(h.InstallByName, nil, http.StatusOK, "install", index, first, third)
+
+	plugins.Admission = func(string, *plugins.Manifest) error { return errors.New("nobody reviewed it") }
+	t.Cleanup(func() { plugins.Admission = nil })
 	rec := httptest.NewRecorder()
+	h.InstallByName(rec, withURLParam(httptest.NewRequest(http.MethodPost, "/", nil), "name", name))
+	refused := log.last(t, "install_refused", "plugin")
+	if reason := fmt.Sprint(refused.After["reason"]); rec.Code != http.StatusForbidden || refused.ResourceID != name ||
+		refused.After["source"] != index || !strings.Contains(reason, "nobody reviewed it") || !strings.Contains(reason, "0.1.0") {
+		t.Errorf("a refusal answered %d and left %q %v", rec.Code, refused.ResourceID, refused.After)
+	}
+	plugins.Admission = nil
+
+	n := len(log.entries)
+	rec = httptest.NewRecorder()
 	h.Install(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader("not an archive")))
 	if rec.Code != http.StatusBadRequest || len(log.entries) != n {
 		t.Errorf("a broken archive answered %d and left %d entries, want 400 and none", rec.Code, len(log.entries)-n)
 	}
-	step(h.Remove, nil, http.StatusNoContent, "delete", first, nil)
+	step(h.Remove, nil, http.StatusNoContent, "delete", "", third, nil)
 }
