@@ -914,6 +914,53 @@ func TestTaskNodeProducesACollectionOfArtifacts(t *testing.T) {
 	}
 }
 
+// The files of a collection get the media type that its items declare. The
+// port has none itself, so the harness wrote octet-stream, and the check of the
+// items then refused every file.
+func TestTheFilesOfACollectionHaveTheMediaTypeOfItsItems(t *testing.T) {
+	skipIfNoPython3(t)
+	csv := map[string]any{"kind": "artifact", "media_types": []any{"text/csv"}}
+	files := map[string]any{"value": map[string]any{
+		"kind": "collection", "items": csv, "ordered": true, "item_key": map[string]any{"kind": "string"},
+	}}
+	for name, c := range map[string]struct {
+		script  string
+		outputs map[string]any
+	}{
+		"the only output": {
+			"def run():\n    return {'first': b'a,b', 'second': b'c,d'}\n",
+			map[string]any{"result": files},
+		},
+		"one of two outputs": {
+			"def run():\n    return {'result': {'first': b'a,b', 'second': b'c,d'}, 'log': b'done'}\n",
+			map[string]any{"result": files, "log": map[string]any{"value": map[string]any{"kind": "artifact", "media_types": []any{"text/plain"}}}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTaskEngine(t)
+			p := &models.Pipeline{ID: "p-files", Name: "files", Enabled: true, OrgID: taskOrg, Nodes: []models.Node{{
+				ID: "task", Type: models.NodeTypeTask, Name: "Task",
+				Config:    map[string]any{"task_bundle": map[string]any{"digest": e.bundle(t, c.script), "format": taskbundlev2.Format}},
+				Interface: map[string]any{"contract": "brokoli.task-interface/v1", "inputs": map[string]any{}, "outputs": c.outputs},
+			}}}
+			if err := e.s.CreatePipeline(p); err != nil {
+				t.Fatal(err)
+			}
+			run, err := e.eng.RunPipeline(p.ID)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			ds, err := e.eng.ArtifactStore.ReadArtifact(run.ID, "task", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ds.Rows) != 2 || ds.Rows[0]["media_type"] != "text/csv" || ds.Rows[1]["media_type"] != "text/csv" {
+				t.Fatalf("files %v, want two of text/csv", ds.Rows)
+			}
+		})
+	}
+}
+
 func skipIfNoJDK(t *testing.T) {
 	t.Helper()
 	if _, err := jvmharness.Resolve(); err != nil {

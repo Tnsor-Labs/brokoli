@@ -11,6 +11,12 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A task can return several files that have a media type.** Each run of a task whose output is a collection of files failed when the files declared
+  one, such as `text/csv`: core looked for it on the collection, where it cannot be, and refused the files as `application/octet-stream`. Found
+  by @DarzVadckawy. _hc12r_
+
 ## [0.40.0] - 2027-01-01
 
 ### Added

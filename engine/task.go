@@ -620,13 +620,17 @@ func (a *taskAttempt) run(ctx context.Context) (nodeExecutionResult, error) {
 
 // declaredOutputMediaType is the first media type the node's output port
 // allows, handed to the harness so an artifact it writes is labelled the
-// way the contract says rather than defaulting to opaque bytes. Empty
+// way the contract says rather than defaulting to opaque bytes. For a
+// collection it is that of its items, which are what is written. Empty
 // when the port constrains nothing -- the harness then says
 // octet-stream, and artifactMediaType accepts it because an
 // unconstrained port accepts anything.
 func declaredOutputMediaType(nodeInterface map[string]any, port string) string {
 	pv, ok := portValueFromInterface(nodeInterface, "outputs", port)
-	if !ok || len(pv.MediaTypes) == 0 {
+	if ok && pv.Kind == taskinterface.ValueCollection {
+		pv = *pv.Items
+	}
+	if len(pv.MediaTypes) == 0 {
 		return ""
 	}
 	return pv.MediaTypes[0]
