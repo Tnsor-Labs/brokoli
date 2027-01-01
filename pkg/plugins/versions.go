@@ -147,7 +147,12 @@ func InstallDirectory(src, root string) (*Manifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("source %q is not a valid plugin: %w", src, err)
 	}
-	return installCopy(man, root, VerifySpec)
+	return installCopy(man, root, func(staged *Manifest) error {
+		if err := admit(staged.Dir(), staged); err != nil {
+			return err
+		}
+		return VerifySpec(staged)
+	})
 }
 
 // Rollback makes the version before the active one active again. It is

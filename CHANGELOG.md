@@ -24,6 +24,9 @@ reconstruct from git archaeology.
   theirs from the moment it is stored. The reason is in `assignee_reason` and in the alerts panel. Core sets none, so alerts start unassigned as
   before. _hc12r_
 
+- **A host can decide which plugins are installed.** `plugins.Admission` is asked about each package before any of its code runs, and the API
+  answers 403 with the reason of a refusal. Core sets none, so every intact package is installed as before. _hc12r_
+
 ### Fixed
 
 - **Runs come through a database or a queue that is away for a while.** When PostgreSQL was away for a few seconds, every run whose step was
