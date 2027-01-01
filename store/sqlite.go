@@ -100,6 +100,7 @@ func (s *SQLiteStore) migrations() []migration {
 		{version: 14, name: "run turns", apply: addRunTurnsSQLite},
 		{version: 15, name: "previews of named outputs", apply: addPreviewOutputsSQLite},
 		{version: 16, name: "dependent pipelines index", apply: addDependentsIndex},
+		{version: 17, name: "why an alert is its assignee's", apply: addAlertAssigneeReasonSQLite},
 	}
 }
 

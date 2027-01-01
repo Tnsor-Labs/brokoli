@@ -19,6 +19,7 @@ import (
 type sqlStore struct {
 	db      *sql.DB
 	dialect string
+	assign  AlertAssigner
 }
 
 func (s sqlStore) exec(statement string, args ...any) (sql.Result, error) {

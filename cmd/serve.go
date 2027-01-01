@@ -172,6 +172,11 @@ var serveCmd = &cobra.Command{
 		defer s.Close()
 		log.Printf("Database: %s", store.Describe(dbPath))
 		warnIfSQLiteMultiInstanceRisk(dbPath, RunMode)
+		if StoreHook != nil {
+			if err := StoreHook(s); err != nil {
+				return fmt.Errorf("set up the store: %w", err)
+			}
+		}
 
 		// Let plugin source nodes resume incremental reads across runs by
 		// persisting the cursor they return. Both built-in stores satisfy
@@ -1104,6 +1109,11 @@ func buildDEKManager(s store.Store, cfg *crypto.Config) (*crypto.DEKManager, boo
 // KEK during a rotation. Nil in core, which uses the software provider under
 // the master key.
 var KeyProviderFactory func(cfg *crypto.Config) (active crypto.KeyProvider, unwrapOnly []crypto.KeyProvider, err error)
+
+// StoreHook lets a build set up the store, such as who a new alert is for
+// (store.AlertAssigner). It runs once in every serve mode, before anything
+// uses the store. Nil in core.
+var StoreHook func(s store.Store) error
 
 // CryptoScopeHook lets a build install a per-scope tenant binding on the
 // crypto config (ADR-051) for EVERY serve mode. It runs once at startup, right

@@ -40,10 +40,10 @@ const severityTone = (s: string): Tone =>
 const firstLine = (text?: string) => (text ?? '').split('\n', 1)[0].slice(0, 200)
 
 /*
- * Alert inbox. Read and dismissed are stored on the alert itself, so they
- * are shared by the whole organisation; the drawer says so. After every
- * action the list is fetched again rather than adjusted locally, so the
- * unread count cannot drift from the server.
+ * Alert inbox. Dismissing hides an alert for the whole organisation, and the
+ * drawer says so; who has read it is kept for each person. After every action
+ * the list is fetched again rather than adjusted locally, so the unread count
+ * cannot drift from the server.
  */
 function AlertsPanel({
   onClose,
@@ -76,7 +76,7 @@ function AlertsPanel({
     <>
       <div className="sh-inbox-bar">
         <span className="sh-quiet">
-          Read and dismissed apply to everyone in the organisation, not only to you.
+          Dismissing an alert hides it for everyone in the organisation.
         </span>
         {unread > 0 && (
           <Button
@@ -131,6 +131,7 @@ function AlertsPanel({
                             ? 'Assigned to you'
                             : 'Assigned'
                           : 'Unassigned'}
+                        {a.assignee_reason && `: ${a.assignee_reason}`}
                         {a.acknowledged_at &&
                           `, acknowledged ${formatRelative(a.acknowledged_at, now)}`}
                       </>

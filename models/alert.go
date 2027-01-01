@@ -36,7 +36,10 @@ type Alert struct {
 	// properties of the failure rather than of the reader: exactly one
 	// person owns an incident at a time and the whole organization sees
 	// the same answer.
-	AssigneeUserID string     `json:"assignee_user_id,omitempty"`
+	AssigneeUserID string `json:"assignee_user_id,omitempty"`
+	// AssigneeReason says why the alert was this person's from the start, as
+	// in "on call for Warehouse". Empty when somebody assigned it.
+	AssigneeReason string     `json:"assignee_reason,omitempty"`
 	AcknowledgedAt *time.Time `json:"acknowledged_at,omitempty"`
 	AcknowledgedBy string     `json:"acknowledged_by,omitempty"`
 	ResolvedAt     *time.Time `json:"resolved_at,omitempty"`

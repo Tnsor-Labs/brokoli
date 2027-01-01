@@ -192,3 +192,38 @@ func TestAnIncidentHasOneOwner(t *testing.T) {
 		b.want(AlertQuery{OrgID: "a", UserID: "ana", AssigneeIsCaller: true}, "")
 	})
 }
+
+// A host says who is on call. The alert is theirs from the moment it exists,
+// until somebody gives it to another person.
+func TestANewAlertGoesToWhoeverTheAssignerNames(t *testing.T) {
+	onEachAlertStore(t, func(b alertInbox) {
+		org := b.org("a")
+		assigner, ok := b.s.(interface{ SetAlertAssigner(AlertAssigner) })
+		if !ok {
+			t.Fatalf("%T takes no assigner", b.s)
+		}
+		assigner.SetAlertAssigner(func(a *models.Alert) (string, string) {
+			if a.OrgID == org && a.Title == "a1" {
+				return "ana", "on call for Warehouse"
+			}
+			return "", ""
+		})
+		b.create("a", "a1", "a2")
+		must(t, b.s.CreateAlert(&models.Alert{ID: b.prefix + "a3", OrgID: org, Title: "a1", AssigneeUserID: "ben", CreatedAt: testTime.Add(time.Hour)}))
+
+		all := b.want(AlertQuery{OrgID: "a"}, "a3 a2 a1")
+		for i, want := range []string{"ben/", "/", "ana/on call for Warehouse"} {
+			if got := all[i].AssigneeUserID + "/" + all[i].AssigneeReason; got != want {
+				t.Errorf("%s is assigned %q, want %q", all[i].ID, got, want)
+			}
+		}
+		must(t, b.s.AcknowledgeAlert(org, b.prefix+"a1", "ana"))
+		if a := b.want(AlertQuery{OrgID: "a", UserID: "ana", AssigneeIsCaller: true}, "a1")[0]; a.AssigneeReason != "on call for Warehouse" {
+			t.Errorf("acknowledged, the reason is %q", a.AssigneeReason)
+		}
+		must(t, b.s.SetAlertAssignee(org, b.prefix+"a1", "ben"))
+		if a := b.want(AlertQuery{OrgID: "a", UserID: "ben", AssigneeIsCaller: true}, "a3 a1")[1]; a.AssigneeReason != "" {
+			t.Errorf("given to somebody else, the reason is still %q", a.AssigneeReason)
+		}
+	})
+}
