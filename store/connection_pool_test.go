@@ -23,7 +23,7 @@ func TestConnectionMaxConcurrentRoundTrips(t *testing.T) {
 			if err := s.CreateConnection(c); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = s.DeleteConnection(slug) })
+			t.Cleanup(func() { _ = s.DeleteConnectionIn(models.DefaultWorkspaceID, slug) })
 
 			got, err := s.GetConnection(slug)
 			if err != nil {

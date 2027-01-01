@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -8,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/Tnsor-Labs/brokoli/models"
 )
 
 // A create that names its workspace in the body writes only into the
@@ -42,6 +45,35 @@ func TestVariableSetRefusesAnotherWorkspace(t *testing.T) {
 		if v, err := s.GetVariable(wsAlpha, "k_"+ws); err != nil || v == nil {
 			t.Errorf("workspace_id %q: variable not stored in %s (%v)", ws, wsAlpha, err)
 		}
+	}
+}
+
+// Without organizations the body may name any workspace. Saving a secret there
+// unchanged, as its mask, keeps its value, and does not take that of a secret
+// with the same key elsewhere.
+func TestAMaskedVariableKeepsTheValueOfItsWorkspace(t *testing.T) {
+	h, _, s := secretHandler(t)
+	save := func(workspace, value string) *models.Variable {
+		t.Helper()
+		raw, err := json.Marshal(map[string]string{"key": "token", "type": "secret", "value": value, "workspace_id": workspace})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		h.Set(rec, httptest.NewRequest("POST", "/api/variables", bytes.NewReader(raw)))
+		if rec.Code >= 300 {
+			t.Fatalf("save in %q: %d %s", workspace, rec.Code, rec.Body)
+		}
+		v, err := s.GetVariable(workspace, "token")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	save("default", "the default one")
+	before := save("other", "the other one")
+	if after := save("other", "********"); after.Value != before.Value {
+		t.Error("the secret changed although its mask was saved")
 	}
 }
 

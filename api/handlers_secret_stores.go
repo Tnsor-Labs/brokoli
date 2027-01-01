@@ -48,19 +48,6 @@ func viewOf(s models.SecretStore) secretStoreView {
 	return secretStoreView{SecretStore: s, HasCredential: has}
 }
 
-// storeWorkspace is the workspace a request's stores belong to: the one it
-// acts in (ADR-049). It was the caller's first workspace, so working in
-// another listed, created and changed the first one's stores, under the
-// permissions of the one in use. An organization member in no workspace
-// gets "", which holds no stores.
-func storeWorkspace(r *http.Request) string {
-	ws, ok := effectiveWorkspace(r)
-	if !ok {
-		return ""
-	}
-	return ws
-}
-
 func (h *SecretStoreHandler) available(w http.ResponseWriter) bool {
 	if h.stores == nil || h.resolver == nil {
 		writeError(w, http.StatusNotImplemented, "secret stores are not available on this server's metadata store")
@@ -87,7 +74,7 @@ func (h *SecretStoreHandler) List(w http.ResponseWriter, r *http.Request) {
 	if !h.available(w) {
 		return
 	}
-	list, err := h.stores.ListSecretStores(storeWorkspace(r))
+	list, err := scopedStore(h.store, r).SecretStores()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -100,7 +87,7 @@ func (h *SecretStoreHandler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *SecretStoreHandler) load(w http.ResponseWriter, r *http.Request) (*models.SecretStore, bool) {
-	s, err := h.stores.GetSecretStore(storeWorkspace(r), chi.URLParam(r, "storeId"))
+	s, err := scopedStore(h.store, r).SecretStore(chi.URLParam(r, "storeId"))
 	if errors.Is(err, store.ErrSecretStoreNotFound) {
 		writeError(w, http.StatusNotFound, "secret store not found")
 		return nil, false
@@ -183,7 +170,7 @@ func (h *SecretStoreHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.ID = common.NewID()
-	s.WorkspaceID = storeWorkspace(r)
+	s.WorkspaceID = RequestScope(r).Workspace
 	s.OrgID = GetOrgIDFromRequest(r)
 	s.CreatedAt = time.Now().UTC()
 	s.UpdatedAt = s.CreatedAt
@@ -196,7 +183,7 @@ func (h *SecretStoreHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := h.stores.CreateSecretStore(&s); err != nil {
+	if err := scopedStore(h.store, r).CreateSecretStore(&s); err != nil {
 		if errors.Is(err, store.ErrSecretStoreNameTaken) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
@@ -235,7 +222,7 @@ func (h *SecretStoreHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Name != existing.Name {
-		if users := h.referencingConnections(existing.WorkspaceID, existing.Name); len(users) > 0 {
+		if users := h.referencingConnections(r, existing.Name); len(users) > 0 {
 			writeError(w, http.StatusConflict, fmt.Sprintf("secret store %q is referenced by connection(s) %s; renaming it would break their references",
 				existing.Name, strings.Join(users, ", ")))
 			return
@@ -245,7 +232,7 @@ func (h *SecretStoreHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := h.stores.UpdateSecretStore(&s); err != nil {
+	if err := scopedStore(h.store, r).UpdateSecretStore(&s); err != nil {
 		if errors.Is(err, store.ErrSecretStoreNameTaken) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
@@ -265,12 +252,12 @@ func (h *SecretStoreHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if users := h.referencingConnections(existing.WorkspaceID, existing.Name); len(users) > 0 {
+	if users := h.referencingConnections(r, existing.Name); len(users) > 0 {
 		writeError(w, http.StatusConflict, fmt.Sprintf("secret store %q is referenced by connection(s) %s; change them first",
 			existing.Name, strings.Join(users, ", ")))
 		return
 	}
-	if err := h.stores.DeleteSecretStore(existing.WorkspaceID, existing.ID); err != nil {
+	if err := scopedStore(h.store, r).DeleteSecretStore(existing); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -337,10 +324,10 @@ func (h *SecretStoreHandler) Test(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// referencingConnections lists the connections in a workspace that refer to
+// referencingConnections lists the workspace's connections that refer to
 // store name: in password_ref, extra_ref, or any string inside extra.
-func (h *SecretStoreHandler) referencingConnections(workspaceID, name string) []string {
-	conns, err := h.store.ListConnectionsByWorkspace(workspaceID)
+func (h *SecretStoreHandler) referencingConnections(r *http.Request, name string) []string {
+	conns, err := scopedStore(h.store, r).Connections()
 	if err != nil {
 		return nil
 	}
@@ -349,7 +336,7 @@ func (h *SecretStoreHandler) referencingConnections(workspaceID, name string) []
 	for _, c := range conns {
 		extra := c.Extra
 		if strings.HasPrefix(c.ExtraRef, "encrypted://") && h.crypto != nil {
-			if plain, err := h.crypto.DecryptInScope(context.Background(), workspaceID, strings.TrimPrefix(c.ExtraRef, "encrypted://")); err == nil {
+			if plain, err := h.crypto.DecryptInScope(r.Context(), c.WorkspaceID, strings.TrimPrefix(c.ExtraRef, "encrypted://")); err == nil {
 				extra = plain
 			}
 		}

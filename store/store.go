@@ -684,7 +684,6 @@ type ConnectionStore interface {
 	ListConnectionsByWorkspace(workspaceID string) ([]models.Connection, error)
 	ListConnectionsByWorkspacePaged(workspaceID string, limit, offset int) ([]models.Connection, int, error)
 	UpdateConnection(c *models.Connection) error
-	DeleteConnection(connID string) error
 	DeleteConnectionIn(workspaceID, connID string) error
 }
 
@@ -698,7 +697,6 @@ type VariableStore interface {
 	// secrets. The workspace is a parameter rather than something a
 	// caller may omit, so the compiler catches the omission.
 	GetVariable(workspaceID, key string) (*models.Variable, error)
-	ListVariables() ([]models.Variable, error)
 	ListVariablesByWorkspace(workspaceID string) ([]models.Variable, error)
 	ListVariablesByWorkspacePaged(workspaceID string, limit, offset int) ([]models.Variable, int, error)
 	DeleteVariable(workspaceID, key string) error

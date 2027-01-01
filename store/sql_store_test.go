@@ -165,7 +165,7 @@ func TestConnectionsAndVariablesOnBothDatabases(t *testing.T) {
 		}
 		t.Cleanup(func() {
 			for _, n := range names {
-				_ = s.DeleteConnection(prefix + n)
+				_ = s.DeleteConnectionIn(ws, prefix+n)
 				_ = s.DeleteVariable(ws, n)
 			}
 		})

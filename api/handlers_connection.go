@@ -60,7 +60,7 @@ func (h *ConnectionHandler) useSecretStores(res *engine.SecretStoreResolver) {
 // the provider's shape. Nothing is fetched (ADR-041 section 8). It covers
 // password_ref, extra_ref, and any string inside the submitted extra
 // document.
-func (h *ConnectionHandler) secretRefErrors(c *models.Connection, workspaceID string) string {
+func (h *ConnectionHandler) secretRefErrors(r *http.Request, c *models.Connection) string {
 	var refs []struct{ field, ref string }
 	add := func(field, ref string) {
 		if secretstore.IsRef(ref) {
@@ -89,8 +89,7 @@ func (h *ConnectionHandler) secretRefErrors(c *models.Connection, workspaceID st
 	if len(refs) == 0 {
 		return ""
 	}
-	ss, ok := h.store.(store.SecretStoreStore)
-	if !ok || h.secretStores == nil {
+	if _, ok := h.store.(store.SecretStoreStore); !ok || h.secretStores == nil {
 		return refs[0].field + ": secret:// references need secret stores, which this server does not have"
 	}
 	sort.Slice(refs, func(i, j int) bool { return refs[i].field < refs[j].field })
@@ -99,7 +98,7 @@ func (h *ConnectionHandler) secretRefErrors(c *models.Connection, workspaceID st
 		if err != nil {
 			return f.field + ": " + err.Error()
 		}
-		st, err := ss.GetSecretStoreByName(workspaceID, ref.Store)
+		st, err := scopedStore(h.store, r).SecretStoreFor(c.WorkspaceID, ref.Store)
 		if err != nil {
 			return fmt.Sprintf("%s: %s: no secret store named %q in this workspace", f.field, f.ref, ref.Store)
 		}
@@ -114,29 +113,17 @@ func (h *ConnectionHandler) secretRefErrors(c *models.Connection, workspaceID st
 	return ""
 }
 
-// findConnection returns the connection conn_id names for this caller.
-//
-// conn_id is unique within a workspace, not across the server, so in an
-// organization it is looked for in the workspace the request acts in, and
-// is not found anywhere else. Without an
-// organization (a single-tenant server) it is matched alone.
-func (h *ConnectionHandler) findConnection(r *http.Request, connID string) (*models.Connection, bool) {
-	if GetOrgIDFromRequest(r) == "" {
-		c, err := h.store.GetConnection(connID)
-		return c, err == nil && c != nil
+// find is the connection that the route names, in the workspace the request
+// acts in. Otherwise it has written the answer, and ok is false.
+func (h *ConnectionHandler) find(w http.ResponseWriter, r *http.Request) (c *models.Connection, ok bool) {
+	c, err := scopedStore(h.store, r).Connection(chi.URLParam(r, "connId"))
+	switch {
+	case errors.Is(err, store.ErrNotVisible):
+		writeError(w, http.StatusNotFound, "connection not found")
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
 	}
-	// The workspace the request acts in, only (ADR-049). The others the
-	// caller belongs to were tried next, so a conn_id missing here named
-	// another workspace's connection, to edit, test or delete under this
-	// workspace's permissions.
-	current, ok := effectiveWorkspace(r)
-	if !ok {
-		return nil, false
-	}
-	if c, err := h.store.GetConnectionIn(current, connID); err == nil && c != nil {
-		return c, true
-	}
-	return nil, false
+	return c, err == nil
 }
 
 func NewConnectionHandler(s store.Store, c *crypto.Config) *ConnectionHandler {
@@ -147,30 +134,24 @@ func NewConnectionHandler(s store.Store, c *crypto.Config) *ConnectionHandler {
 }
 
 func (h *ConnectionHandler) List(w http.ResponseWriter, r *http.Request) {
-	// Org-scoped users should only see connections from their workspace,
-	// not the shared "default" workspace from other orgs. effectiveWorkspace
-	// holds that rule for every list; it was written here first and the
-	// pipeline lists now share it rather than keeping a second copy.
-	wsID, ok := effectiveWorkspace(r)
-	if !ok {
-		// No workspace = no connections
-		writeJSON(w, http.StatusOK, []models.Connection{})
-		return
-	}
+	scoped := scopedStore(h.store, r)
 	// Paginated — use SQL LIMIT/OFFSET
 	if r.URL.Query().Get("page") != "" {
 		pp := ParsePageParams(r)
-		conns, total, err := h.store.ListConnectionsByWorkspacePaged(wsID, pp.Limit(), pp.Offset())
+		conns, total, err := scoped.ConnectionsPage(pp.Limit(), pp.Offset())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		maskConnections(conns)
+		if conns == nil {
+			conns = []models.Connection{}
+		}
 		writeJSON(w, http.StatusOK, store.NewPageResult(conns, total, pp))
 		return
 	}
 
-	conns, err := h.store.ListConnectionsByWorkspace(wsID)
+	conns, err := scoped.Connections()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -183,10 +164,8 @@ func (h *ConnectionHandler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ConnectionHandler) Get(w http.ResponseWriter, r *http.Request) {
-	connID := chi.URLParam(r, "connId")
-	c, ok := h.findConnection(r, connID)
+	c, ok := h.find(w, r)
 	if !ok {
-		writeError(w, http.StatusNotFound, "connection not found")
 		return
 	}
 	c.Password = ""
@@ -243,7 +222,7 @@ func (h *ConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if msg := h.secretRefErrors(&c, c.WorkspaceID); msg != "" {
+	if msg := h.secretRefErrors(r, &c); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
@@ -274,7 +253,7 @@ func (h *ConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		c.ExtraRef = "encrypted://" + enc
 	}
 
-	if err := h.store.CreateConnection(&c); err != nil {
+	if err := scopedStore(h.store, r).CreateConnection(&c); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "unique") {
 			writeError(w, http.StatusConflict, "conn_id already exists")
 			return
@@ -293,10 +272,8 @@ func (h *ConnectionHandler) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ConnectionHandler) Update(w http.ResponseWriter, r *http.Request) {
-	connID := chi.URLParam(r, "connId")
-	existing, ok := h.findConnection(r, connID)
+	existing, ok := h.find(w, r)
 	if !ok {
-		writeError(w, http.StatusNotFound, "connection not found")
 		return
 	}
 
@@ -343,7 +320,7 @@ func (h *ConnectionHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if msg := h.secretRefErrors(&c, existing.WorkspaceID); msg != "" {
+	if msg := h.secretRefErrors(r, &c); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
@@ -418,7 +395,7 @@ func (h *ConnectionHandler) Update(w http.ResponseWriter, r *http.Request) {
 		c.ExtraRef = existing.ExtraRef
 	}
 
-	if err := h.store.UpdateConnection(&c); err != nil {
+	if err := scopedStore(h.store, r).UpdateConnection(&c); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -432,32 +409,28 @@ func (h *ConnectionHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ConnectionHandler) Delete(w http.ResponseWriter, r *http.Request) {
-	connID := chi.URLParam(r, "connId")
-	existing, ok := h.findConnection(r, connID)
+	existing, ok := h.find(w, r)
 	if !ok {
+		return
+	}
+	if err := scopedStore(h.store, r).DeleteConnection(existing); err != nil {
 		writeError(w, http.StatusNotFound, "connection not found")
 		return
 	}
-	if err := h.store.DeleteConnectionIn(existing.WorkspaceID, connID); err != nil {
-		writeError(w, http.StatusNotFound, "connection not found")
-		return
-	}
-	AuditLog(r, "delete", "connection", connID, nil, nil)
+	AuditLog(r, "delete", "connection", existing.ConnID, nil, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *ConnectionHandler) Test(w http.ResponseWriter, r *http.Request) {
-	connID := chi.URLParam(r, "connId")
-	c, ok := h.findConnection(r, connID)
+	c, ok := h.find(w, r)
 	if !ok {
-		writeError(w, http.StatusNotFound, "connection not found")
 		return
 	}
 	// Audit the credential access: testing a stored connection decrypts and
 	// uses its secret (ResolveCredentials below, or the native driver path),
 	// so a signed-in actor reaching a stored credential leaves a record. Only
 	// the fact of access is recorded; the secret value never is.
-	AuditLog(r, "secret.connection_accessed", "connection", connID, nil, map[string]any{"reason": "connection_test"})
+	AuditLog(r, "secret.connection_accessed", "connection", c.ConnID, nil, map[string]any{"reason": "connection_test"})
 	// A connection read through a native driver is tested through one: the
 	// isolated worker loads the pinned build and runs a trivial query, as
 	// a run would. Testing it through database/sql would test a different
