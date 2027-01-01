@@ -422,6 +422,9 @@ func InstallArchive(archivePath, destRoot string) (*Manifest, error) {
 		)
 	}
 
+	if err := admit(archivePath, &m); err != nil {
+		return nil, err
+	}
 	if active, err := activeFromArchive(archivePath, destRoot, m.Name); err != nil || active != nil {
 		return active, err
 	}

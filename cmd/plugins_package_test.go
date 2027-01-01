@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,6 +66,9 @@ func TestRunPackageVerify(t *testing.T) {
 	}
 	staging := stageHelloPy(t)
 	out := filepath.Join(t.TempDir(), "hello.bkg")
+	// A host that would not install the package still lets its author test it.
+	plugins.Admission = func(string, *plugins.Manifest) error { return errors.New("not reviewed") }
+	t.Cleanup(func() { plugins.Admission = nil })
 	if err := runPackage(staging, out, true); err != nil {
 		t.Fatalf("package --verify: %v", err)
 	}

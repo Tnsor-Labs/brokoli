@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/plugins"
@@ -345,6 +347,37 @@ func TestPluginInstallByName_InstallsVerifiedArchive(t *testing.T) {
 	}
 	if mgr.Get("hello-py") == nil {
 		t.Error("plugin was not installed into the manager")
+	}
+}
+
+// Both ways to install ask the host, and its reason reaches the person.
+func TestPluginThatTheHostRefusesIs403(t *testing.T) {
+	if !pythonAvailable() {
+		t.Skip("python3 not on PATH")
+	}
+	archive := helloPyArchive(t)
+	sum := sha256.Sum256(archive)
+	serveIndexAndArchive(t, "hello-py", archive, hex.EncodeToString(sum[:]))
+	plugins.Admission = func(string, *plugins.Manifest) error { return errors.New("nobody reviewed it") }
+	t.Cleanup(func() { plugins.Admission = nil })
+
+	h, mgr := newPluginHandler(t)
+	for name, install := range map[string]func(w http.ResponseWriter){
+		"upload": func(w http.ResponseWriter) {
+			h.Install(w, httptest.NewRequest(http.MethodPost, "/api/plugins", bytes.NewReader(archive)))
+		},
+		"by name": func(w http.ResponseWriter) {
+			h.InstallByName(w, withURLParam(httptest.NewRequest(http.MethodPost, "/api/plugins/index/hello-py", nil), "name", "hello-py"))
+		},
+	} {
+		rec := httptest.NewRecorder()
+		install(rec)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "nobody reviewed it") {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if mgr.Get("hello-py") != nil {
+		t.Error("the refused plugin is installed")
 	}
 }
 

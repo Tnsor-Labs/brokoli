@@ -154,6 +154,10 @@ func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 // an upgrade. Shared by upload Install and index InstallByName.
 func (h *PluginHandler) installFromPath(w http.ResponseWriter, tmpPath string) {
 	installed, err := plugins.InstallArchive(tmpPath, h.mgr.Dir())
+	if errors.Is(err, plugins.ErrNotAdmitted) {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	if err != nil {
 		// Feasibility/integrity/drift failures are the client's problem
 		// to fix (wrong platform, tampered file); surface as 400.
