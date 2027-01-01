@@ -188,3 +188,11 @@ it is an optional later phase, not the mechanism.
    the first from the second. Rows with no organization or in the default
    workspace keep the organization rule, as for `Sees`. A token minted for
    one workspace has that workspace as its only membership.
+5. **Connections, variables and secret stores are read in the current
+   workspace too.** They are named within a workspace, so the same name can
+   exist in two that the caller belongs to, and `Sees` would not say which
+   one is meant. `ScopedStore` has a method for each operation on them
+   (`store/tenancy_credentials.go`), and the gate covers their store
+   interfaces. They are not in the registry: their key includes the
+   workspace, so there is no owner to look up by id. Runs resolve them in
+   the workspace of their pipeline, without a request.

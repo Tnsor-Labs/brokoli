@@ -20,7 +20,7 @@ func testGetConnectionCarriesWorkspace(t *testing.T, s Store) {
 	if err := s.CreateConnection(c); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.DeleteConnection(c.ConnID) })
+	t.Cleanup(func() { _ = s.DeleteConnectionIn(c.WorkspaceID, c.ConnID) })
 	got, err := s.GetConnection(c.ConnID)
 	if err != nil {
 		t.Fatal(err)

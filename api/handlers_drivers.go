@@ -290,7 +290,7 @@ func (h *DriverHandler) Remove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "driver is not installed")
 		return
 	}
-	pinned, elsewhere, err := h.pinnedConnections(targets, GetWorkspaceID(r))
+	pinned, elsewhere, err := h.pinnedConnections(r, targets)
 	if err != nil {
 		// The pinned check is the whole point; a store that cannot answer
 		// it must not let the removal through.
@@ -331,9 +331,9 @@ func installedTargets(manager *drivers.Manager, name, version string) []models.D
 	return targets
 }
 
-// pinnedConnections returns the IDs of connections in workspaceID pinned to
+// pinnedConnections returns the IDs of the workspace's connections pinned to
 // any target, and how many such connections other workspaces have.
-func (h *DriverHandler) pinnedConnections(targets []models.DriverIdentity, workspaceID string) ([]string, int, error) {
+func (h *DriverHandler) pinnedConnections(r *http.Request, targets []models.DriverIdentity) ([]string, int, error) {
 	if h.store == nil {
 		return nil, 0, nil
 	}
@@ -348,7 +348,7 @@ func (h *DriverHandler) pinnedConnections(targets []models.DriverIdentity, works
 	if err != nil {
 		return nil, 0, err
 	}
-	mine, err := h.store.ListConnectionsByWorkspace(workspaceID)
+	mine, err := scopedStore(h.store, r).Connections()
 	if err != nil {
 		return nil, 0, err
 	}

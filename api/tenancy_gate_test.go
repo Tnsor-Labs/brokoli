@@ -32,6 +32,10 @@ var tenantInterfaces = map[string]bool{
 	"RunStore":      true,
 	"DLQStore":      true,
 	"AlertStore":    true,
+
+	"ConnectionStore":  true,
+	"VariableStore":    true,
+	"SecretStoreStore": true,
 }
 
 // rawTenantCallAllowlist is "file: function: Method" -> number of calls.
@@ -69,6 +73,10 @@ var rawTenantCallAllowlist = map[string]int{
 	"handlers_pipeline.go: commitDelete: UpdatePipelineTx":             1,
 	"handlers_pipeline.go: dependentsOf: ListPipelineDepsByOrg":        1,
 	"handlers_pipeline.go: resolveDependencies: ListPipelineDepsByOrg": 1,
+
+	// A driver is installed for the whole server. Before it is removed, those
+	// who still use it in other workspaces are counted, and not named.
+	"handlers_drivers.go: pinnedConnections: ListConnections": 1,
 }
 
 func TestHandlersReachTenantDataThroughTheScope(t *testing.T) {

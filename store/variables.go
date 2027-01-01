@@ -4,11 +4,11 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 )
 
-const variableColumns = `key, value, type, description, created_at, updated_at`
+const variableColumns = `key, value, type, description, workspace_id, created_at, updated_at`
 
 func scanVariable(row scanner) (*models.Variable, error) {
 	var v models.Variable
-	if err := row.Scan(&v.Key, &v.Value, &v.Type, &v.Description, dbTime{&v.CreatedAt}, dbTime{&v.UpdatedAt}); err != nil {
+	if err := row.Scan(&v.Key, &v.Value, &v.Type, &v.Description, &v.WorkspaceID, dbTime{&v.CreatedAt}, dbTime{&v.UpdatedAt}); err != nil {
 		return nil, err
 	}
 	return &v, nil
@@ -25,10 +25,6 @@ func (s sqlStore) SetVariable(v *models.Variable) error {
 
 func (s sqlStore) GetVariable(workspaceID, key string) (*models.Variable, error) {
 	return scanVariable(s.queryRow(`SELECT `+variableColumns+` FROM variables WHERE workspace_id = ? AND key = ?`, workspaceOrDefault(workspaceID), key))
-}
-
-func (s sqlStore) ListVariables() ([]models.Variable, error) {
-	return collect(s, scanVariable, `SELECT `+variableColumns+` FROM variables ORDER BY key`)
 }
 
 func (s sqlStore) ListVariablesByWorkspace(workspaceID string) ([]models.Variable, error) {

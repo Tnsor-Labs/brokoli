@@ -9,7 +9,6 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/store"
 	"github.com/go-chi/chi/v5"
-	"github.com/golang-jwt/jwt/v5"
 )
 
 type VariableHandler struct {
@@ -21,57 +20,8 @@ func NewVariableHandler(s store.Store, c *crypto.Config) *VariableHandler {
 	return &VariableHandler{store: s, crypto: c}
 }
 
-// variableWorkspace returns the workspace this caller may reach the key
-// in, and whether they may reach it at all.
-//
-// The access check already had to find that workspace in order to answer
-// yes or no; it just threw it away, and the store was then read by key
-// alone -- which returned whichever workspace had written that name last.
-// Returning it is what lets the read be scoped to the same workspace the
-// permission was granted for.
-//
-// An empty workspace with ok=true means single-tenant operation, where
-// the store's own "default" applies.
-func (h *VariableHandler) variableWorkspace(r *http.Request, key string) (string, bool) {
-	orgID := GetOrgIDFromRequest(r)
-	if orgID == "" {
-		return "", true
-	}
-	// The workspace the request acts in, only (ADR-049). A key is unique
-	// within a workspace, and every workspace the caller belongs to was
-	// searched in turn, so a key both had named the first one's variable:
-	// read, overwritten or deleted while working in the other, under its
-	// permissions.
-	wsID, ok := effectiveWorkspace(r)
-	if !ok {
-		return "", false
-	}
-	vars, _ := h.store.ListVariablesByWorkspace(wsID)
-	for _, v := range vars {
-		if v.Key == key {
-			return wsID, true
-		}
-	}
-	return "", false
-}
-
 func (h *VariableHandler) List(w http.ResponseWriter, r *http.Request) {
-	orgID := GetOrgIDFromRequest(r)
-	wsID := GetWorkspaceID(r)
-	if orgID != "" && wsID == "default" && UserWorkspaceResolverFunc != nil {
-		if claims, ok := r.Context().Value("claims").(*jwt.MapClaims); ok {
-			if sub, ok := (*claims)["sub"].(string); ok {
-				userWS := UserWorkspaceResolverFunc(sub)
-				if len(userWS) > 0 {
-					wsID = userWS[0]
-				} else {
-					writeJSON(w, http.StatusOK, []models.Variable{})
-					return
-				}
-			}
-		}
-	}
-	vars, err := h.store.ListVariablesByWorkspace(wsID)
+	vars, err := scopedStore(h.store, r).Variables()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -79,16 +29,9 @@ func (h *VariableHandler) List(w http.ResponseWriter, r *http.Request) {
 	if vars == nil {
 		vars = []models.Variable{}
 	}
-	// Mask secret values, decrypt them first to check type
 	for i := range vars {
 		if vars[i].Type == models.VarTypeSecret {
-			// Decrypt to verify it's valid, but return masked
-			dec, err := h.crypto.DecryptInScope(r.Context(), vars[i].WorkspaceID, vars[i].Value)
-			if err == nil && dec != "" {
-				vars[i].Value = "********"
-			} else {
-				vars[i].Value = "********"
-			}
+			vars[i].Value = "********"
 		}
 	}
 
@@ -113,12 +56,7 @@ func (h *VariableHandler) List(w http.ResponseWriter, r *http.Request) {
 
 func (h *VariableHandler) Get(w http.ResponseWriter, r *http.Request) {
 	key := chi.URLParam(r, "key")
-	wsID, ok := h.variableWorkspace(r, key)
-	if !ok {
-		writeError(w, http.StatusNotFound, "variable not found")
-		return
-	}
-	v, err := h.store.GetVariable(wsID, key)
+	v, err := scopedStore(h.store, r).Variable(key)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "variable not found")
 		return
@@ -176,7 +114,8 @@ func (h *VariableHandler) Set(w http.ResponseWriter, r *http.Request) {
 	// decrypted once and got ciphertext, and the only way to recover was
 	// to type the secret again.
 	keptCiphertext := false
-	existing, err := h.store.GetVariable(v.WorkspaceID, v.Key)
+	scoped := scopedStore(h.store, r)
+	existing, err := scoped.VariableIn(v.WorkspaceID, v.Key)
 	if err == nil {
 		v.CreatedAt = existing.CreatedAt
 		// If secret and value is masked, keep the existing encrypted value
@@ -199,7 +138,7 @@ func (h *VariableHandler) Set(w http.ResponseWriter, r *http.Request) {
 		v.Value = enc
 	}
 
-	if err := h.store.SetVariable(&v); err != nil {
+	if err := scoped.SetVariable(&v); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -215,12 +154,7 @@ func (h *VariableHandler) Set(w http.ResponseWriter, r *http.Request) {
 
 func (h *VariableHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	key := chi.URLParam(r, "key")
-	wsID, ok := h.variableWorkspace(r, key)
-	if !ok {
-		writeError(w, http.StatusNotFound, "variable not found")
-		return
-	}
-	if err := h.store.DeleteVariable(wsID, key); err != nil {
+	if err := scopedStore(h.store, r).DeleteVariable(key); err != nil {
 		writeError(w, http.StatusNotFound, "variable not found")
 		return
 	}

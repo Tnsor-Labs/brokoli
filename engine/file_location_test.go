@@ -591,7 +591,7 @@ func TestSFTPConfigReadsTheDownloadLimit(t *testing.T) {
 func TestARemoteFileOverTheLimitIsRefused(t *testing.T) {
 	allowLoopback(t)
 	f := newSFTPFixture(t, false, nil)
-	_ = f.st.DeleteConnection("partner")
+	_ = f.st.DeleteConnectionIn(models.DefaultWorkspaceID, "partner")
 	if err := f.st.CreateConnection(&models.Connection{
 		ID: "c-small", ConnID: "partner", Type: models.ConnTypeSFTP,
 		Host: f.srv.Host, Port: f.srv.Port, Schema: f.srv.Root,

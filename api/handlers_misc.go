@@ -713,7 +713,6 @@ func searchHandler(s store.Store) http.HandlerFunc {
 		}
 
 		var results []SearchResult
-		wsID := GetWorkspaceID(r)
 
 		// Search pipelines
 		if pipes, err := listOutlinesForRequest(s, r); err == nil {
@@ -729,7 +728,7 @@ func searchHandler(s store.Store) http.HandlerFunc {
 
 		// Search connections
 		if len(results) < limit {
-			if conns, err := s.ListConnectionsByWorkspace(wsID); err == nil {
+			if conns, err := scopedStore(s, r).Connections(); err == nil {
 				for _, c := range conns {
 					if strings.Contains(strings.ToLower(c.ConnID), q) || strings.Contains(strings.ToLower(c.Description), q) || strings.Contains(strings.ToLower(string(c.Type)), q) {
 						results = append(results, SearchResult{Type: "connection", ID: c.ID, Name: c.ConnID, Description: c.Description, Meta: string(c.Type)})
@@ -743,7 +742,7 @@ func searchHandler(s store.Store) http.HandlerFunc {
 
 		// Search variables
 		if len(results) < limit {
-			if vars, err := s.ListVariablesByWorkspace(wsID); err == nil {
+			if vars, err := scopedStore(s, r).Variables(); err == nil {
 				for _, v := range vars {
 					if strings.Contains(strings.ToLower(v.Key), q) || strings.Contains(strings.ToLower(v.Description), q) {
 						results = append(results, SearchResult{Type: "variable", ID: v.Key, Name: v.Key, Description: v.Description, Meta: string(v.Type)})

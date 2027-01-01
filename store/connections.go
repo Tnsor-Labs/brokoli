@@ -101,7 +101,3 @@ func (s sqlStore) UpdateConnection(c *models.Connection) error {
 func (s sqlStore) DeleteConnectionIn(workspaceID, connID string) error {
 	return s.change("connection", connID, `DELETE FROM connections WHERE workspace_id = ? AND conn_id = ?`, workspaceID, connID)
 }
-
-func (s sqlStore) DeleteConnection(connID string) error {
-	return s.change("connection", connID, `DELETE FROM connections WHERE conn_id = ?`, connID)
-}

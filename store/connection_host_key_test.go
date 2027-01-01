@@ -22,7 +22,7 @@ func TestConnectionHostKeyRoundTrips(t *testing.T) {
 			if err := s.CreateConnection(c); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = s.DeleteConnection(slug) })
+			t.Cleanup(func() { _ = s.DeleteConnectionIn(ws, slug) })
 
 			check := func(want models.Connection) {
 				t.Helper()

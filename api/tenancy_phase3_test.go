@@ -467,13 +467,37 @@ func TestVariablesAndConnectionsAreTheCurrentWorkspaces(t *testing.T) {
 // first's.
 func TestSecretStoresAreTheCurrentWorkspaces(t *testing.T) {
 	multiTenant(t, map[string][]string{"carol": {wsAlpha, wsBeta}, "nobody": {}})
-	for ws, want := range map[string]string{wsAlpha: wsAlpha, wsBeta: wsBeta} {
-		if got := storeWorkspace(request("GET", "/api/secret-stores", "", "carol", ws, nil)); got != want {
-			t.Errorf("secret stores while in %s: workspace %q, want %q", ws, got, want)
+	routes, s, _ := secretStoreEnv(t)
+	for _, ws := range []string{wsAlpha, wsBeta} {
+		if err := s.(store.SecretStoreStore).CreateSecretStore(&models.SecretStore{ID: "of-" + ws, Name: "vault", WorkspaceID: ws}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if got := storeWorkspace(request("GET", "/api/secret-stores", "", "nobody", "", nil)); got != "" {
-		t.Errorf("an organization member in no workspace got stores of %q, want none", got)
+	for _, c := range []struct{ user, ws, want string }{{"carol", wsAlpha, "of-" + wsAlpha}, {"carol", wsBeta, "of-" + wsBeta}, {"nobody", "", ""}} {
+		rec := httptest.NewRecorder()
+		routes.ServeHTTP(rec, request("GET", "/api/secret-stores", "", c.user, c.ws, nil))
+		var listed []struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil {
+			t.Fatalf("%s in %q: %d %s", c.user, c.ws, rec.Code, rec.Body)
+		}
+		ids := []string{}
+		for _, l := range listed {
+			ids = append(ids, l.ID)
+		}
+		if got := strings.Join(ids, " "); got != c.want {
+			t.Errorf("%s in %q lists %q, want %q", c.user, c.ws, got, c.want)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	routes.ServeHTTP(rec, request("POST", "/api/secret-stores", "", "carol", wsBeta, []byte(`{"name":"new","provider":"fakekv","settings":{"address":"https://vault"},"auth_method":"token","credential":"good-token","workspace_id":"`+wsAlpha+`"}`)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := s.(store.SecretStoreStore).GetSecretStoreByName(wsBeta, "new"); err != nil {
+		t.Errorf("a store created while in beta is not there: %v", err)
 	}
 }
 
