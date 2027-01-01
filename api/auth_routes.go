@@ -20,7 +20,7 @@ func registerAuthRoutes(r *chi.Mux, s store.Store, users *UserStore, pc *Permiss
 	r.Post("/api/auth/logout", logoutHandler(users))
 	r.Post("/api/auth/users/{id}/end-sessions", endUserSessionsHandler(users))
 	// Self-service signup is registered by enterprise platform provider
-	r.Get("/api/auth/me", MeHandler(s))
+	r.Get("/api/auth/me", MeHandler(s, users))
 	r.Post("/api/auth/session", sessionCookieHandler)
 	r.Get("/api/auth/me/permissions", myPermissionsHandler(pc))
 	r.Get("/api/auth/users", ListUsersHandler(users))

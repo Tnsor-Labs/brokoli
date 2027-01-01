@@ -1,4 +1,5 @@
-import type { PipelineSummaryQuery } from '@brokoli/api'
+import type { DashboardRun, PipelineSummaryQuery } from '@brokoli/api'
+import { durationBetween } from '@brokoli/ui'
 
 export const keys = {
   /** Also the start of every page's key, so what makes this stale makes them stale. */
@@ -44,3 +45,9 @@ export const paths = {
 export const SUCCESS = new Set(['success', 'succeeded', 'completed'])
 export const FAILURE = new Set(['failed', 'error', 'timeout'])
 export const ACTIVE = new Set(['running', 'pending', 'queued', 'waiting', 'retrying'])
+
+/** How long a run of the dashboard took, or has been going, in milliseconds. Its timestamps have whole seconds only, so the server sends the duration of a finished one. */
+export function listedDuration(run: DashboardRun, now: number): number | null {
+  if (run.finished_at) return run.duration_ms ?? durationBetween(run.started_at, run.finished_at)
+  return ACTIVE.has(run.status.toLowerCase()) ? durationBetween(run.started_at, null, now) : null
+}

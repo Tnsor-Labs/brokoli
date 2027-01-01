@@ -299,19 +299,26 @@ func (us *UserStore) Authenticate(username, password string) (*User, error) {
 	err := us.db.QueryRow(
 		us.q(`SELECT id, username, display_name, email, avatar_url, password_hash, role, created_at FROM users WHERE username = ? AND kind <> 'agent'`), username,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.AvatarURL, &hash, &u.Role, &createdAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errInvalidCredentials
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("read user: %w", err)
 	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)); err != nil {
+	if !passwordMatches(hash, password) {
 		return nil, errInvalidCredentials
 	}
 
 	u.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
 	return &u, nil
+}
+
+// passwordMatches takes as long for an account that does not exist or has no
+// password, where hash is not one of bcrypt, as it does for a wrong password.
+// The time would otherwise tell which names have an account.
+func passwordMatches(hash, password string) bool {
+	_, err := bcrypt.Cost([]byte(hash))
+	if err != nil {
+		hash = fmt.Sprintf("$2a$%02d$%s", bcryptCost(), strings.Repeat(".", 53)) // of no password
+	}
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil && err == nil
 }
 
 func validatePassword(password string) error {
@@ -613,9 +620,8 @@ func GenerateToken(user *User) (string, error) {
 		"role":     string(user.Role),
 		"exp":      time.Now().Add(24 * time.Hour).Unix(),
 	}
-	// Presentation fields ride along so /api/auth/me (which returns the
-	// claims verbatim) can label the signed-in user without a second
-	// lookup. Omitted when empty to keep password-account tokens as they
+	// Presentation fields ride along for whoever reads only the token.
+	// /api/auth/me answers with the stored ones. Omitted when empty to keep password-account tokens as they
 	// were. Identity remains sub/username — never these.
 	if user.DisplayName != "" {
 		claims["display_name"] = user.DisplayName
@@ -745,11 +751,12 @@ func LoginHandler(us *UserStore) http.HandlerFunc {
 	}
 }
 
-// MeHandler answers who the caller is: the claims of its credential, plus
-// the workspace the request acts in (workspace_id, and workspace_name when
-// the store knows it). An agent acts in one workspace and may not list
+// MeHandler answers who the caller is: the claims of its credential, with the
+// name and address of the account as they are now, which the caller may have
+// edited since. It adds the workspace the request acts in (workspace_id, and
+// workspace_name when the store knows it). An agent acts in one workspace and may not list
 // workspaces, so this is how it learns which one it is in.
-func MeHandler(s store.Store) http.HandlerFunc {
+func MeHandler(s store.Store, users *UserStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := r.Context().Value("claims")
 		if claims == nil {
@@ -761,8 +768,12 @@ func MeHandler(s store.Store) http.HandlerFunc {
 			writeJSON(w, http.StatusOK, claims)
 			return
 		}
-		out := make(map[string]any, len(*mc)+2)
+		out := make(map[string]any, len(*mc)+4)
 		maps.Copy(out, *mc)
+		id, _ := (*mc)["sub"].(string)
+		if u, err := users.GetUserByID(id); err == nil {
+			out["display_name"], out["email"] = u.DisplayName, u.Email
+		}
 		// /api/auth/ skips the workspace middleware, so the header is
 		// unchecked here: report it only when the caller belongs to it.
 		wsID, ok := effectiveWorkspace(r)

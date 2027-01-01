@@ -786,6 +786,8 @@ export interface DashboardRun {
   error?: string
   started_at?: string
   finished_at?: string
+  /** Of a run that has finished. Absent below a millisecond. */
+  duration_ms?: number
 }
 
 export interface DashboardStats {

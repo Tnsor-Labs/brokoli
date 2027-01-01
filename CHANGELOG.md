@@ -37,6 +37,13 @@ reconstruct from git archaeology.
 - **The alerts panel said that reading an alert marks it read for everyone.** It does so for you only; dismissing hides it for everyone. _hc12r_
 - **A run that is started while the job queue is away waits for it.** It failed at once. Now it stays pending and is queued within a few
   minutes of the queue coming back. _hc12r_
+- **A name or address that you change is in the app at once.** `GET /api/auth/me` answered with those of the last sign-in. _hc12r_
+- **The dashboard and the list of runs say how long a short run took.** Each run of less than a second was "under 1s". _hc12r_
+
+### Security
+
+- **The time of a refused sign-in does not tell whether the account exists.** A name without an account was refused at once, a wrong password
+  after about a quarter of a second. _hc12r_
 
 ## [0.39.0] - 2027-01-01
 
