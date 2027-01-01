@@ -7,10 +7,11 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/tenancy"
 )
 
-func (s sqlStore) AddToDLQ(pipelineID, runID, nodeID, nodeName, errMsg, payload string) error {
+func (s sqlStore) AddToDLQ(pipelineID, runID, errMsg string) error {
 	id := common.NewID()
-	_, err := s.exec(`INSERT INTO dead_letter_queue (id, pipeline_id, run_id, error, node_id, node_name, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, pipelineID, runID, errMsg, nodeID, nodeName, payload, s.at(time.Now()))
+	// The column's own default is '{}'.
+	_, err := s.exec(`INSERT INTO dead_letter_queue (id, pipeline_id, run_id, error, payload, created_at) VALUES (?, ?, ?, ?, '', ?)`,
+		id, pipelineID, runID, errMsg, s.at(time.Now()))
 	return wrapStoreErr("AddToDLQ", id, err)
 }
 

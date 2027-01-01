@@ -34,6 +34,8 @@ reconstruct from git archaeology.
   runs and alerts, answers for them too (ADR-049), and a test fails if a handler goes around it. Each handler had its own copy of the rule.
   A database error while a connection is looked up is now a 500, where it was reported as "connection not found". Variables are returned with
   their `workspace_id`. `Store.DeleteConnection` and `Store.ListVariables`, which had no workspace, are gone. _hc12r_
+- **Go packages: `Store.AddToDLQ` takes the pipeline, the run and the error.** It also took a node and a payload, which no run ever filled in. A dead
+  letter has the error of its run and never the rows it failed on. The answers of the API are the same. _hc12r_
 - **A resumed run gets a lost output again.** If a step that runs needs the output of an earlier one, and that output is no longer stored, the
   resume failed. The earlier step now runs again if all it does is read: a source, or a step like a transform or a join. A condition keeps
   the decision it made. A step that may have written something, for example a script, is not repeated. The run then fails before
