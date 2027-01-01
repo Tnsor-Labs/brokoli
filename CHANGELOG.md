@@ -11,6 +11,15 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Added
+
+- **`GET /health/live`** says only that the process answers. Use it for the
+  probe that restarts a process, such as the liveness probe of Kubernetes.
+  `/health` also asks the database, so a probe that restarts on its answer
+  ended every run that was executing when the database was away for a moment.
+  `/health` is unchanged, for the probe that decides whether to send requests.
+  _hc12r_
+
 ## [0.39.0] - 2027-01-01
 
 ### Added

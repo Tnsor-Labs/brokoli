@@ -40,6 +40,24 @@ func MetricsMiddleware(m *Metrics) func(http.Handler) http.Handler {
 	}
 }
 
+// Liveness answers GET /health/live: this process answers, which says nothing
+// about what it depends on. It is for the probe that restarts a process, such
+// as the liveness probe of Kubernetes: a restart does not bring a database
+// back, and it ends the runs that are executing. HealthHandler is for the
+// probe that decides whether to send requests here.
+//
+// It comes before all other middleware, because those may ask the database:
+// JWTAuth counts the users for every request.
+func Liveness(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/health/live" {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "alive"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // HealthHandler returns 200 if the server is alive and DB is reachable.
 //
 // Anyone may call it, and probes do every few seconds, so it asks the
