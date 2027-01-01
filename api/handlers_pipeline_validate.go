@@ -53,7 +53,7 @@ func (h *PipelineHandler) ValidateDocument(w http.ResponseWriter, r *http.Reques
 // validate checks what saving p would, and then asks the plugins about their
 // nodes. first is what was found wrong before.
 func (h *PipelineHandler) validate(r *http.Request, p *models.Pipeline, first error) validation {
-	v := validation{Errors: []string{}, Warnings: []string{}}
+	v := validation{Errors: []string{}, Warnings: append([]string{}, engine.CredentialWarnings(p)...)}
 	if first != nil {
 		v.Errors = append(v.Errors, first.Error())
 	}
