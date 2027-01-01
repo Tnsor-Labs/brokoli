@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -121,15 +122,27 @@ func TestRunDoesNotRecordResolvedCredentials(t *testing.T) {
 	var recorded []string
 	got, _ := st.GetRun(run.ID)
 	recorded = append(recorded, "run.error: "+got.Error, "returned error: "+runErr.Error())
-	logs, _ := st.GetLogs(run.ID)
-	for _, l := range logs {
-		recorded = append(recorded, "log: "+l.Message)
-	}
-	if nrs, err := st.ListNodeRunsByRun(run.ID); err == nil {
-		for _, nr := range nrs {
-			recorded = append(recorded, "node error: "+nr.Error)
+	// Whole, as the API returns them: a log line also has metadata.
+	record := func(what string, v any, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
 		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorded = append(recorded, what+": "+string(raw))
 	}
+	logs, err := st.GetLogs(run.ID)
+	record("logs", logs, err)
+	if !slices.ContainsFunc(logs, func(l models.LogEntry) bool { return strings.Contains(l.Metadata["error"], "revoked?token=") }) {
+		t.Errorf("no line has the target's error in its metadata, so that is not tested: %+v", logs)
+	}
+	nodeRuns, err := st.ListNodeRunsByRun(run.ID)
+	record("node runs", nodeRuns, err)
+	events, err := st.ListEventsByRun(run.ID)
+	record("events", events, err)
 	all := strings.Join(recorded, "\n")
 	if !strings.Contains(all, "revoked?token=") {
 		t.Fatalf("the target's error never reached the run, so this proves nothing (status %s):\n%s", run.Status, all)

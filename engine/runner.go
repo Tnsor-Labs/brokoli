@@ -1073,6 +1073,11 @@ func (r *Runner) logWithTrace(nodeID string, level models.LogLevel, spanID strin
 		return
 	}
 	msg := r.redact(fmt.Sprintf(format, args...))
+	// A copy: the caller may use its map for more than one line.
+	metadata = maps.Clone(metadata)
+	for k, v := range metadata {
+		metadata[k] = r.redact(v)
+	}
 	// AppendLog is called from ~70 sites across engine/*.go for routine
 	// informational logging (source/transform/sink node bodies, retries,
 	// hooks, etc.). Unlike CreateNodeRun/UpdateNodeRun/SaveNodePreview/
