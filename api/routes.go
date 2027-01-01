@@ -202,18 +202,9 @@ func (a *apiRoutes) registerPipelines(r chi.Router) {
 // fetch are read-only (archive fetch is how workers pull by digest). Node types
 // hot-reload on install/remove.
 func (a *apiRoutes) registerPlugins(r chi.Router) {
-	// The plugin manager is one of the engine's executors; find the
-	// concrete type so the plugin API can install/remove/serve against
-	// the same instance the engine resolves node types through (that
-	// shared instance is what makes hot reload work).
-	var pluginMgr *plugins.Manager
-	for _, ex := range a.engine.Executors {
-		if pm, ok := ex.(*plugins.Manager); ok {
-			pluginMgr = pm
-			break
-		}
-	}
-	plugh := NewPluginHandler(pluginMgr)
+	// The one that the engine runs plugins with: a plugin that is installed,
+	// upgraded or removed here is so for the next run, without a restart.
+	plugh := NewPluginHandler(plugins.ManagerOf(a.engine.Executors))
 	r.Get("/plugins", plugh.List)
 	r.Get("/plugins/index", plugh.Index)
 	r.With(a.requireStrictPerm(models.PermPluginsManage)).Post("/plugins/index/{name}", plugh.InstallByName)
