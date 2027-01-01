@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.39.0] - 2027-01-01
+
 ### Added
 
 - **The summary of the pipelines can be asked for in pages.** `GET /api/pipelines/summary?page=1` answers with one page of at most 100
