@@ -162,8 +162,10 @@ export function SettingsDrawer({
               </div>
               <p className="ps-form-note">Send the token in the X-Webhook-Token header. At most one call every 10 seconds; drafts refuse webhook runs.</p>
             </>
+          ) : readonly ? (
+            <p className="ps-form-note">No token to show. Only people who may run this pipeline can see its token.</p>
           ) : (
-            <Button size="sm" icon={<KeyRound size={14} aria-hidden="true" />} onClick={() => onChange({ webhook_token: generateToken() })} disabled={readonly}>
+            <Button size="sm" icon={<KeyRound size={14} aria-hidden="true" />} onClick={() => onChange({ webhook_token: generateToken() })}>
               Generate a token
             </Button>
           )}

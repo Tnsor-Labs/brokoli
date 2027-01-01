@@ -507,6 +507,14 @@ type Hook struct {
 	Extra   map[string]string `json:"extra,omitempty"` // additional config
 }
 
+// WithoutWebhookToken is a copy of p without its webhook token, for what other
+// people or places may keep: whoever has the token can start runs.
+func (p *Pipeline) WithoutWebhookToken() *Pipeline {
+	c := *p
+	c.WebhookToken = ""
+	return &c
+}
+
 // Validate checks a pipeline for structural errors before persisting.
 func (p *Pipeline) Validate() error {
 	if !IsIRVersionSupported(p.IRVersion) {
