@@ -65,6 +65,22 @@ type Manager struct {
 // a host can give one store to every executor that keeps cursors.
 func (m *Manager) SetStateStore(s ConnectorStateStore) { m.StateStore = s }
 
+// Registry returns m. A type that embeds a Manager has it too, which is how
+// ManagerOf finds the manager of a host.
+func (m *Manager) Registry() *Manager { return m }
+
+// ManagerOf returns the plugin manager among executors, also one that a host
+// has embedded in a type of its own, or nil. A server has one: the API
+// installs into the same manager that runs the plugins.
+func ManagerOf(executors []extensions.NodeExecutor) *Manager {
+	for _, ex := range executors {
+		if r, ok := ex.(interface{ Registry() *Manager }); ok {
+			return r.Registry()
+		}
+	}
+	return nil
+}
+
 // DefaultDir returns the default plugin directory. In order of
 // preference: BROKOLI_PLUGIN_DIR env var, then $XDG_DATA_HOME/brokoli/plugins,
 // then $HOME/.brokoli/plugins. Never returns an error — if none of

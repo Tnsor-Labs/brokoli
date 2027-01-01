@@ -127,26 +127,7 @@ var serveCmd = &cobra.Command{
 		if Extensions == nil {
 			Extensions = extensions.DefaultRegistry()
 		}
-		// Wire the plugin manager as a NodeExecutor. Plugins installed in
-		// ~/.brokoli/plugins/ (or wherever BROKOLI_PLUGIN_DIR points) get
-		// registered as node types that the engine's node-resolver loop
-		// picks up alongside built-in types, without any special casing.
-		// A missing plugin dir is not an error — fresh installs have zero
-		// plugins until the user runs `brokoli plugins install`.
-		var pluginMgr *plugins.Manager
-		if mgr, err := plugins.NewManager(plugins.DefaultDir()); err != nil {
-			log.Printf("plugins: %v (continuing without plugin support)", err)
-		} else {
-			pluginMgr = mgr
-			// Always register the manager, even with zero plugins at boot:
-			// a zero-type executor never matches CanHandle, and keeping the
-			// same instance wired means a plugin installed later via the
-			// API hot-reloads into the running engine without a restart.
-			Extensions.Executors = append(Extensions.Executors, pluginMgr)
-			if n := len(pluginMgr.NodeTypes()); n > 0 {
-				log.Printf("plugins: %d node type(s) registered", n)
-			}
-		}
+		Extensions.Executors = withPluginManager(Extensions.Executors)
 		if nodePath, reason := plugins.ResolveNode(">=20.0"); nodePath != "" {
 			api.SetCodeRuntime(nodePath)
 			log.Printf("code nodes: TypeScript enabled with Node %s", nodePath)
@@ -1555,6 +1536,29 @@ func ensureManagedDrivers(ctx context.Context) error {
 	}
 	log.Printf("Worker: %d managed native driver(s) ready (%s)", len(set), time.Since(start).Round(time.Millisecond))
 	return nil
+}
+
+// withPluginManager adds the plugin manager to executors, unless a host has put
+// its own there, such as one that runs plugins in a sandbox. A second one would
+// run what the first does not know, without the sandbox.
+//
+// Plugins in BROKOLI_PLUGIN_DIR (~/.brokoli/plugins by default) then are node
+// types like the built-in ones. It is added with no plugins too, so that one
+// installed later through the API works without a restart.
+func withPluginManager(executors []extensions.NodeExecutor) []extensions.NodeExecutor {
+	mgr := plugins.ManagerOf(executors)
+	if mgr == nil {
+		var err error
+		if mgr, err = plugins.NewManager(plugins.DefaultDir()); err != nil {
+			log.Printf("plugins: %v (continuing without plugin support)", err)
+			return executors
+		}
+		executors = append(executors, mgr)
+	}
+	if n := len(mgr.NodeTypes()); n > 0 {
+		log.Printf("plugins: %d node type(s) registered", n)
+	}
+	return executors
 }
 
 // keepConnectorState gives every executor that keeps plugin cursors the store

@@ -31,6 +31,10 @@ reconstruct from git archaeology.
 - **A host can decide which plugins are installed.** `plugins.Admission` is asked about each package before any of its code runs, and the API
   answers 403 with the reason of a refusal. Core sets none, so every intact package is installed as before. _hc12r_
 
+- **Go packages: a server has one plugin manager.** When a host registers a type that embeds `plugins.Manager`, such as one with a `Launch` of its
+  own, the server uses that manager and makes none beside it. The API installs, upgrades and removes plugins in it, so the host needs no
+  restart. `plugins.ManagerOf(executors)` finds it. _hc12r_
+
 ### Fixed
 
 - **Runs come through a database or a queue that is away for a while.** When PostgreSQL was away for a few seconds, every run whose step was
