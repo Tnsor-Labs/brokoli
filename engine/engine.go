@@ -585,6 +585,9 @@ func (e *Engine) CancelRun(runID string) error {
 	if err != nil {
 		return fmt.Errorf("run %s not found or already completed", runID)
 	}
+	if run.Status == models.RunStatusCancelled && intentPersisted {
+		return nil // its Runner saw the intent and stopped before this looked
+	}
 	if isTerminalRunStatus(run.Status) {
 		return fmt.Errorf("run %s not found or already completed", runID)
 	}

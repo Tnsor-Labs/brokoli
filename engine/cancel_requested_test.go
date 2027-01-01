@@ -76,3 +76,50 @@ func TestTheCancelCheckReadsOnlyTheFlagWhenTheStoreCan(t *testing.T) {
 		t.Error("a missing run read as a cancel request")
 	}
 }
+
+// endsOnCancel is a store whose run ends as soon as its cancel is requested, as
+// when the Runner reads the flag before CancelRun goes on.
+type endsOnCancel struct {
+	*store.SQLiteStore
+	as models.RunStatus
+}
+
+func (s endsOnCancel) RequestRunCancel(id string) (bool, error) {
+	requested, err := s.SQLiteStore.RequestRunCancel(id)
+	if err != nil {
+		return requested, err
+	}
+	run, err := s.GetRun(id)
+	if err != nil {
+		return requested, err
+	}
+	now := time.Now().UTC()
+	run.Status, run.FinishedAt = s.as, &now
+	return requested, s.UpdateRun(run)
+}
+
+func TestACancelThatTheRunSawFirstIsNoError(t *testing.T) {
+	for as, wantErr := range map[models.RunStatus]bool{models.RunStatusCancelled: false, models.RunStatusSuccess: true} {
+		t.Run(string(as), func(t *testing.T) {
+			st, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "c.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { st.Close() })
+			now := time.Now().UTC()
+			if err := st.CreatePipeline(&models.Pipeline{ID: "p", Name: "p", CreatedAt: now, UpdatedAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.CreateRun(&models.Run{ID: "r", PipelineID: "p", Status: models.RunStatusRunning, StartedAt: &now}); err != nil {
+				t.Fatal(err)
+			}
+			eng := NewEngine(endsOnCancel{st, as})
+			if err := eng.CancelRun("r"); (err != nil) != wantErr {
+				t.Errorf("cancel: %v, want an error: %v", err, wantErr)
+			}
+			if err := eng.CancelRun("r"); err == nil {
+				t.Error("a second cancel of a run that has ended was accepted")
+			}
+		})
+	}
+}

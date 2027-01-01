@@ -352,8 +352,8 @@ func validateDurationValue(raw any, path string) error {
 	if _, ok := tv["seconds"].(string); !ok {
 		return fmt.Errorf("%s: tagged duration value must carry a string 'seconds'", path)
 	}
-	nanos, ok := tv["nanos"].(float64)
-	if !ok {
+	nanos, err := float64Of(tv["nanos"], path)
+	if err != nil {
 		return fmt.Errorf("%s: tagged duration value must carry a numeric 'nanos'", path)
 	}
 	if nanos < -999999999 || nanos > 999999999 {
