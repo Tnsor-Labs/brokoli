@@ -49,6 +49,10 @@ reconstruct from git archaeology.
 - **A run that is started while the job queue is away waits for it.** It failed at once. Now it stays pending and is queued within a few
   minutes of the queue coming back. _hc12r_
 - **A name or address that you change is in the app at once.** `GET /api/auth/me` answered with those of the last sign-in. _hc12r_
+- **The audit log has the changes it left out.** Plugins and database drivers that are installed, rolled back or removed, with the version and, for
+  a plugin, the digest of its archive; new accounts, changed profiles and passwords that an administrator resets; the rollback of a pipeline and
+  dry runs; runs that are cancelled, resumed or purged; templates, notification settings, resolved dead letters, dismissed alerts, and pulls from
+  and pushes to git. An entry says that an address or a webhook changed, and not what it is now. _hc12r_
 - **The dashboard and the list of runs say how long a short run took.** Each run of less than a second was "under 1s". _hc12r_
 
 ### Security

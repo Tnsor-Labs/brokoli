@@ -65,6 +65,7 @@ func dlqResolveHandler(s store.Store) http.HandlerFunc {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		AuditLog(r, "resolve", "dlq_entry", chi.URLParam(r, "dlqId"), nil, map[string]any{"pipeline_id": chi.URLParam(r, "id")})
 		writeJSON(w, http.StatusOK, map[string]string{"status": "resolved"})
 	}
 }
@@ -833,6 +834,10 @@ func (h *NotificationSettingsHandler) Update(w http.ResponseWriter, r *http.Requ
 		// For now just log it — the notifier will pick up env vars on next restart
 	}
 
+	// The addresses are credentials: whoever has one can post.
+	AuditLog(r, "update", "notification_settings", "", nil, map[string]any{
+		"channel": req.Channel, "webhook_changed": req.Webhook != "", "teams_webhook_changed": req.TeamsWebhook != "",
+	})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
 }
 
@@ -883,6 +888,7 @@ func (h *NotificationSettingsHandler) Delete(w http.ResponseWriter, r *http.Requ
 	h.store.SetSetting("slack_channel", "")
 	h.store.SetSetting("slack_username", "")
 	h.store.SetSetting("teams_webhook", "")
+	AuditLog(r, "delete", "notification_settings", "", nil, nil)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "cleared"})
 }
 

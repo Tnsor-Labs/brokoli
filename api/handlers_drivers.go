@@ -256,6 +256,7 @@ func (h *DriverHandler) Install(w http.ResponseWriter, r *http.Request) {
 		writeError(w, driverErrorStatus(err), "install driver: "+err.Error())
 		return
 	}
+	AuditLog(r, "install", "driver", installed.Name, nil, map[string]any{"version": installed.Version})
 	writeJSON(w, http.StatusCreated, toInstalledDriver(installed))
 }
 
@@ -316,6 +317,9 @@ func (h *DriverHandler) Remove(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "remove driver: "+err.Error())
 		return
+	}
+	for _, target := range targets {
+		AuditLog(r, "delete", "driver", target.Name, map[string]any{"version": target.Version}, nil)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

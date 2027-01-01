@@ -572,6 +572,10 @@ func systemPurge(s store.Store, e *engine.Engine) http.HandlerFunc {
 		// id is "default" is still one organization: treating that id as
 		// "no organization" purged every tenant's runs for its members.
 		orgID := GetOrgIDFromRequest(r)
+		purged := func(result map[string]any) {
+			AuditLog(r, "purge", "run", "", nil, result)
+			writeJSON(w, http.StatusOK, result)
+		}
 		// Where workspaces are kept apart, the current workspace's runs
 		// only (ADR-049): settings.edit is a workspace permission, and a
 		// purge by organization let an admin of one workspace delete the
@@ -583,7 +587,7 @@ func systemPurge(s store.Store, e *engine.Engine) http.HandlerFunc {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{
+			purged(map[string]any{
 				"deleted":      len(runIDs),
 				"days":         req.Days,
 				"org_id":       orgID,
@@ -603,7 +607,7 @@ func systemPurge(s store.Store, e *engine.Engine) http.HandlerFunc {
 				return
 			}
 			purgeRunFiles(e, runIDs)
-			writeJSON(w, http.StatusOK, map[string]any{
+			purged(map[string]any{
 				"deleted": deleted,
 				"days":    req.Days,
 				"org_id":  orgID,
@@ -623,7 +627,7 @@ func systemPurge(s store.Store, e *engine.Engine) http.HandlerFunc {
 			return
 		}
 		purgeRunFiles(e, runIDs)
-		writeJSON(w, http.StatusOK, map[string]any{
+		purged(map[string]any{
 			"deleted": deleted,
 			"days":    req.Days,
 		})

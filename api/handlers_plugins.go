@@ -146,13 +146,13 @@ func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.installFromPath(w, tmpPath)
+	h.installFromPath(w, r, tmpPath)
 }
 
 // installFromPath installs the .bkg at tmpPath (already read/verified), hot-
 // reloads the manager and answers the request: 201 for a new plugin, 200 for
 // an upgrade. Shared by upload Install and index InstallByName.
-func (h *PluginHandler) installFromPath(w http.ResponseWriter, tmpPath string) {
+func (h *PluginHandler) installFromPath(w http.ResponseWriter, r *http.Request, tmpPath string) {
 	installed, err := plugins.InstallArchive(tmpPath, h.mgr.Dir())
 	if errors.Is(err, plugins.ErrNotAdmitted) {
 		writeError(w, http.StatusForbidden, err.Error())
@@ -165,9 +165,11 @@ func (h *PluginHandler) installFromPath(w http.ResponseWriter, tmpPath string) {
 		return
 	}
 	status := http.StatusCreated
-	if h.mgr.Get(installed.Name) != nil {
+	before := h.mgr.Get(installed.Name)
+	if before != nil {
 		status = http.StatusOK
 	}
+	AuditLog(r, "install", "plugin", installed.Name, pluginVersion(before), pluginVersion(installed))
 	// Hot reload so the freshly installed node types resolve without a
 	// restart. LoadAll is concurrency-safe.
 	if err := h.mgr.LoadAll(); err != nil {
@@ -183,7 +185,8 @@ func (h *PluginHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := chi.URLParam(r, "name")
-	if h.mgr.Get(name) == nil {
+	before := h.mgr.Get(name)
+	if before == nil {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("plugin %q is not installed", name))
 		return
 	}
@@ -196,7 +199,22 @@ func (h *PluginHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// The version it replaced stays on disk, so its digest can still be read.
+	AuditLog(r, "rollback", "plugin", name, pluginVersion(before), pluginVersion(man))
 	writeJSON(w, http.StatusOK, h.toDTO(man))
+}
+
+// pluginVersion is what the audit log says about an install: the archive's
+// digest names the very code. It is nil for no install.
+func pluginVersion(m *plugins.Manifest) map[string]any {
+	if m == nil {
+		return nil
+	}
+	v := map[string]any{"version": m.Version}
+	if _, sha, ok := plugins.SourceArchivePath(m.Dir()); ok {
+		v["archive_sha256"] = sha
+	}
+	return v
 }
 
 // InstallByName installs a plugin from the curated index by name: look up
@@ -243,7 +261,7 @@ func (h *PluginHandler) InstallByName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.installFromPath(w, tmpPath)
+	h.installFromPath(w, r, tmpPath)
 }
 
 // Index fetches the curated static plugin index (ADR-016 §5) and returns
@@ -272,14 +290,17 @@ func (h *PluginHandler) Remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := chi.URLParam(r, "name")
-	if h.mgr.Get(name) == nil {
+	m := h.mgr.Get(name)
+	if m == nil {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("plugin %q is not installed", name))
 		return
 	}
+	before := pluginVersion(m)
 	if err := h.mgr.Remove(name); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	AuditLog(r, "delete", "plugin", name, before, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 

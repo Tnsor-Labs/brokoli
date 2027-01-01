@@ -460,6 +460,7 @@ func (h *RunHandler) CancelRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	AuditLog(r, "cancel", "run", id, nil, nil)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
 }
 
@@ -535,6 +536,7 @@ func (h *RunHandler) DryRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	AuditLog(r, "dry_run", "pipeline", pipe.ID, nil, nil) // before: it runs the steps, also when one fails
 	results, err := h.engine.DryRun(pipe, 10)
 	if err != nil {
 		// Still return partial results
@@ -581,6 +583,7 @@ func (h *RunHandler) ResumeRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	AuditLog(r, "resume", "run", runID, nil, map[string]any{"run_id": id, "from_node": req.FromNode})
 	run, err := scopedStore(h.store, r).Run(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "run "+id+" started, and could not be read back")

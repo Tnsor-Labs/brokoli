@@ -114,6 +114,7 @@ func (h *AlertHandler) Dismiss(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "alert not found")
 		return
 	}
+	AuditLog(r, "dismiss_alert", "alert", chi.URLParam(r, "id"), nil, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 

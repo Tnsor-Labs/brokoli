@@ -136,6 +136,7 @@ func adminResetPasswordHandler(users *UserStore) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		AuditLog(r, "auth.password_reset", "auth", req.UserID, nil, map[string]any{"success": true})
 		writeJSON(w, http.StatusOK, map[string]string{"status": "password reset"})
 	}
 }

@@ -78,6 +78,7 @@ func (h *TemplateHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	AuditLog(r, "create", "template", t.ID, nil, map[string]any{"name": t.Name, "nodes": len(t.Nodes)})
 	writeJSON(w, http.StatusCreated, t)
 }
 
@@ -100,6 +101,7 @@ func (h *TemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
+	before := map[string]any{"name": existing.Name, "nodes": len(existing.Nodes)}
 	if req.Name != nil {
 		if *req.Name == "" {
 			writeError(w, http.StatusBadRequest, "name cannot be empty")
@@ -125,6 +127,7 @@ func (h *TemplateHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	AuditLog(r, "update", "template", id, before, map[string]any{"name": existing.Name, "nodes": len(existing.Nodes)})
 	writeJSON(w, http.StatusOK, existing)
 }
 
@@ -134,5 +137,6 @@ func (h *TemplateHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "template not found")
 		return
 	}
+	AuditLog(r, "delete", "template", id, nil, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
