@@ -449,7 +449,7 @@ export const userApi = {
       await request(`/auth/users/${enc(userId)}/end-sessions`, { method: 'POST' }),
     )
   },
-  /** Edit your own display name and email (core #605). Fields omitted are left unchanged; the change reaches the session on your next sign-in. */
+  /** Edit your own display name and email (core #605). Fields omitted are left unchanged. `refreshUser` of the session shows the change everywhere. */
   updateProfile: (body: { display_name?: string; email?: string }) =>
     request<User>('/auth/me/profile', { method: 'PUT', json: body }),
 }
