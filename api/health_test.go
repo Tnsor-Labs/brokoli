@@ -43,3 +43,34 @@ func TestHealthAsksOnlyWhetherTheDatabaseAnswers(t *testing.T) {
 		t.Errorf("anyone may call this, and it names the database: %s", body)
 	}
 }
+
+// The liveness address answers while the database does not: whoever restarts
+// the process on its answer would end the runs in it for nothing. It needs no
+// account, and no number of probes uses it up.
+func TestLivenessDoesNotDependOnTheDatabase(t *testing.T) {
+	b := newAgentBed(t)
+	away := probedStore{b.s, t, errors.New("connection refused")}
+	if err := b.users.db.Close(); err != nil { // the accounts are in the same database
+		t.Fatal(err)
+	}
+	api := NewServer(0, away, b.eng, nil, nil, b.users, nil, nil)
+	t.Cleanup(func() { close(api.evictDone) })
+	for name, srv := range map[string]*Server{
+		"api":                 api,
+		"scheduler or worker": NewMinimalServer(0, away, b.eng, nil),
+	} {
+		get := func(path string) int {
+			rec := httptest.NewRecorder()
+			srv.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			return rec.Code
+		}
+		for range 1000 {
+			if code := get("/health/live"); code != http.StatusOK {
+				t.Fatalf("%s: the process answers, and its liveness is %d", name, code)
+			}
+		}
+		if code := get("/health"); code != http.StatusServiceUnavailable {
+			t.Errorf("%s: /health is %d without a database, want 503", name, code)
+		}
+	}
+}

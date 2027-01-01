@@ -47,6 +47,7 @@ func NewServer(port int, s store.Store, e *engine.Engine, uiFS fs.FS, auth *Auth
 	if err != nil {
 		log.Fatalf("BROKOLI_TRUSTED_PROXIES: %v", err)
 	}
+	r.Use(Liveness)
 	r.Use(address)
 	r.Use(MetricsMiddleware(metrics))
 	r.Use(Logger)
@@ -191,12 +192,12 @@ func uiHandler(uiFS fs.FS) http.HandlerFunc {
 }
 
 // NewMinimalServer creates a lightweight HTTP server exposing only the
-// observability surface — /health, /metrics, and (when sched != nil)
-// /health/leader — with none of NewServer's UI/auth/user-account/route
+// observability surface (/health, /health/live, /metrics, and, when sched
+// != nil, /health/leader) with none of NewServer's UI/auth/user-account/route
 // machinery. It exists for --mode scheduler and --mode worker
 // (cmd/serve.go): those run modes have no UI to serve and no end-user API
 // surface, but still need a bare HTTP endpoint for Kubernetes liveness
-// (/health) and, for scheduler replicas, leader-aware readiness
+// (/health/live) and, for scheduler replicas, leader-aware readiness
 // (/health/leader) for HA deployments running multiple scheduler
 // replicas. Reuses HealthHandler/PrometheusHandler/
 // LeaderHealthHandler verbatim so all three run modes report identical
@@ -210,6 +211,7 @@ func uiHandler(uiFS fs.FS) http.HandlerFunc {
 func NewMinimalServer(port int, s store.Store, e *engine.Engine, sched *engine.Scheduler) *Server {
 	r := chi.NewRouter()
 	metrics := NewMetrics()
+	r.Use(Liveness)
 	r.Use(MetricsMiddleware(metrics))
 	r.Use(Logger)
 
