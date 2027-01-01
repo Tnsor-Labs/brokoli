@@ -22,6 +22,9 @@ reconstruct from git archaeology.
   goes to `Engine.StartRun`, and replaces `Engine.QueuesResumed`. `Engine.PipelineFor` is the pipeline that such a run executes. _hc12r_
 - **The dashboard and the schedules without the parts that grow with the number of pipelines.** `GET /api/dashboard?pipelines=false` leaves out the
   list of pipelines, and `GET /api/scheduler/status?limit=6` has the six schedules that fire next. Schedules now come in that order, where they had none. _hc12r_
+- **You see whether a database connection is encrypted, and can make that the default.** The test of a PostgreSQL, Redshift, MySQL, SQL Server
+  or ClickHouse connection says so when the traffic is open, and which option encrypts it. With `BROKOLI_CONNECTIONS_TLS_BY_DEFAULT=true` every
+  connection that does not say otherwise is encrypted. Nothing changes without it. See [the guide](docs/encrypted-connections.md). _hc12r_
 
 ### Changed
 

@@ -50,7 +50,9 @@ before. Brokoli does not refuse it and does not report it.
 These are not covered by a test:
 
 - **Database connections of pipelines.** Most drivers use the same TLS library
-  and its defaults. A [native driver](native-drivers.md) brings its own.
+  and its defaults. A [native driver](native-drivers.md) brings its own. Some
+  are only encrypted when you ask for it: [encrypted database
+  connections](encrypted-connections.md).
 - **What your code opens.** A `code` or `bash` step uses the TLS of its Python,
   its Node or its system.
 - **The SDKs.** They use the TLS of the Python, Node or Java that runs them.

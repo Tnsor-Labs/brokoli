@@ -474,10 +474,44 @@ func (h *ConnectionHandler) Test(w http.ResponseWriter, r *http.Request) {
 const resolvedHereNote = "Credential references were resolved on this server. " +
 	"A run resolves them on the machine that runs the node, which needs the same variables, allowlists and access."
 
+// withOpenTrafficNote tells whoever tests a connection that its traffic is not
+// encrypted, unless it does not leave this machine. And if the test failed with
+// encryption that the connection did not ask for, that this may be why.
+func withOpenTrafficNote(result map[string]any, c *models.Connection) map[string]any {
+	encrypted, known := result["encrypted"].(bool)
+	option, value := c.TLSOption()
+	if result["success"] == false && c.TLSByDefault() {
+		addNote(result, fmt.Sprintf("Connections are encrypted here unless they say otherwise. "+
+			"If this server has no TLS, set the option %q on the connection.", option))
+		return result
+	}
+	if !known || encrypted || option == "" || isThisMachine(c.Host) {
+		return result
+	}
+	addNote(result, fmt.Sprintf("The traffic to this server is not encrypted: what is read and written can be seen on the way. "+
+		"Set the option %q to %q to encrypt it.", option, value))
+	return result
+}
+
+// isThisMachine reports whether host is this machine, as a name, an address or
+// the folder of a Unix socket.
+func isThisMachine(host string) bool {
+	host = strings.TrimSpace(host)
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return strings.EqualFold(host, "localhost") || strings.HasPrefix(host, "/") || ip != nil && ip.IsLoopback()
+}
+
+func addNote(result map[string]any, note string) {
+	if before, _ := result["note"].(string); before != "" {
+		note = before + " " + note
+	}
+	result["note"] = note
+}
+
 func withResolvedHereNote(result map[string]any, c *models.Connection) map[string]any {
 	for _, ref := range []string{c.PasswordRef, c.ExtraRef} {
 		if ref != "" && !strings.HasPrefix(ref, "encrypted://") {
-			result["note"] = resolvedHereNote
+			addNote(result, resolvedHereNote)
 			break
 		}
 	}
@@ -487,24 +521,11 @@ func withResolvedHereNote(result map[string]any, c *models.Connection) map[strin
 // testResolved tests a connection whose credentials are already resolved.
 func (h *ConnectionHandler) testResolved(ctx context.Context, c *models.Connection, extra map[string]any) map[string]any {
 	switch c.Type {
-	case models.ConnTypePostgres:
-		return testDBConnection(ctx, c.BuildURI())
-	case models.ConnTypeRedshift:
-		return testDBConnection(ctx, c.BuildURI())
-	case models.ConnTypeMySQL:
-		return testDBConnection(ctx, c.BuildURI())
 	case models.ConnTypeSQLite:
 		return testDBConnection(ctx, c.Host)
-	case models.ConnTypeClickHouse:
-		return testDBConnection(ctx, c.BuildURI())
-	case models.ConnTypeMSSQL:
-		return testDBConnection(ctx, c.BuildURI())
-	case models.ConnTypeSnowflake:
-		return testDBConnection(ctx, c.BuildURI())
-	case models.ConnTypeOracle:
-		return testDBConnection(ctx, c.BuildURI())
-	case models.ConnTypeDatabricks:
-		return testDBConnection(ctx, c.BuildURI())
+	case models.ConnTypePostgres, models.ConnTypeRedshift, models.ConnTypeMySQL, models.ConnTypeClickHouse,
+		models.ConnTypeMSSQL, models.ConnTypeSnowflake, models.ConnTypeOracle, models.ConnTypeDatabricks:
+		return withOpenTrafficNote(testDBConnection(ctx, c.BuildURI()), c)
 	case models.ConnTypeHTTP:
 		return testHTTPAuth(ctx, c, extra)
 	case models.ConnTypeSFTP:
@@ -570,11 +591,15 @@ func testDBReal(ctx context.Context, driver, dsn string) map[string]any {
 			"driver":  driver,
 		}
 	}
-	return map[string]any{
+	result := map[string]any{
 		"success": true,
 		"message": fmt.Sprintf("Connected successfully (%s)", driver),
 		"driver":  driver,
 	}
+	if encrypted, known := engine.TrafficEncrypted(ctx, db, driver, dsn); known {
+		result["encrypted"] = encrypted
+	}
+	return result
 }
 
 // testHTTPAuth sends a GET request with full auth headers to verify credentials.
