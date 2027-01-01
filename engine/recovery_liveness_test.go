@@ -74,6 +74,11 @@ func TestRecoveryDefersARunThatOnlyJustStarted(t *testing.T) {
 	}
 }
 
+// lookedBefore has the next pass be the one that confirms that nobody runs it.
+func lookedBefore(eng *Engine, runID string) {
+	eng.ownerless.since = map[string]time.Time{runID: time.Now().Add(-ownerlessFor)}
+}
+
 // The guard must not swallow real recovery: the same fixture, older than
 // the guard, still behaves exactly as it did before this change.
 func TestRecoveryStillRequeuesAnOldEnoughRun(t *testing.T) {
@@ -83,6 +88,7 @@ func TestRecoveryStillRequeuesAnOldEnoughRun(t *testing.T) {
 	run := seedInterruptedRun(t, s, "p-old", "run-old", "source")
 	startedAgo(t, s, run, 2*defaultRecoveryMinRunAge)
 
+	lookedBefore(eng, run.ID)
 	summary, err := eng.RecoverNonTerminalRuns()
 	if err != nil {
 		t.Fatalf("RecoverNonTerminalRuns: %v", err)
@@ -159,6 +165,7 @@ func TestRecoveryProceedsWhenNoExternalClaimIsHeld(t *testing.T) {
 	startedAgo(t, s, run, 2*defaultRecoveryMinRunAge)
 	eng.ExternalRunClaim = func(string) bool { return false }
 
+	lookedBefore(eng, run.ID)
 	summary, err := eng.RecoverNonTerminalRuns()
 	if err != nil {
 		t.Fatalf("RecoverNonTerminalRuns: %v", err)
@@ -182,6 +189,7 @@ func TestRecoveryWithoutAnExternalClaimHookIsUnchanged(t *testing.T) {
 	run := seedInterruptedRun(t, s, "p-nohook", "run-nohook", "source")
 	startedAgo(t, s, run, 2*defaultRecoveryMinRunAge)
 
+	lookedBefore(eng, run.ID)
 	summary, err := eng.RecoverNonTerminalRuns()
 	if err != nil {
 		t.Fatalf("RecoverNonTerminalRuns: %v", err)

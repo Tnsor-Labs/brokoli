@@ -20,6 +20,19 @@ reconstruct from git archaeology.
   `/health` is unchanged, for the probe that decides whether to send requests.
   _hc12r_
 
+### Fixed
+
+- **Runs come through a database or a queue that is away for a while.** When PostgreSQL was away for a few seconds, every run whose step was
+  executing failed afterwards with "interrupted", although its step went on: the claim on a step was not renewed any more after one error, and
+  recovery took a claim that had run out for a process that had died. Now the claim is renewed when the database is back, recovery looks twice
+  before it ends a run, and the end of a step is stored when the database is back, for up to 15 minutes. A run of a process that did die is
+  recovered up to 20 seconds later than before. _hc12r_
+- **A schedule that fires while the database is away is not lost.** Its run starts when the database is back. One that fires while one scheduler
+  hands over to the next is started by the next one; until now only a scheduler that was the leader when it started looked for missed runs.
+  _hc12r_
+- **A run that is started while the job queue is away waits for it.** It failed at once. Now it stays pending and is queued within a few
+  minutes of the queue coming back. _hc12r_
+
 ## [0.39.0] - 2027-01-01
 
 ### Added

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -26,7 +27,7 @@ import (
 const recoveryBatchSize = 50
 
 // recoveryTransitionGracePeriod guards a real gap in the liveLease check:
-// reconcileExecutionAttempts only sees non-terminal execution_attempts rows,
+// claimsOf only sees non-terminal execution_attempts rows,
 // so the instant between one node going terminal (success/failed) and the
 // Runner claiming the next node's attempt has no lease at all — not because
 // the run is orphaned, but because nothing has asked for one yet. Before
@@ -190,6 +191,7 @@ func (e *Engine) RecoverNonTerminalRuns() (summary *RecoverySummary, err error) 
 	for {
 		runs, hasNext, listErr := e.store.ListNonTerminalRuns(afterID, recoveryBatchSize)
 		if listErr != nil {
+			e.forgetOwnerless(listErr)
 			err = fmt.Errorf("list non-terminal runs: %w", listErr)
 			return summary, err
 		}
@@ -205,6 +207,7 @@ func (e *Engine) RecoverNonTerminalRuns() (summary *RecoverySummary, err error) 
 				atomic.AddInt64(&e.AttemptsReclaimed, int64(reclaimed))
 			}
 			if runErr != nil {
+				e.forgetOwnerless(runErr)
 				common.SLog().Warn("recovery: run reconciliation error", common.RunAttr(run.ID), "error", runErr)
 			}
 			switch outcome {
@@ -275,22 +278,70 @@ func (e *Engine) recoverRun(run *models.Run, attemptStore store.ExecutionAttempt
 	// bookkeeping for it every sweep would write a steady drip of recovery
 	// events onto perfectly healthy runs.
 	if reason := e.mayStillRun(run); reason != "" {
+		e.hasOwner(run.ID)
 		return deferRecovery(run, reason), 0, nil
 	}
-	e.appendEvent(&models.RunEvent{RunID: run.ID, EventType: models.RunEventRecoveryStarted})
-
+	var expired []models.ExecutionAttempt
 	if attemptStore != nil {
-		var liveLease bool
-		liveLease, reclaimed, err = reconcileExecutionAttempts(attemptStore, run.ID)
-		if err != nil {
-			return recoveryOutcomeDeferred, reclaimed, fmt.Errorf("reconcile execution attempts: %w", err)
+		var live bool
+		if live, expired, err = claimsOf(attemptStore, run.ID); err != nil {
+			return recoveryOutcomeDeferred, 0, fmt.Errorf("list execution attempts: %w", err)
 		}
-		if liveLease {
-			return deferRecovery(run, "live lease held, may still be owned by another process"), reclaimed, nil
+		if live {
+			e.hasOwner(run.ID)
+			return deferRecovery(run, "live lease held, may still be owned by another process"), 0, nil
 		}
 	}
+	if !e.confirmOwnerless(run) {
+		return deferRecovery(run, "no owner is known, which the next pass has to confirm"), 0, nil
+	}
+	e.appendEvent(&models.RunEvent{RunID: run.ID, EventType: models.RunEventRecoveryStarted})
+	reclaimed = reclaimAttempts(attemptStore, expired)
 	outcome, err = e.recoverFromEvents(run)
 	return outcome, reclaimed, err
+}
+
+// ownerlessFor is how long a run has no owner before recovery ends it. It is
+// several times the interval of the renewals, and shorter than that of the
+// passes, so that the next one acts.
+const ownerlessFor = store.DefaultLeaseDuration
+
+// confirmOwnerless reports whether an earlier pass already found that nobody
+// runs run. One look is not enough: when the database was away, nobody could
+// renew a claim, and so all of them have run out when it is back. A process
+// that is alive renews them in a moment.
+func (e *Engine) confirmOwnerless(run *models.Run) bool {
+	if e.RecoveryMinRunAge <= 0 || run.StartedAt == nil {
+		return true // nobody has begun it, so nothing is ended
+	}
+	e.ownerless.Lock()
+	defer e.ownerless.Unlock()
+	if since, seen := e.ownerless.since[run.ID]; seen {
+		return time.Since(since) >= ownerlessFor
+	}
+	if e.ownerless.since == nil {
+		e.ownerless.since = make(map[string]time.Time)
+	}
+	maps.DeleteFunc(e.ownerless.since, func(_ string, since time.Time) bool { return time.Since(since) > time.Hour }) // of runs that ended
+	e.ownerless.since[run.ID] = time.Now()
+	return false
+}
+
+// forgetOwnerless has every run looked at twice again, if err means that the
+// database is away: what was seen before says nothing about the time after.
+func (e *Engine) forgetOwnerless(err error) {
+	if !store.Unreachable(err) {
+		return
+	}
+	e.ownerless.Lock()
+	defer e.ownerless.Unlock()
+	clear(e.ownerless.since)
+}
+
+func (e *Engine) hasOwner(runID string) {
+	e.ownerless.Lock()
+	defer e.ownerless.Unlock()
+	delete(e.ownerless.since, runID)
 }
 
 func deferRecovery(run *models.Run, reason string, args ...any) recoveryOutcome {
@@ -513,53 +564,40 @@ func lastGenuineActivity(events []models.RunEvent) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// reconcileExecutionAttempts inspects every execution_attempts row for a
-// run. It reports liveLease=true if any non-terminal attempt still holds an
-// unexpired lease (recovery must defer to whatever process holds it,
-// rather than assume the run is orphaned); any non-terminal attempt whose
-// lease HAS expired is reclaimed by settling it to failed via FailAttempt
-// (fencing-checked, so a genuine concurrent claim by a live worker always
-// wins over this best-effort cleanup). An attempt that was never claimed at
-// all (no lease, still queued) is left untouched — that is the normal
-// "awaiting worker dequeue" state, not evidence of a crash, and its
-// redelivery is the job queue's responsibility, not recovery's.
-func reconcileExecutionAttempts(attemptStore store.ExecutionAttemptStore, runID string) (liveLease bool, reclaimed int, err error) {
-	attempts, err := attemptStore.ListExecutionAttemptsByRun(runID)
+// claimsOf returns the attempts of a run whose claim has expired. live says
+// that there is one whose claim has not: then somebody runs it, and nothing of
+// the run is touched. An attempt that nobody has claimed is no sign of a
+// crash; the job queue delivers it.
+func claimsOf(attempts store.ExecutionAttemptStore, runID string) (live bool, expired []models.ExecutionAttempt, err error) {
+	all, err := attempts.ListExecutionAttemptsByRun(runID)
 	if err != nil {
-		return false, 0, err
+		return false, nil, err
 	}
 	now := time.Now().UTC()
-	var expired []models.ExecutionAttempt
-	for _, a := range attempts {
-		if isTerminalAttemptStatus(a.Status) {
-			continue
+	for _, a := range all {
+		switch {
+		case isTerminalAttemptStatus(a.Status) || a.LeaseExpiresAt == nil:
+		case a.LeaseExpiresAt.After(now):
+			return true, nil, nil
+		default:
+			expired = append(expired, a)
 		}
-		if a.LeaseExpiresAt == nil {
-			continue // never claimed — leave for the job queue to redeliver
-		}
-		if a.LeaseExpiresAt.After(now) {
-			liveLease = true
-			continue
-		}
-		expired = append(expired, a)
 	}
-	if liveLease {
-		// Don't reclaim anything else on this pass either: a live lease on
-		// ANY attempt of this run means recovery cannot be sure it is safe
-		// to touch attempt state that belongs to the same in-flight run —
-		// simplest and safest is to leave the whole run alone this boot.
-		return true, 0, nil
-	}
+	return false, expired, nil
+}
+
+// reclaimAttempts ends attempts whose claim has expired and returns how many.
+// The store refuses one that was claimed again in the meantime.
+func reclaimAttempts(attempts store.ExecutionAttemptStore, expired []models.ExecutionAttempt) (reclaimed int) {
 	for _, a := range expired {
-		reason := "startup recovery: lease expired, reclaiming"
-		if err := attemptStore.FailAttempt(a.RunID, a.NodeID, a.InstanceKey, a.Attempt, a.FencingGeneration, reason); err != nil {
+		if err := attempts.FailAttempt(a.RunID, a.NodeID, a.InstanceKey, a.Attempt, a.FencingGeneration, "recovery: lease expired, reclaiming"); err != nil {
 			common.SLog().Warn("recovery: reclaim expired lease failed",
 				common.RunAttr(a.RunID), common.NodeAttr(a.NodeID), common.AttemptAttr(a.Attempt), "error", err)
 			continue
 		}
 		reclaimed++
 	}
-	return false, reclaimed, nil
+	return reclaimed
 }
 
 // finalizeRecoveredRun persists a definite outcome recovery derived from

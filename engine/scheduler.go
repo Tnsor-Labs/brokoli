@@ -68,6 +68,10 @@ type Scheduler struct {
 	// for; stopOnce makes Stop safe to call more than once.
 	loopsStarted atomic.Bool
 	stopOnce     sync.Once
+
+	// caughtUp is the tenure as leader in which missed runs were started, or
+	// -1. Only Start and the schedule sync, which comes after it, use it.
+	caughtUp int64
 }
 
 // NewScheduler creates a scheduler that uses the given engine to run
@@ -93,6 +97,7 @@ func NewScheduler(engine *Engine, s store.Store, leader store.LeaderElector) *Sc
 		askSlots:    make(chan struct{}, waitAsksAtOnce),
 		waitCtx:     waitCtx,
 		stopWaits:   stopWaits,
+		caughtUp:    -1,
 	}
 }
 
@@ -128,7 +133,7 @@ func (s *Scheduler) Start() error {
 	}
 
 	// Run catch-up BEFORE starting cron to prevent duplicate runs
-	s.catchUpMissedRuns(pipelines)
+	s.catchUpAsNewLeader(pipelines)
 
 	s.cron.Start()
 	s.loopsStarted.Store(true)
@@ -203,6 +208,8 @@ func (s *Scheduler) syncSchedulesFromStore() {
 		s.SyncPipeline(p.ID, p.Name, p.Schedule, p.Enabled && !p.Draft, p.ScheduleTimezone)
 	}
 
+	s.catchUpAsNewLeader(pipelines)
+
 	// A pipeline deleted from the store is in neither list above, so
 	// drop whatever is registered but no longer live.
 	s.mu.Lock()
@@ -225,7 +232,7 @@ func (s *Scheduler) syncSchedulesFromStore() {
 // execution_attempts row with an expired lease, permanently orphaned —
 // every other already-running process's own one-shot startup recovery
 // pass had already executed and correctly deferred it (the lease still
-// looked live at that exact moment, per reconcileExecutionAttempts'
+// looked live at that exact moment, per claimsOf's
 // own documented safety rule), and nothing ever checked again.
 // RecoverNonTerminalRuns already documents itself as safe to call
 // repeatedly — this just does that, instead of leaving the one useful
@@ -258,6 +265,22 @@ func (s *Scheduler) runReclaimSweep() {
 	}
 }
 
+// catchUpAsNewLeader starts what was missed, once in each tenure as leader. A
+// schedule that fires between two leaders is skipped by both: the one that
+// went, and the one that does not lead yet. Who does not lead has tenure 0, and
+// catchUpMissedRuns starts nothing then.
+func (s *Scheduler) catchUpAsNewLeader(pipelines []store.PipelineOutline) {
+	tenure := s.leader.FencingGeneration()
+	if tenure == s.caughtUp {
+		return
+	}
+	if err := s.catchUpMissedRuns(pipelines); err != nil {
+		common.SLog().Warn("catch-up: missed runs are not started yet", "error", err)
+		return // the next schedule sync tries again
+	}
+	s.caughtUp = tenure
+}
+
 // catchUpMissedRuns checks each scheduled pipeline's last run vs its schedule.
 // If a run was missed during downtime, triggers it now.
 //
@@ -267,10 +290,10 @@ func (s *Scheduler) runReclaimSweep() {
 // both up front (cheap early exit for the common non-leader case) and
 // again on every loop iteration below, since a long pipeline list could in
 // principle take long enough for this instance's lease to lapse mid-pass.
-func (s *Scheduler) catchUpMissedRuns(pipelines []store.PipelineOutline) {
+func (s *Scheduler) catchUpMissedRuns(pipelines []store.PipelineOutline) error {
 	if !s.leader.IsLeader() {
 		common.SLog().Debug("catch-up skipped: not leader")
-		return
+		return nil
 	}
 	var scheduled []string
 	for _, p := range pipelines {
@@ -281,8 +304,7 @@ func (s *Scheduler) catchUpMissedRuns(pipelines []store.PipelineOutline) {
 	// A run that was skipped counts: its tick was not missed.
 	latest, err := s.store.ListRecentRunsByPipelineIDs(scheduled, 1)
 	if err != nil {
-		common.SLog().Error("catch-up: could not read the last runs, so missed runs are not started", "error", err)
-		return
+		return fmt.Errorf("read the last runs: %w", err)
 	}
 	for _, p := range pipelines {
 		if !p.Enabled || p.Draft || p.Schedule == "" {
@@ -296,7 +318,7 @@ func (s *Scheduler) catchUpMissedRuns(pipelines []store.PipelineOutline) {
 		// pipelines still left in this loop.
 		if !s.leader.IsLeader() {
 			common.SLog().Info("catch-up stopped mid-pass: leadership lost")
-			return
+			return nil
 		}
 
 		// Parse the cron schedule
@@ -364,6 +386,7 @@ func (s *Scheduler) catchUpMissedRuns(pipelines []store.PipelineOutline) {
 			}(p.ID, schedule, missed)
 		}
 	}
+	return nil
 }
 
 // catchUpMaxIntervals bounds one opted-in catch-up pass per pipeline.
@@ -580,7 +603,12 @@ func (s *Scheduler) Register(pipelineID, pipelineName, schedule, scheduleTimezon
 			return
 		}
 		common.SLog().Info("scheduled run triggered", common.PipelineAttr(pid))
-		run, err := s.engine.RunPipelineOpts(pid, s.scheduledRunOptions(pid, tzSched))
+		opts := s.scheduledRunOptions(pid, tzSched) // of this tick, also if it has to wait
+		if err := whenReachable(s.waitCtx, common.PipelineAttr(pid), func() error { return s.store.Ping(s.waitCtx) }); err != nil {
+			common.SLog().Error("scheduled run not started: the database is away", common.PipelineAttr(pid), "error", err)
+			return
+		}
+		run, err := s.engine.RunPipelineOpts(pid, opts)
 		if errors.Is(err, store.ErrDuplicateScheduledRun) {
 			// The leader-failover race resolving correctly (ADR-028):
 			// another instance fired this tick first and its run exists.

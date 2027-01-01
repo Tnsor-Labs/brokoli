@@ -216,7 +216,7 @@ func (r *Runner) startAttemptTx(tx *sql.Tx, leases store.ExecutionAttemptStore, 
 
 // startAttempt starts the attempt of one part of a node: a page, a partition.
 func (r *Runner) startAttempt(leases store.ExecutionAttemptStore, nodeID, instanceKey string, number int) (fence int64, err error) {
-	err = r.store.WithTx(func(tx *sql.Tx) error {
+	err = r.withTx(func(tx *sql.Tx) error {
 		var err error
 		fence, err = r.startAttemptTx(tx, leases, &models.ExecutionAttempt{
 			RunID: r.run.ID, NodeID: nodeID, InstanceKey: instanceKey, Attempt: number,
