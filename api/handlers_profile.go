@@ -190,6 +190,11 @@ func UpdateProfileHandler(us *UserStore) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		// What changed, and not to what: a new address can take over an
+		// account, and the log outlives the account it is about.
+		AuditLog(r, "update", "user", userID, nil, map[string]any{
+			"name_set": p.DisplayName != nil, "email_set": p.Email != nil, "picture_set": p.AvatarURL != nil,
+		})
 		writeJSON(w, http.StatusOK, user)
 	}
 }

@@ -1083,6 +1083,7 @@ func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 	h.syncSchedule(&p)
 	h.releaseCaptures(r, existing, &p)
 
+	AuditLog(r, "rollback", "pipeline", p.ID, map[string]any{"name": existing.Name}, map[string]any{"name": p.Name, "nodes": len(p.Nodes), "version": req.Version})
 	h.writePipeline(w, r, http.StatusOK, &p)
 }
 

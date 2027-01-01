@@ -922,6 +922,7 @@ func CreateUserHandler(us *UserStore) http.HandlerFunc {
 			}
 		}
 
+		AuditLog(r, "create", "user", user.ID, nil, map[string]any{"username": user.Username, "role": string(user.Role), "first": userCount == 0})
 		writeJSON(w, http.StatusCreated, user)
 	}
 }
