@@ -17,6 +17,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -146,15 +147,17 @@ func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.installFromPath(w, r, tmpPath)
+	h.installFromPath(w, r, tmpPath, "upload")
 }
 
 // installFromPath installs the .bkg at tmpPath (already read/verified), hot-
 // reloads the manager and answers the request: 201 for a new plugin, 200 for
-// an upgrade. Shared by upload Install and index InstallByName.
-func (h *PluginHandler) installFromPath(w http.ResponseWriter, r *http.Request, tmpPath string) {
+// an upgrade. Shared by upload Install and index InstallByName. source is
+// where the package came from, for the audit log.
+func (h *PluginHandler) installFromPath(w http.ResponseWriter, r *http.Request, tmpPath, source string) {
 	installed, err := plugins.InstallArchive(tmpPath, h.mgr.Dir())
 	if errors.Is(err, plugins.ErrNotAdmitted) {
+		AuditLog(r, "install_refused", "plugin", chi.URLParam(r, "name"), nil, map[string]any{"source": source, "reason": err.Error()})
 		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
@@ -169,7 +172,9 @@ func (h *PluginHandler) installFromPath(w http.ResponseWriter, r *http.Request, 
 	if before != nil {
 		status = http.StatusOK
 	}
-	AuditLog(r, "install", "plugin", installed.Name, pluginVersion(before), pluginVersion(installed))
+	after := pluginVersion(installed)
+	after["source"] = source
+	AuditLog(r, "install", "plugin", installed.Name, pluginVersion(before), after)
 	// Hot reload so the freshly installed node types resolve without a
 	// restart. LoadAll is concurrency-safe.
 	if err := h.mgr.LoadAll(); err != nil {
@@ -261,7 +266,18 @@ func (h *PluginHandler) InstallByName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.installFromPath(w, r, tmpPath)
+	h.installFromPath(w, r, tmpPath, withoutCredentials(plugins.IndexURL()))
+}
+
+// withoutCredentials is address without its user, password and query, each of
+// which can have a token in it.
+func withoutCredentials(address string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	return u.String()
 }
 
 // Index fetches the curated static plugin index (ADR-016 §5) and returns
