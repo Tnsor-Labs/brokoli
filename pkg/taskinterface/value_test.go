@@ -148,8 +148,10 @@ func TestValidateValue_Duration(t *testing.T) {
 	if err := ValidateValue(mustJSON(t, `{"$bptd": "duration", "seconds": "90", "nanos": 500000000}`), ty, "$"); err != nil {
 		t.Errorf("expected valid duration to validate, got: %v", err)
 	}
-	if err := ValidateValue(mustJSON(t, `{"$bptd": "duration", "seconds": "90", "nanos": 1000000000}`), ty, "$"); err == nil {
-		t.Error("expected nanos out of range to be rejected")
+	for _, nanos := range []any{1e9, int64(1e9), int64(-1e9), "5", nil} {
+		if err := ValidateValue(map[string]any{"$bptd": "duration", "seconds": "90", "nanos": nanos}, ty, "$"); err == nil {
+			t.Errorf("nanos %v (%T) was accepted", nanos, nanos)
+		}
 	}
 }
 

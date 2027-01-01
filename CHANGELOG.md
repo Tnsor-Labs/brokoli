@@ -56,6 +56,10 @@ reconstruct from git archaeology.
   to the `AuditLogger` of a host. _hc12r_
 - **The dashboard and the list of runs say how long a short run took.** Each run of less than a second was "under 1s". _hc12r_
 
+- **A task can return a duration.** Every task that declared one, in a row or as a value, failed with `tagged duration value must carry a
+  numeric 'nanos'`, because whole numbers in the output of a task are kept exact and this check took only a float. Found by
+  @DarzVadckawy. _hc12r_
+
 ### Security
 
 - **The time of a refused sign-in does not tell whether the account exists.** A name without an account was refused at once, a wrong password
