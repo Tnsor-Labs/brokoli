@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { currentWorkspace, dashboardKey, observeApi, watchKey, type DashboardRun } from '@brokoli/api'
+import { currentWorkspace, dashboardKey, observeApi, watchKey } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { ACTIVE, paths, useNow, useThrottledActivity } from '@brokoli/pipelines'
-import { Button, Callout, Dot, Drawer, Skeleton, StatusBadge, cx, durationBetween, errorMessage, formatDuration, formatRelative, useToast } from '@brokoli/ui'
+import { ACTIVE, listedDuration, paths, useNow, useThrottledActivity } from '@brokoli/pipelines'
+import { Button, Callout, Dot, Drawer, Skeleton, StatusBadge, cx, errorMessage, formatDuration, formatRelative, useToast } from '@brokoli/ui'
 import { finishedRuns, remember, type LiveDashboard } from './runs'
 
 const firstLine = (text?: string) => (text ?? '').split('\n', 1)[0].slice(0, 160)
@@ -57,14 +57,6 @@ function useLiveRuns() {
   return running
 }
 
-function duration(run: DashboardRun, now: number) {
-  if (run.finished_at) {
-    const ms = durationBetween(run.started_at, run.finished_at)
-    return ms === 0 ? 'under 1s' : formatDuration(ms)
-  }
-  return ACTIVE.has(run.status.toLowerCase()) ? formatDuration(durationBetween(run.started_at, null, now)) : ''
-}
-
 function ActivityDrawer({ onClose }: { onClose: () => void }) {
   const now = useNow(5_000)
   // Shares the dashboard page's cache entry, so opening this panel there costs no extra request.
@@ -99,7 +91,7 @@ function ActivityDrawer({ onClose }: { onClose: () => void }) {
                 <strong>{r.pipeline_name || r.pipeline_id}</strong>
                 <span className="sh-quiet">
                   {formatRelative(r.started_at, now)}
-                  {duration(r, now) && `, ${duration(r, now)}`}
+                  {listedDuration(r, now) !== null && `, ${formatDuration(listedDuration(r, now))}`}
                 </span>
               </Link>
               <StatusBadge status={r.status} />

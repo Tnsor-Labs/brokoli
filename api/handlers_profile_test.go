@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	_ "modernc.org/sqlite"
@@ -195,5 +197,64 @@ func TestUpdateProfileRequiresAuthentication(t *testing.T) {
 	UpdateProfileHandler(us)(rec, r)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no subject: status = %d, want 401", rec.Code)
+	}
+}
+
+// The token keeps the name it was issued with. Without this the new name
+// reached the app only at the next sign-in.
+func TestMeAnswersWithTheEditedProfile(t *testing.T) {
+	us := profileStore(t)
+	u := profileUser(t, us, "alice")
+	claims := &jwt.MapClaims{"sub": u.ID, "username": "alice", "role": "admin", "display_name": "Old", "email": "old@example.com"}
+	me := func() map[string]any {
+		r := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+		rec := httptest.NewRecorder()
+		MeHandler(nil, us)(rec, r.WithContext(context.WithValue(r.Context(), "claims", claims)))
+		var got map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("me: %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		return got
+	}
+	if rec := putProfile(us, u.ID, `{"display_name":"Alice A","email":""}`); rec.Code != http.StatusOK {
+		t.Fatalf("PUT profile: %d %s", rec.Code, rec.Body)
+	}
+	if got := me(); got["display_name"] != "Alice A" || got["email"] != "" || got["username"] != "alice" || got["role"] != "admin" {
+		t.Errorf("me = %v", got)
+	}
+	(*claims)["sub"] = "elsewhere" // an account that this server does not store
+	if got := me(); got["display_name"] != "Old" || got["email"] != "old@example.com" {
+		t.Errorf("me = %v, want what the token says", got)
+	}
+}
+
+// Otherwise the time of a refusal tells which names have an account.
+func TestASignInIsRefusedInTheSameTime(t *testing.T) {
+	t.Setenv("BROKOLI_BCRYPT_COST", "10")
+	us := profileStore(t)
+	profileUser(t, us, "alice")
+	profileUser(t, us, "provider")
+	if _, err := us.db.Exec(`UPDATE users SET password_hash = '!' WHERE username = 'provider'`); err != nil {
+		t.Fatal(err)
+	}
+	refusal := func(name string) time.Duration {
+		best := time.Hour
+		for range 5 {
+			start := time.Now()
+			if u, err := us.Authenticate(name, "WrongPassword!123"); u != nil || !errors.Is(err, errInvalidCredentials) {
+				t.Fatalf("%s: %v, %v", name, u, err)
+			}
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	wrong := refusal("alice")
+	for _, name := range []string{"nobody", "provider"} {
+		if took := refusal(name); took < wrong/2 {
+			t.Errorf("%s is refused after %v, a wrong password after %v", name, took, wrong)
+		}
+	}
+	if u, err := us.Authenticate("alice", "StrongPassword!123"); err != nil || u.Username != "alice" {
+		t.Errorf("the right password: %v, %v", u, err)
 	}
 }

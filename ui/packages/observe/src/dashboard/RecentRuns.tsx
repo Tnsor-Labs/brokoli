@@ -1,20 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Play, Square } from 'lucide-react'
-import type { DashboardRun, DashboardStats } from '@brokoli/api'
-import { ACTIVE, FAILURE, paths } from '@brokoli/pipelines'
-import { ConfirmDialog, Dot, IconButton, StatusBadge, durationBetween, formatDuration, formatRelative, statusMeta } from '@brokoli/ui'
+import type { DashboardStats } from '@brokoli/api'
+import { ACTIVE, FAILURE, listedDuration, paths } from '@brokoli/pipelines'
+import { ConfirmDialog, Dot, IconButton, StatusBadge, formatDuration, formatRelative, statusMeta } from '@brokoli/ui'
 import { useRunActions } from './actions'
 import { firstLine, groupRecent } from './model'
-
-/* The dashboard sends whole-second timestamps, so a finished run that took less than a second reads as 0. */
-function runDuration(run: DashboardRun, now: number) {
-  if (run.finished_at) {
-    const ms = durationBetween(run.started_at, run.finished_at)
-    return ms === 0 ? 'under 1s' : formatDuration(ms)
-  }
-  return ACTIVE.has(run.status.toLowerCase()) ? formatDuration(durationBetween(run.started_at, null, now)) : formatDuration(null)
-}
 
 /** The newest runs, one row per pipeline, with the status of its other recent runs as dots. */
 export function RecentRuns({ stats, now }: { stats: DashboardStats; now: number }) {
@@ -51,7 +42,7 @@ export function RecentRuns({ stats, now }: { stats: DashboardStats; now: number 
               </div>
               <div className="ob-group-meta">
                 <StatusBadge status={head.status} />
-                <span className="bk-mono ob-small">{runDuration(head, now)}</span>
+                <span className="bk-mono ob-small">{formatDuration(listedDuration(head, now))}</span>
                 <span className="ob-small ob-quiet ob-when">{formatRelative(head.started_at, now)}</span>
                 <span className="ob-row-actions">
                   {ACTIVE.has(status) && actions.canCancel && (

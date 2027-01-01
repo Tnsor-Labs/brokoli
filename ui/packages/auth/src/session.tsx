@@ -45,6 +45,8 @@ type SessionApi = SessionState & {
   setup: (username: string, password: string) => Promise<void>
   logout: () => Promise<void>
   retry: () => void
+  /** Reads the account again, after the person edited it. */
+  refreshUser: () => Promise<void>
   /**
    * Whether the signed-in user holds a permission. When permissions could
    * not be loaded this returns true (the server still refuses on its side)
@@ -193,6 +195,10 @@ export function SessionProvider({ children, onSignedOut }: { children: ReactNode
         endSession(false)
       },
       retry: () => setAttempt((n) => n + 1),
+      refreshUser: async () => {
+        const user = await authApi.me()
+        setState((s) => (s.status === 'authenticated' ? { ...s, user } : s))
+      },
       can: (permission) => {
         if (state.permissions === null) {
           if (!warned.current && state.status === 'authenticated') {
