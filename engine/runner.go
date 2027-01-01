@@ -970,7 +970,7 @@ func (r *Runner) failRun(err error) error {
 		"status", models.RunStatusFailed, "error", msg)
 	// Add to dead letter queue
 	if r.store != nil {
-		if dlqErr := r.store.AddToDLQ(r.pipe.ID, r.run.ID, "", "", msg, ""); dlqErr != nil {
+		if dlqErr := r.store.AddToDLQ(r.pipe.ID, r.run.ID, msg); dlqErr != nil {
 			return fmt.Errorf("run failed: %v; persist dlq entry: %w", msg, dlqErr)
 		}
 	}

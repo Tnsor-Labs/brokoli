@@ -335,6 +335,9 @@ func NewPageResult(items any, total int, params PageParams) PageResult {
 }
 
 // DLQEntry represents a dead letter queue entry for a failed run.
+//
+// NodeID, NodeName and Payload are empty on every entry a run leaves. They
+// stay for entries that something else put in the table.
 type DLQEntry struct {
 	ID           string `json:"id"`
 	PipelineID   string `json:"pipeline_id"`
@@ -782,7 +785,10 @@ type TxStore interface {
 
 // DLQStore persists dead-letter entries, per pipeline and across an org.
 type DLQStore interface {
-	AddToDLQ(pipelineID, runID, nodeID, nodeName, errMsg, payload string) error
+	// AddToDLQ records that a run failed and why. The rows it failed on are
+	// not part of it: they would be stored in the clear, for everyone who
+	// may read the pipeline.
+	AddToDLQ(pipelineID, runID, errMsg string) error
 	ListDLQ(pipelineID string, includeResolved bool, limit int) ([]DLQEntry, error)
 	ResolveDLQ(id string) error
 	// ListDLQByOrg lists dead-letter entries across every pipeline in an

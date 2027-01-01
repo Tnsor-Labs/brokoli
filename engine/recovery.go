@@ -653,7 +653,7 @@ func (e *Engine) reportRecoveryFailure(run *models.Run, errMsg string) {
 		common.SLog().Warn("recovery: failed run's pipeline could not be read; no dead-letter entry or alert", common.RunAttr(run.ID), "error", err)
 		return
 	}
-	if err := e.store.AddToDLQ(pipe.ID, run.ID, "", "", errMsg, ""); err != nil {
+	if err := e.store.AddToDLQ(pipe.ID, run.ID, errMsg); err != nil {
 		common.SLog().Warn("recovery: add failed run to the dead-letter queue", common.RunAttr(run.ID), "error", err)
 	}
 	orgID := run.OrgID

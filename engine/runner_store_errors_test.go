@@ -88,11 +88,11 @@ func (f *faultInjectingStore) SaveNodePreviewTx(tx *sql.Tx, runID, nodeID string
 	return f.SQLiteStore.SaveNodePreviewTx(tx, runID, nodeID, preview)
 }
 
-func (f *faultInjectingStore) AddToDLQ(pipelineID, runID, nodeID, nodeName, errMsg, payload string) error {
+func (f *faultInjectingStore) AddToDLQ(pipelineID, runID, errMsg string) error {
 	if f.failAddToDLQ {
 		return errInjected
 	}
-	return f.SQLiteStore.AddToDLQ(pipelineID, runID, nodeID, nodeName, errMsg, payload)
+	return f.SQLiteStore.AddToDLQ(pipelineID, runID, errMsg)
 }
 
 func (f *faultInjectingStore) AppendEventTx(tx *sql.Tx, e *models.RunEvent) error {

@@ -291,7 +291,7 @@ func TestDeadLettersAndVersionsOnBothDatabases(t *testing.T) {
 		must(t, s.CreatePipeline(&models.Pipeline{ID: pipe, Name: "Orders", OrgID: org, WorkspaceID: ws, Nodes: []models.Node{}, Edges: []models.Edge{}, CreatedAt: testTime, UpdatedAt: testTime}))
 		t.Cleanup(func() { _ = s.DeletePipeline(pipe) })
 		for i := range 3 {
-			must(t, s.AddToDLQ(pipe, fmt.Sprint("r", i), "n", "node", "broke", "{}"))
+			must(t, s.AddToDLQ(pipe, fmt.Sprint("r", i), "broke"))
 		}
 		scoped, ok := s.(interface {
 			ListDLQIn(tenancy.Scope, bool, int) ([]DLQEntry, error)

@@ -559,7 +559,7 @@ func TestDLQ_AddAndList(t *testing.T) {
 	})
 
 	// Add DLQ entry
-	err := s.AddToDLQ("pipe-dlq", "run-1", "node-1", "Load CSV", "connection refused", `{"key":"value"}`)
+	err := s.AddToDLQ("pipe-dlq", "run-1", "connection refused")
 	if err != nil {
 		t.Fatalf("AddToDLQ: %v", err)
 	}
@@ -580,17 +580,11 @@ func TestDLQ_AddAndList(t *testing.T) {
 	if e.RunID != "run-1" {
 		t.Errorf("RunID = %q, want %q", e.RunID, "run-1")
 	}
-	if e.NodeID != "node-1" {
-		t.Errorf("NodeID = %q, want %q", e.NodeID, "node-1")
-	}
-	if e.NodeName != "Load CSV" {
-		t.Errorf("NodeName = %q, want %q", e.NodeName, "Load CSV")
-	}
 	if e.Error != "connection refused" {
 		t.Errorf("Error = %q, want %q", e.Error, "connection refused")
 	}
-	if e.Payload != `{"key":"value"}` {
-		t.Errorf("Payload = %q, want %q", e.Payload, `{"key":"value"}`)
+	if e.NodeID != "" || e.NodeName != "" || e.Payload != "" {
+		t.Errorf("the entry has more than the error: %+v", e)
 	}
 	if e.Resolved {
 		t.Error("Resolved should be false")
@@ -606,7 +600,7 @@ func TestDLQ_Resolve(t *testing.T) {
 		CreatedAt: now, UpdatedAt: now,
 	})
 
-	s.AddToDLQ("pipe-dlq-r", "run-1", "", "", "timeout", "")
+	s.AddToDLQ("pipe-dlq-r", "run-1", "timeout")
 
 	entries, _ := s.ListDLQ("pipe-dlq-r", false, 10)
 	if len(entries) != 1 {
@@ -648,7 +642,7 @@ func TestDLQ_ListLimit(t *testing.T) {
 
 	// Add 5 entries
 	for i := range 5 {
-		s.AddToDLQ("pipe-dlq-l", fmt.Sprintf("run-%d", i), "", "", fmt.Sprintf("error %d", i), "")
+		s.AddToDLQ("pipe-dlq-l", fmt.Sprintf("run-%d", i), fmt.Sprintf("error %d", i))
 	}
 
 	// List with limit 3

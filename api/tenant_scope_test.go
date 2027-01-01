@@ -68,7 +68,7 @@ func TestResolvingADeadLetterEntryOfAnotherTenantIsRefused(t *testing.T) {
 	scopePipeline(t, s, "mine", "org-1", "")
 	scopePipeline(t, s, "theirs", "org-2", "")
 
-	if err := s.AddToDLQ("theirs", "run-1", "n1", "node", "it broke", "{}"); err != nil {
+	if err := s.AddToDLQ("theirs", "run-1", "it broke"); err != nil {
 		t.Fatal(err)
 	}
 	theirs, err := s.ListDLQ("theirs", true, 10)
@@ -98,7 +98,7 @@ func TestResolvingADeadLetterEntryOfAnotherTenantIsRefused(t *testing.T) {
 func TestResolvingYourOwnDeadLetterEntryWorks(t *testing.T) {
 	s := scopeStore(t)
 	scopePipeline(t, s, "mine", "org-1", "")
-	if err := s.AddToDLQ("mine", "run-1", "n1", "node", "it broke", "{}"); err != nil {
+	if err := s.AddToDLQ("mine", "run-1", "it broke"); err != nil {
 		t.Fatal(err)
 	}
 	mine, _ := s.ListDLQ("mine", true, 10)
