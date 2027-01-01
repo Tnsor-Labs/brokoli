@@ -860,6 +860,8 @@ export interface Alert {
   dismissed_at?: string | null
   /* Incident ownership (brokoli-ee#242): who owns the failure, and whether it is being handled. Ids, not names. */
   assignee_user_id?: string
+  /** Why it was theirs from the start, as in "on call for Warehouse". Absent when somebody assigned it. */
+  assignee_reason?: string
   acknowledged_at?: string | null
   acknowledged_by?: string
   resolved_at?: string | null

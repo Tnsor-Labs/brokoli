@@ -213,6 +213,7 @@ func (s *PostgresStore) migrations() []migration {
 		{version: 13, name: "run turns", apply: addRunTurnsPostgres},
 		{version: 14, name: "previews of named outputs", apply: addPreviewOutputsPostgres},
 		{version: 15, name: "dependent pipelines index", apply: addDependentsIndex},
+		{version: 16, name: "why an alert is its assignee's", apply: addAlertAssigneeReasonPostgres},
 	}
 }
 

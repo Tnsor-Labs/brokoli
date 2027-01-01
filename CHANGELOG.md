@@ -20,6 +20,10 @@ reconstruct from git archaeology.
   `/health` is unchanged, for the probe that decides whether to send requests.
   _hc12r_
 
+- **A host can say who a new alert is for.** `store.AlertAssigner`, set through `cmd.StoreHook`, names a person and the reason, and the alert is
+  theirs from the moment it is stored. The reason is in `assignee_reason` and in the alerts panel. Core sets none, so alerts start unassigned as
+  before. _hc12r_
+
 ### Fixed
 
 - **Runs come through a database or a queue that is away for a while.** When PostgreSQL was away for a few seconds, every run whose step was
@@ -30,6 +34,7 @@ reconstruct from git archaeology.
 - **A schedule that fires while the database is away is not lost.** Its run starts when the database is back. One that fires while one scheduler
   hands over to the next is started by the next one; until now only a scheduler that was the leader when it started looked for missed runs.
   _hc12r_
+- **The alerts panel said that reading an alert marks it read for everyone.** It does so for you only; dismissing hides it for everyone. _hc12r_
 - **A run that is started while the job queue is away waits for it.** It failed at once. Now it stays pending and is queued within a few
   minutes of the queue coming back. _hc12r_
 

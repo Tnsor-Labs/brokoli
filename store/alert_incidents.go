@@ -167,7 +167,7 @@ func (s sqlStore) QueryAlerts(q AlertQuery) ([]models.Alert, error) {
 	}
 	alerts, err := collect(s, scanAlert, `SELECT a.id, a.org_id, a.kind, a.severity, a.title, a.body,
 		a.pipeline_id, a.pipeline_name, a.run_id, a.created_at, COALESCE(r.read_at, a.read_at), a.dismissed_at,
-		a.assignee_user_id, a.acknowledged_at, a.acknowledged_by, a.resolved_at, a.resolved_by
+		a.assignee_user_id, a.assignee_reason, a.acknowledged_at, a.acknowledged_by, a.resolved_at, a.resolved_by
 		FROM alerts a LEFT JOIN alert_reads r ON r.alert_id = a.id AND r.user_id = ?
 		WHERE `+where, args...)
 	return alerts, wrapStoreErr("QueryAlerts", q.OrgID, err)
@@ -178,15 +178,28 @@ func scanAlert(row scanner) (*models.Alert, error) {
 	err := row.Scan(&a.ID, &a.OrgID, &a.Kind, &a.Severity, &a.Title, &a.Body,
 		&a.PipelineID, &a.PipelineName, &a.RunID,
 		dbTime{&a.CreatedAt}, dbTimePtr{&a.ReadAt}, dbTimePtr{&a.DismissedAt},
-		&a.AssigneeUserID, dbTimePtr{&a.AcknowledgedAt}, &a.AcknowledgedBy, dbTimePtr{&a.ResolvedAt}, &a.ResolvedBy)
+		&a.AssigneeUserID, &a.AssigneeReason, dbTimePtr{&a.AcknowledgedAt}, &a.AcknowledgedBy, dbTimePtr{&a.ResolvedAt}, &a.ResolvedBy)
 	return &a, err
 }
 
+// AlertAssigner says who a new alert is for and why, as in "on call for
+// Warehouse", or nobody. It runs before the alert is stored, so it answers
+// fast, and answers nobody when it cannot tell.
+type AlertAssigner func(a *models.Alert) (userID, reason string)
+
+// SetAlertAssigner has every alert that is created without an assignee go to
+// the person that assign names. Call it before the store is used.
+func (s *sqlStore) SetAlertAssigner(assign AlertAssigner) { s.assign = assign }
+
 func (s sqlStore) CreateAlert(a *models.Alert) error {
-	_, err := s.exec(`INSERT INTO alerts (id, org_id, kind, severity, title, body, pipeline_id, pipeline_name, run_id, created_at, read_at, dismissed_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	if a.AssigneeUserID == "" && s.assign != nil {
+		a.AssigneeUserID, a.AssigneeReason = s.assign(a)
+	}
+	_, err := s.exec(`INSERT INTO alerts (id, org_id, kind, severity, title, body, pipeline_id, pipeline_name, run_id, created_at, read_at, dismissed_at,
+			assignee_user_id, assignee_reason)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.OrgID, a.Kind, a.Severity, a.Title, a.Body, a.PipelineID, a.PipelineName, a.RunID,
-		s.at(a.CreatedAt), s.atOrNull(a.ReadAt), s.atOrNull(a.DismissedAt))
+		s.at(a.CreatedAt), s.atOrNull(a.ReadAt), s.atOrNull(a.DismissedAt), a.AssigneeUserID, a.AssigneeReason)
 	return wrapStoreErr("CreateAlert", a.ID, err)
 }
 
@@ -212,7 +225,7 @@ func (s sqlStore) DismissAlert(orgID, id string) error {
 
 // SetAlertAssignee assigns an alert, or unassigns it when userID is empty.
 func (s sqlStore) SetAlertAssignee(orgID, alertID, userID string) error {
-	return s.changeAlert("SetAlertAssignee", alertID, `UPDATE alerts SET assignee_user_id = ? WHERE id = ? AND org_id = ?`,
+	return s.changeAlert("SetAlertAssignee", alertID, `UPDATE alerts SET assignee_user_id = ?, assignee_reason = '' WHERE id = ? AND org_id = ?`,
 		userID, alertID, orgID)
 }
 
