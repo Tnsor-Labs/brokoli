@@ -48,6 +48,9 @@ reconstruct from git archaeology.
   text once for each run. With 5,000 pipelines and a million runs in 30 days on PostgreSQL the dashboard answers in 0.16 seconds instead of 0.32. _hc12r_
 - **A resumed run no longer looks for plugin cursors in the engine.** The store applies those of the run and of all runs it was resumed from in
   one transaction. A host that keeps them for workers without a database gets the same by calling `CommitConnectorState`. _hc12r_
+- **A secret in the error of a failed attempt is masked in the details of its log line too.** The text of the line had it masked, and `metadata.error`,
+  which the API returns with the line, did not. Lines that are stored already stay as they are: if an error can contain a password or a secret
+  variable, change that secret after the update. _hc12r_
 - **`/` on the pipeline list goes to its search field.** After coming from another page it opened the search of the whole application too. _hc12r_
 
 ## [0.38.0] - 2026-12-31
