@@ -37,6 +37,9 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **A changed password of a connection is encrypted for the connection's own workspace.** The one in the request was used, or none if it named
+  none. With encryption keys per tenant (`TenantBinder`) the value was then not bound to its tenant, or runs could not read it. Entering the
+  password again, or `brokoli reencrypt`, repairs a stored one that is not bound. _hc12r_
 - **The dashboard counts the runs of its week faster.** The database counted them for each pipeline as well as for each day, and wrote the day as
   text once for each run. With 5,000 pipelines and a million runs in 30 days on PostgreSQL the dashboard answers in 0.16 seconds instead of 0.32. _hc12r_
 - **A resumed run no longer looks for plugin cursors in the engine.** The store applies those of the run and of all runs it was resumed from in
