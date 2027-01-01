@@ -36,6 +36,9 @@ type PipelineHandler struct {
 	// mayChange reports whether the caller may create or edit pipelines.
 	// Without it, nobody may.
 	mayChange func(*http.Request) bool
+	// maySeeToken reports whether the caller may see a pipeline's webhook
+	// token. Without it, nobody may.
+	maySeeToken func(*http.Request) bool
 }
 
 // releaseCaptures drops the change captures of before that after no longer
@@ -73,18 +76,20 @@ type PipelineSummary struct {
 	Enabled     bool   `json:"enabled"`
 	// Draft is carried on the summary because the list renders from this
 	// payload, and a draft has to be visibly not runnable there (#107).
-	Draft        bool     `json:"draft,omitempty"`
-	Tags         []string `json:"tags"`
-	NodeCount    int      `json:"node_count"`
-	EdgeCount    int      `json:"edge_count"`
-	SLADeadline  string   `json:"sla_deadline,omitempty"`
-	SLATimezone  string   `json:"sla_timezone,omitempty"`
-	DependsOn    []string `json:"depends_on,omitempty"`
-	WebhookToken string   `json:"webhook_token,omitempty"`
-	PipelineID   string   `json:"pipeline_id,omitempty"`
-	Source       string   `json:"source,omitempty"`
-	CreatedAt    string   `json:"created_at"`
-	UpdatedAt    string   `json:"updated_at"`
+	Draft       bool     `json:"draft,omitempty"`
+	Tags        []string `json:"tags"`
+	NodeCount   int      `json:"node_count"`
+	EdgeCount   int      `json:"edge_count"`
+	SLADeadline string   `json:"sla_deadline,omitempty"`
+	SLATimezone string   `json:"sla_timezone,omitempty"`
+	DependsOn   []string `json:"depends_on,omitempty"`
+	// WebhookToken is only in the list of pipelines, where the SDKs look a
+	// pipeline up, and only for a caller who may see it.
+	WebhookToken string `json:"webhook_token,omitempty"`
+	PipelineID   string `json:"pipeline_id,omitempty"`
+	Source       string `json:"source,omitempty"`
+	CreatedAt    string `json:"created_at"`
+	UpdatedAt    string `json:"updated_at"`
 }
 
 func toPipelineSummary(p store.PipelineOutline) PipelineSummary {
@@ -97,23 +102,22 @@ func toPipelineSummary(p store.PipelineOutline) PipelineSummary {
 		deps = []string{}
 	}
 	return PipelineSummary{
-		ID:           p.ID,
-		Name:         p.Name,
-		Description:  p.Description,
-		Schedule:     p.Schedule,
-		Enabled:      p.Enabled,
-		Draft:        p.Draft,
-		Tags:         tags,
-		NodeCount:    p.NodeCount,
-		EdgeCount:    p.EdgeCount,
-		SLADeadline:  p.SLADeadline,
-		SLATimezone:  p.SLATimezone,
-		DependsOn:    deps,
-		WebhookToken: p.WebhookToken,
-		PipelineID:   p.PipelineID,
-		Source:       p.Source,
-		CreatedAt:    p.CreatedAt.Format("2006-01-02T15:04:05.999999999Z07:00"),
-		UpdatedAt:    p.UpdatedAt.Format("2006-01-02T15:04:05.999999999Z07:00"),
+		ID:          p.ID,
+		Name:        p.Name,
+		Description: p.Description,
+		Schedule:    p.Schedule,
+		Enabled:     p.Enabled,
+		Draft:       p.Draft,
+		Tags:        tags,
+		NodeCount:   p.NodeCount,
+		EdgeCount:   p.EdgeCount,
+		SLADeadline: p.SLADeadline,
+		SLATimezone: p.SLATimezone,
+		DependsOn:   deps,
+		PipelineID:  p.PipelineID,
+		Source:      p.Source,
+		CreatedAt:   p.CreatedAt.Format("2006-01-02T15:04:05.999999999Z07:00"),
+		UpdatedAt:   p.UpdatedAt.Format("2006-01-02T15:04:05.999999999Z07:00"),
 	}
 }
 
@@ -141,16 +145,16 @@ func (h *PipelineHandler) List(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		summaries := make([]PipelineSummary, 0, len(pipelines))
-		for _, p := range pipelines {
-			summaries = append(summaries, toPipelineSummary(store.OutlineOf(p)))
+		outlines := make([]store.PipelineOutline, len(pipelines))
+		for i, p := range pipelines {
+			outlines[i] = store.OutlineOf(p)
 		}
 		cursor := ""
 		if len(pipelines) > 0 {
 			cursor = pipelines[len(pipelines)-1].ID
 		}
 		writeJSON(w, http.StatusOK, store.CursorResult{
-			Items: summaries, HasNext: hasNext, Cursor: cursor, Limit: limit,
+			Items: h.summaries(r, outlines), HasNext: hasNext, Cursor: cursor, Limit: limit,
 		})
 		return
 	}
@@ -161,11 +165,7 @@ func (h *PipelineHandler) List(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	summaries := make([]PipelineSummary, 0, len(pipelines))
-	for _, p := range pipelines {
-		summaries = append(summaries, toPipelineSummary(p))
-	}
-	writeJSON(w, http.StatusOK, summaries)
+	writeJSON(w, http.StatusOK, h.summaries(r, pipelines))
 }
 
 func (h *PipelineHandler) Get(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +174,33 @@ func (h *PipelineHandler) Get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, pipeline)
+	h.writePipeline(w, r, http.StatusOK, pipeline)
+}
+
+func (h *PipelineHandler) showsToken(r *http.Request) bool {
+	return h.maySeeToken != nil && h.maySeeToken(r)
+}
+
+// summaries are the entries of the list of pipelines.
+func (h *PipelineHandler) summaries(r *http.Request, pipelines []store.PipelineOutline) []PipelineSummary {
+	tokens := h.showsToken(r)
+	out := make([]PipelineSummary, len(pipelines))
+	for i, p := range pipelines {
+		out[i] = toPipelineSummary(p)
+		if tokens {
+			out[i].WebhookToken = p.WebhookToken
+		}
+	}
+	return out
+}
+
+// writePipeline answers with p, without its webhook token for a caller who may
+// not see it: whoever has the token can start runs.
+func (h *PipelineHandler) writePipeline(w http.ResponseWriter, r *http.Request, status int, p *models.Pipeline) {
+	if p.WebhookToken != "" && !h.showsToken(r) {
+		p = p.WithoutWebhookToken()
+	}
+	writeJSON(w, status, p)
 }
 
 func (h *PipelineHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -186,7 +212,7 @@ func (h *PipelineHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, msg)
 		return
 	}
-	writeJSON(w, http.StatusCreated, p)
+	h.writePipeline(w, r, http.StatusCreated, p)
 }
 
 // Upsert answers PUT /api/pipelines/by-pipeline-id/{pipeline_id}: it creates
@@ -242,7 +268,7 @@ func (h *PipelineHandler) Upsert(gate func(models.Permission) func(http.Handler)
 				writeError(w, status, msg)
 				return
 			}
-			writeJSON(w, http.StatusCreated, created)
+			h.writePipeline(w, r, http.StatusCreated, &created)
 		})).ServeHTTP(w, r)
 	}
 }
@@ -396,10 +422,7 @@ func (h *PipelineHandler) afterCreate(r *http.Request, p *models.Pipeline, versi
 	// A pipeline run before it is ever edited would otherwise have no
 	// version, and its history would start at its first run (see
 	// resolveRunPipelineVersion) instead of here.
-	snapshot, err := json.Marshal(p)
-	if err == nil {
-		_, err = h.store.SavePipelineVersion(p.ID, string(snapshot), version)
-	}
+	_, err := engine.SaveVersion(h.store, p, version)
 	if err != nil {
 		log.Printf("save the first version of pipeline %q: %q", p.ID, err) // #nosec G706 -- quoted with %q, so it cannot forge a line
 	}
@@ -532,7 +555,7 @@ func (h *PipelineHandler) replace(w http.ResponseWriter, r *http.Request, existi
 		writeError(w, status, msg)
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	h.writePipeline(w, r, http.StatusOK, p)
 }
 
 // saveUpdate replaces existing with decoded, as an edit does: identity
@@ -622,8 +645,9 @@ func (h *PipelineHandler) saveUpdate(r *http.Request, existing, decoded *models.
 	}
 
 	// Auto-save version snapshot
-	snapshot, _ := json.Marshal(p)
-	h.store.SavePipelineVersion(p.ID, string(snapshot), message)
+	if _, err := engine.SaveVersion(h.store, &p, message); err != nil {
+		log.Printf("save a version of pipeline %q: %q", p.ID, err) // #nosec G706 -- quoted with %q, so it cannot forge a line
+	}
 
 	h.noteGenerator(r, existing, &p)
 	h.syncSchedule(&p)
@@ -1027,6 +1051,9 @@ func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 	p.OrgID = existing.OrgID
 	p.CreatedAt = existing.CreatedAt
 	p.UpdatedAt = time.Now().UTC()
+	// The token is not part of a version: one that was revoked since must not
+	// come back.
+	p.WebhookToken = existing.WebhookToken
 	if err := p.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1049,12 +1076,14 @@ func (h *PipelineHandler) Rollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.store.SavePipelineVersion(p.ID, snapshot, fmt.Sprintf("rollback to v%d", req.Version))
+	if _, err := engine.SaveVersion(h.store, &p, fmt.Sprintf("rollback to v%d", req.Version)); err != nil {
+		log.Printf("save a version of pipeline %q: %q", p.ID, err) // #nosec G706 -- quoted with %q, so it cannot forge a line
+	}
 	h.noteGenerator(r, existing, &p)
 	h.syncSchedule(&p)
 	h.releaseCaptures(r, existing, &p)
 
-	writeJSON(w, http.StatusOK, p)
+	h.writePipeline(w, r, http.StatusOK, &p)
 }
 
 // Plan returns the physical execution plan for a stored pipeline —
@@ -1135,7 +1164,7 @@ func (h *PipelineHandler) Import(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.afterCreate(r, p, "imported")
-	writeJSON(w, http.StatusCreated, p)
+	h.writePipeline(w, r, http.StatusCreated, p)
 }
 
 func (h *PipelineHandler) Clone(w http.ResponseWriter, r *http.Request) {

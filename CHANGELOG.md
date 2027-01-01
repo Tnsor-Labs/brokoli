@@ -44,6 +44,12 @@ reconstruct from git archaeology.
 - **A changed password of a connection is encrypted for the connection's own workspace.** The one in the request was used, or none if it named
   none. With encryption keys per tenant (`TenantBinder`) the value was then not bound to its tenant, or runs could not read it. Entering the
   password again, or `brokoli reencrypt`, repairs a stored one that is not bound. _hc12r_
+- **Only people who may run a pipeline see its webhook token.** Everybody who could read the pipeline got it, from the pipeline and from every list,
+  and whoever has the token can start runs. A pipeline and the list of pipelines have `webhook_token` only for callers with
+  `pipelines.run` now, the summary and the dashboard have it for nobody, and an agent never gets it. Saving a pipeline without the field keeps the token, as before. If people who may only read
+  should not know a token they could see, replace it. _hc12r_
+- **A rollback or an earlier change request does not bring back an old webhook token.** Both restored the token of their time, also one that was revoked
+  since. Versions and change requests are stored without it now. _hc12r_
 - **The dashboard counts the runs of its week faster.** The database counted them for each pipeline as well as for each day, and wrote the day as
   text once for each run. With 5,000 pipelines and a million runs in 30 days on PostgreSQL the dashboard answers in 0.16 seconds instead of 0.32. _hc12r_
 - **A resumed run no longer looks for plugin cursors in the engine.** The store applies those of the run and of all runs it was resumed from in

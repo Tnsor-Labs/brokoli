@@ -23,7 +23,9 @@ func webhookTestHandler(t *testing.T) *PipelineHandler {
 	orig := OrgResolverFunc
 	OrgResolverFunc = nil // community mode: no org required
 	t.Cleanup(func() { OrgResolverFunc = orig })
-	return NewPipelineHandler(newOrgCheckStore(t), nil)
+	h := NewPipelineHandler(newOrgCheckStore(t), nil)
+	h.maySeeToken = func(*http.Request) bool { return true }
+	return h
 }
 
 func webhookBody(name string, withToken *string) []byte {

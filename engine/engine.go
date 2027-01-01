@@ -760,15 +760,21 @@ func resolveRunPipelineVersion(s store.Store, pipe *models.Pipeline) (int, error
 	if len(versions) > 0 {
 		return versions[0].Version, nil
 	}
-	snapshot, err := json.Marshal(pipe)
-	if err != nil {
-		return 0, fmt.Errorf("snapshot pipeline: %w", err)
-	}
-	v, err := s.SavePipelineVersion(pipe.ID, string(snapshot), "auto-snapshot at first run")
+	v, err := SaveVersion(s, pipe, "auto-snapshot at first run")
 	if err != nil {
 		return 0, fmt.Errorf("save initial pipeline version: %w", err)
 	}
 	return v, nil
+}
+
+// SaveVersion stores pipe as its next version, without its webhook token: a
+// version is a definition, and a rollback must not bring back an old token.
+func SaveVersion(s store.Store, pipe *models.Pipeline, message string) (int, error) {
+	snapshot, err := json.Marshal(pipe.WithoutWebhookToken())
+	if err != nil {
+		return 0, fmt.Errorf("snapshot pipeline: %w", err)
+	}
+	return s.SavePipelineVersion(pipe.ID, string(snapshot), message)
 }
 
 // resolvePipelineForRun returns the pipeline definition a run should

@@ -136,6 +136,10 @@ func (a *apiRoutes) registerPipelines(r chi.Router) {
 	ph.connections = a.engine.ConnResolver
 	mayCreate, mayEdit := a.requirePerm(models.PermPipelinesCreate), a.requirePerm(models.PermPipelinesEdit)
 	ph.mayChange = func(r *http.Request) bool { return permitted(mayEdit, r) || permitted(mayCreate, r) }
+	ph.maySeeToken = func(r *http.Request) bool {
+		claims, _ := r.Context().Value("claims").(*jwt.MapClaims)
+		return !isAgentClaims(claims) && a.permissions.HasPermission(r, models.PermPipelinesRun)
+	}
 	r.Get("/pipelines", ph.List)
 	r.With(a.requirePerm(models.PermPipelinesCreate)).Post("/pipelines", ph.Create)
 	r.Get("/pipelines/{id}", ph.Get)

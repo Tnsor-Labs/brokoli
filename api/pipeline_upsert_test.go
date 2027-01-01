@@ -31,8 +31,10 @@ func upsertServer(s store.Store, allowed ...models.Permission) http.Handler {
 			})
 		}
 	}
+	h := NewPipelineHandler(s, nil)
+	h.maySeeToken = func(*http.Request) bool { return slices.Contains(allowed, models.PermPipelinesRun) }
 	r := chi.NewRouter()
-	r.Put("/by-pipeline-id/{pipeline_id}", NewPipelineHandler(s, nil).Upsert(gate))
+	r.Put("/by-pipeline-id/{pipeline_id}", h.Upsert(gate))
 	return r
 }
 
@@ -73,7 +75,7 @@ const (
 func TestUpsertCreatesThenReplaces(t *testing.T) {
 	multiTenant(t, map[string][]string{"alice": {wsAlpha}})
 	s := newWorkspaceAccessStore(t)
-	srv := upsertServer(s, mayCreate, mayEdit)
+	srv := upsertServer(s, mayCreate, mayEdit, models.PermPipelinesRun)
 
 	made := decodeSaved(t, putPipeline(srv, wsAlpha, "orders", upsertBody("Orders", `"webhook_token":"",`)), http.StatusCreated)
 	if made.PipelineID != "orders" || made.WorkspaceID != wsAlpha || made.OrgID != wsOrg || made.WebhookToken == "" {
@@ -83,8 +85,14 @@ func TestUpsertCreatesThenReplaces(t *testing.T) {
 	if saved.ID != made.ID || saved.Name != "Orders v2" || saved.WebhookToken != made.WebhookToken {
 		t.Errorf("replaced %q (%q) with %q (%q)", made.ID, made.Name, saved.ID, saved.Name)
 	}
+
 	if v, err := s.ListPipelineVersions(made.ID); err != nil || len(v) != 2 {
 		t.Errorf("%d versions (%v), want 2", len(v), err)
+	}
+	// A caller who may not run it replaces it too, and does not get the token.
+	hidden := decodeSaved(t, putPipeline(upsertServer(s, mayCreate, mayEdit), wsAlpha, "orders", upsertBody("Orders v2", "")), http.StatusOK)
+	if p, err := s.GetPipeline(made.ID); err != nil || hidden.WebhookToken != "" || p.WebhookToken != made.WebhookToken {
+		t.Errorf("without pipelines.run: answered %q, stored the same: %v (%v)", hidden.WebhookToken, err == nil && p.WebhookToken == made.WebhookToken, err)
 	}
 }
 

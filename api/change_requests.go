@@ -177,6 +177,7 @@ func scanChange(row interface{ Scan(...any) error }) (*ChangeRequest, error) {
 	if err := json.Unmarshal([]byte(proposed), cr.Proposed); err != nil {
 		return nil, fmt.Errorf("read change request %s: %w", cr.ID, err)
 	}
+	cr.Proposed.WebhookToken = "" // requests made before v0.39.0 have one
 	_ = json.Unmarshal([]byte(validation), &cr.Validation)
 	if delivery != "" {
 		cr.Delivery = &ChangeDelivery{}
@@ -603,7 +604,7 @@ func validateProposed(p *models.Pipeline, executors []extensions.NodeExecutor) C
 func asVersionOf(p, proposed *models.Pipeline) *models.Pipeline {
 	proposed.ID, proposed.PipelineID, proposed.Source = p.ID, p.PipelineID, p.Source
 	proposed.WorkspaceID, proposed.OrgID, proposed.CreatedAt = p.WorkspaceID, p.OrgID, p.CreatedAt
-	proposed.WebhookToken = p.WebhookToken
+	proposed.WebhookToken = "" // applying it keeps the one that p has then
 	if proposed.Nodes == nil {
 		proposed.Nodes = []models.Node{}
 	}
