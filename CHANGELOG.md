@@ -56,6 +56,8 @@ reconstruct from git archaeology.
   to the `AuditLogger` of a host. _hc12r_
 - **The dashboard and the list of runs say how long a short run took.** Each run of less than a second was "under 1s". _hc12r_
 
+- **A cancel that worked does not answer with an error.** When the run saw the request and stopped at once, the answer was "run not found or
+  already completed". _hc12r_
 - **A task can return a duration.** Every task that declared one, in a row or as a value, failed with `tagged duration value must carry a
   numeric 'nanos'`, because whole numbers in the output of a task are kept exact and this check took only a float. Found by
   @DarzVadckawy. _hc12r_
