@@ -61,36 +61,49 @@ func (s *pgCDCSource) replicationConnString() string {
 	return s.sourceURI + sep + "replication=database"
 }
 
-// EnsureSetup creates the publication and slot if absent. When it creates the
-// slot it returns the slot's consistent point (the LSN at which a snapshot is
-// consistent and from which streaming begins); when the slot already exists it
-// returns an empty position so the caller keeps its stored one.
-func (s *pgCDCSource) EnsureSetup(ctx context.Context, tables []string) (string, bool, error) {
+// EnsureSetup creates the publication and slot if absent. A slot that is there
+// kept the log from where the last drain stopped. One that was made for other
+// tables holds their changes, so it is made again.
+func (s *pgCDCSource) EnsureSetup(ctx context.Context, tables []string) (string, error) {
+	kept, err := s.slotPosition(ctx)
+	if err != nil {
+		return "", err
+	}
+	if kept != "" {
+		for _, table := range tables {
+			same, err := s.publishes(ctx, table)
+			if err != nil {
+				return "", err
+			}
+			if !same {
+				if err := s.Drop(ctx); err != nil {
+					return "", err
+				}
+				kept = ""
+				break
+			}
+		}
+	}
+	if kept != "" {
+		return kept, nil
+	}
+
 	// Publication: a plain SQL connection. CREATE PUBLICATION has no IF NOT
 	// EXISTS, so check the catalog first.
 	if err := s.ensurePublication(ctx, tables); err != nil {
-		return "", false, err
+		return "", err
 	}
-
 	conn, err := pgconn.Connect(ctx, s.replicationConnString())
 	if err != nil {
-		return "", false, fmt.Errorf("cdc: open replication connection: %w", err)
+		return "", fmt.Errorf("cdc: open replication connection: %w", err)
 	}
 	defer conn.Close(ctx)
-
-	exists, err := s.slotExists(ctx)
-	if err != nil {
-		return "", false, err
-	}
-	if exists {
-		return "", false, nil
-	}
 	res, err := pglogrepl.CreateReplicationSlot(ctx, conn, s.slotName, "pgoutput",
 		pglogrepl.CreateReplicationSlotOptions{Temporary: false})
 	if err != nil {
-		return "", false, fmt.Errorf("cdc: create replication slot %q: %w", s.slotName, err)
+		return "", fmt.Errorf("cdc: create replication slot %q: %w", s.slotName, err)
 	}
-	return res.ConsistentPoint, true, nil
+	return res.ConsistentPoint, nil
 }
 
 func (s *pgCDCSource) ensurePublication(ctx context.Context, tables []string) error {
@@ -132,13 +145,17 @@ func (s *pgCDCSource) publishes(ctx context.Context, table string) (bool, error)
 	return len(ds.Rows) > 0, nil
 }
 
-func (s *pgCDCSource) slotExists(ctx context.Context) (bool, error) {
-	q := fmt.Sprintf("SELECT 1 FROM pg_replication_slots WHERE slot_name = '%s'", sqlEscapeLiteral(s.slotName))
+// slotPosition is where the slot keeps the log from, "" without the slot.
+func (s *pgCDCSource) slotPosition(ctx context.Context) (string, error) {
+	q := fmt.Sprintf("SELECT confirmed_flush_lsn::text AS lsn FROM pg_replication_slots WHERE slot_name = '%s'", sqlEscapeLiteral(s.slotName))
 	ds, err := QueryDatabaseContext(ctx, s.sourceURI, q)
 	if err != nil {
-		return false, fmt.Errorf("cdc: check slot: %w", err)
+		return "", fmt.Errorf("cdc: check slot: %w", err)
 	}
-	return len(ds.Rows) > 0, nil
+	if len(ds.Rows) == 0 {
+		return "", nil
+	}
+	return fmt.Sprint(ds.Rows[0]["lsn"]), nil
 }
 
 // cdcQuiet is how long the stream may say nothing before the server is asked
@@ -429,30 +446,14 @@ func (s *pgCDCSource) startReplication(ctx context.Context, conn *pgconn.PgConn,
 	}
 }
 
-// CurrentPosition returns the source's current WAL end, used as the start
-// position when a snapshot is taken against a slot that already exists (a slot
-// with no stored offset, say after a backfill reset).
-func (s *pgCDCSource) CurrentPosition(ctx context.Context) (string, error) {
-	conn, err := pgconn.Connect(ctx, s.replicationConnString())
-	if err != nil {
-		return "", fmt.Errorf("cdc: open replication connection: %w", err)
-	}
-	defer conn.Close(ctx)
-	ident, err := pglogrepl.IdentifySystem(ctx, conn)
-	if err != nil {
-		return "", fmt.Errorf("cdc: identify system: %w", err)
-	}
-	return ident.XLogPos.String(), nil
-}
-
 // Drop removes the slot and publication. It waits, within ctx, for a run that
 // is reading the slot to finish.
 func (s *pgCDCSource) Drop(ctx context.Context) error {
-	exists, err := s.slotExists(ctx)
+	kept, err := s.slotPosition(ctx)
 	if err != nil {
 		return err
 	}
-	if exists {
+	if kept != "" {
 		conn, err := pgconn.Connect(ctx, s.replicationConnString())
 		if err != nil {
 			return fmt.Errorf("cdc: open replication connection: %w", err)

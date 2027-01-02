@@ -15,6 +15,14 @@ reconstruct from git archaeology.
 
 - **Runs that started together have different names.** The interface named a run by the beginning of its id, which is the time, so runs started within about a minute all had the same name. It uses the end of the id now, and so does the name of a downloaded log file. _hc12r_
 - **A draft is counted as a draft.** The list of pipelines counted it under "Paused", next to a row that says "Never run". It has a group of its own, also in `GET /api/pipelines/summary` (`health=draft`), and the groups show no number until the list has loaded. _hc12r_
+- **An incremental copy that is changed starts from the beginning.** A `migrate` step with a cursor column, or one that reads the change log, went on
+  from its last position after its source, its cursor column or its destination was changed. The rows before that position were never copied, and the
+  run succeeded. The same happened when the destination table had been dropped and the step created it again. Such a step now reads its source in full
+  once and says why in the log. Positions that are stored now stay valid. _hc12r_
+- **A copy from a change log follows the columns of its source.** A new column at the source stopped every run from then on, and the replication slot
+  kept the source's log meanwhile. The column is added to the destination now, or left out, or stops the run, as `drift_policy` says. _hc12r_
+- **A copy from a change log that reads its table again sees what was deleted.** It went on from the end of the log, so rows deleted since its last
+  run stayed in the destination. It goes on from where its replication slot kept the log. _hc12r_
 - **Servers that start together on an empty PostgreSQL database all start.** Some could exit once with `duplicate key value violates unique constraint
   "pg_type_typname_nsp_index"`, because one of the sets of tables was created without waiting for its turn. _hc12r_
 - **A task can return several files that have a media type.** Each run of a task whose output is a collection of files failed when the files declared

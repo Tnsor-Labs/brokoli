@@ -604,7 +604,7 @@ func TestCDCCapturesTablesWithSimilarNames(t *testing.T) {
 func TestCDCKeepsACaptureFromAnEarlierRelease(t *testing.T) {
 	b := newCDCBed(t, map[string]string{cdcNodeOrders: "cdc_old"})
 	old := newPGCDCSource(b.uri, cutCDCNamesFor(b.pipe.ID, cdcNodeOrders))
-	start, _, err := old.EnsureSetup(context.Background(), []string{"cdc_old"})
+	start, err := old.EnsureSetup(context.Background(), []string{"cdc_old"})
 	if err != nil {
 		t.Fatal(err)
 	}

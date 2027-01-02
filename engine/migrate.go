@@ -119,7 +119,7 @@ func (r *Runner) runMigrateSingle(ctx context.Context, node models.Node, attempt
 	// the mark advances only once this run has written them.
 	var saveMark func()
 	if column := getStr(node.Config, "cursor_column"); column != "" && boolConfig(node.Config["incremental"]) {
-		if m.query, saveMark, err = r.prepareIncrementalMigrate(ctx, node, m.sourceURI, m.query, column); err != nil {
+		if m.query, saveMark, err = r.prepareIncrementalMigrate(ctx, node, r.copyMark(ctx, node, m.destURI, m.write.Dialect), m.sourceURI, m.query, column); err != nil {
 			return nil, fmt.Errorf("migrate incremental: %w", err)
 		}
 	}
