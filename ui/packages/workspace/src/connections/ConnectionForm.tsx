@@ -7,63 +7,11 @@ import { useSession } from '@brokoli/auth'
 import { Badge, Button, Callout, Checkbox, Field, Input, Modal, SearchInput, SegmentedControl, Select, Textarea, cx, errorMessage, useToast } from '@brokoli/ui'
 import { CATEGORY_LABEL, DEFAULT_PORT, DRIVER_OPTIONS, USABLE_BY_NODES, externalSecret, formFields, groupTypes } from './catalog'
 import { EMPTY_REF, SecretRefPicker } from '../secret-stores/SecretRefPicker'
-import { composeSecretRef, isSecretRef, parseSecretRef, secretRefProblem, setExtraReference, type SecretRefParts } from '../secret-stores/reference'
+import { composeSecretRef, isSecretRef, secretRefProblem, setExtraReference, type SecretRefParts } from '../secret-stores/reference'
 import { useSecretStores } from '../secret-stores/useSecretStores'
-import { passwordFields } from './passwordSource'
-import { s3Extra, s3Problem } from './s3Settings'
+import { connectionBody, draftFrom, draftProblems, driverIdentityKey, type Draft } from './draft'
 
 import { VendorIcon } from './VendorIcon'
-
-type Draft = {
-  conn_id: string
-  type: string
-  description: string
-  host: string
-  port: string
-  schema: string
-  login: string
-  password: string
-  /** Where the password comes from: typed and stored by Brokoli, or a reference into a secret store. */
-  password_source: 'stored' | 'store'
-  password_ref: SecretRefParts
-  extra: string
-  s3_endpoint: string
-  s3_use_path_style: boolean
-  use_native_driver: boolean
-  driver_identity: string
-  host_key: string
-  skip_host_key_check: boolean
-  max_concurrent: string
-}
-
-const CONN_ID = /^[a-z0-9_-]+$/
-
-function driverIdentityKey(identity?: Connection['driver_identity']) {
-  return identity ? `${identity.name}\u0000${identity.version}\u0000${identity.library_sha256}` : ''
-}
-
-function draftFrom(c?: Connection, type = ''): Draft {
-  return {
-    conn_id: c?.conn_id ?? '',
-    type: c?.type ?? type,
-    description: c?.description ?? '',
-    host: c?.host ?? '',
-    port: c?.port ? String(c.port) : '',
-    schema: c?.schema ?? '',
-    login: c?.login ?? '',
-    password: '',
-    password_source: isSecretRef(c?.password_ref) ? 'store' : 'stored',
-    password_ref: parseSecretRef(c?.password_ref) ?? EMPTY_REF,
-    extra: '',
-    s3_endpoint: '',
-    s3_use_path_style: false,
-    use_native_driver: c?.type === 'flightsql' || type === 'flightsql' || Boolean(c?.driver_identity),
-    driver_identity: driverIdentityKey(c?.driver_identity),
-    host_key: c?.host_key ?? '',
-    skip_host_key_check: Boolean(c?.insecure_skip_host_key_check),
-    max_concurrent: c?.max_concurrent ? String(c.max_concurrent) : '',
-  }
-}
 
 export function TestResult({ result }: { result: ConnectionTestResult }) {
   return (
@@ -147,32 +95,7 @@ export function ConnectionForm({
     setTest(null)
   }
 
-  const problems = useMemo(() => {
-    const p: Partial<Record<keyof Draft, string>> = {}
-    if (!draft.conn_id.trim()) p.conn_id = 'Required'
-    else if (!CONN_ID.test(draft.conn_id)) p.conn_id = 'Lowercase letters, digits, hyphens and underscores only'
-    if (draft.port && (!/^\d+$/.test(draft.port) || Number(draft.port) < 1 || Number(draft.port) > 65535)) p.port = 'A port between 1 and 65535'
-    if (draft.max_concurrent && (!/^\d+$/.test(draft.max_concurrent))) p.max_concurrent = 'A whole number, 0 or more'
-    if (draft.password_source === 'store') {
-      const problem = secretRefProblem(draft.password_ref, secretStores.shapeOf(draft.password_ref.store))
-      if (problem) p.password_ref = problem
-    } else if (storedRefIsSecret && !draft.password) p.password = 'Enter the password to store it in Brokoli instead of the secret store'
-    if (draft.extra.trim()) {
-      try {
-        const v = JSON.parse(draft.extra)
-        if (!v || typeof v !== 'object' || Array.isArray(v)) p.extra = 'Must be a JSON object'
-      } catch {
-        p.extra = 'Not valid JSON'
-      }
-    }
-    if (draft.type === 's3') {
-      const problem = s3Problem(draft.extra, { endpoint: draft.s3_endpoint, pathStyle: draft.s3_use_path_style }, Boolean(saved?.extra_ref))
-      if (problem) p.s3_endpoint = problem
-    }
-    return p
-    // shapeOf reads only the store and provider lists.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft, secretStores.stores, secretStores.providers, storedRefIsSecret, saved?.extra_ref])
+  const problems = draftProblems(draft, saved, secretStores.shapeOf)
   const invalid = Object.keys(problems).length > 0
 
   const filteredTypes = useMemo(() => {
@@ -183,37 +106,7 @@ export function ConnectionForm({
   const save = async (): Promise<Connection | null> => {
     setBusy('save')
     setError('')
-    const body: Partial<Connection> = {
-      conn_id: draft.conn_id.trim(),
-      type: draft.type,
-      description: draft.description,
-      host: draft.host,
-      port: draft.port ? Number(draft.port) : 0,
-      schema: draft.schema,
-      login: draft.login,
-      max_concurrent: draft.max_concurrent ? Number(draft.max_concurrent) : 0,
-    }
-    if (draft.type === 'sftp') {
-      body.host_key = draft.skip_host_key_check ? '' : draft.host_key.trim()
-      body.insecure_skip_host_key_check = draft.skip_host_key_check
-    }
-    if (nativeDriverRequired && selectedNativeDriver) {
-      body.driver_identity = {
-        name: selectedNativeDriver.name,
-        version: selectedNativeDriver.version,
-        library_sha256: selectedNativeDriver.library_sha256,
-      }
-    } else if (saved?.driver_identity) {
-      // Leaving the field out keeps the server's pin; unpinning is explicit.
-      body.driver_identity = null
-    }
-    Object.assign(body, passwordFields(draft.password_source, draft.password_ref, draft.password, saved?.password_ref, Boolean(passwordSecret)))
-    if (draft.type === 's3' && !extraSecret) {
-      const extra = s3Extra(draft.extra, { endpoint: draft.s3_endpoint, pathStyle: draft.s3_use_path_style })
-      if (extra) body.extra = extra
-    } else if (draft.extra.trim() && !extraSecret) body.extra = draft.extra.trim()
-    // Echo stored refs: the server keeps an encrypted secret when its masked ref comes back, and an external ref stays authoritative.
-    if (saved?.extra_ref) body.extra_ref = saved.extra_ref
+    const body = connectionBody(draft, saved, nativeDriverRequired ? selectedNativeDriver : undefined)
     try {
       const result = saved ? await connectionApi.update(saved.conn_id, body) : await connectionApi.create(body)
       await queryClient.invalidateQueries({ queryKey: ['connections'] })
