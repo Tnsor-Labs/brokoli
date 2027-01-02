@@ -7,10 +7,6 @@
 .bk-mono {
   font-family: var(--bk-font-mono);
 }
-.bk-null {
-  color: var(--bk-color-text-muted);
-  font-style: italic;
-}
 .bk-link {
   padding: 0;
   border: 0;
@@ -679,33 +675,6 @@
 }
 .ps-preview .bk-data-table {
   max-height: none;
-  overflow: auto;
-  border: 1px solid var(--bk-color-border);
-  border-radius: var(--bk-radius-md);
-}
-.ps-preview .bk-data-table table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: var(--bk-text-xs);
-}
-.ps-preview .bk-data-table th,
-.ps-preview .bk-data-table td {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--bk-color-border);
-  text-align: left;
-  white-space: nowrap;
-}
-.ps-preview .bk-data-table th {
-  position: sticky;
-  top: 0;
-  background: var(--bk-color-canvas-subtle);
-  color: var(--bk-color-text-muted);
-  font-weight: 500;
-}
-.ps-preview .bk-data-table td {
-  color: var(--bk-color-text-secondary);
-  font-family: var(--bk-font-mono);
 }
 
 /* Code view */

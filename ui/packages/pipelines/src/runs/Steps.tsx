@@ -3,10 +3,10 @@ import { Link } from 'react-router-dom'
 import { Maximize2 } from 'lucide-react'
 import type { Pipeline, Run } from '@brokoli/api'
 import { PipelineGraph } from '@brokoli/pipeline-session'
-import { SegmentedControl, formatDuration, formatNumber } from '@brokoli/ui'
+import { SegmentedControl } from '@brokoli/ui'
 import { paths } from '../keys'
 import { Timeline } from './Timeline'
-import { isActive, nodeStatuses, primaryAttempts, waitLabel } from './model'
+import { nodeStatuses, stepLines, waitLabel } from './model'
 
 export type Shape = 'timeline' | 'graph'
 
@@ -30,15 +30,7 @@ export function Steps({
 }) {
   const nodeNames = Object.fromEntries(pipeline.nodes.map((n) => [n.id, n.name || n.id]))
   const statuses = useMemo(() => nodeStatuses(run), [run])
-  const lines = useMemo(
-    () =>
-      Object.fromEntries(
-        [...primaryAttempts(run.node_runs).values()]
-          .filter((nr) => !isActive(nr.status))
-          .map((nr) => [nr.node_id, [nr.row_count ? `${formatNumber(nr.row_count)} rows` : '', formatDuration(nr.duration_ms)].filter(Boolean).join(', ')]),
-      ),
-    [run],
-  )
+  const lines = useMemo(() => stepLines(run), [run])
   const choose = (id: string) => onSelect(id === selected ? null : id)
   return (
     <section className="rn-steps" aria-label="Steps">

@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import type { PipelineEdge } from '@brokoli/api'
+import type { PipelineEdge, PipelineNode, Run } from '@brokoli/api'
 import { formatDateTime } from '@brokoli/ui'
 import {
   canRerunStatus,
+  chronicleDetail,
+  chronicleLabel,
   descendantClosure,
+  failedStep,
   noticeLabel,
+  splitError,
+  stepsInOrder,
   triggeredByLabel,
+  usualDuration,
   waitLabel,
 } from './model'
 
@@ -104,5 +110,76 @@ describe('noticeLabel', () => {
       'not told: the trigger is disabled',
     )
     expect(noticeLabel({ status: 'skipped' })).toBe('not told')
+  })
+})
+
+describe('a run and its steps', () => {
+  const at = (s: number) => new Date(Date.UTC(2027, 0, 2, 3, 0, s)).toISOString()
+  const step = (node_id: string, status: string, s: number) => ({
+    id: node_id,
+    node_id,
+    status,
+    started_at: at(s),
+  })
+  const run = (status: string, seconds: number, ...node_runs: unknown[]) =>
+    ({ status, started_at: at(0), finished_at: at(seconds), node_runs }) as unknown as Run
+
+  it('lists the steps as they started, then those that did not, also when the pipeline lost one', () => {
+    const nodes = ['never', 'second', 'first'].map((id) => ({
+      id,
+      name: `The ${id}`,
+    })) as PipelineNode[]
+    const names = stepsInOrder(
+      run(
+        'failed',
+        9,
+        step('second', 'success', 2),
+        step('removed', 'success', 3),
+        step('first', 'success', 1),
+      ),
+      nodes,
+    ).map((s) => s.name)
+    expect(names).toEqual(['The first', 'The second', 'removed', 'The never'])
+  })
+
+  it('blames the step that failed first, and nobody when the run was cancelled', () => {
+    const steps = [
+      step('late', 'failed', 5),
+      step('early', 'failed', 2),
+      step('fine', 'success', 1),
+    ]
+    expect(failedStep(run('failed', 9, ...steps))?.node_id).toBe('early')
+    expect(failedStep(run('cancelled', 9, ...steps))).toBeUndefined()
+  })
+
+  it('takes the run in the middle as the usual one, and only of those that succeeded', () => {
+    const good = [4, 50, 5].map((s) => run('success', s))
+    expect(usualDuration([...good, run('failed', 1), run('failed', 1)])).toBe(5000)
+    expect(usualDuration(good.slice(1))).toBeNull()
+  })
+
+  it('splits what an error says from what came with it', () => {
+    expect(splitError("\nno column 'x'\nTraceback:\n  line 3\n")).toEqual({
+      says: "no column 'x'",
+      more: 'Traceback:\n  line 3',
+    })
+    expect(splitError('refused')).toEqual({ says: 'refused', more: '' })
+  })
+})
+
+describe('the history of a run', () => {
+  it('says what happened in words, and keeps the name of what it does not know', () => {
+    expect(chronicleLabel('run.parked')).toBe('Waits for something outside')
+    expect(chronicleLabel('run.new_thing')).toBe('run new thing')
+  })
+
+  it('adds the reason, the wait, the file or the end, and nothing when there is nothing to add', () => {
+    const detail = (event_type: string, payload: Record<string, unknown> | null) =>
+      chronicleDetail({ event_type, payload })
+    expect(detail('attempt.failed', { error: 'refused\nTraceback' })).toBe('refused')
+    expect(detail('retry.scheduled', { backoff_ms: 2000 })).toMatch(/^in 2/)
+    expect(detail('run.file_read', { file: { path: 'orders.csv' } })).toBe('orders.csv')
+    expect(detail('run.terminal', { status: 'success' })).toBe('Succeeded')
+    expect(detail('attempt.started', null)).toBe('')
   })
 })

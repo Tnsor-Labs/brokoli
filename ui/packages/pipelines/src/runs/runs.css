@@ -563,10 +563,6 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.bk-null {
-  color: var(--bk-color-text-muted);
-  font-style: italic;
-}
 .bk-panel-card {
   margin-bottom: 16px;
   border: 1px solid var(--bk-color-border);
@@ -766,46 +762,6 @@
   color: var(--bk-color-text-muted);
   font-size: var(--bk-text-xs);
 }
-.bk-data-table {
-  max-height: 420px;
-  overflow: auto;
-  border: 1px solid var(--bk-color-border);
-  border-radius: var(--bk-radius-md);
-}
-.bk-data-table table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: var(--bk-text-xs);
-}
-.bk-data-table th {
-  position: sticky;
-  top: 0;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--bk-color-border);
-  background: var(--bk-color-canvas-subtle);
-  color: var(--bk-color-text-muted);
-  font-weight: 500;
-  text-align: left;
-  white-space: nowrap;
-}
-.bk-data-table td {
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--bk-color-border);
-  color: var(--bk-color-text-secondary);
-  font-family: var(--bk-font-mono);
-  white-space: nowrap;
-}
-.bk-data-table tr:last-child td {
-  border-bottom: 0;
-}
-.bk-data-table .is-num {
-  text-align: right;
-}
-.bk-data-table .is-warning {
-  color: var(--bk-color-warning);
-}
-
 .bk-events {
   display: flex;
   flex-direction: column;
@@ -1093,6 +1049,42 @@
   min-width: 0;
 }
 
+/* A run under the canvas of the editor */
+.rn-in-editor {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: clamp(200px, 34vh, 380px);
+  min-height: 0;
+  border-top: 1px solid var(--bk-color-border-strong);
+  background: var(--bk-color-surface);
+}
+.rn-in-editor > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px 7px 14px;
+  border-bottom: 1px solid var(--bk-color-border);
+  font-size: var(--bk-text-xs);
+  white-space: nowrap;
+}
+.rn-in-editor h3 {
+  font-size: var(--bk-text-sm);
+  font-weight: 600;
+}
+.rn-in-editor > header p {
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.rn-in-editor > header p[role='alert'] {
+  color: var(--bk-color-danger);
+}
+.rn-in-editor .rn-logs-bar {
+  padding-left: 14px;
+}
+
 /* Last, so that nothing above takes it back. */
 @media (min-width: 1081px) {
   .rn-page:has(.rn-run) {
@@ -1141,6 +1133,16 @@
   }
   .rn-logs-bar {
     flex-wrap: wrap;
+  }
+  .rn-in-editor {
+    height: 46vh;
+  }
+  .rn-in-editor > header {
+    flex-wrap: wrap;
+  }
+  .rn-in-editor > header p {
+    flex: 1 1 100%;
+    order: 1;
   }
   .rn-line,
   .is-of-step .rn-line {

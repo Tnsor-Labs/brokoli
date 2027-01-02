@@ -194,6 +194,11 @@
   background: var(--bk-color-surface);
 }
 
+/* Rows need more room than settings. */
+.ps-side:has(.ps-inspector.is-data) {
+  width: clamp(360px, 42vw, 680px);
+}
+
 /* Branch picker */
 .ps-branch-choice {
   display: grid;

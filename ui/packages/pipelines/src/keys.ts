@@ -9,6 +9,7 @@ export const keys = {
   templates: ['templates'] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
   runs: (id: string) => ['pipeline', id, 'runs'] as const,
+  lastRun: (id: string) => ['pipeline', id, 'runs', 'last'] as const,
   plan: (id: string) => ['pipeline', id, 'plan'] as const,
   grid: (id: string, runs: number) => ['pipeline', id, 'grid', runs] as const,
   run: (runId: string) => ['run', runId] as const,

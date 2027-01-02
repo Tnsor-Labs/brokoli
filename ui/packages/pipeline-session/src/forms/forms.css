@@ -35,6 +35,12 @@
   font-size: var(--bk-text-xs);
   line-height: var(--bk-leading-snug);
 }
+.ps-inspector-tabs {
+  padding: 0 10px;
+}
+.ps-inspector-body[hidden] {
+  display: none;
+}
 .ps-inspector-body {
   flex: 1;
   min-height: 0;

@@ -5,7 +5,7 @@ import { currentWorkspace, dashboardKey, observeApi, watchKey } from '@brokoli/a
 import { useSession } from '@brokoli/auth'
 import { ACTIVE, listedDuration, paths, useNow, useThrottledActivity } from '@brokoli/pipelines'
 import { Button, Callout, Dot, Drawer, Skeleton, StatusBadge, cx, errorMessage, formatDuration, formatRelative, useToast } from '@brokoli/ui'
-import { finishedRuns, remember, type LiveDashboard } from './runs'
+import { finishedRuns, isOnScreen, remember, type LiveDashboard } from './runs'
 
 const firstLine = (text?: string) => (text ?? '').split('\n', 1)[0].slice(0, 160)
 
@@ -37,7 +37,7 @@ function useLiveRuns() {
         remember(seen, runs)
         return
       }
-      const done = finishedRuns(seen, runs, since)
+      const done = finishedRuns(seen, runs, since).filter((r) => !isOnScreen(r, window.location.hash))
       remember(seen, runs)
       const say = toastRef.current
       if (done.length > 3) {

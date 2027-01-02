@@ -12,8 +12,15 @@ const ChangeReviewPage = lazy(() =>
 const FullTimelinePage = lazy(() =>
   import('./runs/FullTimelinePage').then((m) => ({ default: m.FullTimelinePage })),
 )
+/** The editor with the runs of this package in it. It cannot import them: they draw pipelines with it. */
 const EditorPage = lazy(() =>
-  import('@brokoli/pipeline-session').then((m) => ({ default: m.PipelineEditorPage })),
+  Promise.all([import('@brokoli/pipeline-session'), import('./runs/editorRuns')]).then(
+    ([{ PipelineEditorPage }, { editorRuns }]) => ({
+      default: (props: { pipelineId: string; gitSave?: GitSave }) => (
+        <PipelineEditorPage {...props} runs={editorRuns} />
+      ),
+    }),
+  ),
 )
 
 function Deferred({ children, label }: { children: ReactNode; label: string }) {

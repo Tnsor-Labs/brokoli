@@ -8,7 +8,7 @@ import type {
   RunNotice,
   RunWait,
 } from '@brokoli/api'
-import { formatDateTime, formatDuration, statusMeta, toDate } from '@brokoli/ui'
+import { formatDateTime, formatDuration, formatNumber, statusMeta, toDate } from '@brokoli/ui'
 import { ACTIVE, FAILURE, SUCCESS } from '../keys'
 
 export const isActive = (status: string | undefined | null) =>
@@ -266,4 +266,18 @@ export function usualDuration(runs: Run[]): number | null {
     .filter((ms): ms is number => ms !== null)
     .sort((a, b) => a - b)
   return took.length < 3 ? null : took[Math.floor(took.length / 2)]
+}
+
+/** The rows and the time of each step that has ended, for its card on a graph. */
+export function stepLines(run: Run): Record<string, string> {
+  return Object.fromEntries(
+    [...primaryAttempts(run.node_runs).values()]
+      .filter((nr) => !isActive(nr.status))
+      .map((nr) => [
+        nr.node_id,
+        [nr.row_count ? `${formatNumber(nr.row_count)} rows` : '', formatDuration(nr.duration_ms)]
+          .filter(Boolean)
+          .join(', '),
+      ]),
+  )
 }

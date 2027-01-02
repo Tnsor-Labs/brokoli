@@ -37,6 +37,8 @@ export function Canvas({
   const pointer = useRef<Point | null>(null)
   const [picker, setPicker] = useState<{ place: Place; next: DOMRect } | null>(null)
   const [menu, setMenu] = useState<{ at: Point; items: MenuItem[] } | null>(null)
+  /** Until somebody moves the view, or a step: then it is theirs. */
+  const fitted = useRef(true)
   const { selection } = graph
 
   const rect = () => box.current!.getBoundingClientRect()
@@ -49,6 +51,7 @@ export function Canvas({
   const fit = (duration = 300) => {
     const all = flow.getNodes()
     if (!all.length) return
+    fitted.current = true
     const { x, y, width, height } = flow.getNodesBounds(all)
     const r = rect()
     const whole = Math.min((r.width - 2 * PADDING) / width, (r.height - 2 * PADDING) / height)
@@ -76,15 +79,23 @@ export function Canvas({
   }
   handle.current = { centre, show, fit }
 
-  // The panel of a step takes space from the canvas: keep the step in view.
+  // A panel beside or below takes space from the canvas, and gives it back: what was in view stays there.
   const chosen = selection.steps.size === 1 ? [...selection.steps][0] : null
-  const showLatest = useRef(show)
-  showLatest.current = show
+  const settle = useRef(() => {})
+  settle.current = () => (chosen ? show(chosen) : fitted.current && fit())
   useEffect(() => {
-    if (!chosen) return
-    const frame = requestAnimationFrame(() => showLatest.current(chosen))
+    const frame = requestAnimationFrame(() => settle.current())
     return () => cancelAnimationFrame(frame)
   }, [chosen])
+  useEffect(() => {
+    let first = true
+    const sizes = new ResizeObserver(() => {
+      if (first) first = false
+      else settle.current()
+    })
+    sizes.observe(box.current!)
+    return () => sizes.disconnect()
+  }, [])
 
   const actions = useMemo<CanvasActions | null>(
     () =>
@@ -212,8 +223,16 @@ export function Canvas({
           onConnectEnd={onConnectEnd}
           connectionRadius={36}
           isValidConnection={(c) => Boolean(c.source && c.target) && !graph.problem(c.source, c.target)}
-          onNodeDragStart={graph.beforeMove}
-          onSelectionDragStart={graph.beforeMove}
+          // The view moves by itself too, and then without an event.
+          onMoveStart={(e) => e && (fitted.current = false)}
+          onNodeDragStart={() => {
+            fitted.current = false
+            graph.beforeMove()
+          }}
+          onSelectionDragStart={() => {
+            fitted.current = false
+            graph.beforeMove()
+          }}
           onEdgeMouseEnter={(_, e) => graph.setHovered(e.id)}
           onEdgeMouseLeave={() => graph.setHovered(null)}
           onNodeContextMenu={readonly ? undefined : stepMenu}

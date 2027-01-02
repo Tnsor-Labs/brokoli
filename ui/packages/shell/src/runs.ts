@@ -51,3 +51,12 @@ export function remember(seen: Map<string, string>, runs: LiveRun[]) {
     for (const id of seen.keys()) if (!keep.has(id)) seen.delete(id)
   }
 }
+
+/** Whoever looks at a run, or at the runs of its pipeline, sees there that it ended. */
+export function isOnScreen(run: Pick<LiveRun, 'run_id' | 'pipeline_id'>, hash: string): boolean {
+  const [path, query] = hash.replace(/^#/, '').split('?')
+  return (
+    path === `/pipelines/${encodeURIComponent(run.pipeline_id)}/runs` ||
+    new URLSearchParams(query).get('run') === run.run_id
+  )
+}

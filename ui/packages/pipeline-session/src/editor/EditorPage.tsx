@@ -18,6 +18,7 @@ import { VersionsPanel } from '../panels/VersionsPanel'
 import { Canvas, type CanvasHandle } from './Canvas'
 import { editMode } from './editMode'
 import { Questions } from './Questions'
+import type { EditorRuns } from './runs'
 import { Toolbar } from './Toolbar'
 import { useChecks } from './useChecks'
 import { useDocument } from './useDocument'
@@ -45,20 +46,23 @@ export interface GitSave {
 }
 
 export function PipelineEditorPage({
-  pipelineId,
-  gitSave,
+  ...props
 }: {
   pipelineId: string
   gitSave?: GitSave
+  runs?: EditorRuns
 }) {
   return (
     <ReactFlowProvider>
-      <Editor pipelineId={pipelineId} gitSave={gitSave} />
+      <Editor {...props} />
     </ReactFlowProvider>
   )
 }
 
-function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave }) {
+/** For an editor without runs: no run is ever shown. */
+const useNoRun = () => null
+
+function Editor({ pipelineId, gitSave, runs }: { pipelineId: string; gitSave?: GitSave; runs?: EditorRuns }) {
   const session = useSession()
   const toast = useToast()
   const navigate = useNavigate()
@@ -97,14 +101,40 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
 
   const issues = useChecks(doc, disabledTypes)
   const types = new Map(doc?.nodes.map((n) => [n.id, n.type]))
+  // The run on the canvas is in the address, so it is still there after a reload.
+  const [address, setAddress] = useSearchParams()
+  const shownId = runs ? address.get('run') : null
+  const showRun = (id: string | null) =>
+    setAddress(
+      (p) => {
+        if (id) p.set('run', id)
+        else p.delete('run')
+        return p
+      },
+      { replace: true },
+    )
+  const useRun = runs?.useRun ?? useNoRun
+  const shown = useRun(pipelineId, shownId)
   const cardData = useCallback(
-    (id: string) => ({ issue: issues.get(id), disabled: disabledTypes.has(types.get(id) ?? '') }),
-    [issues, disabledTypes], // eslint-disable-line react-hooks/exhaustive-deps -- issues change with the steps
+    (id: string) => ({
+      issue: issues.get(id),
+      disabled: disabledTypes.has(types.get(id) ?? ''),
+      status: shown?.statuses[id],
+      did: shown?.lines[id],
+    }),
+    [issues, disabledTypes, shown], // eslint-disable-line react-hooks/exhaustive-deps -- issues change with the steps
   )
-  const start = useSearchParams()[0].get('step')
-  const graph = useGraph({ document, readonly, layoutIsSaved: !viaGit, cardData, onProblem: toast.warning, start })
+  const graph = useGraph({
+    document,
+    readonly,
+    layoutIsSaved: !viaGit,
+    cardData,
+    statuses: shown?.statuses,
+    onProblem: toast.warning,
+    start: address.get('step'),
+  })
   const notReady = (doc?.nodes ?? []).filter((n) => issues.get(n.id)?.errors.length).map((n) => n.name)
-  const actions = usePipelineActions({ pipelineId, document, deployed: loaded.data, readonly, viaGit, gitSave, notReady })
+  const actions = usePipelineActions({ pipelineId, document, deployed: loaded.data, readonly, viaGit, gitSave, notReady, onStarted: runs && showRun })
   const { selection } = graph
 
   // Warn before closing the tab or reloading with unsaved work.
@@ -158,6 +188,8 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
   if (!doc || !pipeline) return <PageLoading label="Loading editor" />
 
   const chosen = selection.steps.size === 1 ? doc.nodes.find((n) => selection.steps.has(n.id)) : undefined
+  // What ran is the pipeline as it is saved; a step that is only here has no data yet.
+  const deployed = loaded.data ?? pipeline
   const names = Object.fromEntries(doc.nodes.map((n) => [n.id, n.name]))
   const updatePipeline = (patch: Partial<Pipeline>) =>
     change((d) => ({ ...d, pipeline: { ...d.pipeline, ...patch } }), false)
@@ -189,7 +221,10 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
           requestAnimationFrame(() => canvas.current?.fit())
         }}
         onSchedule={updatePipeline}
-        onPreview={() => void actions.runPreview()}
+        onPreview={() => {
+          showRun(null)
+          void actions.runPreview()
+        }}
         onSave={() => void actions.save()}
         onPublish={() => void actions.publish()}
         onRun={() => void actions.run()}
@@ -286,6 +321,12 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
                   onDelete={graph.remove}
                   onDuplicate={graph.duplicate}
                   onClose={graph.clear}
+                  data={
+                    runs &&
+                    ((side) => (
+                      <runs.StepData key={`${side}:${chosen.id}`} pipeline={deployed} runId={shownId} step={chosen.id} side={side} />
+                    ))
+                  }
                 />
               )
             )}
@@ -293,7 +334,21 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
         )}
       </div>
 
-      {actions.preview && <PreviewPanel result={actions.preview} nodeNames={names} onClose={actions.closePreview} />}
+      {runs && shownId && (
+        <runs.Panel
+          key={shownId}
+          pipeline={deployed}
+          runId={shownId}
+          step={chosen?.id ?? null}
+          onStep={(id) => {
+            if (!id) return graph.clear()
+            graph.select(id)
+            requestAnimationFrame(() => canvas.current?.show(id))
+          }}
+          onClose={() => showRun(null)}
+        />
+      )}
+      {!shownId && actions.preview && <PreviewPanel result={actions.preview} nodes={pipeline.nodes} step={chosen?.id ?? null} onClose={actions.closePreview} />}
       <StatusBar
         nodes={doc.nodes}
         connections={doc.edges.length}

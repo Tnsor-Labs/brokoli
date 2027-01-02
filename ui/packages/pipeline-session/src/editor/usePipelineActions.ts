@@ -29,6 +29,7 @@ export function usePipelineActions({
   viaGit,
   gitSave,
   notReady,
+  onStarted,
 }: {
   pipelineId: string
   document: ReturnType<typeof useDocument>
@@ -39,6 +40,8 @@ export function usePipelineActions({
   gitSave?: GitSave
   /** The names of the steps that will not run as they are. */
   notReady: string[]
+  /** Shows the run that was started. Without it, the page of the runs does. */
+  onStarted?: (runId: string) => void
 }) {
   const toast = useToast()
   const navigate = useNavigate()
@@ -130,6 +133,9 @@ export function usePipelineActions({
       if (!(await upToDate())) return
       try {
         const run = await pipelineApi.run(pipelineId)
+        setPreview(null)
+        void queryClient.invalidateQueries({ queryKey: [...pipelineKey(pipelineId), 'runs'] })
+        if (onStarted) return onStarted(run.id)
         toast.success('Run started', `Run ${shortId(run.id)} is ${run.status}.`)
         navigate(
           `/pipelines/${encodeURIComponent(pipelineId)}/runs?run=${encodeURIComponent(run.id)}`,

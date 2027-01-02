@@ -1,17 +1,9 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, runApi, type NodeRun } from '@brokoli/api'
-import { Badge, Callout, EmptyState, LoadError, SegmentedControl, cx, formatNumber } from '@brokoli/ui'
+import { Badge, Callout, EmptyState, LoadError, RowsTable, SegmentedControl, cx, formatNumber } from '@brokoli/ui'
 import { keys } from '../keys'
 import { Waiting } from './Waiting'
-
-function cell(value: unknown) {
-  if (value === null || value === undefined) return <span className="bk-null">null</span>
-  if (typeof value === 'object')
-    return <span className="bk-mono">{JSON.stringify(value).slice(0, 200)}</span>
-  const text = String(value)
-  return text.length > 160 ? `${text.slice(0, 160)}...` : text
-}
 
 const notFound = (e: unknown) => e instanceof ApiError && e.status === 404
 
@@ -63,7 +55,7 @@ export function NodeData({
         onChange={setShown}
         options={[
           ...from.map((f) => ({ value: `read:${f.id}`, label: from.length > 1 ? `Read: ${f.name}` : 'Read', title: `What ${name} read from ${f.name}` })),
-          { value: 'made', label: 'Made', title: `What ${name} made` },
+          { value: 'made', label: from.length ? 'Made' : 'Rows', title: `What ${name} made` },
           { value: 'columns', label: 'Columns' },
         ]}
       />
@@ -79,7 +71,7 @@ export function NodeData({
 }
 
 /** The rows that were kept of what a step made, for each output of a step that names them. */
-function Sample({ runId, nodeId, name, rowCount }: { runId: string; nodeId: string; name: string; rowCount?: number }) {
+export function Sample({ runId, nodeId, name, rowCount }: { runId: string; nodeId: string; name: string; rowCount?: number }) {
   const preview = useQuery({ queryKey: keys.nodePreview(runId, nodeId), queryFn: () => runApi.preview(runId, nodeId), retry: false })
   const [chosen, setChosen] = useState<string>()
   if (preview.isPending) return <Waiting rows={8} label="Loading the sample" />
@@ -116,28 +108,7 @@ function Sample({ runId, nodeId, name, rowCount }: { runId: string; nodeId: stri
                 : `A sample: the first ${formatNumber(rows.length)} rows. How many there are is not known.`
               : `All ${formatNumber(rows.length)} rows.`}
           </p>
-          <div className="bk-data-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>#</th>
-                  {columns.map((c) => (
-                    <th key={c}>{c}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r, i) => (
-                  <tr key={i}>
-                    <td className="bk-muted">{i + 1}</td>
-                    {columns.map((c) => (
-                      <td key={c}>{cell(r[c])}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <RowsTable columns={columns} rows={rows} />
         </>
       ) : (
         <EmptyState title="Nothing in it">{outputs.length > 1 ? `The output ${shown.output} has no rows.` : `${name} finished without columns to show.`}</EmptyState>

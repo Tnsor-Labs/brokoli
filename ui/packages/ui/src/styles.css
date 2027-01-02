@@ -1377,3 +1377,48 @@
     font-size: var(--bk-text-xl);
   }
 }
+
+/* Rows of data */
+.bk-null {
+  color: var(--bk-color-text-muted);
+  font-style: italic;
+}
+.bk-data-table {
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--bk-color-border);
+  border-radius: var(--bk-radius-md);
+}
+.bk-data-table table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--bk-text-xs);
+}
+.bk-data-table th {
+  position: sticky;
+  top: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--bk-color-border);
+  background: var(--bk-color-canvas-subtle);
+  color: var(--bk-color-text-muted);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+.bk-data-table td {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--bk-color-border);
+  color: var(--bk-color-text-secondary);
+  font-family: var(--bk-font-mono);
+  white-space: nowrap;
+}
+.bk-data-table tr:last-child td {
+  border-bottom: 0;
+}
+.bk-data-table .is-num {
+  text-align: right;
+}
+.bk-data-table .is-warning {
+  color: var(--bk-color-warning);
+}

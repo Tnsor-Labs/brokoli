@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Copy, Trash2, X } from 'lucide-react'
 import type { PipelineEdge, PipelineNode } from '@brokoli/api'
-import { Button, Callout, Field, IconButton, Input, Kbd, Textarea } from '@brokoli/ui'
-import { FAMILY_COLOR, catalogEntry } from '../catalog'
+import { Button, Callout, Field, IconButton, Input, Kbd, Tabs, Textarea, cx } from '@brokoli/ui'
+import { FAMILY_COLOR, catalogEntry, portsFor } from '../catalog'
 import { patchConfig } from '../document'
 import { NumberField, Section, SelectField, type FormCtx } from './fields'
 import { OWNS_TIMEOUT, TYPE_FORMS } from './typeForms'
@@ -28,6 +28,7 @@ export function NodeInspector({
   onDelete,
   onDuplicate,
   onClose,
+  data,
 }: {
   node: PipelineNode
   nodes: PipelineNode[]
@@ -38,7 +39,11 @@ export function NodeInspector({
   onDelete: () => void
   onDuplicate: () => void
   onClose: () => void
+  /** What the step read and made, where the editor can show it. */
+  data?: (side: 'input' | 'output') => ReactNode
 }) {
+  const [view, setView] = useState<'settings' | 'input' | 'output'>('settings')
+  const ports = portsFor(node)
   const entry = catalogEntry(node.type)
   const ctx = useMemo<FormCtx>(
     () => ({
@@ -52,7 +57,7 @@ export function NodeInspector({
   const Form = TYPE_FORMS[node.type]
 
   return (
-    <div className="ps-inspector" style={{ ['--family' as string]: FAMILY_COLOR[entry.family] }}>
+    <div className={cx('ps-inspector', view !== 'settings' && 'is-data')} style={{ ['--family' as string]: FAMILY_COLOR[entry.family] }}>
       <header className="ps-inspector-head">
         <span className="ps-inspector-icon" aria-hidden="true">
           <entry.glyph size={19} strokeWidth={1.75} />
@@ -65,7 +70,21 @@ export function NodeInspector({
           <X size={15} aria-hidden="true" />
         </IconButton>
       </header>
-      <div className="ps-inspector-body">
+      {data && (
+        <Tabs
+          className="ps-inspector-tabs"
+          label="About this step"
+          value={view}
+          onChange={setView}
+          items={[
+            { id: 'settings', label: 'Settings' },
+            ...(ports.input ? [{ id: 'input' as const, label: 'Input' }] : []),
+            ...(ports.output ? [{ id: 'output' as const, label: 'Output' }] : []),
+          ]}
+        />
+      )}
+      {view !== 'settings' && <div className="ps-inspector-body">{data?.(view)}</div>}
+      <div className="ps-inspector-body" hidden={view !== 'settings'}>
         <fieldset disabled={readonly} className="ps-inspector-fields">
           {issue && (
             <Callout tone={TONE[issue.level]} title={TITLE[issue.level]}>
@@ -98,7 +117,7 @@ export function NodeInspector({
           </Section>
         </fieldset>
       </div>
-      {!readonly && (
+      {!readonly && view === 'settings' && (
         <footer className="ps-inspector-foot">
           <Button size="sm" icon={<Copy size={14} aria-hidden="true" />} onClick={onDuplicate} title="Duplicate (D)">
             Duplicate <Kbd>D</Kbd>

@@ -33,6 +33,7 @@ export function useGraph({
   readonly,
   layoutIsSaved,
   cardData,
+  statuses,
   onProblem,
   start,
 }: {
@@ -42,6 +43,8 @@ export function useGraph({
   layoutIsSaved: boolean
   /** What a card shows besides its step. It must keep its identity while nothing changed. */
   cardData: (id: string) => Partial<NodeCardData>
+  /** The states of the steps in the run that is shown. */
+  statuses?: Record<string, string>
   onProblem: (title: string, why: string) => void
   /** The step to begin with, when a link led to it. */
   start?: string | null
@@ -70,8 +73,8 @@ export function useGraph({
   }, [doc, cardData, selection.steps, readonly])
 
   const flowEdges = useMemo(
-    () => toFlowEdges(doc?.edges ?? [], undefined, selection.edge, undefined, hovered),
-    [doc?.edges, selection.edge, hovered],
+    () => toFlowEdges(doc?.edges ?? [], statuses, selection.edge, undefined, hovered),
+    [doc?.edges, statuses, selection.edge, hovered],
   )
 
   const graph = (): Graph => ({

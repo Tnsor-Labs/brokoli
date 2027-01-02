@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { finishedRuns, remember, type LiveRun } from './runs'
+import { finishedRuns, isOnScreen, remember, type LiveRun } from './runs'
 
 const SINCE = Date.parse('2026-09-13T12:00:00Z')
-const run = (run_id: string, status: string, finished_at?: string): LiveRun => ({ run_id, pipeline_id: 'p', pipeline_name: 'P', status, finished_at })
+const run = (run_id: string, status: string, finished_at?: string): LiveRun => ({
+  run_id,
+  pipeline_id: 'p',
+  pipeline_name: 'P',
+  status,
+  finished_at,
+})
 
 describe('finishedRuns', () => {
   it('reports a run seen running that is now terminal, including cancellations', () => {
@@ -11,7 +17,11 @@ describe('finishedRuns', () => {
       ['b', 'running'],
       ['c', 'running'],
     ])
-    const out = finishedRuns(seen, [run('a', 'success'), run('b', 'cancelled'), run('c', 'running')], SINCE)
+    const out = finishedRuns(
+      seen,
+      [run('a', 'success'), run('b', 'cancelled'), run('c', 'running')],
+      SINCE,
+    )
     expect(out.map((r) => r.run_id)).toEqual(['a', 'b'])
   })
 
@@ -26,7 +36,15 @@ describe('finishedRuns', () => {
 
   it('reports an unseen run only if it finished after the baseline', () => {
     const seen = new Map<string, string>()
-    const out = finishedRuns(seen, [run('old', 'success', '2026-09-13T11:00:00Z'), run('quick', 'success', '2026-09-13T12:00:05Z'), run('nodate', 'failed')], SINCE)
+    const out = finishedRuns(
+      seen,
+      [
+        run('old', 'success', '2026-09-13T11:00:00Z'),
+        run('quick', 'success', '2026-09-13T12:00:05Z'),
+        run('nodate', 'failed'),
+      ],
+      SINCE,
+    )
     expect(out.map((r) => r.run_id)).toEqual(['quick'])
   })
 })
@@ -38,4 +56,13 @@ describe('remember', () => {
     remember(seen, [run('now', 'running')])
     expect([...seen.keys()]).toEqual(['now'])
   })
+})
+
+it('knows that a run is on screen: on the page of its pipeline, or opened in the editor', () => {
+  const r = { run_id: 'r 1', pipeline_id: 'p/1' }
+  expect(isOnScreen(r, '#/pipelines/p%2F1/runs')).toBe(true)
+  expect(isOnScreen(r, '#/pipelines/p%2F1/edit?step=a&run=r%201')).toBe(true)
+  expect(isOnScreen(r, '#/pipelines/p%2F1/edit?run=r2')).toBe(false)
+  expect(isOnScreen(r, '#/pipelines/other/runs')).toBe(false)
+  expect(isOnScreen(r, '#/home')).toBe(false)
 })
