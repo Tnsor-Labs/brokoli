@@ -7,7 +7,7 @@
   flex-direction: column;
   gap: 12px;
   flex: none;
-  width: 240px;
+  width: 264px;
   min-height: 0;
   padding: 14px 12px;
   border-right: 1px solid var(--bk-color-border);
@@ -47,7 +47,7 @@
   align-items: flex-start;
   gap: 10px;
   width: 100%;
-  padding: 8px;
+  padding: 6px 8px;
   border: 1px solid transparent;
   border-radius: var(--bk-radius-md);
   background: transparent;
@@ -84,16 +84,9 @@
   font-weight: 500;
 }
 .ps-palette-text small {
-  overflow: hidden;
   color: var(--bk-color-text-muted);
   font-size: var(--bk-text-xs);
   line-height: var(--bk-leading-snug);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ps-palette-item {
-  align-items: center;
-  padding: 6px 8px;
 }
 .ps-palette-empty {
   color: var(--bk-color-text-muted);
