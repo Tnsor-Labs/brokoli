@@ -36,6 +36,7 @@ import {
 import {
   ApiError,
   downloadText,
+  copiedNote,
   pipelineApi,
   shortId,
   type DryRunResponse,
@@ -484,7 +485,7 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
       try {
         const copy = await pipelineApi.clone(pipelineId)
         void queryClient.invalidateQueries({ queryKey: ['pipelines', 'summary'] })
-        toast.success(`Duplicated as "${copy.name}"`)
+        toast.success(`Duplicated as "${copy.name}"`, copiedNote(copy))
         navigate(`/pipelines/${encodeURIComponent(copy.id)}/edit`)
       } catch (e) {
         setBanner({
