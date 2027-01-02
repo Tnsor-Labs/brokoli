@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Copy, KeyRound, X } from 'lucide-react'
 import type { Pipeline } from '@brokoli/api'
-import { Badge, Button, Drawer, Field, Input, Select, Textarea, useToast } from '@brokoli/ui'
+import { Badge, Button, Drawer, Field, Input, Select, Textarea, copyText, useToast } from '@brokoli/ui'
 import { sanitizeTags } from '../document'
 import { MapEditor } from '../forms/fields'
 import { DependencyPicker } from './DependencyPicker'
@@ -59,7 +59,7 @@ export function SettingsDrawer({
   }
   const copy = async (text: string, what: string) => {
     try {
-      await navigator.clipboard.writeText(text)
+      await copyText(text)
       toast.success(`${what} copied`)
     } catch (e) {
       toast.error(`Could not copy the ${what.toLowerCase()}`, e)

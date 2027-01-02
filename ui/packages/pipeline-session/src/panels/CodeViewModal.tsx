@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Copy } from 'lucide-react'
 import { dump } from 'js-yaml'
 import type { Pipeline } from '@brokoli/api'
-import { Button, Modal, SegmentedControl, useToast } from '@brokoli/ui'
+import { Button, Modal, SegmentedControl, copyText, useToast } from '@brokoli/ui'
 
 /*
  * The document exactly as the editor would save it, as YAML or JSON. The
@@ -19,7 +19,7 @@ export function CodeViewModal({ payload, dirty, onClose }: { payload: Pipeline; 
   }, [payload, format])
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(text)
+      await copyText(text)
       toast.success('Copied to the clipboard')
     } catch (e) {
       toast.error('Could not copy', e)
