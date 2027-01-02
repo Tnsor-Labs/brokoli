@@ -21,6 +21,15 @@ import pytest
 WRAPPER = str(Path(__file__).resolve().parent.parent / "wrapper.py")
 
 
+@pytest.fixture(scope="session", autouse=True)
+def temporary_files_go_away():
+    """Everything the tests put in a temporary directory goes when they end."""
+    with tempfile.TemporaryDirectory(prefix="brk-wrapper-tests-") as root:
+        before, tempfile.tempdir = tempfile.tempdir, root
+        yield
+        tempfile.tempdir = before
+
+
 def changed_wrapper(*changes):
     """A copy of the wrapper with each (old, new) text replaced."""
     source = Path(WRAPPER).read_text()
