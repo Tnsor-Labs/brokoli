@@ -146,6 +146,12 @@ describe('copying steps', () => {
     expect(again.nodes.at(-1)!.name).toBe('clean 3')
   })
 
+  it('keeps every field of a step, also those the editor does not show', () => {
+    const typed = { interface: { x: 1 }, capabilities: ['source'] } as Partial<PipelineNode>
+    const graph = { nodes: [step('a', 'task', 0, 0, typed)], edges: [] }
+    expect(pasteSteps(graph, graph).nodes[1]).toMatchObject(typed)
+  })
+
   it('puts them where the pointer is, and leaves the originals alone', () => {
     const before = JSON.stringify(row)
     const got = pasteSteps(row, pickSteps(row, ['clean', 'write']), { x: 50, y: 500 })

@@ -47,16 +47,6 @@ export function createNode(
   return { id: newNodeId(existingIds), type, name: catalogEntry(type).label, config: {}, position }
 }
 
-/** Duplicates keep every field of the original (capabilities, interface), with a new id and name. */
-export function duplicateNode(node: PipelineNode, existingIds: Iterable<string>): PipelineNode {
-  return {
-    ...structuredClone(node),
-    id: newNodeId(existingIds),
-    name: `${node.name} (copy)`,
-    position: { x: node.position.x + 40, y: node.position.y + 40 },
-  }
-}
-
 /**
  * Applies a config patch in one step. Undefined and empty-string values
  * remove the key: Go treats an absent key as "use the default", and for

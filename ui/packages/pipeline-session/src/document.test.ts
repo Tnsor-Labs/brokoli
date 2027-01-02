@@ -6,7 +6,6 @@ import {
   autoLayout,
   buildSavePayload,
   connectionProblem,
-  duplicateNode,
   irVersionFor,
   isConditionSupported,
   newNodeId,
@@ -155,16 +154,6 @@ describe('node helpers', () => {
     const taken = new Set<string>()
     for (let i = 0; i < 500; i++) taken.add(newNodeId(taken))
     expect(taken.size).toBe(500)
-  })
-  it('duplicates keep interface and capabilities', () => {
-    const copy = duplicateNode(
-      node('a', 'task', { interface: { x: 1 }, capabilities: ['source'] }),
-      ['a'],
-    )
-    expect(copy.id).not.toBe('a')
-    expect(copy.interface).toEqual({ x: 1 })
-    expect(copy.capabilities).toEqual(['source'])
-    expect(copy.name).toBe('a (copy)')
   })
   it('removes keys set to empty or undefined, keeps numbers and false', () => {
     expect(
