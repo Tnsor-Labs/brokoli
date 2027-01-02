@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Check, Copy, Database, ShieldAlert } from 'lucide-react'
 import type { RunEvent } from '@brokoli/api'
-import { EmptyState, IconButton, cx, useToast } from '@brokoli/ui'
+import { EmptyState, IconButton, copyText, cx, useToast } from '@brokoli/ui'
 import { classifyStatement, groupQueries, statementReason } from './runQueries'
 import { highlightSql } from './sqlHighlight'
 
@@ -85,7 +85,7 @@ function CopyButton({ statement }: { statement: string }) {
   const [copied, setCopied] = useState(false)
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(statement)
+      await copyText(statement)
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch (e) {

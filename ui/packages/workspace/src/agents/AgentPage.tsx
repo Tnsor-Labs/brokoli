@@ -18,6 +18,7 @@ import {
   PageHeader,
   Select,
   Skeleton,
+  copyText,
   errorMessage,
   formatDateTime,
   formatRelative,
@@ -219,8 +220,7 @@ function Tokens({ agent }: { agent: Agent }) {
             <IconButton
               label="Copy the command"
               onClick={() =>
-                navigator.clipboard
-                  .writeText(command)
+                copyText(command)
                   .then(() => toast.success('Copied'))
                   .catch((e) => toast.error('Could not copy', e))
               }

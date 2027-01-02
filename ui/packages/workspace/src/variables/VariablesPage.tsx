@@ -22,6 +22,7 @@ import {
   Skeleton,
   Spinner,
   Textarea,
+  copyText,
   errorMessage,
   formatRelative,
   useToast,
@@ -220,7 +221,7 @@ export function VariablesPage() {
 
   const copy = async (key: string) => {
     try {
-      await navigator.clipboard.writeText(reference(key))
+      await copyText(reference(key))
       toast.success('Reference copied', reference(key))
     } catch (e) {
       toast.error('Could not copy', e)

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Copy } from 'lucide-react'
-import { Badge, IconButton, SegmentedControl, useToast } from '@brokoli/ui'
+import { Badge, IconButton, SegmentedControl, copyText, useToast } from '@brokoli/ui'
 
 /*
  * API reference. Every route, header and response below was checked
@@ -34,8 +34,7 @@ function Snippet({ text }: { text: string }) {
         size="sm"
         label="Copy"
         onClick={() =>
-          navigator.clipboard
-            .writeText(text)
+          copyText(text)
             .then(() => toast.success('Copied'))
             .catch((e) => toast.error('Could not copy', e))
         }

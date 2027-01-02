@@ -178,18 +178,18 @@
 }
 
 .driver-detail { display: grid; gap: 20px; }
-.driver-detail__hero { display: flex; gap: 14px; align-items: center; padding: 16px; background: var(--bk-surface-muted); border: 1px solid var(--bk-border); border-radius: 10px; }
-.driver-detail__icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 10px; color: var(--bk-accent); background: var(--bk-accent-soft); }
-.driver-detail__hero p { margin: 8px 0 0; color: var(--bk-text-muted); font-size: 13px; }
+.driver-detail__hero { display: flex; gap: 14px; align-items: center; padding: 16px; background: var(--bk-color-surface-raised); border: 1px solid var(--bk-color-border); border-radius: 10px; }
+.driver-detail__icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 10px; color: var(--bk-color-accent); background: var(--bk-color-accent-soft); }
+.driver-detail__hero p { margin: 8px 0 0; color: var(--bk-color-text-muted); font-size: 13px; }
 .driver-detail__hero p span + span::before { content: '·'; margin: 0 7px; }
 .driver-detail__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
 .driver-detail h3 { margin: 0 0 10px; font-size: 13px; letter-spacing: .02em; }
-.driver-detail__value { display: flex; align-items: center; gap: 8px; min-height: 32px; border-bottom: 1px solid var(--bk-border); }
-.driver-detail__value small { width: 110px; color: var(--bk-text-muted); }
+.driver-detail__value { display: flex; align-items: center; gap: 8px; min-height: 32px; border-bottom: 1px solid var(--bk-color-border); }
+.driver-detail__value small { width: 110px; color: var(--bk-color-text-muted); }
 .driver-detail__value code { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .driver-detail__links { display: flex; gap: 14px; }
 .driver-detail__links a { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
-.driver-detail__docs { padding: 18px; border: 1px solid var(--bk-border); border-radius: 10px; background: var(--bk-surface-muted); font-size: 14px; line-height: 1.6; }
+.driver-detail__docs { padding: 18px; border: 1px solid var(--bk-color-border); border-radius: 10px; background: var(--bk-color-surface-raised); font-size: 14px; line-height: 1.6; }
 .driver-detail__docs h1 { font-size: 18px; margin: 0 0 10px; }
 .driver-detail__docs h2 { font-size: 14px; margin: 18px 0 6px; }
 .driver-detail__docs p { margin: 6px 0; }

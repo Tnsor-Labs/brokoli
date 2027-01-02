@@ -10,6 +10,9 @@
  * Checks every .css file under apps/ and packages/ except the theme
  * package. Literal colors: #rgb/#rrggbb/#rrggbbaa, rgb(), rgba(), hsl(),
  * hsla(). `transparent`, `currentColor` and color-mix() over tokens are fine.
+ *
+ * It also fails on a --bk-* token that nothing defines: a browser drops such a
+ * rule without a word, so the border or the muted text is simply not there.
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -18,6 +21,7 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const scanned = []
 const findings = []
+const unknown = []
 const LITERAL = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(/g
 
 function walk(dir) {
@@ -31,6 +35,8 @@ function walk(dir) {
 
 walk(join(root, 'apps'))
 walk(join(root, 'packages'))
+const TOKEN = /(--bk-[\w-]+)\s*:/g
+const defined = new Set(scanned.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(TOKEN)].map((m) => m[1])))
 const files = scanned.filter((f) => !relative(root, f).startsWith(join('packages', 'theme')))
 
 for (const file of files) {
@@ -38,6 +44,7 @@ for (const file of files) {
   lines.forEach((line, i) => {
     const code = line.replace(/\/\*.*?\*\//g, '')
     for (const m of code.matchAll(LITERAL)) findings.push(`${relative(root, file)}:${i + 1}: ${m[0]} in "${line.trim()}"`)
+    for (const m of code.matchAll(/var\((--bk-[\w-]+)/g)) if (!defined.has(m[1])) unknown.push(`${relative(root, file)}:${i + 1}: ${m[1]}`)
   })
 }
 
@@ -50,4 +57,8 @@ if (findings.length) {
   console.error(`check-raw-colors: ${findings.length} literal color(s); use a --bk-* token instead:\n${findings.join('\n')}`)
   process.exit(1)
 }
-console.log(`check-raw-colors: ${files.length} stylesheets, no literal colors`)
+if (unknown.length) {
+  console.error(`check-raw-colors: ${unknown.length} token(s) that nothing defines:\n${unknown.join('\n')}`)
+  process.exit(1)
+}
+console.log(`check-raw-colors: ${files.length} stylesheets, no literal colors, no unknown tokens`)

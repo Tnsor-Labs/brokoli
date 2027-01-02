@@ -26,6 +26,7 @@ import {
   Select,
   Skeleton,
   Switch,
+  copyText,
   errorMessage,
   formatDateTime,
   formatRelative,
@@ -295,8 +296,7 @@ function SecretOnce({ secret, onDismiss }: { secret: string; onDismiss: () => vo
         <IconButton
           label="Copy the secret"
           onClick={() =>
-            navigator.clipboard
-              .writeText(secret)
+            copyText(secret)
               .then(() => toast.success('Copied'))
               .catch((e) => toast.error('Could not copy', e))
           }
