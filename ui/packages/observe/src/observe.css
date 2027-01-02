@@ -423,6 +423,12 @@
   --ob-cell: 12px;
   --ob-gap: 2px;
 }
+/* A finger needs more room than a mouse; the grid scrolls. */
+@media (pointer: coarse) {
+  .ob-heat-md {
+    --ob-cell: 24px;
+  }
+}
 .ob-heat-scroll {
   overflow-x: auto;
   padding: 2px;
@@ -441,14 +447,21 @@
   line-height: 1;
   white-space: nowrap;
 }
-/* The weekday labels stay in place while a narrow screen scrolls the weeks. */
-.ob-heat-weekday {
+/* The weekday labels stay in place while a narrow screen scrolls the weeks under their column. */
+.ob-heat-weekday,
+.ob-heat-side {
   position: sticky;
   left: 0;
   z-index: 1;
+}
+.ob-heat-weekday {
   align-self: center;
-  padding-right: 4px;
+}
+.ob-heat-side {
+  grid-column: 1;
+  grid-row: 1 / -1;
   background: var(--bk-color-surface);
+  box-shadow: 0 0 0 3px var(--bk-color-surface);
 }
 .ob-heat-cell {
   display: block;
@@ -498,7 +511,12 @@ button.ob-heat-cell:focus-visible {
   width: 12px;
   height: 12px;
 }
-.ob-heat-legend span:nth-of-type(2) {
+.ob-heat-failed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ob-heat-legend > span:nth-of-type(2) {
   margin-right: 12px;
 }
 .ob-heat-utc {
@@ -554,8 +572,13 @@ button.ob-heat-cell:focus-visible {
   justify-content: space-between;
   gap: 8px;
 }
+.ob-day-pick {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 .ob-day h2 {
-  margin-top: 6px;
+  margin-left: 6px;
   font-size: var(--bk-text-md);
   font-weight: 600;
 }

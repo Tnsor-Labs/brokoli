@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { CalendarDays, X } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { observeApi } from '@brokoli/api'
 import { useNow, useThrottledActivity } from '@brokoli/pipelines'
 import { EmptyState, IconButton, LoadError, Page, PageHeader, SegmentedControl, Skeleton, formatNumber } from '@brokoli/ui'
@@ -46,7 +46,8 @@ function Volume({ map }: { map: Heatmap }) {
   )
 }
 
-function DayCard({ cell, onClose }: { cell: HeatCell; onClose: () => void }) {
+/** One day in numbers. Its arrows reach every day without the small squares of the grid. */
+function DayCard({ cell, last, onSelect, onClose }: { cell: HeatCell; last: number; onSelect: (index: number) => void; onClose: () => void }) {
   const rate = finishedRate(cell.success, cell.failed)
   const segments = [
     { key: 'ok', value: cell.success, label: 'Succeeded' },
@@ -57,8 +58,13 @@ function DayCard({ cell, onClose }: { cell: HeatCell; onClose: () => void }) {
   return (
     <section className="ob-day" aria-live="polite">
       <header>
-        <div>
-          <span className="ob-eyebrow">Selected day (UTC)</span>
+        <div className="ob-day-pick">
+          <IconButton size="sm" label="Previous day" disabled={cell.index === 0} onClick={() => onSelect(cell.index - 1)}>
+            <ChevronLeft size={16} aria-hidden="true" />
+          </IconButton>
+          <IconButton size="sm" label="Next day" disabled={cell.index === last} onClick={() => onSelect(cell.index + 1)}>
+            <ChevronRight size={16} aria-hidden="true" />
+          </IconButton>
           <h2>{formatUtcDay(cell.time)}</h2>
         </div>
         <IconButton size="sm" label="Clear the selected day" onClick={onClose}>
@@ -125,6 +131,7 @@ export function CalendarPage() {
   const selected = selectedIndex !== null && selectedIndex >= 0 ? map.cells[selectedIndex] : null
   useThrottledActivity(() => void query.refetch(), 30_000)
   const { totals } = map
+  const select = (index: number) => setSelectedDate(map.cells[index].date)
   const rate = finishedRate(totals.success, totals.failed)
   const ready = query.isSuccess
 
@@ -176,10 +183,10 @@ export function CalendarPage() {
               map={map}
               label="Runs per day"
               selected={selectedIndex !== null && selectedIndex >= 0 ? selectedIndex : null}
-              onSelect={(i) => setSelectedDate(map.cells[i].date)}
+              onSelect={select}
             />
           </section>
-          {selected && <DayCard cell={selected} onClose={() => setSelectedDate(null)} />}
+          {selected && <DayCard cell={selected} last={map.cells.length - 1} onSelect={select} onClose={() => setSelectedDate(null)} />}
         </div>
       )}
     </Page>

@@ -64,6 +64,7 @@ export function HeatmapGrid({
               {m.label}
             </span>
           ))}
+          <span className="ob-heat-side" aria-hidden="true" />
           {['Mon', 'Wed', 'Fri'].map((d, i) => (
             <span key={d} className="ob-heat-weekday" aria-hidden="true" style={{ gridColumn: 1, gridRow: i * 2 + 3 }}>
               {d}
@@ -107,8 +108,9 @@ export function HeatmapGrid({
           <i key={l} className={`ob-heat-cell is-l${l}`} />
         ))}
         <span>More</span>
-        <i className="ob-heat-cell is-l2 has-failed" />
-        <span>At least one failed run</span>
+        <span className="ob-heat-failed">
+          <i className="ob-heat-cell is-l2 has-failed" /> At least one failed run
+        </span>
         <span className="ob-heat-utc">Days are UTC dates</span>
       </div>
     </div>
