@@ -9,6 +9,7 @@ import {
   ConfirmDialog,
   EmptyState,
   IconButton,
+  LoadError,
   LoadingTable,
   Page,
   PageHeader,
@@ -156,21 +157,7 @@ export function DriversPage() {
         {catalog.isPending ? (
           <LoadingTable label="Loading the driver catalog" rows={3} />
         ) : catalog.isError ? (
-          <Callout
-            tone="warning"
-            title="The driver catalog could not be reached"
-            action={
-              <Button
-                size="sm"
-                icon={<RefreshCw size={14} aria-hidden="true" />}
-                onClick={() => void catalog.refetch()}
-              >
-                Check again
-              </Button>
-            }
-          >
-            {errorMessage(catalog.error)}
-          </Callout>
+          <LoadError what="The driver catalog" error={catalog.error} onRetry={catalog.refetch} />
         ) : !catalog.data?.drivers.length ? (
           <div className="ws-empty">
             <NoDrivers catalog={catalog.data} />

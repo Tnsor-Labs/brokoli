@@ -132,12 +132,13 @@ const inSentence = (what: string) => (/^[A-Z][a-z]/.test(what) ? what[0].toLower
 /** The server answered that the reader may not see it: asking again changes nothing. */
 const refused = (error: unknown) => error instanceof Error && 'status' in error && error.status === 403
 
-/** What takes the place of something that could not be read: what it is, why, and a way to try again. */
-export function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry: () => unknown }) {
+/** What takes the place of something that could not be read: what it is, why, a way to try again and, as its children, what still works. */
+export function LoadError({ what, error, onRetry, children }: { what: string; error: unknown; onRetry: () => unknown; children?: ReactNode }) {
   if (refused(error))
     return (
       <Callout tone="warning" title={`You cannot view ${inSentence(what)}`}>
-        The server said: {errorMessage(error)}
+        <p>The server said: {errorMessage(error)}</p>
+        {children && <p>{children}</p>}
       </Callout>
     )
   return (
@@ -150,7 +151,8 @@ export function LoadError({ what, error, onRetry }: { what: string; error: unkno
         </Button>
       }
     >
-      {errorMessage(error)}
+      <p>{errorMessage(error)}</p>
+      {children && <p>{children}</p>}
     </Callout>
   )
 }

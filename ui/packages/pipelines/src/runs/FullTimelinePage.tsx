@@ -11,6 +11,7 @@ import {
   EMPTY,
   EmptyState,
   IconButton,
+  LoadError,
   Page,
   PageHeader,
   Skeleton,
@@ -163,17 +164,7 @@ export function FullTimelinePage({ pipelineId, runId }: { pipelineId: string; ru
     return (
       <Page wide>
         {crumbs}
-        <Callout
-          tone="danger"
-          title="This run could not be loaded"
-          action={
-            <Link className="bk-button bk-button-secondary bk-button-sm" to={paths.runs(pipelineId)}>
-              Back to runs
-            </Link>
-          }
-        >
-          {errorMessage(run.error)}
-        </Callout>
+        <LoadError what="This run" error={run.error} onRetry={run.refetch} />
       </Page>
     )
 

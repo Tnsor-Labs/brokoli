@@ -1,9 +1,9 @@
 import { useRef, useState, type ChangeEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, Package, PackagePlus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
+import { Download, Package, PackagePlus, Trash2, Undo2 } from 'lucide-react'
 import { ApiError, pluginApi, type Plugin } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { Badge, Button, Callout, ConfirmDialog, EmptyState, IconButton, LoadError, LoadingTable, Page, PageHeader, errorMessage, useToast } from '@brokoli/ui'
+import { Badge, Button, Callout, ConfirmDialog, EmptyState, IconButton, LoadError, LoadingTable, Page, PageHeader, useToast } from '@brokoli/ui'
 import '../workspace.css'
 
 const disabled = (e: unknown) => e instanceof ApiError && e.status === 503
@@ -171,9 +171,9 @@ export function PluginsPage() {
           {index.isPending ? (
             <LoadingTable label="Loading plugins" rows={3} />
           ) : index.isError ? (
-            <Callout tone="warning" title="The catalog could not be reached" action={<Button size="sm" icon={<RefreshCw size={14} aria-hidden="true" />} onClick={() => void index.refetch()}>Check again</Button>}>
-              {errorMessage(index.error)}. You can still install a package from a file.
-            </Callout>
+            <LoadError what="The catalog" error={index.error} onRetry={index.refetch}>
+              You can still install a package from a file.
+            </LoadError>
           ) : !index.data.plugins?.length ? (
             <p className="ws-muted">The catalog is reachable but lists no packages.</p>
           ) : (

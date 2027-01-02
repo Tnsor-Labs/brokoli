@@ -24,3 +24,18 @@ it('does not offer to try again what the reader may not see', () => {
   rerender(<LoadError what="SLA breaches" error={answered(403, 'No.')} onRetry={() => {}} />)
   expect(screen.getByText('You cannot view SLA breaches')).toBeTruthy()
 })
+
+it('says what still works', () => {
+  const { rerender } = render(
+    <LoadError what="The catalog" error={answered(500, 'No answer.')} onRetry={() => {}}>
+      You can still install from a file.
+    </LoadError>,
+  )
+  expect(screen.getByText('You can still install from a file.')).toBeTruthy()
+  rerender(
+    <LoadError what="The catalog" error={answered(403, 'No.')} onRetry={() => {}}>
+      You can still install from a file.
+    </LoadError>,
+  )
+  expect(screen.getByText('You can still install from a file.')).toBeTruthy()
+})

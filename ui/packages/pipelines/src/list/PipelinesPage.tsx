@@ -5,7 +5,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Copy, Download, FileUp, History, LayoutGrid, Pause, PencilLine, Play, Plus, Trash2, Workflow } from 'lucide-react'
 import { downloadText, pipelineApi, shortId, type PipelineSummary, type PipelineSummaryPage, type PipelineSummaryQuery } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { Badge, Button, Callout, EmptyState, Kbd, LoadingTable, Menu, Page, PageHeader, Pagination, RunBars, SearchInput, SegmentedControl, Select, StatusBadge, Switch, cx, errorMessage, formatDateTime, formatRelative, toDate, useSettled, useToast, type MenuItem } from '@brokoli/ui'
+import { Badge, Button, Callout, EmptyState, Kbd, LoadError, LoadingTable, Menu, Page, PageHeader, Pagination, RunBars, SearchInput, SegmentedControl, Select, StatusBadge, Switch, cx, errorMessage, formatDateTime, formatRelative, toDate, useSettled, useToast, type MenuItem } from '@brokoli/ui'
 import { ACTIVE, keys, paths } from '../keys'
 import { useNow, useRunActivity } from '../live'
 import { CreatePipelineModal } from './CreatePipelineModal'
@@ -265,17 +265,7 @@ export function PipelinesPage() {
       />
 
       {summary.isError && !summary.data && (
-        <Callout
-          tone="danger"
-          title="The pipeline inventory could not be loaded"
-          action={
-            <Button size="sm" onClick={() => void summary.refetch()} loading={summary.isFetching}>
-              Try again
-            </Button>
-          }
-        >
-          {errorMessage(summary.error)} Your pipelines have not been changed.
-        </Callout>
+        <LoadError what="The list of pipelines" error={summary.error} onRetry={summary.refetch} />
       )}
       {summary.isError && summary.data && (
         <Callout tone="warning" className="bk-list-stale">

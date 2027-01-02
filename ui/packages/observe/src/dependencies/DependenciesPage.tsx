@@ -5,7 +5,7 @@ import { MarkerType, ReactFlowProvider, useNodesState, useReactFlow, type Edge }
 import { GitBranch, Network, X } from 'lucide-react'
 import { observeApi, type DependencyGraph, type DependencyMode, type DependencyState } from '@brokoli/api'
 import { paths } from '@brokoli/pipelines'
-import { Badge, Button, Callout, EmptyState, IconButton, LoadError, LoadingCanvas, Page, PageHeader, Spinner, StatusBadge, Switch, cx, errorMessage, formatDateTime, formatRelative } from '@brokoli/ui'
+import { Badge, Button, Callout, EmptyState, IconButton, LoadError, LoadingCanvas, Page, PageHeader, Spinner, StatusBadge, Switch, cx, formatDateTime, formatRelative } from '@brokoli/ui'
 import { CARD_HEIGHT, CARD_WIDTH, FlowSurface, type CardNode } from '../graph/FlowSurface'
 import { layeredLayout, reachable } from '../graph/layout'
 
@@ -70,9 +70,7 @@ function Detail({ model, id, onSelect, onClose }: { model: Model; id: string; on
             <Spinner size="sm" /> Checking each upstream rule
           </p>
         ) : status.isError ? (
-          <Callout tone="danger" title="Could not check the rules" action={<Button size="sm" onClick={() => void status.refetch()}>Try again</Button>}>
-            {errorMessage(status.error)}
-          </Callout>
+          <LoadError what="The state of the rules" error={status.error} onRetry={status.refetch} />
         ) : !deps.length ? (
           <p className="ob-muted">This pipeline does not depend on any other pipeline.</p>
         ) : (
