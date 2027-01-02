@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.40.1] - 2027-01-02
+
 ### Fixed
 
 - **Runs that started together have different names.** The interface named a run by the beginning of its id, which is the time, so runs started within about a minute all had the same name. It uses the end of the id now, and so does the name of a downloaded log file. _hc12r_
@@ -27,6 +29,10 @@ reconstruct from git archaeology.
   quotes, such as `public."Orders"`, could be copied but not read from the change log. _hc12r_
 - **A copy whose source table or cursor column is gone fails at once.** An incremental copy, or one from a change log, tried it again for about half a
   minute, as if the database had been away for a moment. A full copy says what is wrong in the same plain words now. _hc12r_
+- **Editing an S3 connection no longer erases its settings.** The form sent new extra settings on every save, so a change of only the description removed
+  the stored bucket, region and keys. It also dropped an `endpoint` that was typed in the JSON. A connection that was edited in the interface and now
+  fails with `S3 extra config requires bucket` needs its extra settings entered once more. _hc12r_
+- **Flight SQL connections are no longer marked as unusable.** Database sources read through them with a native driver. _hc12r_
 - **Copy buttons work on a server without https.** Browsers offer the clipboard only over https and on localhost, so on a
   server reached over plain http every copy button failed, also those for a token that is shown only once. _hc12r_
 - **The details of a driver have their borders and muted text.** Their styles used color names that do not exist, which a

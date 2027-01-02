@@ -10,6 +10,7 @@ import { EMPTY_REF, SecretRefPicker } from '../secret-stores/SecretRefPicker'
 import { composeSecretRef, isSecretRef, parseSecretRef, secretRefProblem, setExtraReference, type SecretRefParts } from '../secret-stores/reference'
 import { useSecretStores } from '../secret-stores/useSecretStores'
 import { passwordFields } from './passwordSource'
+import { s3Extra, s3Problem } from './s3Settings'
 
 import { VendorIcon } from './VendorIcon'
 
@@ -42,17 +43,6 @@ function driverIdentityKey(identity?: Connection['driver_identity']) {
 }
 
 function draftFrom(c?: Connection, type = ''): Draft {
-  let s3Endpoint = ''
-  let s3UsePathStyle = false
-  if (c?.type === 's3' && c.extra) {
-    try {
-      const extra = JSON.parse(c.extra) as Record<string, unknown>
-      if (typeof extra.endpoint === 'string') s3Endpoint = extra.endpoint
-      if (extra.use_path_style === true) s3UsePathStyle = true
-    } catch {
-      // The server validates extra JSON; leave the structured fields empty if a legacy value cannot be parsed.
-    }
-  }
   return {
     conn_id: c?.conn_id ?? '',
     type: c?.type ?? type,
@@ -65,8 +55,8 @@ function draftFrom(c?: Connection, type = ''): Draft {
     password_source: isSecretRef(c?.password_ref) ? 'store' : 'stored',
     password_ref: parseSecretRef(c?.password_ref) ?? EMPTY_REF,
     extra: '',
-    s3_endpoint: s3Endpoint,
-    s3_use_path_style: s3UsePathStyle,
+    s3_endpoint: '',
+    s3_use_path_style: false,
     use_native_driver: c?.type === 'flightsql' || type === 'flightsql' || Boolean(c?.driver_identity),
     driver_identity: driverIdentityKey(c?.driver_identity),
     host_key: c?.host_key ?? '',
@@ -175,10 +165,14 @@ export function ConnectionForm({
         p.extra = 'Not valid JSON'
       }
     }
+    if (draft.type === 's3') {
+      const problem = s3Problem(draft.extra, { endpoint: draft.s3_endpoint, pathStyle: draft.s3_use_path_style }, Boolean(saved?.extra_ref))
+      if (problem) p.s3_endpoint = problem
+    }
     return p
     // shapeOf reads only the store and provider lists.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft, secretStores.stores, secretStores.providers, storedRefIsSecret])
+  }, [draft, secretStores.stores, secretStores.providers, storedRefIsSecret, saved?.extra_ref])
   const invalid = Object.keys(problems).length > 0
 
   const filteredTypes = useMemo(() => {
@@ -215,19 +209,8 @@ export function ConnectionForm({
     }
     Object.assign(body, passwordFields(draft.password_source, draft.password_ref, draft.password, saved?.password_ref, Boolean(passwordSecret)))
     if (draft.type === 's3' && !extraSecret) {
-      let extra: Record<string, unknown> = {}
-      if (draft.extra.trim()) {
-        try {
-          extra = JSON.parse(draft.extra) as Record<string, unknown>
-        } catch {
-          // The form is already invalid for malformed JSON.
-        }
-      }
-      if (draft.s3_endpoint.trim()) extra.endpoint = draft.s3_endpoint.trim()
-      else delete extra.endpoint
-      if (draft.s3_use_path_style) extra.use_path_style = true
-      else delete extra.use_path_style
-      body.extra = JSON.stringify(extra)
+      const extra = s3Extra(draft.extra, { endpoint: draft.s3_endpoint, pathStyle: draft.s3_use_path_style })
+      if (extra) body.extra = extra
     } else if (draft.extra.trim() && !extraSecret) body.extra = draft.extra.trim()
     // Echo stored refs: the server keeps an encrypted secret when its masked ref comes back, and an external ref stays authoritative.
     if (saved?.extra_ref) body.extra_ref = saved.extra_ref
@@ -563,7 +546,11 @@ export function ConnectionForm({
           )}
           {draft.type === 's3' && !extraSecret && (
             <>
-              <Field label="S3 endpoint" hint="Leave empty for AWS S3. Set this for MinIO or another S3-compatible service.">
+              <Field
+                label="S3 endpoint"
+                error={problems.s3_endpoint}
+                hint={`Leave empty for AWS S3. Set this for MinIO or another S3-compatible service.${editing ? ' The stored one is not shown.' : ''}`}
+              >
                 <Input mono value={draft.s3_endpoint} placeholder="https://objects.example.com" onChange={(e) => set({ s3_endpoint: e.target.value })} />
               </Field>
               <Checkbox
