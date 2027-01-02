@@ -368,11 +368,13 @@ const maxFullValidationRows = 1000
 // validate the same rows").
 const sampleValidationRate = 10
 
-// rowContract is the type that a port declares for the rows of a dataset. Nil
-// accepts every row: it is what a port has that declares none (ADR-032 section
-// 6's "absence is honest").
+// rowContract is what a port declares for its rows: the type of each row of a
+// dataset, or that there is one row, which is one value or one file. Nil accepts
+// every row: it is what a port has that declares none (ADR-032 section 6's
+// "absence is honest").
 type rowContract struct {
 	row       taskinterface.Type
+	one       taskinterface.ValueKind // a scalar or an artifact, for a port of one row
 	mode      taskinterface.ValidationMode
 	direction taskinterface.Direction
 	port      string
@@ -387,6 +389,9 @@ type rowContract struct {
 // ones wherever the dataset is: the first maxFullValidationRows and a sample of
 // the others.
 func newRowContract(port taskinterface.PortValue, count int64, direction taskinterface.Direction, name string, violation error) *rowContract {
+	if direction == taskinterface.DirectionInput && (port.Kind == taskinterface.ValueScalar || port.Kind == taskinterface.ValueArtifact) {
+		return &rowContract{one: port.Kind, direction: direction, port: name, violation: violation}
+	}
 	if port.Kind != taskinterface.ValueDataset || port.Row == nil {
 		return nil
 	}
@@ -407,6 +412,9 @@ func (c *rowContract) check(i int64, row common.DataRow) error {
 	if c == nil {
 		return nil
 	}
+	if c.one != "" {
+		return c.checkOnlyRow(i)
+	}
 	c.seen++
 	if i >= maxFullValidationRows && i%sampleValidationRate != 0 {
 		return nil
@@ -424,6 +432,21 @@ func (c *rowContract) check(i int64, row common.DataRow) error {
 	// read what section 10 requires a report to carry (mode, checked row
 	// count, contract path).
 	return fmt.Errorf("%w: %w", c.violation, failure)
+}
+
+// checkOnlyRow refuses a second value or file. A step that runs once per item
+// gives one for each item, and a task that takes one would use the first and
+// leave out the others without a word.
+func (c *rowContract) checkOnlyRow(i int64) error {
+	if i == 0 {
+		return nil
+	}
+	what := "value"
+	if c.one == taskinterface.ValueArtifact {
+		what = "file"
+	}
+	return fmt.Errorf("%w: %s %q takes one %s and got several: a step that runs once per item gives one for each item",
+		c.violation, c.direction, c.port, what)
 }
 
 // coverage says which rows were checked, or nothing if all of them were. The log

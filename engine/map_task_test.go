@@ -91,6 +91,76 @@ func TestMappedTaskRunsTheBundleOncePerItemLocally(t *testing.T) {
 	}
 }
 
+// A task that runs once per item gives one value or one file for each, and a
+// task that takes one used the first and left out the others without a word.
+func TestATaskThatTakesOneValueRefusesOneForEachItem(t *testing.T) {
+	skipIfNoPython3(t)
+	scalar := map[string]any{"kind": "scalar", "type": map[string]any{"kind": "int64"}}
+	file := map[string]any{"kind": "artifact"}
+	const readsOne = "def run(input):\n    rows = input.to_pylist() if hasattr(input, 'to_pylist') else input\n    return [{'saw': str(list(rows[0].values())[0])}]\n"
+	for name, tc := range map[string]struct {
+		value  map[string]any // what one item gives, and what the next task takes
+		source string
+		one    string
+	}{
+		"a value": {scalar, "def run(input):\n    return int(list(input)[0]['n'])\n", "value"},
+		"a file":  {file, "def run(input):\n    return list(input)[0]['n'].encode()\n", "file"},
+	} {
+		for _, items := range []string{"a,1\n", "a,1\nb,2\n"} {
+			for _, where := range []string{"here", "here as a table", "on a worker"} {
+				t.Run(fmt.Sprintf("%s/%d/%s", name, strings.Count(items, "\n"), where), func(t *testing.T) {
+					switch {
+					case where == "here as a table":
+						needPyarrow(t)
+					case where == "on a worker" && tc.one == "file":
+						t.Skip("this worker stores no files")
+					}
+					e := newTaskEngine(t)
+					if where == "on a worker" {
+						e.useWorker()
+					}
+					csv := writeCSV(t, t.TempDir(), "items.csv", "id,n\n"+items)
+					p := mappedTaskPipeline(t, "one-from-many", taskOrg, csv, e.bundle(t, tc.source), map[string]any{"over": "items", "key": "id"})
+					p.Nodes[1].Interface["outputs"] = map[string]any{"result": map[string]any{"value": tc.value}}
+					last := models.Node{ID: "last", Type: models.NodeTypeTask, Name: "Last", Interface: mappedTaskInterface(), Config: map[string]any{
+						"task_bundle": map[string]any{"digest": e.bundle(t, readsOne), "format": taskbundlev2.Format},
+					}}
+					last.Interface["inputs"] = map[string]any{"input": map[string]any{"value": tc.value}}
+					if where == "here as a table" {
+						last.Config["input_as"] = inputAsTable
+					}
+					p.Nodes = append(p.Nodes, last)
+					p.Edges = append(p.Edges, models.Edge{From: "task", To: "last"})
+					if ve := ValidatePipeline(p); ve.HasErrors() {
+						t.Fatalf("refused: %v", ve.Error())
+					}
+					if err := e.s.CreatePipeline(p); err != nil {
+						t.Fatal(err)
+					}
+					run, err := e.eng.RunPipeline(p.ID)
+					if items == "a,1\n" {
+						if err != nil {
+							t.Fatalf("one item: %v", err)
+						}
+						ds, err := e.eng.ArtifactStore.ReadArtifact(run.ID, "last", "")
+						if err != nil {
+							t.Fatal(err)
+						}
+						if saw := ds.Rows[0]["saw"]; tc.one == "value" && saw != "1" {
+							t.Errorf("one item: the task saw %v, want 1", saw)
+						}
+						return
+					}
+					want := fmt.Sprintf(`input "input" takes one %s and got several`, tc.one)
+					if err == nil || !strings.Contains(err.Error(), want) {
+						t.Errorf("err = %v, want %s", err, want)
+					}
+				})
+			}
+		}
+	}
+}
+
 // One item's failure is that item's, under the node's policy: skip leaves
 // it out of the output and records it failed.
 func TestMappedTaskSkipsAFailingItem(t *testing.T) {

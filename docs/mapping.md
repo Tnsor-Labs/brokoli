@@ -133,6 +133,15 @@ A task that declares no input port is refused when the pipeline is saved.
 Each item reaches the task only as its input, so such a task would run the
 same way for every item.
 
+The next task gets the results of all items. When it needs all of them, let the
+mapped task return a `dataset`, or a `collection` of files. A mapped task that
+returns one value (`scalar`) or one file (`artifact`) gives one for each item,
+and the next task's input takes only one, so the run fails when there are more:
+
+```
+task input violates its declared contract: input "input" takes one value and got several: a step that runs once per item gives one for each item
+```
+
 ### Tasks that return files
 
 A mapped task may declare an artifact output, or a collection of artifacts.
