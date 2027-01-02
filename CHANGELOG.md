@@ -15,6 +15,9 @@ reconstruct from git archaeology.
 
 - **The Drivers page of a server without a catalog says what to do.** It said that no catalog is configured and, below, that the catalog has no
   package for the platform. _hc12r_
+- **A task that takes one value or one file refuses several.** A step that runs once per item gives one for each item. The task after it used the
+  first and left out the others, and the run succeeded. The run fails now and names the input. Let the step that runs once per
+  item return rows, or a collection of files, when the next one needs all of them. _hc12r_
 - **A filter on a large id keeps that id only.** Whole numbers from 2^53 on were compared as doubles, which are the same for neighbouring numbers, so a
   native filter for `1234567890123456789` also kept the rows next to it. The number in the filter was changed in the same way when the pipeline was
   saved; such a pipeline has to be saved once more with the right number. _hc12r_
