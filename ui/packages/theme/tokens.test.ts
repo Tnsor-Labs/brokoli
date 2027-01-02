@@ -39,6 +39,7 @@ const light = { ...dark, ...parseBlock(css, ":root[data-theme='light']") }
 
 const backgrounds = [
   '--bk-color-canvas',
+  '--bk-color-canvas-subtle',
   '--bk-color-surface',
   '--bk-color-surface-raised',
   '--bk-color-surface-overlay',
@@ -69,7 +70,10 @@ describe.each([
   it.each(foregrounds)('%s reaches 4.5:1 on every background', (fg) => {
     for (const bg of backgrounds) {
       const ratio = contrast(tokens[fg], tokens[bg])
-      expect(ratio, `${fg} ${tokens[fg]} on ${bg} ${tokens[bg]} = ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(4.5)
+      expect(
+        ratio,
+        `${fg} ${tokens[fg]} on ${bg} ${tokens[bg]} = ${ratio.toFixed(2)}`,
+      ).toBeGreaterThanOrEqual(4.5)
     }
   })
 

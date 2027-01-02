@@ -104,7 +104,7 @@ export function RunActivityButton({ collapsed }: { collapsed: boolean }) {
   const running = useLiveRuns()
   const [open, setOpen] = useState(false)
   const busy = (running ?? 0) > 0
-  const text = running === null ? 'Run activity' : busy ? `${running} running` : 'No runs in flight'
+  const text = running === null ? 'Run activity' : busy ? `${running} running` : 'Idle, no runs in flight'
   return (
     <>
       <button type="button" className={cx('sh-status-button', busy && 'is-busy')} onClick={() => setOpen(true)} title={`${text}. Show recent runs`} aria-label={`${text}. Show recent runs`}>

@@ -67,12 +67,12 @@ export function NodeCard({ data, selected }: NodeProps<FlowNode>) {
         <small>{disabled ? `${entry.label}: disabled here` : does}</small>
       </span>
       {meta && (
-        <span className={cx('ps-node-status', meta.pulse && 'is-live')} title={meta.label} aria-label={meta.label}>
+        <span className={cx('ps-node-status', meta.pulse && 'is-live')} role="img" title={meta.label} aria-label={meta.label}>
           <i />
         </span>
       )}
       {issue && !todo && (
-        <span className="ps-node-issue" aria-label={wrong.join('. ')}>
+        <span className="ps-node-issue" role="img" aria-label={wrong.join('. ')}>
           <AlertTriangle size={12} aria-hidden="true" />
         </span>
       )}
@@ -137,7 +137,7 @@ export function GroupContainer({ data, selected }: NodeProps<FlowNode>) {
           <small>maps each item · collect {collect}</small>
         </span>
         {meta && (
-          <span className={cx('ps-node-status', meta.pulse && 'is-live')} title={meta.label} aria-label={meta.label}>
+          <span className={cx('ps-node-status', meta.pulse && 'is-live')} role="img" title={meta.label} aria-label={meta.label}>
             <i />
           </span>
         )}

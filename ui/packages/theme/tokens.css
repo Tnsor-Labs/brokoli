@@ -9,15 +9,15 @@
  *
  * Legibility rule: every token whose name contains "text", and every status
  * color, measures at least 4.5:1 (WCAG AA for body text) against canvas,
- * surface, raised AND overlay in its theme. The Svelte UI and the first
+ * the frame (canvas-subtle), surface, raised AND overlay in its theme. The Svelte UI and the first
  * React scaffold used greys between 2.4:1 and 3.9:1 at 7-9px, which is why
  * they were hard to read. If you add a text color, measure it against all
- * four backgrounds first; do not eyeball it.
+ * of them first; do not eyeball it.
  *
- * Worst case across the four backgrounds (tokens.test.ts enforces the floor):
+ * Worst case across these backgrounds (tokens.test.ts enforces the floor):
  *
  *   dark  text 14.50  secondary 9.45  muted 5.94  subtle 5.35
- *   light text 17.50  secondary 10.03  muted 6.58  subtle 5.65
+ *   light text 17.07  secondary 9.78  muted 6.42  subtle 5.51
  *
  * Minimum type size is 12px. 11px (--bk-text-2xs) is for counts in a badge and
  * the edition next to the name. Labels above a group are 12px in the text's own
@@ -160,7 +160,7 @@
  * Light theme. Same roles, retuned values: what you work on is white, and the
  * frame around it (canvas-subtle) has a faint cool tint. Cards stand on the
  * white by their border. Every status color is darkened until it clears 4.5:1
- * on all four backgrounds.
+ * on all of them.
  */
 :root[data-theme='light'] {
   --bk-color-avatar-broccoli: #e3f6ea;

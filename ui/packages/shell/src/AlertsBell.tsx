@@ -403,7 +403,8 @@ export function AlertsBell({
   useThrottledActivity(() => void query.refetch(), 30_000)
   const needsYou = messages.data?.needsYou ?? 0
   const count = inboxCount(query.data?.unread ?? 0, needsYou)
-  const label = count ? `Inbox, ${count} need you` : 'Inbox'
+  const shown = count > 99 ? '99+' : count
+  const label = count ? `Inbox ${shown} need you` : 'Inbox'
   return (
     <>
       <button
@@ -414,8 +415,8 @@ export function AlertsBell({
         aria-label={label}
       >
         <Bell size={15} aria-hidden="true" />
-        {!collapsed && <span>Inbox</span>}
-        {count > 0 && <span className="sh-count is-danger">{count > 99 ? '99+' : count}</span>}
+        {!collapsed && <span>Inbox</span>}{' '}
+        {count > 0 && <span className="sh-count is-danger">{shown}</span>}
       </button>
       {open && (
         <InboxDrawer
