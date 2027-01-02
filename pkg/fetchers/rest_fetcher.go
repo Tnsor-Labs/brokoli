@@ -543,7 +543,7 @@ func extractDatasetRecords(responseBody []byte, options map[string]any) ([]map[s
 // of upcoming pages can be dispatched together. "cursor", "next_link", and
 // "link_header" each derive the next request from the current response
 // (a cursor token, a next-page URL) and stay strictly sequential regardless
-// of max_concurrency — see runSourceAPI in engine/node_handlers.go, which
+// of max_concurrency — see the engine's runSourceAPI, which
 // warns when max_concurrency is set on one of those strategies. Within a
 // batch, pages are appended in request order (not completion order), and a
 // stop signal (end_flag/total_pages/empty page/max_records) found anywhere
@@ -555,8 +555,8 @@ func extractDatasetRecords(responseBody []byte, options map[string]any) ([]map[s
 // checkpoint_every from the SDK's execution() policy persists progress
 // periodically via onCheckpoint (see checkpointFunc below) and resume/
 // resumeRecords let a later call pick back up from a prior checkpoint
-// instead of re-fetching from page one — see runSourceAPI in
-// engine/node_handlers.go and engine/pagination_checkpoint_store.go for the
+// instead of re-fetching from page one — see the
+// engine's runSourceAPI and PaginationCheckpointStore for the
 // durable side of this (issue #41 M2). checkpoint_every unset, or
 // onCheckpoint nil, disables all of this — pages are fetched exactly as
 // before with zero extra overhead.

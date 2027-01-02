@@ -177,7 +177,7 @@ var columnLineageByType = map[models.NodeType]ColumnLineageFunc{
 	// runs its checks and returns the same dataset; condition evaluates
 	// a predicate and passes the input through on the branch it takes;
 	// the sinks write what they are given. Verified in the handlers, not
-	// assumed: engine/node_handlers.go runQualityCheck returns `input`,
+	// assumed: runQualityCheck returns `input`,
 	// runCondition returns `input`.
 	models.NodeTypeQualityCheck: passThroughColumns("quality_check validates and returns its input unchanged"),
 	models.NodeTypeContractGate: passThroughColumns("contract_gate validates and preserves the input columns"),

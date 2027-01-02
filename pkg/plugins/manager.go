@@ -251,7 +251,7 @@ func (m *Manager) Remove(name string) error {
 
 // ─── extensions.NodeExecutor implementation ───────────────────────
 //
-// The engine's node resolver (engine/runner.go:runNodeLogic) iterates
+// The engine's node resolver (runNodeLogic) iterates
 // registered NodeExecutors before falling through to built-in types.
 // A plugin manager satisfying this interface lets plugin-registered
 // node types flow through the exact same path as the enterprise K8s

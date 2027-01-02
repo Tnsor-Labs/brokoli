@@ -25,7 +25,7 @@ import (
 // the batch holds more than one row per key. It is NOT a bad-row failure: a
 // managed sync must fail the run on it, not fall through to the row-by-row
 // reject path (the message happens to contain "key", which otherwise reads as a
-// row-data error). node_handlers checks errors.Is for it before that fall-through.
+// row-data error). runSinkDB checks errors.Is for it before that fall-through.
 var errDedupPolicyFail = errors.New("the sync's duplicate-key policy is \"fail\"")
 
 func duplicateKeysError(rows int64, table string) error {

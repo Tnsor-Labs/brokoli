@@ -49,7 +49,7 @@
 // union node's single-input case becomes a documented no-op pass-through
 // ("identity union") exactly when validation has established it's fed by a
 // single dynamic-expansion node (see validateEdgeSemantics's union case and
-// runUnion in engine/node_handlers.go) — a legitimate scenario this issue
+// runUnion) — a legitimate scenario this issue
 // introduces, not a validation gap. Option (b) (not compiling a node at
 // all) was checked against the SDK trace above and ruled out: `.collect()`
 // always compiles a real `union` node, even for a single-ref collection.
