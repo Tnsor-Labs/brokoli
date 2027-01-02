@@ -205,10 +205,13 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
             </Stat>
           </div>
           <div className="ob-dash-grid">
-            <Panel title="Recent runs" subtitle="The newest 50 runs, grouped by pipeline" action={<Link to="/pipelines">All pipelines</Link>}>
-              {s ? <RecentRuns stats={s} now={now} /> : stats.isPending ? <LoadingLines label="Loading recent runs" /> : <p className="ob-empty-line">Unavailable.</p>}
-            </Panel>
-            <div className="ob-rail">
+            <div className="ob-column">
+              <Panel title="Recent runs" subtitle="The newest 50 runs, grouped by pipeline" action={<Link to="/pipelines">All pipelines</Link>}>
+                {s ? <RecentRuns stats={s} now={now} /> : stats.isPending ? <LoadingLines label="Loading recent runs" /> : <p className="ob-empty-line">Unavailable.</p>}
+              </Panel>
+              <DeadLetters now={now} />
+            </div>
+            <div className="ob-column">
               <Panel title="Next scheduled">
                 {schedule.isError ? (
                   <LoadError what="The schedule" error={schedule.error} onRetry={schedule.refetch} />
@@ -241,7 +244,6 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
                   </ul>
                 </Panel>
               )}
-              <DeadLetters now={now} />
             </div>
           </div>
           {banner}

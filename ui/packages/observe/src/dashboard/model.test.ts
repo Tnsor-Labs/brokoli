@@ -54,6 +54,15 @@ describe('groupDeadLetters', () => {
     created_at,
     resolved: false,
   })
+  it('shows more of the error than it groups by', () => {
+    const same = 'x'.repeat(95)
+    const groups = groupDeadLetters([
+      entry('1', `${same} run 1`, '2026-09-01T00:00:00Z'),
+      entry('2', `${same} run 2`, '2026-09-02T00:00:00Z'),
+    ])
+    expect(groups).toHaveLength(1)
+    expect(groups[0].error).toBe(`${same} run 1`)
+  })
   it('groups by pipeline, node and first error line, newest group first', () => {
     const groups = groupDeadLetters([
       entry('1', 'timeout\nat line 1', '2026-09-01T00:00:00Z'),

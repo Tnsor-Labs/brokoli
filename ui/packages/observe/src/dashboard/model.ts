@@ -51,8 +51,8 @@ export type DeadLetterGroup = {
 export function groupDeadLetters(entries: DeadLetter[]): DeadLetterGroup[] {
   const groups = new Map<string, DeadLetterGroup>()
   for (const e of entries) {
-    const error = firstLine(e.error, 90)
-    const key = `${e.pipeline_id}|${e.node_name}|${error}`
+    // Errors that differ only at their end, in an id or a time, are one group.
+    const key = `${e.pipeline_id}|${e.node_name}|${firstLine(e.error, 90)}`
     const group = groups.get(key)
     if (group) {
       group.ids.push(e.id)
@@ -63,7 +63,7 @@ export function groupDeadLetters(entries: DeadLetter[]): DeadLetterGroup[] {
         pipelineId: e.pipeline_id,
         pipelineName: e.pipeline_name || e.pipeline_id,
         nodeName: e.node_name,
-        error,
+        error: firstLine(e.error, 300),
         fullError: e.error,
         ids: [e.id],
         newest: e.created_at,

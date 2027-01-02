@@ -52,7 +52,7 @@ export function DeadLetters({ now }: { now: number }) {
       ) : !groups.length ? (
         <p className="ob-empty-line">No unresolved dead letters.</p>
       ) : (
-        <ul className="ob-rows">
+        <ul className="ob-rows ob-dlq-list">
           {groups.map((g) => (
             <li key={g.key} className="ob-rows-row ob-dlq">
               <div>

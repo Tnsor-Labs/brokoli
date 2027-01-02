@@ -255,12 +255,14 @@
   align-items: start;
   gap: 16px;
 }
-.ob-rail {
+.ob-column {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-.ob-rail .ob-panel-body {
+/* Long lists scroll in their panel, so the page keeps its shape. */
+.ob-column:last-child .ob-panel-body,
+.ob-dlq-list {
   max-height: 300px;
   overflow-y: auto;
 }
