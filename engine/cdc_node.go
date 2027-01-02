@@ -28,8 +28,12 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	if len(keyColumns) == 0 {
 		return nil, fmt.Errorf("migrate: CDC needs key_columns to apply changes by key")
 	}
-	ws, ok := r.store.(nodeWatermarkStore)
-	if !ok || r.run == nil {
+	destDialect := getStr(node.Config, "dialect")
+	if destDialect == "" {
+		destDialect = dialectForURI(destURI)
+	}
+	mark := r.copyMark(ctx, node, destURI, destDialect)
+	if mark == nil {
 		return nil, fmt.Errorf("migrate: CDC needs a run with a watermark store to keep its log position")
 	}
 	pipelineID := r.run.PipelineID
@@ -37,12 +41,7 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	if sourceTable == "" {
 		return nil, fmt.Errorf("migrate: CDC needs source_table to know what to capture")
 	}
-	destDialect := getStr(node.Config, "dialect")
-	if destDialect == "" {
-		destDialect = dialectForURI(destURI)
-	}
-
-	last, has, err := ws.GetNodeWatermark(pipelineID, node.ID)
+	last, anew, err := mark.read()
 	if err != nil {
 		return nil, fmt.Errorf("migrate: read CDC position: %w", err)
 	}
@@ -50,14 +49,16 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	if err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	if has {
+	if anew == "" {
 		// The stored position means nothing without the slot that kept the
 		// log from it, so the table is copied again.
-		if has, err = source.slotExists(ctx); err != nil {
+		there, err := source.slotExists(ctx)
+		if err != nil {
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
-		if !has {
+		if !there {
 			r.log(node.ID, models.LogLevelWarning, "cdc: the source no longer has replication slot %q, so the changes since the last run are lost; copying the table again. Rows deleted at the source since then stay in %s", source.slotName, destTable)
+			anew = "the source no longer has its replication slot"
 		}
 	}
 
@@ -65,7 +66,7 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	// no change during the snapshot is missed, snapshot the table in full, then
 	// record the position. Draining from it next run replays the snapshot's
 	// window too, which the idempotent upsert absorbs.
-	if !has {
+	if anew != "" {
 		startPos, created, err := source.EnsureSetup(ctx, []string{sourceTable})
 		if err != nil {
 			return nil, humanizeOr(err, dbErrorHints{Role: "source", Table: sourceTable},
@@ -76,13 +77,13 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 				return nil, fmt.Errorf("migrate: read current log position: %w", err)
 			}
 		}
-		r.log(node.ID, models.LogLevelInfo, "cdc: first run, taking a full snapshot and starting capture at %s", startPos)
+		r.log(node.ID, models.LogLevelInfo, "cdc: %s, so the table is copied in full and its changes are captured from %s", anew, startPos)
 
 		res, err := r.runMigrateSingle(ctx, cdcSnapshotNode(node), attempt)
 		if err != nil {
 			return nil, err
 		}
-		if serr := ws.SetNodeWatermark(pipelineID, node.ID, startPos); serr != nil {
+		if serr := mark.advance(startPos); serr != nil {
 			return nil, fmt.Errorf("migrate: record CDC start position: %w", serr)
 		}
 		return res, nil
@@ -119,7 +120,7 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 		}
 	}
 	if newPos != last {
-		if serr := ws.SetNodeWatermark(pipelineID, node.ID, newPos); serr != nil {
+		if serr := mark.advance(newPos); serr != nil {
 			return nil, fmt.Errorf("migrate: advance CDC position: %w", serr)
 		}
 	}

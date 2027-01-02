@@ -11,14 +11,6 @@ import (
 	"github.com/Tnsor-Labs/brokoli/models"
 )
 
-// nodeWatermarkStore is the slice of the store the incremental migrate path
-// needs. A store that does not implement it (an API-only worker's store)
-// makes incremental degrade to a full read, logged, rather than fail.
-type nodeWatermarkStore interface {
-	GetNodeWatermark(pipelineID, nodeID string) (string, bool, error)
-	SetNodeWatermark(pipelineID, nodeID, value string) error
-}
-
 // cursorIdentifier is a conservative column name -- letters, digits and
 // underscores -- so it cannot inject SQL into the predicate built around the
 // source query.
@@ -33,18 +25,15 @@ var numericWatermark = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 // (called by the caller only after a successful write). When the store
 // cannot keep a watermark, it returns the base query and a nil save, logging
 // that the run reads in full.
-func (r *Runner) prepareIncrementalMigrate(ctx context.Context, node models.Node, sourceURI, baseQuery, cursorCol string) (string, func(), error) {
+func (r *Runner) prepareIncrementalMigrate(ctx context.Context, node models.Node, mark *copyMark, sourceURI, baseQuery, cursorCol string) (string, func(), error) {
 	if !cursorIdentifier.MatchString(cursorCol) {
 		return "", nil, fmt.Errorf("cursor_column %q is not a simple column name", cursorCol)
 	}
-	ws, ok := r.store.(nodeWatermarkStore)
-	if !ok || r.run == nil {
+	if mark == nil {
 		r.log(node.ID, models.LogLevelWarning, "incremental: this runner cannot keep a high-water mark; reading the source in full")
 		return baseQuery, nil, nil
 	}
-	pipelineID := r.run.PipelineID
-
-	last, has, err := ws.GetNodeWatermark(pipelineID, node.ID)
+	last, anew, err := mark.read()
 	if err != nil {
 		return "", nil, fmt.Errorf("read watermark: %w", err)
 	}
@@ -82,7 +71,7 @@ func (r *Runner) prepareIncrementalMigrate(ctx context.Context, node models.Node
 	}
 
 	filtered := baseQuery
-	if has && last != "" {
+	if anew == "" {
 		// ">=" with upsert: re-reading the boundary rows is idempotent and
 		// avoids missing a row written at exactly the last mark. A numeric
 		// mark is injected unquoted -- quoting it as text compares wrong
@@ -95,14 +84,14 @@ func (r *Runner) prepareIncrementalMigrate(ctx context.Context, node models.Node
 		filtered = fmt.Sprintf("SELECT * FROM (%s) AS brk_inc WHERE brk_inc.%s >= %s", baseQuery, cursorCol, literal)
 		r.log(node.ID, models.LogLevelInfo, "incremental: reading rows with %s >= the last high-water mark", cursorCol)
 	} else {
-		r.log(node.ID, models.LogLevelInfo, "incremental: first run, reading the source in full and recording a high-water mark")
+		r.log(node.ID, models.LogLevelInfo, "incremental: %s, so the source is read in full and its high-water mark recorded", anew)
 	}
 
 	save := func() {
 		if newHW == "" {
 			return // source empty / all-null cursor: keep the previous mark
 		}
-		if serr := ws.SetNodeWatermark(pipelineID, node.ID, newHW); serr != nil {
+		if serr := mark.advance(newHW); serr != nil {
 			r.log(node.ID, models.LogLevelWarning, "incremental: could not store the new high-water mark: %v", serr)
 			return
 		}
