@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -101,12 +102,22 @@ func isMissingTableError(err error) bool {
 		strings.Contains(msg, "invalid object name") // SQL Server
 }
 
+// plainDBError is a database error in plain words. What the database said is
+// its cause, which tells whether another attempt can help.
+type plainDBError struct {
+	text  string
+	cause error
+}
+
+func (e *plainDBError) Error() string { return e.text }
+func (e *plainDBError) Unwrap() error { return e.cause }
+
 // humanizeOr wraps a database error with a plain message when one is
 // recognized, or with the given fallback prefix (keeping the raw error)
 // otherwise.
 func humanizeOr(err error, h dbErrorHints, fallbackPrefix string) error {
 	if friendly := humanizeDBError(err, h); friendly != "" {
-		return fmt.Errorf("%s", friendly)
+		return &plainDBError{text: friendly, cause: err}
 	}
 	return fmt.Errorf("%s: %w", fallbackPrefix, err)
 }
@@ -159,6 +170,10 @@ func isRowDataError(err error) bool {
 func isNonRetryableDBError(err error) bool {
 	if err == nil {
 		return false
+	}
+	var plain *plainDBError
+	if errors.As(err, &plain) {
+		return isNonRetryableDBError(plain.cause)
 	}
 	msg := strings.ToLower(err.Error())
 	for _, s := range deterministicDBErrorMarkers {

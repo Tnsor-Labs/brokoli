@@ -129,13 +129,10 @@ func (s *pgCDCSource) ensurePublication(ctx context.Context, tables []string) er
 
 // publishes reports whether the publication exists and covers table.
 func (s *pgCDCSource) publishes(ctx context.Context, table string) (bool, error) {
-	schema, name, qualified := strings.Cut(table, ".")
-	if !qualified {
-		schema, name = "", table
-	}
+	schema, name := pgTableName(table)
 	q := fmt.Sprintf("SELECT 1 FROM pg_publication_tables WHERE pubname = '%s' AND tablename = '%s'",
 		sqlEscapeLiteral(s.pubName), sqlEscapeLiteral(name))
-	if qualified {
+	if schema != "" {
 		q += fmt.Sprintf(" AND schemaname = '%s'", sqlEscapeLiteral(schema))
 	}
 	ds, err := QueryDatabaseContext(ctx, s.sourceURI, q)
@@ -495,11 +492,28 @@ func pgQuoteIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""
 // qualifiedTableSQL renders a possibly schema-qualified table name for DDL,
 // quoting each part. "public.orders" -> "public"."orders"; "orders" -> "orders".
 func qualifiedTableSQL(t string) string {
-	parts := strings.SplitN(t, ".", 2)
-	for i := range parts {
-		parts[i] = pgQuoteIdent(parts[i])
+	schema, name := pgTableName(t)
+	if schema == "" {
+		return pgQuoteIdent(name)
 	}
-	return strings.Join(parts, ".")
+	return pgQuoteIdent(schema) + "." + pgQuoteIdent(name)
+}
+
+// pgTableName splits a table into its schema, "" without one, and its name.
+// A part may have its quotes already, as it does in the query that reads it.
+func pgTableName(t string) (schema, name string) {
+	schema, name, qualified := strings.Cut(t, ".")
+	if !qualified {
+		schema, name = "", t
+	}
+	return pgUnquote(schema), pgUnquote(name)
+}
+
+func pgUnquote(s string) string {
+	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' {
+		return s
+	}
+	return strings.ReplaceAll(s[1:len(s)-1], `""`, `"`)
 }
 
 // sqlEscapeLiteral escapes a single-quoted SQL string literal's contents.
