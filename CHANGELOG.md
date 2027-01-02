@@ -23,6 +23,8 @@ reconstruct from git archaeology.
   kept the source's log meanwhile. The column is added to the destination now, or left out, or stops the run, as `drift_policy` says. _hc12r_
 - **A copy from a change log that reads its table again sees what was deleted.** It went on from the end of the log, so rows deleted since its last
   run stayed in the destination. It goes on from where its replication slot kept the log. _hc12r_
+- **A copy reads PostgreSQL names that have capitals.** A cursor column such as `updatedAt` was looked up as `updatedat`, and a table written with its
+  quotes, such as `public."Orders"`, could be copied but not read from the change log. _hc12r_
 - **Servers that start together on an empty PostgreSQL database all start.** Some could exit once with `duplicate key value violates unique constraint
   "pg_type_typname_nsp_index"`, because one of the sets of tables was created without waiting for its turn. _hc12r_
 - **A task can return several files that have a media type.** Each run of a task whose output is a collection of files failed when the files declared

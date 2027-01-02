@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,12 +39,14 @@ func (r *Runner) prepareIncrementalMigrate(ctx context.Context, node models.Node
 		return "", nil, fmt.Errorf("read watermark: %w", err)
 	}
 
+	cursorSQL := cursorInQuery(ctx, sourceURI, baseQuery, cursorCol)
+
 	// Data check: rows whose cursor is NULL are never read by an incremental
 	// run (they sort outside every "cursor >= mark" window), so they are
 	// silently lost. When the sync asks us to, count them and either stop the
 	// run or warn before any rows move. Off by default (empty policy).
 	if policy := strings.ToLower(strings.TrimSpace(getStr(node.Config, "cursor_null_policy"))); policy == "stop" || policy == "warn" {
-		nulls, err := r.nullCursorCount(ctx, sourceURI, baseQuery, cursorCol)
+		nulls, err := r.nullCursorCount(ctx, sourceURI, baseQuery, cursorSQL)
 		if err != nil {
 			return "", nil, humanizeOr(err, dbErrorHints{
 				Role: "source", Table: getStr(node.Config, "source_table"), CursorCol: cursorCol,
@@ -61,7 +64,7 @@ func (r *Runner) prepareIncrementalMigrate(ctx context.Context, node models.Node
 
 	// The new high-water mark is the source's current maximum cursor value,
 	// read before the copy and stored only after the write succeeds.
-	newHW, err := r.maxCursorValue(ctx, sourceURI, baseQuery, cursorCol)
+	newHW, err := r.maxCursorValue(ctx, sourceURI, baseQuery, cursorSQL)
 	if err != nil {
 		return "", nil, humanizeOr(err, dbErrorHints{
 			Role:      "source",
@@ -81,7 +84,7 @@ func (r *Runner) prepareIncrementalMigrate(ctx context.Context, node models.Node
 		if numericWatermark.MatchString(last) {
 			literal = last
 		}
-		filtered = fmt.Sprintf("SELECT * FROM (%s) AS brk_inc WHERE brk_inc.%s >= %s", baseQuery, cursorCol, literal)
+		filtered = fmt.Sprintf("SELECT * FROM (%s) AS brk_inc WHERE brk_inc.%s >= %s", baseQuery, cursorSQL, literal)
 		r.log(node.ID, models.LogLevelInfo, "incremental: reading rows with %s >= the last high-water mark", cursorCol)
 	} else {
 		r.log(node.ID, models.LogLevelInfo, "incremental: %s, so the source is read in full and its high-water mark recorded", anew)
@@ -100,11 +103,25 @@ func (r *Runner) prepareIncrementalMigrate(ctx context.Context, node models.Node
 	return filtered, save, nil
 }
 
+// cursorInQuery is the cursor column as SQL names it. PostgreSQL reads a name
+// without quotes in lower case, so a column that has capitals needs them. A
+// name that only differs from its column in case keeps working without.
+func cursorInQuery(ctx context.Context, sourceURI, baseQuery, cursorCol string) string {
+	if d := dialectForURI(sourceURI); cursorCol == strings.ToLower(cursorCol) || d != "postgres" && d != "redshift" {
+		return cursorCol
+	}
+	ds, err := QueryDatabaseContext(ctx, sourceURI, fmt.Sprintf("SELECT * FROM (%s) AS brk_src WHERE 1 = 0", baseQuery))
+	if err != nil || !slices.Contains(ds.Columns, cursorCol) {
+		return cursorCol // the query that follows says what is wrong
+	}
+	return pgQuoteIdent(cursorCol)
+}
+
 // nullCursorCount counts rows of the base source query whose cursor column is
-// NULL: rows an incremental run would silently skip. The cursor column is
-// validated as a simple identifier by the caller before this runs.
-func (r *Runner) nullCursorCount(ctx context.Context, sourceURI, baseQuery, cursorCol string) (int64, error) {
-	q := fmt.Sprintf("SELECT COUNT(*) AS brk_nulls FROM (%s) AS brk_src WHERE brk_src.%s IS NULL", baseQuery, cursorCol)
+// NULL: rows an incremental run would silently skip. cursorSQL comes from
+// cursorInQuery.
+func (r *Runner) nullCursorCount(ctx context.Context, sourceURI, baseQuery, cursorSQL string) (int64, error) {
+	q := fmt.Sprintf("SELECT COUNT(*) AS brk_nulls FROM (%s) AS brk_src WHERE brk_src.%s IS NULL", baseQuery, cursorSQL)
 	ds, err := QueryDatabaseContext(ctx, sourceURI, q)
 	if err != nil {
 		return 0, err
@@ -115,11 +132,11 @@ func (r *Runner) nullCursorCount(ctx context.Context, sourceURI, baseQuery, curs
 	return asInt64(ds.Rows[0][ds.Columns[0]]), nil
 }
 
-// maxCursorValue reads MAX(cursorCol) over the base source query as a string.
+// maxCursorValue reads the highest cursorSQL over the base source query as a string.
 // An empty string means the source has no rows (or an all-null cursor), in
 // which case the mark is left unchanged.
-func (r *Runner) maxCursorValue(ctx context.Context, sourceURI, baseQuery, cursorCol string) (string, error) {
-	q := fmt.Sprintf("SELECT MAX(brk_src.%s) AS brk_max FROM (%s) AS brk_src", cursorCol, baseQuery)
+func (r *Runner) maxCursorValue(ctx context.Context, sourceURI, baseQuery, cursorSQL string) (string, error) {
+	q := fmt.Sprintf("SELECT MAX(brk_src.%s) AS brk_max FROM (%s) AS brk_src", cursorSQL, baseQuery)
 	ds, err := QueryDatabaseContext(ctx, sourceURI, q)
 	if err != nil {
 		return "", err
