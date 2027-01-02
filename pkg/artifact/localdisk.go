@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,12 +28,13 @@ const LocalDiskScheme = "local"
 // type tries to hide.
 type LocalDiskStore struct {
 	baseDir string
+	rename  func(from, to string) error // a test refuses it
 }
 
 // NewLocalDiskStore creates a store rooted at baseDir. Directories are
 // created on write, not here.
 func NewLocalDiskStore(baseDir string) *LocalDiskStore {
-	return &LocalDiskStore{baseDir: baseDir}
+	return &LocalDiskStore{baseDir: baseDir, rename: rename}
 }
 
 // namespaceDir maps a namespace to a directory without letting the caller's
@@ -103,7 +105,7 @@ func (s *LocalDiskStore) Put(ctx context.Context, namespace string, r io.Reader,
 	// Rename publishes the blob atomically, so a reader never observes a
 	// partial file. Identical content in the same namespace lands on the
 	// same name, which makes a repeat write a no-op rather than a duplicate.
-	if err := os.Rename(tmpName, final); err != nil {
+	if err := s.publish(tmpName, final, "sha256:"+digest); err != nil {
 		return nil, fmt.Errorf("artifact: finalize blob: %w", err)
 	}
 
@@ -185,6 +187,40 @@ func (s *LocalDiskStore) Open(ctx context.Context, ref *ArtifactRef) (io.ReadClo
 		return nil, fmt.Errorf("artifact: rewind blob: %w", err)
 	}
 	return f, nil
+}
+
+// publish gives the file tmp its final name. When that is refused, another
+// writer of the same content may have been first, and then there is nothing
+// left to do. Its file cannot be opened for a moment after it got its name on
+// Windows, so this looks a few times. A file there with other content is
+// damaged, and replaced.
+func (s *LocalDiskStore) publish(tmp, final, checksum string) error {
+	refused := s.rename(tmp, final)
+	if refused == nil {
+		return nil
+	}
+	for wait := time.Millisecond; wait < time.Second; wait *= 2 {
+		err := verifyFile(final, checksum)
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, os.ErrNotExist):
+			return refused
+		case errors.Is(err, ErrChecksumMismatch):
+			return os.Rename(tmp, final)
+		}
+		time.Sleep(wait)
+	}
+	return refused
+}
+
+func verifyFile(path, checksum string) error {
+	f, err := os.Open(path) // #nosec G304 -- blobPath: baseDir joined with two hex digests.
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return verifyChecksum(f, checksum)
 }
 
 func verifyChecksum(f *os.File, want string) error {
