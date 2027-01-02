@@ -1,7 +1,6 @@
-import { useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Blocks, Bot, CircleHelp, House, KeyRound, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Settings, Waypoints, Workflow, type LucideIcon } from 'lucide-react'
-import { SectionTabs, ShellOverlays, SidebarSearch, SidebarStatus, itemActive, type Section, type ShellPage } from '@brokoli/shell'
+import { SectionTabs, ShellOverlays, SidebarSearch, SidebarStatus, itemActive, type Section, type ShellPage, useFolded } from '@brokoli/shell'
 import { SidebarAccount } from '@brokoli/auth'
 import { AppShell, Brand, BrandIcon, IconButton, Menu, NavSection, cx, type BrandIconName } from '@brokoli/ui'
 import { useFollowRuns, useNeedsYou } from './home/needsYou'
@@ -67,16 +66,6 @@ const PAGES: ShellPage[] = [
   { to: '/api', label: 'API and CLI reference', group: 'Help', key: 'a' },
 ]
 
-const SIDEBAR_KEY = 'brokoli-sidebar'
-
-function readCollapsed() {
-  try {
-    return Boolean((JSON.parse(localStorage.getItem(SIDEBAR_KEY) ?? '{}') as { collapsed?: boolean }).collapsed)
-  } catch {
-    return false
-  }
-}
-
 function NavItem({ item, collapsed, pathname, count }: { item: Item; collapsed: boolean; pathname: string; count: number }) {
   const active = itemActive(item.match, pathname)
   return (
@@ -121,22 +110,12 @@ function HelpMenu({ collapsed }: { collapsed: boolean }) {
 }
 
 export function Shell() {
-  const [stored, setCollapsed] = useState(readCollapsed)
   const { pathname } = useLocation()
   useFollowRuns()
   const needs = useNeedsYou()
   // The editor needs the width for its canvas; the sidebar folds to a rail there without changing the saved preference.
   const inEditor = /\/edit$/.test(pathname)
-  const collapsed = stored || inEditor
-  const toggle = () => {
-    const next = !stored
-    setCollapsed(next)
-    try {
-      localStorage.setItem(SIDEBAR_KEY, JSON.stringify({ collapsed: next }))
-    } catch {
-      /* Collapse state is a convenience; losing it is harmless. */
-    }
-  }
+  const { folded: collapsed, canToggle, toggle } = useFolded(inEditor)
   const count = needs.ready ? needs.total : 0
   return (
     <AppShell
@@ -145,9 +124,11 @@ export function Shell() {
         <>
           <div className="cm-sidebar-head">
             <Brand edition={collapsed ? undefined : 'Community'} compact={collapsed} />
-            <IconButton size="sm" label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggle} className="cm-collapse">
-              {collapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
-            </IconButton>
+            {canToggle && (
+              <IconButton size="sm" label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggle} className="cm-collapse">
+                {collapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
+              </IconButton>
+            )}
           </div>
           <div className="cm-sidebar-nav">
             <SidebarSearch collapsed={collapsed} />
