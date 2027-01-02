@@ -15,7 +15,7 @@ import {
 } from '@brokoli/ui'
 import { CodeEditorModal, type CodeLanguage } from './CodeEditorModal'
 import { TemplatePreview } from './TemplatePreview'
-import type { DatasetSchema } from '../document'
+import type { DatasetSchema } from '../schema'
 
 export type FormCtx = {
   node: PipelineNode

@@ -7,7 +7,6 @@ import {
   buildSavePayload,
   connectionProblem,
   irVersionFor,
-  isConditionSupported,
   newNodeId,
   nextFreePosition,
   nodeWarnings,
@@ -16,10 +15,9 @@ import {
   patchConfig,
   portChoices,
   sanitizeTags,
-  joinOutputSchema,
-  outputSchemaForNode,
-  transformOutputSchema,
 } from './document'
+import { isConditionSupported } from './expression'
+import { joinOutputSchema, outputSchemaForNode, transformOutputSchema } from './schema'
 
 const node = (id: string, type: string, extra: Partial<PipelineNode> = {}): PipelineNode => ({
   id,

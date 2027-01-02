@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { DatasetSchema } from './document'
+import type { DatasetSchema } from './schema'
 import { expressionType, unknownNames } from './expression'
 
 const schema: DatasetSchema = {

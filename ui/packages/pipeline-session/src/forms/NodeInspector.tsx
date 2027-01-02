@@ -5,7 +5,6 @@ import { Button, Callout, Field, IconButton, Input, Kbd, Tabs, Textarea, cx } fr
 import { FAMILY_COLOR, catalogEntry, portsFor } from '../catalog'
 import { patchConfig } from '../document'
 import { NumberField, Section, SelectField, type FormCtx } from './fields'
-import { OWNS_TIMEOUT, TYPE_FORMS } from './typeForms'
 import type { Issue } from '../editor/useChecks'
 import './forms.css'
 
@@ -54,7 +53,7 @@ export function NodeInspector({
     }),
     [node, readonly, onChange],
   )
-  const Form = TYPE_FORMS[node.type]
+  const { Form } = entry
 
   return (
     <div className={cx('ps-inspector', view !== 'settings' && 'is-data')} style={{ ['--family' as string]: FAMILY_COLOR[entry.family] }}>
@@ -113,7 +112,7 @@ export function NodeInspector({
                 { value: 'fixed', label: 'Fixed' },
               ]}
             />
-            {!OWNS_TIMEOUT.has(node.type) && <NumberField ctx={ctx} name="timeout" label="Attempt timeout (seconds)" defaultValue="30 minutes" min={1} />}
+            {!entry.ownsTimeout && <NumberField ctx={ctx} name="timeout" label="Attempt timeout (seconds)" defaultValue="30 minutes" min={1} />}
           </Section>
         </fieldset>
       </div>

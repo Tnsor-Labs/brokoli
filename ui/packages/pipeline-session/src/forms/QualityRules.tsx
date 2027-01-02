@@ -1,7 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { Button, Field, IconButton, Input, Select } from '@brokoli/ui'
 import { str, type FormCtx } from './fields'
-import type { DatasetSchema } from '../document'
+import type { DatasetSchema } from '../schema'
 
 type Check = { column?: string; rule: string; params?: Record<string, unknown>; on_failure?: string }
 

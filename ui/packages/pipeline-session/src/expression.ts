@@ -1,4 +1,4 @@
-import type { DatasetSchema, DatasetSchemaColumn } from './document'
+import type { DatasetSchema, DatasetSchemaColumn } from './schema'
 
 /*
  * What the editor can say about an add_column expression before it runs. The
@@ -75,4 +75,17 @@ export function expressionType(
     if (only) return only.type
   }
   return { kind: 'float64' }
+}
+
+/** Condition grammar, copied from models/pipeline.go supportedConditionExpressions. */
+const CONDITION_PATTERNS = [
+  /^row_count\s*(==|!=|>=|<=|>|<)\s*\d+$/,
+  /^column_exists\(\s*"[^"]+"\s*\)$/,
+  /^null_pct\(\s*"[^"]+"\s*\)\s*(==|!=|>=|<=|>|<)\s*(?:\d+(?:\.\d*)?|\.\d+)$/,
+  /^(min|max)\(\s*"[^"]+"\s*\)\s*(==|!=|>=|<=|>|<)\s*(?:\d+(?:\.\d*)?|\.\d+)$/,
+]
+
+export function isConditionSupported(expression: string) {
+  const e = expression.trim()
+  return e === 'always_true' || e === 'always_false' || CONDITION_PATTERNS.some((p) => p.test(e))
 }

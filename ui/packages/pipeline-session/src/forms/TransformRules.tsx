@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
 import { Button, Checkbox, Field, IconButton, Input, Select } from '@brokoli/ui'
 import { MapEditor, split, str, type FormCtx } from './fields'
-import type { DatasetSchema, DatasetSchemaColumn } from '../document'
+import type { DatasetSchema, DatasetSchemaColumn } from '../schema'
 import { expressionType, unknownNames } from '../expression'
 
 type Rule = Record<string, unknown> & { type: string }
