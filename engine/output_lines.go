@@ -15,6 +15,9 @@ import (
 // full pipe would never finish -- but no longer logged.
 const maxOutputLineBytes = 16 << 10
 
+// lineCut is at the end of a line that was longer than that.
+const lineCut = " ... [line truncated]"
+
 // maxOutputLogLines is a variable so tests can lower it.
 var maxOutputLogLines = 10000
 
@@ -96,7 +99,7 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 func (w *lineWriter) line() {
 	text := strings.TrimRight(string(w.buf), "\r")
 	if w.truncated {
-		text += " ... [line truncated]"
+		text += lineCut
 	}
 	w.buf, w.truncated = w.buf[:0], false
 	if w.tail > 0 && text != "" {

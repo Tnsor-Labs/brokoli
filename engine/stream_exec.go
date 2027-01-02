@@ -535,13 +535,12 @@ func (r *Runner) runCodeStreamed(ctx context.Context, node models.Node, inputRef
 		r.log(node.ID, models.LogLevelInfo, "Staged %d row(s) to the script by reference (never materialized in the engine)", inputRef.RowCount)
 	}
 
-	res, err := executeCodeNodeStreamed(ctx, script, bundle, input, configForScript, runParams, r.parameters, timeoutSec,
+	budget := &logBudget{remaining: maxOutputLogLines}
+	defer r.logDroppedLines(node.ID, budget)
+	res, err := executeCodeNodeStreamed(r.withScriptLog(ctx, node.ID, language, budget), script, bundle, input, configForScript, runParams, r.parameters, timeoutSec,
 		func(percent int, message string) {
 			r.log(node.ID, models.LogLevelInfo, "progress %d%%: %s", percent, message)
 		})
-	if res != nil {
-		r.logStderr(node.ID, language, res.stderr)
-	}
 	if err != nil {
 		return nodeExecutionResult{}, err
 	}

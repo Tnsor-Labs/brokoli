@@ -485,7 +485,10 @@ func (r *Runner) runCode(ctx context.Context, node models.Node, input *common.Da
 	r.log(node.ID, models.LogLevelInfo, "code exec: language=%s wrapper v%d, %s",
 		language, codeWrapperVersion(language), codeexec.Resolve(configForScript))
 
-	result, stderr, err := func() (*common.DataSet, string, error) {
+	budget := &logBudget{remaining: maxOutputLogLines}
+	defer r.logDroppedLines(node.ID, budget)
+	ctx = r.withScriptLog(ctx, node.ID, language, budget)
+	result, _, err := func() (*common.DataSet, string, error) {
 		if bundle != nil {
 			return ExecuteTaskBundleNodeProgress(ctx, *bundle, input, configForScript, runParams, r.parameters, timeoutSec,
 				func(percent int, message string) {
@@ -497,7 +500,6 @@ func (r *Runner) runCode(ctx context.Context, node models.Node, input *common.Da
 				r.log(node.ID, models.LogLevelInfo, "progress %d%%: %s", percent, message)
 			})
 	}()
-	r.logStderr(node.ID, language, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -534,15 +536,6 @@ func truncateList(items []string, max int) string {
 		result.WriteString(item)
 	}
 	return result.String()
-}
-
-// logStderr logs each line of what a script printed.
-func (r *Runner) logStderr(nodeID, source, stderr string) {
-	for line := range strings.SplitSeq(stderr, "\n") {
-		if line != "" {
-			r.log(nodeID, models.LogLevelWarning, "%s: %s", source, line)
-		}
-	}
 }
 
 // configTimeout is the node's own time limit in seconds, or fallback.
@@ -672,8 +665,9 @@ func (r *Runner) runPartitionTransform(ctx context.Context, node models.Node, in
 		runParams = r.varCtx.Params
 	}
 
-	result, fnName, stderr, err := ExecutePartitionTransform(ctx, node.Config, input, runParams, r.parameters, kind)
-	r.logStderr(node.ID, "python", stderr)
+	budget := &logBudget{remaining: maxOutputLogLines}
+	defer r.logDroppedLines(node.ID, budget)
+	result, fnName, _, err := ExecutePartitionTransform(r.withScriptLog(ctx, node.ID, "python", budget), node.Config, input, runParams, r.parameters, kind)
 	if err != nil {
 		return nil, err
 	}

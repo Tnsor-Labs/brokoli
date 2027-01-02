@@ -27,7 +27,7 @@ import (
 //
 // What a script prints is lost. ExecuteInstanceWorkOrderLogging keeps it.
 func ExecuteInstanceWorkOrderResolving(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (*common.DataSet, error) {
-	return executeInstanceWorkOrder(ctx, wo, cr, func(string) {})
+	return executeInstanceWorkOrder(ctx, wo, cr)
 }
 
 // ExecuteInstanceWorkOrderLogging is ExecuteInstanceWorkOrderResolving on a
@@ -39,7 +39,9 @@ func ExecuteInstanceWorkOrderLogging(ctx context.Context, s store.Store, runID, 
 	}
 	r := logRunner(s, runID, wo)
 	defer r.flushLogs()
-	return executeInstanceWorkOrder(ctx, wo, cr, func(printed string) { r.logStderr(nodeID, wo.LogAs, printed) })
+	budget := &logBudget{remaining: maxOutputLogLines}
+	defer r.logDroppedLines(nodeID, budget)
+	return executeInstanceWorkOrder(r.withScriptLog(ctx, nodeID, wo.LogAs, budget), wo, cr)
 }
 
 // logRunner is a runner that only writes to the log of the run that wo is
@@ -48,7 +50,7 @@ func logRunner(s store.Store, runID string, wo *extensions.InstanceWorkOrder) *R
 	return &Runner{store: s, orgID: wo.OrgID, run: &models.Run{ID: runID}, redactions: orderSecrets(wo)}
 }
 
-func executeInstanceWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver, logPrinted func(string)) (_ *common.DataSet, err error) {
+func executeInstanceWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, cr *ConnectionResolver) (_ *common.DataSet, err error) {
 	if wo == nil {
 		return nil, fmt.Errorf("execute instance work order: nil work order")
 	}
@@ -59,7 +61,7 @@ func executeInstanceWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOr
 	ctx = workOrderTenant(ctx, wo)
 	switch wo.NodeType {
 	case string(models.NodeTypeCode):
-		return executeCodeWorkOrder(ctx, wo, logPrinted)
+		return executeCodeWorkOrder(ctx, wo)
 	case string(models.NodeTypeMigrate):
 		return executeMigrateWorkOrder(ctx, wo, cr)
 	case string(models.NodeTypeSourceAPI):
@@ -156,7 +158,7 @@ func resolveMigrateWorkOrderURI(cr *ConnectionResolver, scope secrets.Scope, con
 	return uri, nil
 }
 
-func executeCodeWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder, logPrinted func(string)) (*common.DataSet, error) {
+func executeCodeWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder) (*common.DataSet, error) {
 	itemDS := &common.DataSet{Columns: wo.ItemColumns}
 	if wo.ItemRow != nil {
 		itemDS.Rows = []common.DataRow{common.DataRow(wo.ItemRow)}
@@ -166,8 +168,7 @@ func executeCodeWorkOrder(ctx context.Context, wo *extensions.InstanceWorkOrder,
 	} else if isBundle {
 		return nil, fmt.Errorf("execute code instance work order: task_bundle code nodes (%s) are not dispatched to remote instance workers in this version — the remote-instance path runs bare-script code nodes only", digest)
 	}
-	result, printed, err := ExecuteCodeNodeContext(ctx, wo.Script, itemDS, wo.Config, wo.RunParams, wo.TypedParams, wo.TimeoutSeconds)
-	logPrinted(printed)
+	result, _, err := ExecuteCodeNodeContext(ctx, wo.Script, itemDS, wo.Config, wo.RunParams, wo.TypedParams, wo.TimeoutSeconds)
 	return result, err
 }
 
