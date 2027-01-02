@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { passwordFields } from './passwordSource'
-import { sameSettings } from '../secret-stores/SecretStoresPage'
+import { sameSettings } from '../secret-stores/StoreForm'
 
 const ref = { store: 'vault-prod', path: 'warehouse', version: '', field: 'password' }
 const empty = { store: '', path: '', version: '', field: '' }
