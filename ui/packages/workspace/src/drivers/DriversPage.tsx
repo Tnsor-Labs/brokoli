@@ -2,10 +2,31 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import ReactMarkdown from 'react-markdown'
 import { Check, Copy, Cpu, ExternalLink, Plane, RefreshCw, Trash2 } from 'lucide-react'
-import { driverApi, type DriverCatalogEntry } from '@brokoli/api'
+import { driverApi, type DriverCatalog, type DriverCatalogEntry } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { Badge, Button, Callout, ConfirmDialog, EmptyState, IconButton, Modal, Page, PageHeader, Skeleton, copyText, errorMessage, useToast } from '@brokoli/ui'
 import '../workspace.css'
+
+const SET_A_CATALOG = (
+  <>
+    To install drivers here, an operator sets <code>BROKOLI_DRIVER_INDEX</code> to the URL of a catalog. There is no default: the
+    catalog decides which native code an install loads, and it is not signed yet.
+  </>
+)
+
+/** Why the list is empty, and what somebody can do about it. */
+function NoDrivers({ catalog }: { catalog: DriverCatalog }) {
+  const [title, text] = catalog.managed
+    ? ['No drivers provided', 'Your platform provides no native drivers. Connections use the standard drivers.']
+    : catalog.configured
+      ? ['No driver for this server', `The catalog has none for ${catalog.platform.os}/${catalog.platform.arch}. Connections use the standard drivers.`]
+      : ['No drivers installed', <>Connections use the standard drivers. {SET_A_CATALOG}</>]
+  return (
+    <EmptyState icon={<Cpu size={20} aria-hidden="true" />} title={title}>
+      {text}
+    </EmptyState>
+  )
+}
 
 export function DriversPage() {
   const session = useSession()
@@ -65,7 +86,7 @@ export function DriversPage() {
 
       <section className="ws-section">
         <header className="ws-section-head">
-			<h2>{managed ? 'Available drivers' : 'Curated catalog'}</h2>
+			<h2>{managed ? 'Available drivers' : catalog.data && !catalog.data.configured ? 'Installed drivers' : 'Curated catalog'}</h2>
 			{catalog.data && !managed && <span className="ws-muted">{catalog.data.platform.os}/{catalog.data.platform.arch}</span>}
 			{!managed && <Button size="sm" variant="ghost" loading={catalog.isFetching} icon={<RefreshCw size={14} aria-hidden="true" />} onClick={() => void catalog.refetch()}>Refresh</Button>}
         </header>
@@ -74,9 +95,9 @@ export function DriversPage() {
             This build of Brokoli was compiled without native driver support. Drivers installed here can still be pinned by connections, but those connections only run on a worker built with native driver support.
           </Callout>
         )}
-        {catalog.data && !managed && !catalog.data.configured && (
+        {catalog.data && !managed && !catalog.data.configured && catalog.data.drivers.length > 0 && (
           <Callout tone="info" title="No driver catalog configured">
-            Drivers installed on this server are listed below. To install from a curated catalog, an operator sets <code>BROKOLI_DRIVER_INDEX</code> to its URL. There is no default: the catalog decides which native code an install loads, and it is not signed yet.
+            {SET_A_CATALOG}
           </Callout>
         )}
         {catalog.isPending ? (
@@ -89,15 +110,7 @@ export function DriversPage() {
           </Callout>
         ) : !catalog.data?.drivers.length ? (
           <div className="ws-empty">
-            {managed ? (
-              <EmptyState icon={<Cpu size={20} aria-hidden="true" />} title="No drivers provided">
-                Your platform provides no native drivers. Connections use the standard drivers.
-              </EmptyState>
-            ) : (
-              <EmptyState icon={<Cpu size={20} aria-hidden="true" />} title="No compatible drivers in the catalog">
-                This catalog has no package for this server&apos;s platform.
-              </EmptyState>
-            )}
+            <NoDrivers catalog={catalog.data} />
           </div>
         ) : (
           <div className="bk-table-wrap">
