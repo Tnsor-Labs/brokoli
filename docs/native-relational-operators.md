@@ -13,6 +13,11 @@ predicate operators are `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `and`, `or`,
 Native filtering preserves input columns and treats a null comparison as
 false. `is_null` is the explicit null predicate.
 
+Two numbers compare by their exact value, also whole numbers from 2^53
+(9,007,199,254,740,992) on, which a double cannot tell apart. A filter on a
+64-bit id keeps that id and not its neighbours. A number and a text compare by
+their text. Arithmetic (`add`, `subtract`, `multiply`, `divide`) uses doubles.
+
 ## Code Output Schemas
 
 Code nodes may declare `output_schema` using the
@@ -27,3 +32,8 @@ A native filter may be compiled into a same-database source-to-sink segment
 when its predicate is proven equivalent to SQL for the source column types.
 Unsupported predicate shapes remain on the interpreted path rather than
 changing results.
+
+A comparison of a whole-number column with a whole number, and `eq` on a text
+column, are sent so that PostgreSQL and MySQL can use an index on that column.
+The same holds for the `filter_rows` rule of a transform, with `id = 50`,
+`id > 1000` and `country = MZ`.

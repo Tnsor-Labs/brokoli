@@ -27,13 +27,13 @@ type TransformRule struct {
 	Aggregations      []AggField        `json:"aggregations,omitempty"` // alias for agg_fields (template compat)
 	Projections       []ProjectionField `json:"projections,omitempty"`
 	ExpressionVersion int               `json:"expression_version,omitempty"`
-	Predicate         map[string]any    `json:"predicate,omitempty"`
+	Predicate         common.Settings   `json:"predicate,omitempty"`
 }
 
 // ProjectionField is a named output expression in a native project rule.
 type ProjectionField struct {
-	Name string         `json:"name"`
-	Expr map[string]any `json:"expr"`
+	Name string          `json:"name"`
+	Expr common.Settings `json:"expr"`
 }
 
 // AggField defines an aggregation operation on a column.

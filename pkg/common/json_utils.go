@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,6 +103,73 @@ func DecodeJSONValue(data []byte) (any, error) {
 		return nil, fmt.Errorf("invalid JSON: unexpected content after the top-level value")
 	}
 	return NormalizeJSONNumbers(v), nil
+}
+
+// Settings reads a JSON object that somebody wrote, such as the config of a step.
+// Its numbers are float64s, as json.Unmarshal makes them, but for a whole number
+// from 2^53 on that only an int64 or a uint64 holds exactly: an id in a filter
+// has to stay that id.
+type Settings map[string]any
+
+func (s *Settings) UnmarshalJSON(data []byte) error {
+	if !HasLongNumber(data) {
+		return json.Unmarshal(data, (*map[string]any)(s))
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode((*map[string]any)(s)); err != nil {
+		return err
+	}
+	for k, v := range *s {
+		v, err := settingsNumbers(v)
+		if err != nil {
+			return err
+		}
+		(*s)[k] = v
+	}
+	return nil
+}
+
+// HasLongNumber reports whether data has sixteen digits in a row, as every whole
+// number from 2^53 on has when it is written out.
+func HasLongNumber(data []byte) bool {
+	digits := 0
+	for _, c := range data {
+		if c < '0' || c > '9' {
+			digits = 0
+		} else if digits++; digits == 16 {
+			return true
+		}
+	}
+	return false
+}
+
+func settingsNumbers(v any) (any, error) {
+	var err error
+	switch v := v.(type) {
+	case json.Number:
+		f, err := v.Float64()
+		if err != nil {
+			return nil, fmt.Errorf("number %s is out of range", v)
+		}
+		if math.Abs(f) < 1<<53 {
+			return f, nil
+		}
+		return NormalizeJSONNumbers(v), nil
+	case map[string]any:
+		for k, inner := range v {
+			if v[k], err = settingsNumbers(inner); err != nil {
+				return nil, err
+			}
+		}
+	case []any:
+		for i, inner := range v {
+			if v[i], err = settingsNumbers(inner); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return v, nil
 }
 
 // NormalizeJSONNumbers replaces json.Number values with int64, uint64 for a

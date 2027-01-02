@@ -2,9 +2,11 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
+	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/dbdialect"
 )
 
@@ -46,39 +48,34 @@ func compileNativePredicateToSQL(expr map[string]any, cols map[string]sqlColumnR
 		}
 		return col.Ident + " IS NULL", true
 	case "eq", "neq", "lt", "lte", "gt", "gte":
-		left, right, ok := nativeBinaryOperands(expr)
-		if !ok {
+		left, lok := expr["left"].(map[string]any)
+		right, rok := expr["right"].(map[string]any)
+		if !lok || !rok {
 			return "", false
 		}
-		colExpr, literalExpr, colFirst, ok := nativeColumnLiteral(left, right, cols)
+		ref, ok := nativeColumnRef(left, cols)
 		if !ok {
+			// A literal can come first: 5 < x is x > 5.
+			left, right, op = right, left, mirrored(op)
+			if ref, ok = nativeColumnRef(left, cols); !ok {
+				return "", false
+			}
+		}
+		if right["op"] != "literal" {
 			return "", false
 		}
-		if !colFirst {
-			colExpr, literalExpr = literalExpr, colExpr
-		}
-		ref, ok := nativeColumnRef(colExpr, cols)
-		if !ok {
-			return "", false
-		}
-		value, ok := nativeLiteral(literalExpr)
-		if !ok {
-			return "", false
-		}
-		literalSQL, ok := nativeLiteralSQL(value, d)
-		if !ok {
-			return "", false
-		}
-		return nativeComparisonSQL(op, ref, value, literalSQL, d)
+		return nativeComparisonSQL(op, ref, right["value"], d)
 	default:
 		return "", false
 	}
 }
 
-func nativeBinaryOperands(expr map[string]any) (map[string]any, map[string]any, bool) {
-	left, lok := expr["left"].(map[string]any)
-	right, rok := expr["right"].(map[string]any)
-	return left, right, lok && rok
+// mirrored is the operator that says the same with its sides swapped.
+func mirrored(op string) string {
+	if swapped, ok := map[string]string{"lt": "gt", "lte": "gte", "gt": "lt", "gte": "lte"}[op]; ok {
+		return swapped
+	}
+	return op
 }
 
 func nativeColumnRef(expr map[string]any, cols map[string]sqlColumnRef) (sqlColumnRef, bool) {
@@ -97,26 +94,20 @@ func nativeColumnRef(expr map[string]any, cols map[string]sqlColumnRef) (sqlColu
 	return ref, ok && ref.Kind != kindUnclassified
 }
 
-func nativeColumnLiteral(left, right map[string]any, cols map[string]sqlColumnRef) (map[string]any, map[string]any, bool, bool) {
-	if _, ok := nativeColumnRef(left, cols); ok {
-		return left, right, true, true
-	}
-	if _, ok := nativeColumnRef(right, cols); ok {
-		return right, left, false, true
-	}
-	return nil, nil, false, false
-}
-
-func nativeComparisonSQL(op string, ref sqlColumnRef, value any, literalSQL string, d dbdialect.Dialect) (string, bool) {
+func nativeComparisonSQL(op string, ref sqlColumnRef, value any, d dbdialect.Dialect) (string, bool) {
 	operator := map[string]string{"eq": "=", "neq": "<>", "lt": "<", "lte": "<=", "gt": ">", "gte": ">="}[op]
-	if operator == "" {
-		return "", false
-	}
 	if ref.Kind.numeric() {
-		if _, ok := expressionFloat(value); !ok {
+		f, ok := common.Float64(value)
+		if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
 			return "", false
 		}
-		return fmt.Sprintf("%s %s %s", d.CastToFloat(ref.Ident), operator, literalSQL), true
+		if n, ok := wholeNumber(value, f); ok && ref.Kind == kindInteger {
+			return fmt.Sprintf("%s %s %d", ref.Ident, operator, n), true
+		}
+		if math.Abs(f) >= maxExactInt {
+			return "", false // the engine tells numbers apart that are one double
+		}
+		return fmt.Sprintf("%s %s %s", d.CastToFloat(ref.Ident), operator, strconv.FormatFloat(f, 'g', -1, 64)), true
 	}
 	if ref.Kind == kindText {
 		text, ok := value.(string)
@@ -126,30 +117,22 @@ func nativeComparisonSQL(op string, ref sqlColumnRef, value any, literalSQL stri
 		if _, numeric := parseGoFloat(text); numeric {
 			return "", false
 		}
-		return fmt.Sprintf("%s %s %s", d.ByteOrderedText(ref.Ident), operator, literalSQL), true
-	}
-	return "", false
-}
-
-func nativeLiteral(expr map[string]any) (any, bool) {
-	if expr["op"] != "literal" {
-		return nil, false
-	}
-	return expr["value"], true
-}
-
-func nativeLiteralSQL(value any, d dbdialect.Dialect) (string, bool) {
-	if f, ok := expressionFloat(value); ok {
-		return strconv.FormatFloat(f, 'g', -1, 64), true
-	}
-	if b, ok := value.(bool); ok {
-		if b {
-			return "TRUE", true
+		if op == "eq" {
+			return textIsSQL(ref.Ident, text, d), true
 		}
-		return "FALSE", true
-	}
-	if s, ok := value.(string); ok {
-		return d.QuoteLiteral(s), true
+		return fmt.Sprintf("%s %s %s", d.ByteOrderedText(ref.Ident), operator, d.QuoteLiteral(text)), true
 	}
 	return "", false
+}
+
+// wholeNumber is the int64 that v is, which is f as a float64.
+func wholeNumber(v any, f float64) (int64, bool) {
+	if math.Abs(f) < maxExactInt {
+		return int64(f), f == math.Trunc(f)
+	}
+	exact := exactNumber(v)
+	if !exact.IsInt() || !exact.Num().IsInt64() {
+		return 0, false
+	}
+	return exact.Num().Int64(), true
 }
