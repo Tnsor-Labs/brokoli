@@ -122,7 +122,7 @@ func TestEveryClickHouseIntegerIsAdded(t *testing.T) {
 func TestEveryRuleReadsAnUnsignedNumber(t *testing.T) {
 	const big = uint64(1<<64 - 1)
 	for name, read := range map[string]func(any) (float64, bool){
-		"condition and aggregate": toFloat, "filter": expressionFloat,
+		"condition and aggregate": toFloat, "filter": common.Float64,
 		"profile": func(v any) (float64, bool) { f, err := toFloat64(v); return f, err == nil },
 	} {
 		for _, v := range []uint64{5, big} {

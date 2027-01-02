@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -34,9 +35,8 @@ type sqlColumnRef struct {
 //     to numeric would be more accurate and would therefore disagree.
 //   - Text comparison uses the C collation, because Go compares bytes and the
 //     database's default collation does not.
-//   - A NULL is not left to SQL's three-valued logic. Go compares "<nil>"
-//     against the target like any other string, so the outcome for a NULL row
-//     is a constant, computed here at compile time and emitted as one.
+//   - Go compares a NULL as the text "<nil>" against the target, so the outcome
+//     for a NULL row is a constant, computed here at compile time.
 //
 // Where the two cannot be shown to agree, ok is false and the filter runs in
 // the engine.
@@ -61,11 +61,6 @@ func compileFilterToSQL(cond string, cols map[string]sqlColumnRef, d dbdialect.D
 	if !ok {
 		return "", false
 	}
-	nullBranch := "FALSE"
-	if nullOutcome {
-		nullBranch = "TRUE"
-	}
-
 	var live string
 	switch pc.Op {
 	case "in":
@@ -76,19 +71,34 @@ func compileFilterToSQL(cond string, cols map[string]sqlColumnRef, d dbdialect.D
 
 	case "=", "==", "!=":
 		// String equality on the rendered value.
-		lhs := d.ByteOrderedText(col)
-		if kind.numeric() {
-			lhs = d.CastToText(col)
-		}
 		op := "="
 		if pc.Op == "!=" {
 			op = "<>"
 		}
-		live = fmt.Sprintf("%s %s %s", lhs, op, d.QuoteLiteral(pc.Target))
+		n, err := strconv.ParseInt(pc.Target, 10, 64)
+		switch {
+		case kind == kindInteger && err == nil && strconv.FormatInt(n, 10) == pc.Target:
+			// Only this number has this text, and a comparison of the column
+			// itself can use its index. No number has the text "007".
+			live = fmt.Sprintf("%s %s %d", col, op, n)
+		case kind.numeric():
+			live = fmt.Sprintf("%s %s %s", d.CastToText(col), op, d.QuoteLiteral(pc.Target))
+		case op == "=":
+			live = textIsSQL(col, pc.Target, d)
+		default:
+			live = fmt.Sprintf("%s %s %s", d.ByteOrderedText(col), op, d.QuoteLiteral(pc.Target))
+		}
 
 	case ">", "<", ">=", "<=":
 		targetNum, targetIsNum := parseGoFloat(pc.Target)
 		switch {
+		case math.IsNaN(targetNum) || math.IsInf(targetNum, 0):
+			return "", false // Go reads "NaN" and "Inf" as numbers, and SQL as columns
+		case kind == kindInteger && targetIsNum && targetNum == math.Trunc(targetNum) && math.Abs(targetNum) < maxExactInt:
+			// As below: rounding a column this far from 2^53 or past it does
+			// not move it to the other side of the target. Without the cast,
+			// the column's index can be used.
+			live = fmt.Sprintf("%s %s %d", col, pc.Op, int64(targetNum))
 		case kind.numeric() && targetIsNum:
 			// Both sides parse, so Go compares numerically -- through
 			// float64, which the cast reproduces.
@@ -109,7 +119,24 @@ func compileFilterToSQL(cond string, cols map[string]sqlColumnRef, d dbdialect.D
 		return "", false
 	}
 
-	return fmt.Sprintf("CASE WHEN %s IS NULL THEN %s ELSE (%s) END", col, nullBranch, live), true
+	if nullOutcome {
+		return fmt.Sprintf("(%s IS NULL OR %s)", col, live), true
+	}
+	// A NULL makes live NULL, and a WHERE takes that for false. Saying so with
+	// a CASE would hide the comparison from the database's planner.
+	return live, true
+}
+
+// textIsSQL compares text by its bytes. Text with the same bytes is equal in
+// every collation, so asking that first changes nothing, and lets the database
+// use an index, which is in the column's collation.
+func textIsSQL(col, text string, d dbdialect.Dialect) string {
+	literal := d.QuoteLiteral(text)
+	plain := col + " = " + literal
+	if bytes := d.ByteOrderedText(col); bytes != col {
+		return fmt.Sprintf("(%s AND %s = %s)", plain, bytes, literal)
+	}
+	return plain
 }
 
 // nilRendering is the text a null has where a rule looks at text.

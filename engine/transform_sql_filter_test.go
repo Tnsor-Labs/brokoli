@@ -27,32 +27,31 @@ func TestCompileFilterToSQLShape(t *testing.T) {
 			// strconv.ParseFloat, so the cast has to lose the same precision.
 			name: "numeric ordered casts to double precision",
 			cond: "amount > 99",
-			want: `CASE WHEN "amount" IS NULL THEN TRUE ELSE (CAST("amount" AS DOUBLE PRECISION) > 99) END`,
+			want: `("amount" IS NULL OR CAST("amount" AS DOUBLE PRECISION) > 99)`,
 		},
 		{
 			// "<nil>" sorts above "99" byte-wise, so Go keeps NULL rows here
-			// and drops them for "<". The branch is a constant either way.
-			name: "the NULL branch flips with the operator",
+			// and drops them for "<", which a comparison with NULL does.
+			name: "a NULL is kept or dropped by the operator",
 			cond: "amount < 99",
-			want: `CASE WHEN "amount" IS NULL THEN FALSE ELSE (CAST("amount" AS DOUBLE PRECISION) < 99) END`,
+			want: `CAST("amount" AS DOUBLE PRECISION) < 99`,
 		},
 		{
-			// C collation, because Go compares bytes. The NULL branch is
-			// FALSE here and TRUE in the numeric case above for the same
-			// operator: Go compares the string "<nil>" against the target, and
+			// C collation, because Go compares bytes. A NULL is dropped here
+			// and kept in the numeric case above for the same operator: Go compares the string "<nil>" against the target, and
 			// '<' (0x3C) sorts below 'F' (0x46) but above '9' (0x39). Nothing
 			// about that is intuitive, which is exactly why it is computed
 			// from the target rather than reasoned about.
 			name: "text ordered uses the C collation",
 			cond: "city > Faro",
-			want: `CASE WHEN "city" IS NULL THEN FALSE ELSE ("city" COLLATE "C" > 'Faro') END`,
+			want: `"city" COLLATE "C" > 'Faro'`,
 		},
 		{
 			// Equality on a numeric column compares the rendered text, since
 			// that is what Go compares -- so '100.0' does not match 100.
 			name: "numeric equality compares text",
 			cond: "amount = 100",
-			want: `CASE WHEN "amount" IS NULL THEN FALSE ELSE (CAST("amount" AS TEXT) = '100') END`,
+			want: `CAST("amount" AS TEXT) = '100'`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
