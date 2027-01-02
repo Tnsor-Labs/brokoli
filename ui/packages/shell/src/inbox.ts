@@ -1,4 +1,4 @@
-import type { InboxMessage, MessageLevel, MessageLink } from '@brokoli/api'
+import { shortId, type InboxMessage, type MessageLevel, type MessageLink } from '@brokoli/api'
 import type { Tone } from '@brokoli/ui'
 
 /** The colour a message's level is shown in. */
@@ -32,7 +32,7 @@ export function linkPath(l: MessageLink): string | null {
 /** What a link says: its label, or what it is. */
 export function linkLabel(l: MessageLink): string {
   if (l.label) return l.label
-  if (l.kind === 'run') return `Run ${l.id.slice(0, 8)}`
+  if (l.kind === 'run') return `Run ${shortId(l.id)}`
   if (l.kind === 'change_request') return 'Change request'
   return l.id
 }

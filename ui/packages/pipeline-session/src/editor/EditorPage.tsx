@@ -37,6 +37,7 @@ import {
   ApiError,
   downloadText,
   pipelineApi,
+  shortId,
   type DryRunResponse,
   type NodeIssue,
   type Pipeline,
@@ -439,7 +440,7 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
       if (!(await ensureSaved())) return
       try {
         const run = await pipelineApi.run(pipelineId)
-        toast.success('Run started', `Run ${run.id.slice(0, 8)} is ${run.status}.`)
+        toast.success('Run started', `Run ${shortId(run.id)} is ${run.status}.`)
         navigate(
           `/pipelines/${encodeURIComponent(pipelineId)}/runs?run=${encodeURIComponent(run.id)}`,
         )

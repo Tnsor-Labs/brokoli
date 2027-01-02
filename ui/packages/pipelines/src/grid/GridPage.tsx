@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { RefreshCw } from 'lucide-react'
-import { pipelineApi } from '@brokoli/api'
+import { pipelineApi, shortId } from '@brokoli/api'
 import {
   Button,
   Callout,
@@ -91,7 +91,7 @@ export function GridPage({ pipelineId }: { pipelineId: string }) {
                   previousVersion = r.pipeline_version
                   const started = toDate(r.started_at)
                   const title = [
-                    `Run ${r.id.slice(0, 8)}: ${statusMeta(r.status).label}`,
+                    `Run ${shortId(r.id)}: ${statusMeta(r.status).label}`,
                     `Started ${formatDateTime(r.started_at)}`,
                     r.trigger && `Trigger: ${r.trigger}`,
                     r.data_interval_start && `Interval ${formatDateTime(r.data_interval_start)} to ${formatDateTime(r.data_interval_end)}`,
@@ -123,7 +123,7 @@ export function GridPage({ pipelineId }: { pipelineId: string }) {
                     if (!cell)
                       return (
                         <td key={r.id}>
-                          <span className="bk-grid-cell is-absent" title="Did not run" aria-label={`${n.name}: did not run in run ${r.id.slice(0, 8)}`} />
+                          <span className="bk-grid-cell is-absent" title="Did not run" aria-label={`${n.name}: did not run in run ${shortId(r.id)}`} />
                         </td>
                       )
                     const meta = statusMeta(cell.status)

@@ -234,8 +234,8 @@ export interface PipelineSummaryQuery {
   /** In the name, the description or a tag. */
   q?: string
   tag?: string
-  /** `paused` is a pipeline that is not enabled, however its newest run went. */
-  health?: LastRunGroup | 'paused'
+  /** `draft` is not published and `paused` another that is not enabled, however the newest run went. */
+  health?: LastRunGroup | 'paused' | 'draft'
   /** The newest run, also that of a paused pipeline. */
   last_run?: LastRunGroup
   /** `attention` has failing pipelines first, then running, then enabled ones. */

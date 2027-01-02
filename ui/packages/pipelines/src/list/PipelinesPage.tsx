@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { Copy, Download, FileUp, History, LayoutGrid, Pause, PencilLine, Play, Plus, Trash2, Workflow } from 'lucide-react'
-import { downloadText, pipelineApi, type PipelineSummary, type PipelineSummaryPage, type PipelineSummaryQuery } from '@brokoli/api'
+import { downloadText, pipelineApi, shortId, type PipelineSummary, type PipelineSummaryPage, type PipelineSummaryQuery } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import {
   Badge,
@@ -36,7 +36,7 @@ import { CreatePipelineModal } from './CreatePipelineModal'
 import { DeletePipelineFlow } from './DeletePipelineFlow'
 import './list.css'
 
-type Scope = 'all' | 'healthy' | 'failing' | 'active' | 'never' | 'paused'
+type Scope = 'all' | 'healthy' | 'failing' | 'active' | 'never' | 'paused' | 'draft'
 type Sort = 'name' | 'last_run' | 'updated' | 'nodes'
 type Density = 'comfortable' | 'compact'
 type View = { scope: Scope; tag: string; sort: Sort; density: Density }
@@ -44,7 +44,7 @@ type View = { scope: Scope; tag: string; sort: Sort; density: Density }
 const VIEW_KEY = 'brokoli-pipeline-view'
 const PAGE_SIZE = 25
 const DEFAULT_VIEW: View = { scope: 'all', tag: '', sort: 'name', density: 'comfortable' }
-const SCOPES: Scope[] = ['all', 'healthy', 'failing', 'active', 'never', 'paused']
+const SCOPES: Scope[] = ['all', 'healthy', 'failing', 'active', 'never', 'paused', 'draft']
 const SORTS: Sort[] = ['name', 'last_run', 'updated', 'nodes']
 /** The Svelte UI stored a status filter under the same key; map it so a saved view survives the migration. */
 const LEGACY_SCOPE: Record<string, Scope> = { success: 'healthy', failed: 'failing', running: 'active', paused: 'paused', never: 'never' }
@@ -191,7 +191,7 @@ export function PipelinesPage() {
     act(p.id, async () => {
       try {
         const started = await pipelineApi.run(p.id)
-        toast.success(`Run started for ${p.name}`, `Run ${started.id.slice(0, 8)} is ${started.status}.`)
+        toast.success(`Run started for ${p.name}`, `Run ${shortId(started.id)} is ${started.status}.`)
         void queryClient.invalidateQueries({ queryKey: keys.summary })
       } catch (e) {
         toast.error(`Could not start ${p.name}`, e)
@@ -274,12 +274,13 @@ export function PipelinesPage() {
 
   const firstLoad = summary.isPending
   const scopeOptions = [
-    { value: 'all' as const, label: 'All', count: all },
-    { value: 'healthy' as const, label: 'Healthy', count: counts.healthy ?? 0 },
-    { value: 'failing' as const, label: 'Failing', count: counts.failing ?? 0 },
-    { value: 'active' as const, label: 'Running', count: counts.active ?? 0 },
-    { value: 'never' as const, label: 'Never run', count: counts.never ?? 0 },
-    { value: 'paused' as const, label: 'Paused', count: counts.paused ?? 0 },
+    { value: 'all' as const, label: 'All', count: list && all },
+    { value: 'healthy' as const, label: 'Healthy', count: list && (counts.healthy ?? 0) },
+    { value: 'failing' as const, label: 'Failing', count: list && (counts.failing ?? 0) },
+    { value: 'active' as const, label: 'Running', count: list && (counts.active ?? 0) },
+    { value: 'never' as const, label: 'Never run', count: list && (counts.never ?? 0) },
+    { value: 'paused' as const, label: 'Paused', count: list && (counts.paused ?? 0) },
+    { value: 'draft' as const, label: 'Drafts', count: list && (counts.draft ?? 0) },
   ]
 
   return (

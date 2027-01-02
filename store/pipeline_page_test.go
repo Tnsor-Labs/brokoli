@@ -86,6 +86,9 @@ func TestAPageOfPipelinesIsAPartOfTheList(t *testing.T) {
 			}
 		}
 		health := func(e entry) string {
+			if e.p.Draft {
+				return PipelineDraft
+			}
 			if !e.p.Enabled {
 				return PipelinePaused
 			}
@@ -142,7 +145,7 @@ func TestAPageOfPipelinesIsAPartOfTheList(t *testing.T) {
 				}
 			}
 			if rng.IntN(3) == 0 {
-				q.Health = pick([]string{PipelineHealthy, PipelineFailing, PipelineActive, PipelineNeverRun, PipelinePaused})
+				q.Health = pick([]string{PipelineHealthy, PipelineFailing, PipelineActive, PipelineNeverRun, PipelinePaused, PipelineDraft})
 			}
 			if rng.IntN(4) == 0 {
 				q.LastRun = pick([]string{PipelineHealthy, PipelineFailing, PipelineActive, PipelineNeverRun})

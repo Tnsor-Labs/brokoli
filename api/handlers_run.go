@@ -405,7 +405,7 @@ func (h *RunHandler) ExportLogs(w http.ResponseWriter, r *http.Request) {
 
 	filtered := filterLogs(logs, r)
 	w.Header().Set("Content-Type", "text/plain")
-	w.Header().Set("Content-Disposition", "attachment; filename=run-"+id[:8]+"-logs.txt")
+	w.Header().Set("Content-Disposition", "attachment; filename=run-"+id[max(0, len(id)-8):]+"-logs.txt")
 	for _, l := range filtered {
 		line := l.Timestamp.Format("2006-01-02T15:04:05Z") + " [" + string(l.Level) + "]"
 		if l.NodeID != "" {

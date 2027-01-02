@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { CalendarClock, ChevronRight, LayoutGrid, PencilLine, Play, SlidersHorizontal } from 'lucide-react'
-import { pipelineApi, type PhysicalWorkUnit, type Run } from '@brokoli/api'
+import { pipelineApi, shortId, type PhysicalWorkUnit, type Run } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import {
   Badge,
@@ -151,8 +151,8 @@ function History({ runs, selected, onSelect }: { runs: Run[]; selected: string |
                     key={r.id}
                     type="button"
                     className={cx('bk-history-cell', `bk-tone-${meta.tone}`, selected === r.id && 'is-selected')}
-                    title={`${r.id.slice(0, 8)}: ${meta.label}, ${formatDateTime(r.started_at)}`}
-                    aria-label={`Run ${r.id.slice(0, 8)}, ${meta.label}, ${formatDateTime(r.started_at)}`}
+                    title={`${shortId(r.id)}: ${meta.label}, ${formatDateTime(r.started_at)}`}
+                    aria-label={`Run ${shortId(r.id)}, ${meta.label}, ${formatDateTime(r.started_at)}`}
                     onClick={() => onSelect(r.id)}
                   />
                 )
@@ -211,7 +211,7 @@ export function RunsPage({ pipelineId, extra }: { pipelineId: string; extra?: Re
 
   const start = async (runParams?: Record<string, string>) => {
     const result = await pipelineApi.run(pipelineId, runParams)
-    toast.success('Run started', `Run ${result.id.slice(0, 8)} is ${result.status}.`)
+    toast.success('Run started', `Run ${shortId(result.id)} is ${result.status}.`)
     await queryClient.invalidateQueries({ queryKey: keys.runs(pipelineId) })
     select(result.id)
   }
@@ -367,7 +367,7 @@ export function RunsPage({ pipelineId, extra }: { pipelineId: string; extra?: Re
                 >
                   <span className="bk-run-item-top">
                     <StatusBadge status={r.status} />
-                    <span className="bk-mono bk-muted">{r.id.slice(0, 8)}</span>
+                    <span className="bk-mono bk-muted">{shortId(r.id)}</span>
                   </span>
                   <span className="bk-run-item-bottom">
                     <span title={formatDateTime(r.started_at)}>{r.started_at ? formatRelative(r.started_at, now) : 'Not started'}</span>

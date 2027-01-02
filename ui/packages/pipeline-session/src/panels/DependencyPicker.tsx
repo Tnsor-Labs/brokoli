@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import {
   pipelineApi,
+  shortId,
   type DependencyMode,
   type DependencyRule,
   type DependencyState,
@@ -72,7 +73,7 @@ export function DependencyPicker({
       }),
       legacy,
     )
-  const label = (id: string) => names.get(id) ?? `${id.slice(0, 8)} (not found)`
+  const label = (id: string) => names.get(id) ?? `${shortId(id)} (not found)`
 
   return (
     <div className="ps-deps">

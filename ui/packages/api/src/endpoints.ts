@@ -9,6 +9,7 @@ import {
   storedWorkspace,
   type RequestOptions,
 } from './client'
+import { shortId } from './shortId'
 import type {
   OAuthConnection,
   OAuthRequestInfo,
@@ -319,8 +320,7 @@ export const runApi = {
   exportLogs: async (id: string) => {
     const res = await request<Response>(`/runs/${enc(id)}/logs/export`, { as: 'response' })
     const disposition = res.headers.get('Content-Disposition') ?? ''
-    const filename =
-      /filename="?([^";]+)"?/.exec(disposition)?.[1] ?? `run-${id.slice(0, 8)}-logs.txt`
+    const filename = /filename="?([^";]+)"?/.exec(disposition)?.[1] ?? `run-${shortId(id)}-logs.txt`
     return { filename, text: await res.text() }
   },
 }

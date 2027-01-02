@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Clock, X, ZoomIn, ZoomOut } from 'lucide-react'
-import { observeApi, pipelineApi, runApi, type LogEntry, type NodeStats, type Pipeline, type Run } from '@brokoli/api'
+import { observeApi, pipelineApi, runApi, shortId, type LogEntry, type NodeStats, type Pipeline, type Run } from '@brokoli/api'
 import {
   Badge,
   Button,
@@ -180,7 +180,7 @@ export function FullTimelinePage({ pipelineId, runId }: { pipelineId: string; ru
       <span aria-hidden="true">/</span>
       <Link to={paths.runs(pipelineId, runId)}>{p?.name ?? 'Runs'}</Link>
       <span aria-hidden="true">/</span>
-      <span aria-current="page">Timeline of run {runId.slice(0, 8)}</span>
+      <span aria-current="page">Timeline of run {shortId(runId)}</span>
     </nav>
   )
 
@@ -217,7 +217,7 @@ export function FullTimelinePage({ pipelineId, runId }: { pipelineId: string; ru
       <PageHeader
         eyebrow="Execution timeline"
         title={p?.name ?? (pipeline.isError ? 'Run timeline' : <Skeleton width={260} height={32} />)}
-        description={`Run ${runId.slice(0, 8)}: when each node ran, how long it took, what it waited for, and its logs.`}
+        description={`Run ${shortId(runId)}: when each node ran, how long it took, what it waited for, and its logs.`}
         meta={
           r && (
             <>
