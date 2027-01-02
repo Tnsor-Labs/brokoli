@@ -97,3 +97,37 @@ func TestLineageOfTheNodesThatAreOneRule(t *testing.T) {
 		}
 	}
 }
+
+func TestLineageOfTheRulesOfATransform(t *testing.T) {
+	both := []NodeInput{{Node: "left", Columns: []string{"id", "a", "b"}}, {Node: "right", Columns: []string{"id"}}}
+	for _, c := range []struct {
+		name string
+		rule map[string]any
+		want string
+	}{
+		{"a column of two inputs comes from both", map[string]any{"type": "sort", "columns": []any{"a"}},
+			"id<left.id,right.id (passed through); a<left.a (passed through); b<left.b (passed through)"},
+		{"a dropped column is gone", map[string]any{"type": "drop_columns", "columns": []any{"a"}},
+			"id<left.id,right.id (passed through); b<left.b (passed through)"},
+		{"a rename to the same name is none", map[string]any{"type": "rename_columns", "mapping": map[string]any{"a": "a"}},
+			"id<left.id,right.id (passed through); a<left.a (passed through); b<left.b (passed through)"},
+		{"a column that is not known here", map[string]any{"type": "rename_columns", "mapping": map[string]any{"later": "x"}},
+			"id<left.id,right.id (passed through); a<left.a (passed through); b<left.b (passed through); x< (renamed from later)"},
+		{"an aggregation without a name", map[string]any{"type": "aggregate", "group_by": []any{"id"}, "agg_fields": []any{map[string]any{"column": "b", "function": "sum"}}},
+			"id<left.id,right.id (grouped by id); sum_b<left.b (sum(b))"},
+	} {
+		lineage := transformColumns(ColumnLineageRequest{Inputs: both, Node: models.Node{ID: "n", Type: models.NodeTypeTransform,
+			Config: map[string]any{"rules": []any{c.rule}}}})
+		var got []string
+		for _, d := range lineage.Derivations {
+			var from []string
+			for _, ref := range d.From {
+				from = append(from, ref.Node+"."+ref.Column)
+			}
+			got = append(got, d.Output+"<"+strings.Join(from, ",")+" ("+d.Rule+")")
+		}
+		if strings.Join(got, "; ") != c.want {
+			t.Errorf("%s:\n got %s (%s)\nwant %s", c.name, strings.Join(got, "; "), lineage.Reason, c.want)
+		}
+	}
+}
