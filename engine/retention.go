@@ -14,7 +14,7 @@ import (
 // history forever unless an operator remembered to call them (the 3-hour
 // soak measured ~4MB/hour of database growth at modest load, linear).
 // This sweep is the automation: opt-in via BROKOLI_RUN_RETENTION_DAYS
-// (see cmd/serve.go), keep-forever by default, exactly today's behavior.
+// (see cmd/serve_setup.go), keep-forever by default, exactly today's behavior.
 //
 // Artifacts are deleted BEFORE the rows: ListRunIDsOlderThan mirrors the
 // purge's WHERE clause precisely so each expiring run's artifacts —

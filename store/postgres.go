@@ -596,7 +596,7 @@ func (s *PostgresStore) migrateBaseline() error {
 	// backing PostgresLeaderElector (Tnsor-Labs/brokoli#10). See the design
 	// note atop store/postgres_leader.go for why this is a leased row
 	// rather than a session-scoped pg_advisory_lock. Postgres-only: SQLite
-	// is documented as single-instance-only (cmd/serve.go warns at
+	// is documented as single-instance-only (cmd/scheduler.go warns at
 	// startup), so SQLiteStore never creates or touches this table. See
 	// store/migrations/010_scheduler_leader_pg.sql for the documented
 	// schema (not itself read at runtime, matching the run_events/

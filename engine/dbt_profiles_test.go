@@ -287,7 +287,7 @@ func TestDBTRunsFromAConnectionWithNoProjectProfile(t *testing.T) {
 	}
 
 	eng := drainEngineOnCleanup(t, NewEngine(st))
-	// Wired the way serve.go wires it: the resolver is what turns a
+	// Wired the way cmd/serve_setup.go wires it: the resolver is what turns a
 	// conn_id into credentials.
 	eng.ConnResolver = NewConnectionResolver(st, nil)
 	p := &models.Pipeline{
