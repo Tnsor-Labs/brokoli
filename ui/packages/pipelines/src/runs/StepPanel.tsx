@@ -3,14 +3,13 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { PencilLine, StepForward, X } from 'lucide-react'
 import { runApi, type Pipeline, type Run } from '@brokoli/api'
-import { Button, EmptyState, IconButton, LoadError, StatusBadge, Tabs, formatDuration, formatNumber } from '@brokoli/ui'
+import { Button, EmptyState, IconButton, LoadError, LoadingLines, StatusBadge, Tabs, formatDuration, formatNumber } from '@brokoli/ui'
 import { keys, paths } from '../keys'
 import { History } from './History'
 import { LogView } from './LogView'
 import { NodeData } from './NodeData'
 import { Provenance } from './Provenance'
 import { Queries } from './Queries'
-import { Waiting } from './Waiting'
 import type { View } from './address'
 import { primaryAttempts, runDuration } from './model'
 
@@ -50,7 +49,7 @@ export function StepPanel({
   const made = attempt ?? [...attempts.values()].filter((nr) => nr.row_count > 0).at(-1)
 
   const withEvents = (what: string, show: (events: NonNullable<typeof ofStep>) => ReactNode) =>
-    events.isPending ? <Waiting label={`Loading ${what.toLowerCase()}`} /> : events.isError ? <LoadError what={what} error={events.error} onRetry={events.refetch} /> : show(ofStep!)
+    events.isPending ? <LoadingLines label={`Loading ${what.toLowerCase()}`} /> : events.isError ? <LoadError what={what} error={events.error} onRetry={events.refetch} /> : show(ofStep!)
 
   return (
     <section className="rn-panel" aria-label={step ? `Step ${nodeNames[step] ?? step}` : 'The whole run'}>

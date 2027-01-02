@@ -282,13 +282,6 @@
 .rn-view.is-logs > .bk-callout {
   margin: 14px 16px;
 }
-.rn-waiting {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 16px;
-}
-
 /* The log */
 .rn-logs {
   position: relative;
@@ -412,7 +405,7 @@
 .rn-node-data > * {
   max-width: 100%;
 }
-.rn-node-data > :is(.bk-data-table, .bk-empty, .rn-waiting, .bk-callout) {
+.rn-node-data > :is(.bk-data-table, .bk-empty, .bk-loading-lines, .bk-callout) {
   width: 100%;
 }
 .rn-node-data .bk-data-table {

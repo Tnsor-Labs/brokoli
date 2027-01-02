@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { observeApi } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { paths } from '@brokoli/pipelines'
-import { Button, Callout, Skeleton, errorMessage, formatDateTime, formatRelative, useToast } from '@brokoli/ui'
+import { Button, LoadError, LoadingLines, formatDateTime, formatRelative, useToast } from '@brokoli/ui'
 import { Panel } from './Panel'
 import { groupDeadLetters } from './model'
 
@@ -46,11 +46,9 @@ export function DeadLetters({ now }: { now: number }) {
   return (
     <Panel title="Dead letters" subtitle="Records a node could not process" count={count} tone={query.data?.length ? 'warning' : 'neutral'}>
       {query.isError ? (
-        <Callout tone="danger" title="Could not load dead letters" action={<Button size="sm" onClick={() => void query.refetch()}>Try again</Button>}>
-          {errorMessage(query.error)}
-        </Callout>
+        <LoadError what="The dead letters" error={query.error} onRetry={query.refetch} />
       ) : query.isPending ? (
-        <Skeleton height={48} />
+        <LoadingLines label="Loading dead letters" rows={2} />
       ) : !groups.length ? (
         <p className="ob-empty-line">No unresolved dead letters.</p>
       ) : (

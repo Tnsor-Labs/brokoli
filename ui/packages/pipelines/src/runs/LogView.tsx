@@ -2,9 +2,8 @@ import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'reac
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, Copy, Download, WrapText } from 'lucide-react'
 import { downloadText, runApi, runLogsKey, watchKey, type LogEntry, type Run } from '@brokoli/api'
-import { Button, IconButton, LoadError, SearchInput, Select, cx, useToast } from '@brokoli/ui'
+import { Button, IconButton, LoadError, LoadingLines, SearchInput, Select, cx, useToast } from '@brokoli/ui'
 import { keys } from '../keys'
-import { Waiting } from './Waiting'
 import { blocks, filterLines, matches, rowsOf } from './logs'
 import { isActive, mergeLiveTail, type LiveLine } from './model'
 
@@ -125,7 +124,7 @@ export function LogView({ run, step, nodeNames, onWhole }: { run: Run; step: str
       </div>
       <div ref={box} className={cx('rn-log', wrap && 'is-wrapped', step && 'is-of-step')} onScroll={onScroll} role="log" aria-live={active ? 'polite' : 'off'} aria-busy={history.isPending} tabIndex={0}>
         {history.isPending ? (
-          <Waiting rows={9} label="Loading the log" />
+          <LoadingLines rows={9} label="Loading the log" />
         ) : !visible.length ? (
           <div className="rn-log-empty">
             {search || level !== 'all' ? 'No line matches.' : active ? 'Waiting for the first line.' : step ? 'This step wrote nothing.' : 'This run wrote nothing.'}

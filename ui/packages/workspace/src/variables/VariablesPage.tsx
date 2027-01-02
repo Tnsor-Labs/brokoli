@@ -4,29 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Braces, Copy, KeyRound, PencilLine, Plus, Trash2 } from 'lucide-react'
 import { variableApi, type Variable, type VariableType } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import {
-  Badge,
-  Button,
-  Callout,
-  ConfirmDialog,
-  EmptyState,
-  Field,
-  IconButton,
-  Input,
-  Modal,
-  Page,
-  PageHeader,
-  Pagination,
-  SearchInput,
-  Select,
-  Skeleton,
-  Spinner,
-  Textarea,
-  errorMessage,
-  formatRelative,
-  useToast,
-  type Tone,
-} from '@brokoli/ui'
+import { Badge, Button, Callout, ConfirmDialog, EmptyState, Field, IconButton, Input, LoadError, LoadingTable, Modal, Page, PageHeader, Pagination, SearchInput, Select, Spinner, Textarea, errorMessage, formatRelative, useToast, type Tone } from '@brokoli/ui'
 import '../workspace.css'
 
 const PAGE_SIZE = 25
@@ -242,15 +220,9 @@ export function VariablesPage() {
         }
       />
       {list.isError ? (
-        <Callout tone="danger" title="Variables could not be loaded" action={<Button size="sm" onClick={() => void list.refetch()}>Try again</Button>}>
-          {errorMessage(list.error)}
-        </Callout>
+        <LoadError what="Variables" error={list.error} onRetry={list.refetch} />
       ) : list.isPending ? (
-        <div className="bk-table-wrap ws-loading">
-          {Array.from({ length: 5 }, (_, i) => (
-            <Skeleton key={i} height={22} />
-          ))}
-        </div>
+        <LoadingTable label="Loading variables" columns={[2, 2, 1, 1]} />
       ) : !all.length ? (
         <div className="ws-empty">
           <EmptyState

@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import { Check, Copy, Cpu, ExternalLink, Plane, RefreshCw, Trash2 } from 'lucide-react'
 import { driverApi, type DriverCatalogEntry } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { Badge, Button, Callout, ConfirmDialog, EmptyState, IconButton, Modal, Page, PageHeader, Skeleton, errorMessage, useToast } from '@brokoli/ui'
+import { Badge, Button, Callout, ConfirmDialog, EmptyState, IconButton, LoadingTable, Modal, Page, PageHeader, Skeleton, errorMessage, useToast } from '@brokoli/ui'
 import '../workspace.css'
 
 export function DriversPage() {
@@ -80,9 +80,7 @@ export function DriversPage() {
           </Callout>
         )}
         {catalog.isPending ? (
-          <div className="bk-table-wrap ws-loading">
-            {Array.from({ length: 3 }, (_, i) => <Skeleton key={i} height={22} />)}
-          </div>
+          <LoadingTable label="Loading the driver catalog" rows={3} />
         ) : catalog.isError ? (
           <Callout tone="warning" title="The driver catalog could not be reached" action={<Button size="sm" icon={<RefreshCw size={14} aria-hidden="true" />} onClick={() => void catalog.refetch()}>Check again</Button>}>
             {errorMessage(catalog.error)}

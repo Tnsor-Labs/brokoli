@@ -5,23 +5,7 @@ import { MarkerType, ReactFlowProvider, useNodesState, useReactFlow, type Edge }
 import { Cog, Database, FileText, Globe, RotateCcw, Waypoints, X } from 'lucide-react'
 import { observeApi, type LineageNode } from '@brokoli/api'
 import { paths } from '@brokoli/pipelines'
-import {
-  Badge,
-  Button,
-  Callout,
-  EmptyState,
-  IconButton,
-  Page,
-  PageHeader,
-  SearchInput,
-  Skeleton,
-  cx,
-  errorMessage,
-  formatDateTime,
-  formatNumber,
-  formatRelative,
-  type Tone,
-} from '@brokoli/ui'
+import { Badge, Button, Callout, EmptyState, IconButton, LoadError, Page, PageHeader, SearchInput, Skeleton, cx, formatDateTime, formatNumber, formatRelative, type Tone } from '@brokoli/ui'
 import { CARD_HEIGHT, CARD_WIDTH, FlowSurface, type CardNode } from '../graph/FlowSurface'
 import { layeredLayout } from '../graph/layout'
 import { buildModel, columnGroups, isAsset, kindOf, pipelinesOf, type LineageModel } from './model'
@@ -450,9 +434,7 @@ export function LineagePage() {
         description="The files, tables and APIs your pipelines read and write, and the steps in between. Select anything to trace where its data comes from and where it goes."
       />
       {query.isError ? (
-        <Callout tone="danger" title="Lineage could not be loaded" action={<Button size="sm" onClick={() => void query.refetch()}>Try again</Button>}>
-          {errorMessage(query.error)}
-        </Callout>
+        <LoadError what="Lineage" error={query.error} onRetry={query.refetch} />
       ) : !model ? (
         <div className="ob-graph-card ob-state-loading" aria-busy="true">
           <Skeleton height={22} width="40%" />

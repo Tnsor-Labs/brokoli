@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Send } from 'lucide-react'
 import { notificationApi } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { Badge, Button, Callout, ConfirmDialog, Field, Input, Spinner, errorMessage, useToast } from '@brokoli/ui'
+import { Badge, Button, Callout, ConfirmDialog, Field, Input, LoadError, LoadingLines, errorMessage, useToast } from '@brokoli/ui'
 
 /*
  * Slack and Teams webhooks. The server stores them, but on an open-source
@@ -36,11 +36,9 @@ export function NotificationsTab() {
     return <Callout title="Managed by the server's administrators">Notification channels apply to this whole server. Viewing and changing them takes the notifications.manage permission.</Callout>
   if (settings.isPending)
     return (
-      <p className="ws-inline">
-        <Spinner size="sm" /> Loading
-      </p>
+      <LoadingLines label="Loading notification settings" />
     )
-  if (settings.isError) return <Callout tone="danger" title="Notification settings could not be loaded">{errorMessage(settings.error)}</Callout>
+  if (settings.isError) return <LoadError what="Notification settings" error={settings.error} onRetry={settings.refetch} />
   const s = settings.data
 
   // Every save carries channel and bot name: the server blanks them when they are absent.

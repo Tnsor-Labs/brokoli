@@ -9,24 +9,7 @@ import {
   type SecretStoreTestResult,
 } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import {
-  Badge,
-  Button,
-  Callout,
-  ConfirmDialog,
-  EmptyState,
-  Field,
-  IconButton,
-  Input,
-  Modal,
-  Page,
-  PageHeader,
-  Select,
-  Skeleton,
-  errorMessage,
-  formatRelative,
-  useToast,
-} from '@brokoli/ui'
+import { Badge, Button, Callout, ConfirmDialog, EmptyState, Field, IconButton, Input, LoadError, LoadingTable, Modal, Page, PageHeader, Select, errorMessage, formatRelative, useToast } from '@brokoli/ui'
 import { validStoreName } from './reference'
 import { storesUnavailable } from './useSecretStores'
 import '../workspace.css'
@@ -666,23 +649,9 @@ export function SecretStoresPage() {
     <Page>
       {header}
       {list.isError ? (
-        <Callout
-          tone="danger"
-          title="Secret stores could not be loaded"
-          action={
-            <Button size="sm" onClick={() => void list.refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          {errorMessage(list.error)}
-        </Callout>
+        <LoadError what="Secret stores" error={list.error} onRetry={list.refetch} />
       ) : list.isPending ? (
-        <div className="bk-table-wrap ws-loading">
-          {Array.from({ length: 3 }, (_, i) => (
-            <Skeleton key={i} height={22} />
-          ))}
-        </div>
+        <LoadingTable label="Loading secret stores" columns={[2, 1, 2, 1]} rows={3} />
       ) : !all.length ? (
         <div className="ws-empty">
           <EmptyState

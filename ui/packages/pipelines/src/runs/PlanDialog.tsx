@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { pipelineApi, type PhysicalWorkUnit } from '@brokoli/api'
-import { Badge, LoadError, Modal, cx } from '@brokoli/ui'
+import { Badge, LoadError, LoadingLines, Modal, cx } from '@brokoli/ui'
 import { keys } from '../keys'
-import { Waiting } from './Waiting'
 
 /** How the server will place the steps of the next run: what goes at the same time, and in how many parts. */
 export function PlanDialog({ pipelineId, names, onClose }: { pipelineId: string; names: Record<string, string>; onClose: () => void }) {
@@ -12,7 +11,7 @@ export function PlanDialog({ pipelineId, names, onClose }: { pipelineId: string;
   const data = plan.data
   return (
     <Modal size="xl" title="Execution plan" description="What runs at the same time, and in how many parts, before the data is known." onClose={onClose}>
-      {plan.isPending && <Waiting label="Loading the plan" />}
+      {plan.isPending && <LoadingLines label="Loading the plan" />}
       {plan.isError && <LoadError what="The plan" error={plan.error} onRetry={plan.refetch} />}
       {data && (
     <div className="bk-plan">

@@ -23,12 +23,6 @@
   width: auto;
   min-width: 150px;
 }
-.bk-list-loading {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  padding: 22px;
-}
 .bk-list-empty {
   border: 1px dashed var(--bk-color-border-strong);
   border-radius: var(--bk-radius-lg);

@@ -1,14 +1,6 @@
 .bk-grid-count {
   width: auto;
 }
-.bk-grid-loading {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 20px;
-  border: 1px solid var(--bk-color-border);
-  border-radius: var(--bk-radius-lg);
-}
 .bk-grid-wrap {
   overflow: auto;
   max-height: calc(100vh - 260px);

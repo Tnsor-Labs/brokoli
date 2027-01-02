@@ -9,28 +9,7 @@ import {
   type AgentTrigger,
   type TriggerEventType,
 } from '@brokoli/api'
-import {
-  Badge,
-  Button,
-  Callout,
-  Checkbox,
-  ConfirmDialog,
-  Drawer,
-  EmptyState,
-  Field,
-  IconButton,
-  Input,
-  Menu,
-  Modal,
-  SegmentedControl,
-  Select,
-  Skeleton,
-  Switch,
-  errorMessage,
-  formatDateTime,
-  formatRelative,
-  useToast,
-} from '@brokoli/ui'
+import { Badge, Button, Callout, Checkbox, ConfirmDialog, Drawer, EmptyState, Field, IconButton, Input, LoadError, LoadingLines, LoadingTable, Menu, Modal, SegmentedControl, Select, Switch, errorMessage, formatDateTime, formatRelative, useToast } from '@brokoli/ui'
 import {
   COOLDOWNS,
   canRedeliver,
@@ -129,11 +108,9 @@ export function AgentTriggers({ agent }: { agent: Agent }) {
       </div>
       {secret && <SecretOnce secret={secret} onDismiss={() => setSecret(null)} />}
       {triggers.isPending ? (
-        <Skeleton height={96} />
+        <LoadingLines label="Loading triggers" rows={3} />
       ) : triggers.isError ? (
-        <Callout tone="danger" title="Triggers could not be loaded">
-          {errorMessage(triggers.error)}
-        </Callout>
+        <LoadError what="Triggers" error={triggers.error} onRetry={triggers.refetch} />
       ) : !list.length ? (
         <div className="ws-empty">
           <EmptyState icon={<Zap size={20} aria-hidden="true" />} title="No triggers yet">
@@ -516,11 +493,9 @@ function Deliveries({
       width={760}
     >
       {deliveries.isPending ? (
-        <Skeleton height={120} />
+        <LoadingTable label="Loading deliveries" columns={[2, 1, 1]} />
       ) : deliveries.isError ? (
-        <Callout tone="danger" title="Deliveries could not be loaded">
-          {errorMessage(deliveries.error)}
-        </Callout>
+        <LoadError what="Deliveries" error={deliveries.error} onRetry={deliveries.refetch} />
       ) : !list.length ? (
         <EmptyState icon={<Zap size={20} aria-hidden="true" />} title="Nothing delivered yet">
           Events appear here as they happen. Send a test event to try the receiver now.

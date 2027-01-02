@@ -1,15 +1,6 @@
 .ps-spacer {
   flex: 1;
 }
-.bk-inline-loading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 16px 0;
-  color: var(--bk-color-text-muted);
-  font-size: var(--bk-text-sm);
-}
-
 /* Palette */
 .ps-palette {
   display: flex;

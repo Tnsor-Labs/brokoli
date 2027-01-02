@@ -2,19 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { messagesApi, shortId, type AgentMessage, type MessageLink } from '@brokoli/api'
-import {
-  AgentAvatar,
-  Badge,
-  Button,
-  Skeleton,
-  Switch,
-  Textarea,
-  cx,
-  errorMessage,
-  formatDateTime,
-  useToast,
-  type Tone,
-} from '@brokoli/ui'
+import { AgentAvatar, Badge, Button, LoadError, LoadingLines, Switch, Textarea, cx, formatDateTime, useToast, type Tone } from '@brokoli/ui'
 import '../workspace.css'
 import './agents.css'
 
@@ -77,8 +65,8 @@ export function Conversation({
     if (el) el.scrollTop = el.scrollHeight
   }, [count])
 
-  if (query.isPending) return <Skeleton height={64} />
-  if (query.isError) return <p className="ag-convo-error">{errorMessage(query.error)}</p>
+  if (query.isPending) return <LoadingLines label="Loading the conversation" rows={3} />
+  if (query.isError) return <LoadError what="The conversation" error={query.error} onRetry={query.refetch} />
   const { conversation, agent, messages } = query.data
   const name = agent.name ?? 'The agent'
 

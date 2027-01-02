@@ -4,33 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Copy, Download, FileUp, History, LayoutGrid, Pause, PencilLine, Play, Plus, Trash2, Workflow } from 'lucide-react'
 import { downloadText, pipelineApi, shortId, type PipelineSummary, type PipelineSummaryPage, type PipelineSummaryQuery } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import {
-  Badge,
-  Button,
-  Callout,
-  EmptyState,
-  Kbd,
-  Menu,
-  Page,
-  PageHeader,
-  Pagination,
-  RunBars,
-  SearchInput,
-  SegmentedControl,
-  Select,
-  Skeleton,
-  StatusBadge,
-  Switch,
-  cx,
-  errorMessage,
-  formatDateTime,
-  formatRelative,
-  statusMeta,
-  toDate,
-  useSettled,
-  useToast,
-  type MenuItem,
-} from '@brokoli/ui'
+import { Badge, Button, Callout, EmptyState, Kbd, LoadingTable, Menu, Page, PageHeader, Pagination, RunBars, SearchInput, SegmentedControl, Select, StatusBadge, Switch, cx, errorMessage, formatDateTime, formatRelative, toDate, useSettled, useToast, type MenuItem } from '@brokoli/ui'
 import { ACTIVE, keys, paths } from '../keys'
 import { useNow, useRunActivity } from '../live'
 import { CreatePipelineModal } from './CreatePipelineModal'
@@ -381,11 +355,7 @@ export function PipelinesPage() {
             </div>
 
             {firstLoad ? (
-              <div className="bk-table-wrap bk-list-loading" aria-busy="true" aria-label="Loading pipelines">
-                {Array.from({ length: 6 }, (_, i) => (
-                  <Skeleton key={i} height={22} />
-                ))}
-              </div>
+              <LoadingTable label="Loading pipelines" columns={[4, 2, 2, 2, 1]} rows={6} />
             ) : rows.length === 0 ? (
               <div className="bk-table-wrap">
                 <EmptyState

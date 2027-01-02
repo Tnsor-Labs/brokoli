@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { pipelineApi, type Pipeline, type PipelineVersion } from '@brokoli/api'
-import { Button, Callout, ConfirmDialog, IconButton, Spinner, errorMessage, formatDateTime, formatRelative, useToast } from '@brokoli/ui'
+import { Button, ConfirmDialog, IconButton, LoadError, LoadingLines, formatDateTime, formatRelative, useToast } from '@brokoli/ui'
 
 /*
  * Version history. Every save writes a version; restoring writes a new one
@@ -41,11 +41,9 @@ export function VersionsPanel({
       </header>
       <div className="ps-versions-body">
         {versions.isPending ? (
-          <div className="bk-inline-loading">
-            <Spinner size="sm" /> Loading versions
-          </div>
+          <LoadingLines label="Loading versions" />
         ) : versions.isError ? (
-          <Callout tone="danger">{errorMessage(versions.error)}</Callout>
+          <LoadError what="The versions" error={versions.error} onRetry={versions.refetch} />
         ) : !versions.data.length ? (
           <p className="ps-form-note">No versions yet. Saving creates the first one.</p>
         ) : (

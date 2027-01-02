@@ -4,12 +4,11 @@ import { Ban, ExternalLink, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { pipelineApi, runApi, shortId, type Pipeline } from '@brokoli/api'
 import type { EditorRuns } from '@brokoli/pipeline-session'
-import { Button, EmptyState, IconButton, LoadError, SegmentedControl, StatusBadge, formatDuration, formatRelative } from '@brokoli/ui'
+import { Button, EmptyState, IconButton, LoadError, LoadingLines, SegmentedControl, StatusBadge, formatDuration, formatRelative } from '@brokoli/ui'
 import { keys, paths } from '../keys'
 import { useNow, useRunActivity } from '../live'
 import { LogView } from './LogView'
 import { NodeData, Sample } from './NodeData'
-import { Waiting } from './Waiting'
 import { failedStep, isActive, nodeStatuses, primaryAttempts, runDuration, splitError, stepLines } from './model'
 import { useRunActions } from './useRunActions'
 import './runs.css'
@@ -79,7 +78,7 @@ const Panel: EditorRuns['Panel'] = ({ pipeline, runId, step, onStep, onClose }) 
       ) : r ? (
         <LogView run={r} step={step} nodeNames={nodeNames} onWhole={() => onStep(null)} />
       ) : (
-        <Waiting rows={5} label="Loading the run" />
+        <LoadingLines rows={5} label="Loading the run" />
       )}
       {actions.dialog}
     </section>
@@ -93,7 +92,7 @@ const StepData: EditorRuns['StepData'] = ({ pipeline, runId, step, side }) => {
   const names = namesOf(pipeline)
   const [from, setFrom] = useState<string>()
   if (error) return <LoadError what="The data" error={error} onRetry={retry} />
-  if (pending) return <Waiting rows={8} label="Loading the data" />
+  if (pending) return <LoadingLines rows={8} label="Loading the data" />
   const attempts = primaryAttempts(run?.node_runs)
   const before = pipeline.edges.filter((e) => e.to === step && attempts.has(e.from)).map((e) => e.from)
   const source = from && before.includes(from) ? from : before[0]

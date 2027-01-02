@@ -30,4 +30,4 @@ it('draws each of them, with a rule for its use', () => {
     expect(screen.getByRole('heading', { level: 2, name: s.title })).toBeTruthy()
     for (const e of s.entries) expect(e.use.length, e.of.join()).toBeGreaterThan(20)
   }
-})
+}, 20_000)

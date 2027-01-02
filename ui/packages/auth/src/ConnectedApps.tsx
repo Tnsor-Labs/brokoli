@@ -2,16 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plug } from 'lucide-react'
 import { oauthApi, type OAuthConnection } from '@brokoli/api'
-import {
-  Button,
-  Callout,
-  ConfirmDialog,
-  EmptyState,
-  Skeleton,
-  errorMessage,
-  formatRelative,
-  useToast,
-} from '@brokoli/ui'
+import { Button, ConfirmDialog, EmptyState, LoadError, LoadingTable, formatRelative, useToast } from '@brokoli/ui'
 
 /*
  * The applications the signed-in person connected with OAuth (ADR-046
@@ -24,14 +15,8 @@ export function ConnectedApps() {
   const list = useQuery({ queryKey: ['oauth-connections'], queryFn: oauthApi.connections })
   const [ending, setEnding] = useState<OAuthConnection | null>(null)
 
-  if (list.isPending) return <Skeleton height={120} />
-  if (list.isError) {
-    return (
-      <Callout tone="danger" title="Could not load your connected apps">
-        {errorMessage(list.error)}
-      </Callout>
-    )
-  }
+  if (list.isPending) return <LoadingTable label="Loading connected apps" rows={2} />
+  if (list.isError) return <LoadError what="Your connected apps" error={list.error} onRetry={list.refetch} />
   if (list.data.length === 0) {
     return (
       <EmptyState icon={<Plug size={18} aria-hidden="true" />} title="No connected apps">

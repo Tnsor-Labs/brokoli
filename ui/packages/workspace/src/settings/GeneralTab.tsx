@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { systemApi } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { Button, Callout, ConfirmDialog, Field, Input, Spinner, errorMessage, useToast } from '@brokoli/ui'
+import { Button, ConfirmDialog, Field, Input, LoadError, LoadingLines, useToast } from '@brokoli/ui'
 
 export function GeneralTab() {
   const session = useSession()
@@ -19,11 +19,9 @@ export function GeneralTab() {
       <section className="ws-card">
         <h3>Server</h3>
         {info.isPending ? (
-          <p className="ws-inline">
-            <Spinner size="sm" /> Loading
-          </p>
+          <LoadingLines label="Loading" rows={4} />
         ) : info.isError ? (
-          <Callout tone="danger">{errorMessage(info.error)}</Callout>
+          <LoadError what="The server's details" error={info.error} onRetry={info.refetch} />
         ) : (
           <dl className="ws-facts">
             <dt>Version</dt>

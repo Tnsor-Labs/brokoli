@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { Play } from 'lucide-react'
 import { observeApi, pipelineApi, schedulerApi, type DashboardStats, type PipelineSummary } from '@brokoli/api'
 import { failingPipelines, keys, paths, useLiveConnected, useNow, useThrottledActivity } from '@brokoli/pipelines'
-import { Button, Callout, Dot, IconButton, Page, PageHeader, Skeleton, errorMessage, formatDateTime, formatNumber, formatRelative, toDate } from '@brokoli/ui'
+import { Dot, IconButton, LoadError, LoadingLines, Page, PageHeader, Skeleton, formatDateTime, formatNumber, formatRelative, toDate } from '@brokoli/ui'
 import { HeatmapGrid } from '../calendar/Heatmap'
 import { buildHeatmap } from '../calendar/heatmapData'
 import { Stat, rateTone } from '../Stat'
@@ -148,30 +148,10 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
     <Page wide>
       <PageHeader eyebrow="Observe" title="Dashboard" description="Run health across every pipeline, updated as runs start and finish." meta={<LiveState live={live} />} />
       {summary.isError && (
-        <Callout
-          tone="danger"
-          title="Pipelines could not be loaded"
-          action={
-            <Button size="sm" onClick={() => void summary.refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          {errorMessage(summary.error)}
-        </Callout>
+        <LoadError what="Pipelines" error={summary.error} onRetry={summary.refetch} />
       )}
       {stats.isError && (
-        <Callout
-          tone="danger"
-          title="Run statistics could not be loaded"
-          action={
-            <Button size="sm" onClick={() => void stats.refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          {errorMessage(stats.error)}
-        </Callout>
+        <LoadError what="Run statistics" error={stats.error} onRetry={stats.refetch} />
       )}
       {summary.isPending ? (
         <div className="ob-dash-loading">
@@ -225,14 +205,16 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
           </div>
           <div className="ob-dash-grid">
             <Panel title="Recent runs" subtitle="The newest 50 runs, grouped by pipeline" action={<Link to="/pipelines">All pipelines</Link>}>
-              {s ? <RecentRuns stats={s} now={now} /> : stats.isPending ? <Skeleton height={200} /> : <p className="ob-empty-line">Unavailable.</p>}
+              {s ? <RecentRuns stats={s} now={now} /> : stats.isPending ? <LoadingLines label="Loading recent runs" /> : <p className="ob-empty-line">Unavailable.</p>}
             </Panel>
             <div className="ob-rail">
               <Panel title="Next scheduled">
                 {schedule.isError ? (
-                  <p className="ob-empty-line">The schedule could not be loaded: {errorMessage(schedule.error)}</p>
+                  <LoadError what="The schedule" error={schedule.error} onRetry={schedule.refetch} />
+                ) : schedule.isPending ? (
+                  <LoadingLines label="Loading the schedule" rows={4} />
                 ) : !next.length ? (
-                  <p className="ob-empty-line">{schedule.isPending ? 'Loading' : 'No pipeline has a schedule.'}</p>
+                  <p className="ob-empty-line">No pipeline has a schedule.</p>
                 ) : (
                   <ul className="ob-rows">
                     {next.map((e) => (
@@ -268,7 +250,7 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
           )}
           <Panel title="Activity" subtitle="Runs per day over the last year" action={<Link to="/calendar">Open the calendar</Link>}>
             {activity.isError ? (
-              <p className="ob-empty-line">Run history could not be loaded: {errorMessage(activity.error)}</p>
+              <LoadError what="Run history" error={activity.error} onRetry={activity.refetch} />
             ) : activity.isPending ? (
               <Skeleton height={110} />
             ) : (

@@ -8,16 +8,7 @@ import {
   type DependencyRule,
   type DependencyState,
 } from '@brokoli/api'
-import {
-  Badge,
-  Button,
-  Checkbox,
-  Field,
-  IconButton,
-  Input,
-  Select,
-  errorMessage,
-} from '@brokoli/ui'
+import { Badge, Button, Checkbox, Field, IconButton, Input, LoadError, Select } from '@brokoli/ui'
 
 const STATES: { value: DependencyState; label: string }[] = [
   { value: 'succeeded', label: 'Succeeded' },
@@ -78,7 +69,7 @@ export function DependencyPicker({
   return (
     <div className="ps-deps">
       {list.isError && (
-        <p className="ps-form-warning">Pipelines could not be listed: {errorMessage(list.error)}</p>
+        <LoadError what="The pipelines" error={list.error} onRetry={list.refetch} />
       )}
       {!rules.length && !legacyOnly.length && (
         <p className="ps-form-note">

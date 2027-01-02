@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { currentWorkspace, dashboardKey, observeApi, watchKey } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { ACTIVE, listedDuration, paths, useNow, useThrottledActivity } from '@brokoli/pipelines'
-import { Button, Callout, Dot, Drawer, Skeleton, StatusBadge, cx, errorMessage, formatDuration, formatRelative, useToast } from '@brokoli/ui'
+import { Dot, Drawer, LoadError, LoadingLines, StatusBadge, cx, formatDuration, formatRelative, useToast } from '@brokoli/ui'
 import { finishedRuns, isOnScreen, remember, type LiveDashboard } from './runs'
 
 const firstLine = (text?: string) => (text ?? '').split('\n', 1)[0].slice(0, 160)
@@ -76,11 +76,9 @@ function ActivityDrawer({ onClose }: { onClose: () => void }) {
       }
     >
       {query.isError ? (
-        <Callout tone="danger" title="Recent runs could not be loaded" action={<Button size="sm" onClick={() => void query.refetch()}>Try again</Button>}>
-          {errorMessage(query.error)}
-        </Callout>
+        <LoadError what="Recent runs" error={query.error} onRetry={query.refetch} />
       ) : query.isPending ? (
-        <Skeleton height={120} />
+        <LoadingLines label="Loading recent runs" rows={5} />
       ) : !runs.length ? (
         <p className="sh-quiet">No runs yet. Runs appear here as soon as a pipeline starts.</p>
       ) : (

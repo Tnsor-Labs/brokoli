@@ -4,23 +4,7 @@ import { Link } from 'react-router-dom'
 import { Bell } from 'lucide-react'
 import { messagesApi, observeApi, type Alert, type InboxMessage } from '@brokoli/api'
 import { paths, useNow, useThrottledActivity } from '@brokoli/pipelines'
-import {
-  AgentAvatar,
-  Badge,
-  Button,
-  Callout,
-  Dot,
-  Drawer,
-  EmptyState,
-  SegmentedControl,
-  Skeleton,
-  cx,
-  errorMessage,
-  formatDateTime,
-  formatRelative,
-  useToast,
-  type Tone,
-} from '@brokoli/ui'
+import { AgentAvatar, Badge, Button, Dot, Drawer, EmptyState, LoadError, LoadingLines, SegmentedControl, cx, formatDateTime, formatRelative, useToast, type Tone } from '@brokoli/ui'
 import { Conversation } from '@brokoli/workspace'
 import {
   LEVEL_LABEL,
@@ -89,19 +73,9 @@ function AlertsPanel({
         )}
       </div>
       {query.isError ? (
-        <Callout
-          tone="danger"
-          title="Could not load alerts"
-          action={
-            <Button size="sm" onClick={() => void query.refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          {errorMessage(query.error)}
-        </Callout>
+        <LoadError what="Alerts" error={query.error} onRetry={query.refetch} />
       ) : query.isPending ? (
-        <Skeleton height={64} />
+        <LoadingLines label="Loading" rows={3} />
       ) : !alerts.length ? (
         <EmptyState title="No alerts">An alert is raised when a run fails.</EmptyState>
       ) : (
@@ -297,19 +271,9 @@ function MessagesPanel({ onClose }: { onClose: () => void }) {
         )}
       </div>
       {query.isError ? (
-        <Callout
-          tone="danger"
-          title="Could not load messages"
-          action={
-            <Button size="sm" onClick={() => void query.refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          {errorMessage(query.error)}
-        </Callout>
+        <LoadError what="Messages" error={query.error} onRetry={query.refetch} />
       ) : query.isPending ? (
-        <Skeleton height={64} />
+        <LoadingLines label="Loading" rows={3} />
       ) : !messages.length ? (
         <EmptyState title="No messages yet">
           When an agent has something to tell you, such as a run it looked into or a decision it

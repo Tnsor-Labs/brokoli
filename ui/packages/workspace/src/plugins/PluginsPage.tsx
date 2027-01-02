@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, Package, PackagePlus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
 import { ApiError, pluginApi, type Plugin } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { Badge, Button, Callout, ConfirmDialog, EmptyState, IconButton, Page, PageHeader, Skeleton, errorMessage, useToast } from '@brokoli/ui'
+import { Badge, Button, Callout, ConfirmDialog, EmptyState, IconButton, LoadError, LoadingTable, Page, PageHeader, errorMessage, useToast } from '@brokoli/ui'
 import '../workspace.css'
 
 const disabled = (e: unknown) => e instanceof ApiError && e.status === 503
@@ -88,19 +88,13 @@ export function PluginsPage() {
           {installed.data && <span className="ws-muted">{installed.data.length} package{installed.data.length === 1 ? '' : 's'}</span>}
         </header>
         {installed.isPending ? (
-          <div className="bk-table-wrap ws-loading">
-            {Array.from({ length: 3 }, (_, i) => (
-              <Skeleton key={i} height={22} />
-            ))}
-          </div>
+          <LoadingTable label="Loading plugins" rows={3} />
         ) : unavailable ? (
           <Callout tone="info" title="Plugin support is turned off on this server">
             The server was started without a plugin directory, so packages cannot be installed or used.
           </Callout>
         ) : installed.isError ? (
-          <Callout tone="danger" title="Installed plugins could not be loaded" action={<Button size="sm" onClick={() => void installed.refetch()}>Try again</Button>}>
-            {errorMessage(installed.error)}
-          </Callout>
+          <LoadError what="Installed plugins" error={installed.error} onRetry={installed.refetch} />
         ) : !installed.data.length ? (
           <div className="ws-empty">
             <EmptyState icon={<Package size={20} aria-hidden="true" />} title="No plugins installed">
@@ -176,11 +170,7 @@ export function PluginsPage() {
             <span className="ws-muted">Packages from the configured plugin index, checked against the digest it publishes.</span>
           </header>
           {index.isPending ? (
-            <div className="bk-table-wrap ws-loading">
-              {Array.from({ length: 3 }, (_, i) => (
-                <Skeleton key={i} height={22} />
-              ))}
-            </div>
+            <LoadingTable label="Loading plugins" rows={3} />
           ) : index.isError ? (
             <Callout tone="warning" title="The catalog could not be reached" action={<Button size="sm" icon={<RefreshCw size={14} aria-hidden="true" />} onClick={() => void index.refetch()}>Check again</Button>}>
               {errorMessage(index.error)}. You can still install a package from a file.

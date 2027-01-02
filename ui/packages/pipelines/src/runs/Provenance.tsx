@@ -2,9 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, Database } from 'lucide-react'
 import { runApi, shortId, type DatasetFact, type PipelineNode, type Run } from '@brokoli/api'
 import { stepLine } from '@brokoli/pipeline-session'
-import { EmptyState, LoadError, formatNumber } from '@brokoli/ui'
+import { EmptyState, LoadError, LoadingLines, formatNumber } from '@brokoli/ui'
 import { keys } from '../keys'
-import { Waiting } from './Waiting'
 import { columnChanges, counterpart, sameData, sinceThen, stepFacts, type StepFacts } from './facts'
 import { stepsInOrder } from './model'
 
@@ -31,7 +30,7 @@ export function Provenance({
   const now = useQuery({ queryKey: keys.runProvenance(run.id), queryFn: () => runApi.provenance(run.id) })
   // To compare with: without it the page says what there is, and no more.
   const then = useQuery({ queryKey: keys.runProvenance(before?.id ?? ''), queryFn: () => runApi.provenance(before!.id), enabled: Boolean(before) })
-  if (now.isPending) return <Waiting label="Loading what the run read and made" />
+  if (now.isPending) return <LoadingLines label="Loading what the run read and made" />
   if (now.isError) return <LoadError what="What the run read and made" error={now.error} onRetry={now.refetch} />
 
   const all = new Map(now.data.nodes.map((n) => [n.node_id, stepFacts(n)]))

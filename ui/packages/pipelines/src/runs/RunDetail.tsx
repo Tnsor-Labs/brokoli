@@ -2,13 +2,12 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Ban, RotateCcw, StepForward } from 'lucide-react'
 import { ApiError, runApi, shortId, type Pipeline, type Run } from '@brokoli/api'
-import { Badge, Button, Callout, LoadError, Skeleton, StatusBadge, cx } from '@brokoli/ui'
+import { Badge, Button, Callout, LoadError, LoadingLines, Skeleton, StatusBadge, cx } from '@brokoli/ui'
 import { keys } from '../keys'
 import { RunFacts } from './RunFacts'
 import { RunFailure } from './RunFailure'
 import { StepPanel } from './StepPanel'
 import { Steps, type Shape } from './Steps'
-import { Waiting } from './Waiting'
 import type { View } from './address'
 import { failedStep, isActive } from './model'
 import { useRunActions } from './useRunActions'
@@ -116,10 +115,10 @@ export function RunLoading() {
       </header>
       <div className="rn-work">
         <div className="rn-steps">
-          <Waiting rows={5} label="Loading the steps" />
+          <LoadingLines rows={5} label="Loading the steps" />
         </div>
         <div className="rn-panel">
-          <Waiting rows={9} label="Loading the log" />
+          <LoadingLines rows={9} label="Loading the log" />
         </div>
       </div>
     </section>

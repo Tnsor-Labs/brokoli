@@ -4,22 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Plus } from 'lucide-react'
 import { agentsApi, type Agent } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import {
-  AgentAvatar,
-  Badge,
-  Button,
-  Callout,
-  EmptyState,
-  Field,
-  Input,
-  Modal,
-  Page,
-  PageHeader,
-  Select,
-  Skeleton,
-  errorMessage,
-  formatRelative,
-} from '@brokoli/ui'
+import { AgentAvatar, Badge, Button, Callout, EmptyState, Field, Input, LoadError, LoadingTable, Modal, Page, PageHeader, Select, errorMessage, formatRelative } from '@brokoli/ui'
 import { AGENT_NAME, AGENT_ROLES, roleLabel } from './model'
 import '../workspace.css'
 import './agents.css'
@@ -59,19 +44,9 @@ export function AgentsPage() {
         }
       />
       {agents.isPending ? (
-        <Skeleton height={160} />
+        <LoadingTable label="Loading agents" columns={[2, 2, 1, 1]} />
       ) : agents.isError ? (
-        <Callout
-          tone="danger"
-          title="Agents could not be loaded"
-          action={
-            <Button size="sm" onClick={() => void agents.refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          {errorMessage(agents.error)}
-        </Callout>
+        <LoadError what="Agents" error={agents.error} onRetry={agents.refetch} />
       ) : agents.data === null ? (
         <Callout tone="info" title="Agents are not available here">
           This server does not offer agent identities.

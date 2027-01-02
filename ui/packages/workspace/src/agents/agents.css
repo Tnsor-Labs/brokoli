@@ -246,11 +246,6 @@
   gap: 12px;
   margin-top: 6px;
 }
-.ag-convo-error {
-  margin: 0;
-  color: var(--bk-color-danger);
-  font-size: var(--bk-text-sm);
-}
 .ag-convo-thread {
   display: flex;
   flex-direction: column;

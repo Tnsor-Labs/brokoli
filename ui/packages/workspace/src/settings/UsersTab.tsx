@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, LogOut, UserPlus } from 'lucide-react'
 import { userApi, type User } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { Badge, Button, Callout, Field, Input, Modal, Select, Skeleton, errorMessage, formatDateTime, useToast } from '@brokoli/ui'
+import { Badge, Button, Callout, Field, Input, LoadError, LoadingTable, Modal, Select, errorMessage, formatDateTime, useToast } from '@brokoli/ui'
 import { PasswordField, passwordOk } from './PasswordField'
 
 const ROLES = [
@@ -115,15 +115,9 @@ export function UsersTab() {
       <section className="ws-card">
         <h3>People</h3>
         {users.isPending ? (
-          <div className="ws-loading">
-            {Array.from({ length: 3 }, (_, i) => (
-              <Skeleton key={i} height={20} />
-            ))}
-          </div>
+          <LoadingTable label="Loading people" columns={[2, 1, 1]} rows={3} />
         ) : users.isError ? (
-          <Callout tone="danger" title="Users could not be loaded">
-            {errorMessage(users.error)}
-          </Callout>
+          <LoadError what="Users" error={users.error} onRetry={users.refetch} />
         ) : (
           <div className="bk-table-wrap">
             <table className="bk-table">

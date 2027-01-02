@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { CalendarDays, X } from 'lucide-react'
 import { observeApi } from '@brokoli/api'
 import { useNow, useThrottledActivity } from '@brokoli/pipelines'
-import { Button, Callout, EmptyState, IconButton, Page, PageHeader, SegmentedControl, Skeleton, errorMessage, formatNumber } from '@brokoli/ui'
+import { EmptyState, IconButton, LoadError, Page, PageHeader, SegmentedControl, Skeleton, formatNumber } from '@brokoli/ui'
 import { Stat, rateTone } from '../Stat'
 import { finishedRate } from '../dashboard/model'
 import { HeatmapGrid, latestActive } from './Heatmap'
@@ -150,9 +150,7 @@ export function CalendarPage() {
         />
       </div>
       {query.isError ? (
-        <Callout tone="danger" title="Run history could not be loaded" action={<Button size="sm" onClick={() => void query.refetch()}>Try again</Button>}>
-          {errorMessage(query.error)}
-        </Callout>
+        <LoadError what="Run history" error={query.error} onRetry={query.refetch} />
       ) : query.isPending ? (
         <div className="ob-box">
           <Skeleton height={120} />

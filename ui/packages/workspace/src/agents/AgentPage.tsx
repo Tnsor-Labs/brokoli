@@ -4,25 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Copy } from 'lucide-react'
 import { agentsApi, currentWorkspace, messagesApi, type Agent } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import {
-  AgentAvatar,
-  Badge,
-  Button,
-  Callout,
-  Checkbox,
-  ConfirmDialog,
-  Field,
-  IconButton,
-  Input,
-  Page,
-  PageHeader,
-  Select,
-  Skeleton,
-  errorMessage,
-  formatDateTime,
-  formatRelative,
-  useToast,
-} from '@brokoli/ui'
+import { AgentAvatar, Badge, Button, Callout, Checkbox, ConfirmDialog, Field, IconButton, Input, LoadError, LoadingLines, Page, PageHeader, Select, formatDateTime, formatRelative, useToast } from '@brokoli/ui'
 import { AGENTS_KEY } from './AgentsPage'
 import { AgentAvatarPicker } from './AgentAvatarPicker'
 import { AgentTriggers } from './AgentTriggers'
@@ -56,16 +38,14 @@ export function AgentPage() {
     return (
       <Page>
         {back}
-        <Skeleton height={200} />
+        <LoadingLines label="Loading the agent" />
       </Page>
     )
   if (agent.isError)
     return (
       <Page>
         {back}
-        <Callout tone="danger" title="This agent could not be loaded">
-          {errorMessage(agent.error)}
-        </Callout>
+        <LoadError what="This agent" error={agent.error} onRetry={agent.refetch} />
       </Page>
     )
   const a = agent.data
@@ -267,9 +247,7 @@ function Tokens({ agent }: { agent: Agent }) {
         )}
       </form>
       {tokens.isError ? (
-        <Callout tone="danger" title="Tokens could not be loaded">
-          {errorMessage(tokens.error)}
-        </Callout>
+        <LoadError what="Tokens" error={tokens.error} onRetry={tokens.refetch} />
       ) : (
         list.length > 0 && (
           <ul className="ag-tokens">

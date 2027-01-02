@@ -3,28 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Clock, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { observeApi, pipelineApi, runApi, shortId, type LogEntry, type NodeStats, type Pipeline, type Run } from '@brokoli/api'
-import {
-  Badge,
-  Button,
-  Callout,
-  Dot,
-  EMPTY,
-  EmptyState,
-  IconButton,
-  Page,
-  PageHeader,
-  Select,
-  Skeleton,
-  Spinner,
-  StatusBadge,
-  cx,
-  errorMessage,
-  formatDateTime,
-  formatDuration,
-  formatNumber,
-  formatTime,
-  statusMeta,
-} from '@brokoli/ui'
+import { Badge, Button, Callout, Dot, EMPTY, EmptyState, IconButton, LoadError, LoadingLines, Page, PageHeader, Select, Skeleton, StatusBadge, cx, errorMessage, formatDateTime, formatDuration, formatNumber, formatTime, statusMeta } from '@brokoli/ui'
 import { keys, paths } from '../keys'
 import { useNow, useRunActivity } from '../live'
 import {
@@ -416,7 +395,8 @@ export function FullTimelinePage({ pipelineId, runId }: { pipelineId: string; ru
                 statsState={stats.isPending ? 'pending' : stats.isError ? 'error' : 'ok'}
                 logs={logs.data}
                 logsPending={logs.isPending}
-                logsError={logs.isError ? errorMessage(logs.error) : ''}
+                logsError={logs.error}
+                onLogsRetry={logs.refetch}
                 onSelect={(id) => {
                   setSelected(id)
                   rowRefs.current.get(id)?.scrollIntoView({ block: 'nearest' })
@@ -483,6 +463,7 @@ function Detail({
   logs,
   logsPending,
   logsError,
+  onLogsRetry,
   onSelect,
   onClose,
 }: {
@@ -497,7 +478,8 @@ function Detail({
   statsState: 'pending' | 'error' | 'ok'
   logs?: LogEntry[]
   logsPending: boolean
-  logsError: string
+  logsError: unknown
+  onLogsRetry: () => unknown
   onSelect: (id: string) => void
   onClose: () => void
 }) {
@@ -653,15 +635,11 @@ function Detail({
           </Select>
         </div>
         {logsError ? (
-          <Callout tone="danger" title="Logs could not be loaded">
-            {logsError}
-          </Callout>
+          <LoadError what="The logs" error={logsError} onRetry={onLogsRetry} />
         ) : (
           <div className="bk-logs-body bk-gantt-logs" role="log">
             {logsPending ? (
-              <div className="bk-logs-empty">
-                <Spinner size="sm" /> Loading logs
-              </div>
+              <LoadingLines label="Loading the logs" />
             ) : !lines.length ? (
               <div className="bk-logs-empty">
                 {level !== 'all' ? 'No lines at this level.' : isRun ? 'No run-level log lines.' : live ? 'No log lines from this node yet.' : 'This node produced no logs.'}

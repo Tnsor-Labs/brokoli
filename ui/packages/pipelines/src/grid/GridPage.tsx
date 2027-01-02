@@ -3,21 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { RefreshCw } from 'lucide-react'
 import { pipelineApi, shortId } from '@brokoli/api'
-import {
-  Button,
-  Callout,
-  EmptyState,
-  Page,
-  PageHeader,
-  Select,
-  Skeleton,
-  errorMessage,
-  formatDateTime,
-  formatDuration,
-  formatNumber,
-  statusMeta,
-  toDate,
-} from '@brokoli/ui'
+import { Button, EmptyState, LoadError, LoadingTable, Page, PageHeader, Select, formatDateTime, formatDuration, formatNumber, statusMeta, toDate } from '@brokoli/ui'
 import { keys, paths } from '../keys'
 import './grid.css'
 
@@ -65,15 +51,9 @@ export function GridPage({ pipelineId }: { pipelineId: string }) {
         }
       />
       {grid.isError ? (
-        <Callout tone="danger" title="The run grid could not be loaded">
-          {errorMessage(grid.error)}
-        </Callout>
+        <LoadError what="The run grid" error={grid.error} onRetry={grid.refetch} />
       ) : grid.isPending ? (
-        <div className="bk-grid-loading">
-          {Array.from({ length: 6 }, (_, i) => (
-            <Skeleton key={i} height={22} />
-          ))}
-        </div>
+        <LoadingTable label="Loading the run grid" columns={[3, ...Array<number>(12).fill(1)]} rows={6} />
       ) : !runs.length ? (
         <div className="bk-table-wrap">
           <EmptyState title="No runs yet">The grid fills in once this pipeline has run history.</EmptyState>

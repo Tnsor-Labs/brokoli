@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, runApi, type NodeRun } from '@brokoli/api'
-import { Badge, Callout, EmptyState, LoadError, RowsTable, SegmentedControl, cx, formatNumber } from '@brokoli/ui'
+import { Badge, Callout, EmptyState, LoadError, LoadingLines, RowsTable, SegmentedControl, cx, formatNumber } from '@brokoli/ui'
 import { keys } from '../keys'
-import { Waiting } from './Waiting'
 
 const notFound = (e: unknown) => e instanceof ApiError && e.status === 404
 
@@ -74,7 +73,7 @@ export function NodeData({
 export function Sample({ runId, nodeId, name, rowCount }: { runId: string; nodeId: string; name: string; rowCount?: number }) {
   const preview = useQuery({ queryKey: keys.nodePreview(runId, nodeId), queryFn: () => runApi.preview(runId, nodeId), retry: false })
   const [chosen, setChosen] = useState<string>()
-  if (preview.isPending) return <Waiting rows={8} label="Loading the sample" />
+  if (preview.isPending) return <LoadingLines rows={8} label="Loading the sample" />
   if (preview.isError)
     return notFound(preview.error) ? (
       <EmptyState title="No sample was kept">{name} made no dataset in this run, or its rows were not kept.</EmptyState>
@@ -120,7 +119,7 @@ export function Sample({ runId, nodeId, name, rowCount }: { runId: string; nodeI
 /** The columns a step made: their types, and how the values lie when they were profiled. */
 function Columns({ runId, nodeId }: { runId: string; nodeId: string }) {
   const profile = useQuery({ queryKey: keys.nodeProfile(runId, nodeId), queryFn: () => runApi.profile(runId, nodeId), retry: false })
-  if (profile.isPending) return <Waiting rows={8} label="Loading the columns" />
+  if (profile.isPending) return <LoadingLines rows={8} label="Loading the columns" />
   if (profile.isError && !notFound(profile.error)) return <LoadError what="The columns" error={profile.error} onRetry={profile.refetch} />
   const profiled = new Map((profile.data?.profile?.columns ?? []).map((c) => [c.name, c]))
   const columns = profile.data?.schema?.columns?.length ? profile.data.schema.columns : [...profiled.values()]

@@ -4,24 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { PencilLine, Plus, PlugZap, Trash2 } from 'lucide-react'
 import { connectionApi, type Connection } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import {
-  Badge,
-  Button,
-  Callout,
-  ConfirmDialog,
-  EmptyState,
-  IconButton,
-  Page,
-  PageHeader,
-  Pagination,
-  SearchInput,
-  Select,
-  Skeleton,
-  Spinner,
-  errorMessage,
-  formatRelative,
-  useToast,
-} from '@brokoli/ui'
+import { Badge, Button, Callout, ConfirmDialog, EmptyState, IconButton, LoadError, LoadingTable, Page, PageHeader, Pagination, SearchInput, Select, Spinner, errorMessage, formatRelative, useToast } from '@brokoli/ui'
 import { USABLE_BY_NODES } from './catalog'
 import { ConnectionForm } from './ConnectionForm'
 import { VendorIcon } from './VendorIcon'
@@ -158,23 +141,9 @@ export function ConnectionsPage() {
         }
       />
       {list.isError ? (
-        <Callout
-          tone="danger"
-          title="Connections could not be loaded"
-          action={
-            <Button size="sm" onClick={() => void list.refetch()}>
-              Try again
-            </Button>
-          }
-        >
-          {errorMessage(list.error)}
-        </Callout>
+        <LoadError what="Connections" error={list.error} onRetry={list.refetch} />
       ) : list.isPending ? (
-        <div className="bk-table-wrap ws-loading">
-          {Array.from({ length: 5 }, (_, i) => (
-            <Skeleton key={i} height={22} />
-          ))}
-        </div>
+        <LoadingTable label="Loading connections" columns={[3, 1, 2, 1]} />
       ) : !all.length ? (
         <div className="ws-empty">
           <EmptyState

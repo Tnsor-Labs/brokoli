@@ -288,6 +288,28 @@
   background-size: 300% 100%;
   animation: bk-shimmer 1.4s ease infinite;
 }
+.bk-loading-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+.bk-loading-table {
+  overflow: hidden;
+}
+.bk-loading-table > div {
+  display: grid;
+  align-items: center;
+  gap: 24px;
+  height: 48px;
+  padding: 0 16px;
+}
+.bk-loading-table > div:first-child {
+  height: 38px;
+}
+.bk-loading-table > div + div {
+  border-top: 1px solid var(--bk-color-border);
+}
 @keyframes bk-shimmer {
   from {
     background-position: 100% 0;

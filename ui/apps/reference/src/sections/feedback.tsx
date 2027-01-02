@@ -9,6 +9,8 @@ import {
   ErrorScreen,
   LoadError,
   NotFound,
+  LoadingLines,
+  LoadingTable,
   PageLoading,
   Skeleton,
   Spinner,
@@ -60,18 +62,22 @@ export const feedback: Section = {
       },
     },
     {
-      of: ['Skeleton', 'Spinner', 'PageLoading', 'BootScreen'],
-      use: 'What is loading looks like what comes, so nothing jumps: blocks in the place and size of the rows or the chart. A spinner is for a button or a small answer. PageLoading is only for the code of a page that is still on its way.',
+      of: ['LoadingTable', 'LoadingLines', 'Skeleton', 'Spinner', 'PageLoading', 'BootScreen'],
+      use: 'What is loading looks like what comes, so nothing jumps: LoadingTable for a table, LoadingLines for text or a list, Skeleton for a chart or a tile. A spinner is for a button or a small answer. PageLoading is only for the code of a page that is still on its way.',
       states: {
-        'Rows of a table': () => (
-          <div className="rf-wide rf-stack" role="status" aria-label="Loading">
-            {[180, 240, 150].map((w) => (
-              <div key={w} className="rf-row">
-                <Skeleton width={w} />
-                <Skeleton width={84} height={20} />
-                <Skeleton width={60} />
-              </div>
-            ))}
+        'A table': () => (
+          <div className="rf-wide">
+            <LoadingTable label="Loading connections" columns={[3, 1, 2, 1]} rows={3} />
+          </div>
+        ),
+        'Text or a list': () => (
+          <div className="rf-wide">
+            <LoadingLines label="Loading the log" rows={4} />
+          </div>
+        ),
+        'A chart': () => (
+          <div className="rf-wide">
+            <Skeleton height={80} />
           </div>
         ),
         Spinner: () => <Spinner size="sm" />,
