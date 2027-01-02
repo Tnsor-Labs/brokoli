@@ -69,7 +69,6 @@ export function PluginsPage() {
     <Page>
       <input ref={file} type="file" accept=".bkg" hidden onChange={upload} />
       <PageHeader
-        eyebrow="Server"
         title="Plugins"
         description="Packages that add node types. They are installed for the whole server, and only administrators can install or remove them."
         actions={

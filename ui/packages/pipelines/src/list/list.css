@@ -97,9 +97,9 @@
   flex-direction: column;
   gap: 3px;
 }
-.bk-pl-schedule code {
+.bk-pl-schedule > span {
   color: var(--bk-color-text);
-  font-size: var(--bk-text-xs);
+  font-size: var(--bk-text-sm);
 }
 .bk-pl-schedule small {
   color: var(--bk-color-text-muted);

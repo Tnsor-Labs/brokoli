@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { PencilLine, Play } from 'lucide-react'
 import { pipelineApi, summaryDays } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { keys, paths } from '@brokoli/pipelines'
+import { ScheduleWords, keys, paths } from '@brokoli/pipelines'
 import { Badge, IconButton, Pagination, SearchInput, StatusBadge, cx, errorMessage, formatDateTime, formatRelative, toDate, useSettled } from '@brokoli/ui'
 import { rateTone } from '../Stat'
 import { useRunActions } from './actions'
@@ -78,7 +78,7 @@ export function FleetTable({ count, now }: { count: number; now: number }) {
                     ) : !p.enabled ? (
                       <Badge tone="cancelled">Paused</Badge>
                     ) : p.schedule ? (
-                      <code className="ob-cron">{p.schedule}</code>
+                      <ScheduleWords cron={p.schedule} />
                     ) : (
                       <span className="ob-quiet">Manual</span>
                     )}

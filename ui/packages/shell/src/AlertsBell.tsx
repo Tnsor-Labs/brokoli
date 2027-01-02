@@ -4,11 +4,10 @@ import { Link } from 'react-router-dom'
 import { Bell } from 'lucide-react'
 import { messagesApi, observeApi, type Alert, type InboxMessage } from '@brokoli/api'
 import { paths, useNow, useThrottledActivity } from '@brokoli/pipelines'
-import { AgentAvatar, Badge, Button, Dot, Drawer, EmptyState, LoadError, LoadingLines, SegmentedControl, cx, formatDateTime, formatRelative, useToast, type Tone } from '@brokoli/ui'
+import { AgentAvatar, Badge, Button, Dot, Drawer, EmptyState, LoadError, LoadingLines, SegmentedControl, cx, firstLine, formatDateTime, formatRelative, useToast, type Tone } from '@brokoli/ui'
 import { Conversation } from '@brokoli/workspace'
 import {
   LEVEL_LABEL,
-  firstLine as messageLine,
   inboxCount,
   levelTone,
   linkLabel,
@@ -21,7 +20,6 @@ const MESSAGES_KEY = ['messages', 'inbox'] as const
 
 const severityTone = (s: string): Tone =>
   s === 'critical' ? 'danger' : s === 'warning' ? 'warning' : 'accent'
-const firstLine = (text?: string) => (text ?? '').split('\n', 1)[0].slice(0, 200)
 
 /*
  * Alert inbox. Dismissing hides an alert for the whole organisation, and the
@@ -91,7 +89,7 @@ function AlertsPanel({
                 </span>
                 {a.body && (
                   <p className="sh-error-line" title={a.body}>
-                    {firstLine(a.body)}
+                    {firstLine(a.body, 200)}
                   </p>
                 )}
                 {incidents && (
@@ -309,7 +307,7 @@ function MessagesPanel({ onClose }: { onClose: () => void }) {
                   />
                 ) : (
                   <>
-                    <p className="sh-message-line">{messageLine(m.text)}</p>
+                    <p className="sh-message-line">{firstLine(m.text)}</p>
                     {m.links.length > 0 && <MessageLinks links={m.links} onClose={onClose} />}
                   </>
                 )}

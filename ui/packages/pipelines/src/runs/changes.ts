@@ -1,3 +1,4 @@
+import { shorten } from '@brokoli/ui'
 import type { ChangeRequest, FieldChange, PipelineDiff } from '@brokoli/api'
 
 /* Change requests (ADR-046), in words. */
@@ -29,7 +30,7 @@ const FIELD_LABEL: Record<string, string> = {
 export function shortValue(v: unknown): string {
   if (v === undefined || v === null || v === '') return '(none)'
   const text = typeof v === 'string' ? v : JSON.stringify(v)
-  return text.length > 80 ? `${text.slice(0, 77)}...` : text
+  return shorten(text, 80)
 }
 
 function fieldLine(c: FieldChange, label: string): string {

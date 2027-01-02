@@ -208,7 +208,6 @@ export function VariablesPage() {
   return (
     <Page>
       <PageHeader
-        eyebrow="Workspace"
         title="Variables"
         description={`Reusable values and secrets. Reference one in any node setting as ${reference('key')}.`}
         actions={

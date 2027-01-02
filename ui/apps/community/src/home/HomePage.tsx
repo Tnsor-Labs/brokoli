@@ -17,7 +17,6 @@ export function HomePage() {
   return (
     <Page wide>
       <PageHeader
-        eyebrow="Home"
         title="What needs you"
         description="Failed runs, and changes waiting for a decision."
       />

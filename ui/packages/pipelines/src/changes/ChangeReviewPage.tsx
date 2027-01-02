@@ -13,24 +13,7 @@ import {
 } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { PipelineGraph } from '@brokoli/pipeline-session'
-import {
-  Badge,
-  Button,
-  Callout,
-  ConfirmDialog,
-  EmptyState,
-  Page,
-  PageHeader,
-  Skeleton,
-  StatusBadge,
-  Tabs,
-  Textarea,
-  cx,
-  errorMessage,
-  formatDateTime,
-  formatRelative,
-  useToast,
-} from '@brokoli/ui'
+import { Badge, Button, Callout, ConfirmDialog, EmptyState, Page, PageHeader, Skeleton, StatusBadge, Tabs, Textarea, cx, errorMessage, formatDateTime, formatRelative, shorten, useToast } from '@brokoli/ui'
 import { keys, paths } from '../keys'
 import { cannotApply, changeAuthor } from '../runs/changes'
 import {
@@ -104,7 +87,6 @@ export function ChangeReviewPage({
         <span aria-current="page">Proposed change</span>
       </nav>
       <PageHeader
-        eyebrow="Proposed change"
         title={cr?.title ?? <Skeleton width={360} height={32} />}
         meta={cr && <ChangeMeta cr={cr} />}
         actions={cr && p && <Decision cr={cr} pipeline={p} />}
@@ -833,5 +815,5 @@ function Sample({
 function cell(v: unknown): string {
   if (v === null || v === undefined) return ''
   const s = typeof v === 'string' ? v : JSON.stringify(v)
-  return s.length > 120 ? `${s.slice(0, 117)}...` : s
+  return shorten(s, 120)
 }

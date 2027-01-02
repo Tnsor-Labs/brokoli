@@ -4,10 +4,9 @@ import { Link } from 'react-router-dom'
 import { currentWorkspace, dashboardKey, observeApi, watchKey } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { ACTIVE, listedDuration, paths, useNow, useThrottledActivity } from '@brokoli/pipelines'
-import { Dot, Drawer, LoadError, LoadingLines, StatusBadge, cx, formatDuration, formatRelative, useToast } from '@brokoli/ui'
+import { Dot, Drawer, LoadError, LoadingLines, StatusBadge, cx, firstLine, formatDuration, formatRelative, useToast } from '@brokoli/ui'
 import { finishedRuns, isOnScreen, remember, type LiveDashboard } from './runs'
 
-const firstLine = (text?: string) => (text ?? '').split('\n', 1)[0].slice(0, 160)
 
 /*
  * Live running count and run-finished notices, from the organisation's

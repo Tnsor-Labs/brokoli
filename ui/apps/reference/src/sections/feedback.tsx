@@ -87,7 +87,7 @@ export const feedback: Section = {
     },
     {
       of: ['LoadError'],
-      use: 'Takes the place of whatever could not be read. It says what is missing and why, and tries again. An empty list in its place would be a lie.',
+      use: 'Takes the place of whatever could not be read. It says what is missing and why, and tries again, unless the reader may not see it. An empty list in its place would be a lie.',
       states: {
         Error: () => (
           <LoadError
@@ -95,6 +95,9 @@ export const feedback: Section = {
             error={new Error('The server did not answer.')}
             onRetry={() => {}}
           />
+        ),
+        'Not allowed': () => (
+          <LoadError what="The runs" error={Object.assign(new Error('This needs the permission runs.view.'), { status: 403 })} onRetry={() => {}} />
         ),
       },
     },

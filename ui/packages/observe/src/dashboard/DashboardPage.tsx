@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { Play } from 'lucide-react'
 import { observeApi, pipelineApi, schedulerApi, type DashboardStats, type PipelineSummary } from '@brokoli/api'
 import { failingPipelines, keys, paths, useLiveConnected, useNow, useThrottledActivity } from '@brokoli/pipelines'
-import { Dot, IconButton, LoadError, LoadingLines, Page, PageHeader, Skeleton, formatDateTime, formatNumber, formatRelative, toDate } from '@brokoli/ui'
+import { Dot, IconButton, LoadError, LoadingLines, Page, PageHeader, Skeleton, firstLine, formatDateTime, formatNumber, formatRelative, toDate } from '@brokoli/ui'
 import { HeatmapGrid } from '../calendar/Heatmap'
 import { buildHeatmap } from '../calendar/heatmapData'
 import { Stat, rateTone } from '../Stat'
@@ -13,7 +13,6 @@ import { FleetTable, nextLabel } from './FleetTable'
 import { Panel } from './Panel'
 import { RecentRuns } from './RecentRuns'
 import { useRunActions } from './actions'
-import { firstLine } from './model'
 import '../observe.css'
 
 function Sparkline({ trends }: { trends: NonNullable<DashboardStats['trends']> }) {
@@ -146,7 +145,7 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
 
   return (
     <Page wide>
-      <PageHeader eyebrow="Observe" title="Dashboard" description="Run health across every pipeline, updated as runs start and finish." meta={<LiveState live={live} />} />
+      <PageHeader title="Dashboard" description="Run health across every pipeline, updated as runs start and finish." meta={<LiveState live={live} />} />
       {summary.isError && (
         <LoadError what="Pipelines" error={summary.error} onRetry={summary.refetch} />
       )}
@@ -166,7 +165,6 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
         <Welcome />
       ) : (
         <>
-          {banner}
           {summary.data && <NeedsAttention failing={summary.data.items} total={summary.data.total} now={now} />}
           <div className="ob-kpis">
             <Stat
@@ -243,6 +241,7 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
               <DeadLetters now={now} />
             </div>
           </div>
+          {banner}
           {summary.isSuccess && (
             <Panel title="Pipelines" subtitle={`${pipelines} in total`} action={<Link to="/pipelines">Manage pipelines</Link>}>
               <FleetTable count={pipelines} now={now} />

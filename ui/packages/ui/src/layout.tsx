@@ -1,7 +1,7 @@
 import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { cx } from './cx'
-import { Eyebrow, IconButton } from './primitives'
+import { IconButton } from './primitives'
 
 /*
  * Application frame: a sidebar and a scrolling content region. The sidebar
@@ -38,14 +38,12 @@ export function NavSection({ label, children }: { label?: string; children: Reac
 }
 
 export function PageHeader({
-  eyebrow,
   title,
   description,
   actions,
   meta,
   className,
 }: {
-  eyebrow?: ReactNode
   title: ReactNode
   description?: ReactNode
   actions?: ReactNode
@@ -55,7 +53,6 @@ export function PageHeader({
   return (
     <header className={cx('bk-page-header', className)}>
       <div className="bk-page-header-text">
-        {eyebrow && <Eyebrow>{eyebrow}</Eyebrow>}
         <h1>{title}</h1>
         {description && <p>{description}</p>}
         {meta && <div className="bk-page-header-meta">{meta}</div>}

@@ -42,12 +42,6 @@ export function inboxCount(unreadAlerts: number, needsYou: number): number {
   return unreadAlerts + needsYou
 }
 
-/** The first line of a message, for the list. */
-export function firstLine(text: string, max = 160): string {
-  const line = text.split('\n', 1)[0]
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line
-}
-
 /** Unread messages first among those that need you, then newest first, as the server sends them. */
 export function unreadNeedingYou(messages: InboxMessage[]): number {
   return messages.filter((m) => !m.read_at && !m.muted && m.level !== 'info').length

@@ -617,7 +617,6 @@ export function SecretStoresPage() {
 
   const header = (
     <PageHeader
-      eyebrow="Workspace"
       title="Secret stores"
       description="Your own secret managers. A connection's credential can be a reference into one, read where the node runs and never stored in Brokoli."
       actions={

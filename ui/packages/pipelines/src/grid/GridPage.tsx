@@ -32,7 +32,6 @@ export function GridPage({ pipelineId }: { pipelineId: string }) {
         <span aria-current="page">Run grid</span>
       </nav>
       <PageHeader
-        eyebrow="Run grid"
         title={pipeline.data?.name ?? 'Run grid'}
         description="Every recent run against every node. Newest runs are on the right; click a cell or a column to open that run."
         actions={

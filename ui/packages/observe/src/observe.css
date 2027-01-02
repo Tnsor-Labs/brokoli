@@ -340,12 +340,6 @@
 .ob-fleet-table {
   min-width: 860px;
 }
-.ob-cron {
-  padding: 1px 6px;
-  border-radius: var(--bk-radius-xs);
-  background: var(--bk-color-hover);
-  font: 400 var(--bk-text-xs) / 1.4 var(--bk-font-mono);
-}
 .ob-health {
   display: inline-flex;
   align-items: center;

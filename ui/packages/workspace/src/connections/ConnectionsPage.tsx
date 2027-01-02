@@ -125,7 +125,6 @@ export function ConnectionsPage() {
   return (
     <Page>
       <PageHeader
-        eyebrow="Workspace"
         title="Connections"
         description="Databases, storage and APIs your pipelines use. Credentials are encrypted on the server and never shown again."
         actions={

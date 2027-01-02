@@ -56,7 +56,6 @@ export function DriversPage() {
   return (
     <Page>
       <PageHeader
-        eyebrow={managed ? 'Platform' : 'Server'}
         title="Drivers"
         description={managed
           ? 'Native ADBC drivers your platform provides. Choose one when you create a connection: its sources then read through that exact build, in an isolated worker process.'

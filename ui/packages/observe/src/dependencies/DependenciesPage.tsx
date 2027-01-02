@@ -265,7 +265,6 @@ export function DependenciesPage() {
   return (
     <Page wide>
       <PageHeader
-        eyebrow="Observe"
         title="Pipeline dependencies"
         description="Which pipelines wait for or start others. Select a pipeline to follow its chain and check whether its rules are met right now."
       />

@@ -1,3 +1,4 @@
+import { ScheduleWords } from '../schedule'
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
@@ -247,7 +248,6 @@ export function PipelinesPage() {
     <Page>
       <input ref={fileRef} type="file" accept=".yaml,.yml,.json" hidden onChange={onImport} />
       <PageHeader
-        eyebrow="Workspace"
         title="Pipelines"
         description="Build, schedule and operate every data workflow from one inventory."
         actions={
@@ -445,7 +445,7 @@ export function PipelinesPage() {
                             <td>
                               {p.schedule ? (
                                 <div className="bk-pl-schedule">
-                                  <code>{p.schedule}</code>
+                                  <ScheduleWords cron={p.schedule} />
                                   {next && (
                                     <small title={formatDateTime(next)}>
                                       Next {toDate(next) && toDate(next)!.getTime() < now ? 'overdue' : formatRelative(next, now)}

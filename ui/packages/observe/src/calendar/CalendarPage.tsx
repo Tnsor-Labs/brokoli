@@ -131,7 +131,6 @@ export function CalendarPage() {
   return (
     <Page wide>
       <PageHeader
-        eyebrow="Observe"
         title="Calendar"
         description="How many runs started each day, and how they ended. Days are UTC dates, the way the server records them."
         actions={<SegmentedControl label="Period" size="sm" value={range} onChange={setRange} options={RANGES} />}

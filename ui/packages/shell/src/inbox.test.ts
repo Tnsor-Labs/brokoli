@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { firstLine, inboxCount, levelTone, linkLabel, linkPath, unreadNeedingYou } from './inbox'
+import { inboxCount, levelTone, linkLabel, linkPath, unreadNeedingYou } from './inbox'
 
 describe('inbox', () => {
   it('sends each link to its page in the app', () => {
@@ -44,9 +44,5 @@ describe('inbox', () => {
         { ...m, level: 'urgent', shown_level: 'urgent', read_at: 'x' },
       ]),
     ).toBe(1)
-  })
-  it('shows the first line of a message', () => {
-    expect(firstLine('one\ntwo')).toBe('one')
-    expect(firstLine('x'.repeat(200), 10)).toBe('xxxxxxxxx…')
   })
 })

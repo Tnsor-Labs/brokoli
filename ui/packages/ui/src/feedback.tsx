@@ -123,8 +123,20 @@ type ToastApi = {
 
 const ToastContext = createContext<ToastApi | null>(null)
 
+/** The start of a name as it reads inside a sentence: "The log" is "the log", "SLA breaches" stays. */
+const inSentence = (what: string) => (/^[A-Z][a-z]/.test(what) ? what[0].toLowerCase() + what.slice(1) : what)
+
+/** The server answered that the reader may not see it: asking again changes nothing. */
+const refused = (error: unknown) => error instanceof Error && 'status' in error && error.status === 403
+
 /** What takes the place of something that could not be read: what it is, why, and a way to try again. */
 export function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry: () => unknown }) {
+  if (refused(error))
+    return (
+      <Callout tone="warning" title={`You cannot view ${inSentence(what)}`}>
+        The server said: {errorMessage(error)}
+      </Callout>
+    )
   return (
     <Callout
       tone="danger"

@@ -194,7 +194,6 @@ export function FullTimelinePage({ pipelineId, runId }: { pipelineId: string; ru
     <Page wide className="bk-gantt-page">
       {crumbs}
       <PageHeader
-        eyebrow="Execution timeline"
         title={p?.name ?? (pipeline.isError ? 'Run timeline' : <Skeleton width={260} height={32} />)}
         description={`Run ${shortId(runId)}: when each node ran, how long it took, what it waited for, and its logs.`}
         meta={

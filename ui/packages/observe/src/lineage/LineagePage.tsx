@@ -429,7 +429,6 @@ export function LineagePage() {
   return (
     <Page wide>
       <PageHeader
-        eyebrow="Observe"
         title="Data lineage"
         description="The files, tables and APIs your pipelines read and write, and the steps in between. Select anything to trace where its data comes from and where it goes."
       />

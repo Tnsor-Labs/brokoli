@@ -1,12 +1,7 @@
 import type { DashboardRun, DeadLetter } from '@brokoli/api'
-import { toDate } from '@brokoli/ui'
+import { firstLine, toDate } from '@brokoli/ui'
 
 const time = (s: string | undefined | null) => toDate(s)?.getTime() ?? 0
-
-export function firstLine(text: string | undefined | null, max = 160): string {
-  const line = (text ?? '').split('\n', 1)[0].trim()
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line
-}
 
 /**
  * Share of finished runs that succeeded, rounded down so a single failure

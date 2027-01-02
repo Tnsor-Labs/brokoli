@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom'
 import { Play, Square } from 'lucide-react'
 import type { DashboardStats } from '@brokoli/api'
 import { ACTIVE, FAILURE, listedDuration, paths } from '@brokoli/pipelines'
-import { ConfirmDialog, Dot, IconButton, StatusBadge, formatDuration, formatRelative, statusMeta } from '@brokoli/ui'
+import { ConfirmDialog, Dot, IconButton, StatusBadge, firstLine, formatDuration, formatRelative, statusMeta } from '@brokoli/ui'
 import { useRunActions } from './actions'
-import { firstLine, groupRecent } from './model'
+import { groupRecent } from './model'
 
 /** The newest runs, one row per pipeline, with the status of its other recent runs as dots. */
 export function RecentRuns({ stats, now }: { stats: DashboardStats; now: number }) {

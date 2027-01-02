@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DashboardRun, DeadLetter } from '@brokoli/api'
-import { finishedRate, firstLine, groupDeadLetters, groupRecent } from './model'
+import { finishedRate, groupDeadLetters, groupRecent } from './model'
 
 const run = (pipeline_id: string, run_id: string, status = 'success'): DashboardRun => ({
   pipeline_id,
@@ -19,14 +19,6 @@ describe('finishedRate', () => {
   it('is exact at the ends', () => {
     expect(finishedRate(5, 0)).toBe(100)
     expect(finishedRate(0, 3)).toBe(0)
-  })
-})
-
-describe('firstLine', () => {
-  it('keeps only the first line and truncates', () => {
-    expect(firstLine('boom\nstack')).toBe('boom')
-    expect(firstLine('abcdef', 4)).toBe('abc…')
-    expect(firstLine(undefined)).toBe('')
   })
 })
 

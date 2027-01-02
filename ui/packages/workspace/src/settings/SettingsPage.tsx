@@ -25,7 +25,7 @@ export function SettingsPage({ initialTab }: { initialTab?: Tab }) {
   const tab = TABS.some((t) => t.id === requested) ? requested! : (initialTab ?? 'general')
   return (
     <Page>
-      <PageHeader eyebrow="Server" title="Settings" description="Server status and maintenance, people, notifications, connected apps and the API." />
+      <PageHeader title="Settings" description="Server status and maintenance, people, notifications, connected apps and the API." />
       <Tabs label="Settings sections" items={TABS} value={tab} onChange={(id) => setParams({ tab: id }, { replace: true })} />
       <div className="ws-tab-body">
         {tab === 'general' && <GeneralTab />}

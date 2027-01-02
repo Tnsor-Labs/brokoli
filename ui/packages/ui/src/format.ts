@@ -26,19 +26,27 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['second', 1],
 ]
 
-export function formatRelative(value: string | number | Date | null | undefined, now = Date.now()): string {
+export function formatRelative(
+  value: string | number | Date | null | undefined,
+  now = Date.now(),
+): string {
   const d = toDate(value)
   if (!d) return EMPTY
   const seconds = Math.round((d.getTime() - now) / 1000)
   if (Math.abs(seconds) < 10) return 'just now'
   for (const [unit, size] of UNITS) {
-    if (Math.abs(seconds) >= size || unit === 'second') return rtf.format(Math.round(seconds / size), unit)
+    if (Math.abs(seconds) >= size || unit === 'second')
+      return rtf.format(Math.round(seconds / size), unit)
   }
   return EMPTY
 }
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-const timeOnly = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const timeOnly = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
 
 export function formatDateTime(value: string | number | Date | null | undefined): string {
   const d = toDate(value)
@@ -75,7 +83,10 @@ export function durationBetween(
 const integer = new Intl.NumberFormat()
 const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 
-export function formatNumber(value: number | null | undefined, opts: { compact?: boolean } = {}): string {
+export function formatNumber(
+  value: number | null | undefined,
+  opts: { compact?: boolean } = {},
+): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return EMPTY
   return (opts.compact && Math.abs(value) >= 10_000 ? compact : integer).format(value)
 }
@@ -91,3 +102,15 @@ export function formatBytes(bytes: number | null | undefined): string {
   }
   return `${v < 10 && i ? v.toFixed(1) : Math.round(v)} ${units[i]}`
 }
+
+/** A text that fits: cut after a word when one ends near the limit, with three dots for the rest. */
+export function shorten(text: string, max = 160): string {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max - 3)
+  const word = /\s/.test(text[max - 3]) ? cut.length : cut.search(/\s\S*$/)
+  return `${(word > max / 2 ? cut.slice(0, word) : cut).trimEnd()}...`
+}
+
+/** The first line of a message, for a list or a toast. */
+export const firstLine = (text: string | null | undefined, max = 160) =>
+  shorten((text ?? '').split('\n', 1)[0].trim(), max)
