@@ -11,6 +11,11 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Drivers page of a server without a catalog says what to do.** It said that no catalog is configured and, below, that the catalog has no
+  package for the platform. _hc12r_
+
 ## [0.40.1] - 2027-01-02
 
 ### Fixed
