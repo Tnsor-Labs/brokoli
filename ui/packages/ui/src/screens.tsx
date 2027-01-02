@@ -28,6 +28,7 @@ export function NotFound() {
   return (
     <div className="bk-screen">
       <EmptyState
+        heading="h1"
         icon={<Compass size={20} aria-hidden="true" />}
         title="There is no page at this address"
         action={

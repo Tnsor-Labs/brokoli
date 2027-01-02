@@ -1,4 +1,4 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { cx } from './cx'
 import { IconButton } from './primitives'
@@ -7,7 +7,8 @@ import { IconButton } from './primitives'
  * Application frame: a sidebar and a scrolling content region. The sidebar
  * contents (brand, navigation, account) are supplied by each application,
  * which is what keeps Community and Enterprise navigation separate while the
- * frame itself is shared.
+ * frame itself is shared. On a phone it is a row that scrolls sideways, and it
+ * goes to the page you are on.
  */
 export function AppShell({
   sidebar,
@@ -18,9 +19,18 @@ export function AppShell({
   children: ReactNode
   collapsed?: boolean
 }) {
+  const aside = useRef<HTMLElement>(null)
+  const shown = useRef<Element | null>(null)
+  // After every render, because only the application knows its pages. It moves
+  // when the current page is another one, and not while you scroll the row.
+  useEffect(() => {
+    const current = aside.current?.querySelector('[aria-current="page"]') ?? null
+    if (current && current !== shown.current) current.scrollIntoView?.({ block: 'nearest', inline: 'center' })
+    shown.current = current
+  })
   return (
     <div className={cx('bk-shell', collapsed && 'is-collapsed')}>
-      <aside className="bk-sidebar">{sidebar}</aside>
+      <aside ref={aside} className="bk-sidebar">{sidebar}</aside>
       <main className="bk-shell-content" id="main">
         {children}
       </main>

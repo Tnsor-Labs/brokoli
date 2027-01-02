@@ -56,17 +56,20 @@ export function EmptyState({
   children,
   action,
   className,
+  heading: Heading = 'h3',
 }: {
   icon?: ReactNode
   title: ReactNode
   children?: ReactNode
   action?: ReactNode
   className?: string
+  /** h1 when there is nothing else on the page. */
+  heading?: 'h1' | 'h3'
 }) {
   return (
     <div className={cx('bk-empty', className)}>
       {icon && <span className="bk-empty-icon">{icon}</span>}
-      <h3>{title}</h3>
+      <Heading>{title}</Heading>
       {children && <p>{children}</p>}
       {action && <div className="bk-empty-action">{action}</div>}
     </div>

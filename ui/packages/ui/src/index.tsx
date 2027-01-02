@@ -11,7 +11,7 @@ export { Checkbox, Field, Input, RadioCards, SearchInput, SegmentedControl, Sele
 export type { InputProps, RadioCard, SelectProps, TextareaProps } from './form'
 export { copyText } from './clipboard'
 export { CopyButton, CopyRow, ShownOnce } from './copy'
-export { LoadingLines, LoadingTable } from './loading'
+export { LoadingCanvas, LoadingLines, LoadingTable } from './loading'
 export { RunBars } from './runBars'
 export { ScheduleEcho, browserTimeZone, timeZones } from './schedule'
 export { ConfirmDialog, ContextMenu, Drawer, Menu, Modal } from './overlay'

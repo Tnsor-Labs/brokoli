@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { Navigate, useParams, type RouteObject } from 'react-router-dom'
 import type { GitSave } from '@brokoli/pipeline-session'
-import { PageLoading } from '@brokoli/ui'
+import { LoadingCanvas, PageLoading } from '@brokoli/ui'
 import { PipelinesPage } from './list/PipelinesPage'
 
 const RunsPage = lazy(() => import('./runs/RunsPage').then((m) => ({ default: m.RunsPage })))
@@ -119,9 +119,9 @@ export function pipelineRoutes(
       element: (
         <Keyed
           render={(id) => (
-            <Deferred label="Loading editor">
+            <Suspense fallback={<LoadingCanvas label="Loading the editor" toolbar />}>
               <EditorPage key={id} pipelineId={id} gitSave={opts.gitSave} />
-            </Deferred>
+            </Suspense>
           )}
         />
       ),

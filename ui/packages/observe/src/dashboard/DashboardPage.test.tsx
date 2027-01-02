@@ -107,6 +107,15 @@ describe('DashboardPage', () => {
     ])
   })
 
+  it('does not say that there are no pipelines when it cannot know', async () => {
+    serve(4000, 130)
+    api.summaryPage.mockRejectedValue(new Error('the database did not answer'))
+    mount()
+    expect(await screen.findByText('Pipelines could not be loaded')).toBeTruthy()
+    const tile = screen.getByText('Pipelines', { selector: '.ob-stat-label' }).closest('.ob-stat')!
+    expect(tile.textContent).toBe('Pipelines-')
+  })
+
   it('goes through the pipelines and finds one', async () => {
     serve(40, 0)
     mount()

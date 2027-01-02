@@ -5,7 +5,7 @@ import { ReactFlowProvider } from '@xyflow/react'
 import { Copy, CopyPlus, GitPullRequestArrow, Plus, Trash2 } from 'lucide-react'
 import { ApiError, pipelineApi, type Pipeline } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { Button, Callout, ConfirmDialog, PageLoading, cx, errorMessage, useToast } from '@brokoli/ui'
+import { Button, Callout, ConfirmDialog, LoadingCanvas, cx, errorMessage, useToast } from '@brokoli/ui'
 import { disabledNodeMessage, useDisabledNodeTypes, useHiddenNodeTypes } from '../capabilities'
 import { buildSavePayload } from '../document'
 import { NodeInspector } from '../forms/NodeInspector'
@@ -185,7 +185,7 @@ function Editor({ pipelineId, gitSave, runs }: { pipelineId: string; gitSave?: G
         </Callout>
       </div>
     )
-  if (!doc || !pipeline) return <PageLoading label="Loading editor" />
+  if (!doc || !pipeline) return <LoadingCanvas label="Loading the editor" toolbar />
 
   const chosen = selection.steps.size === 1 ? doc.nodes.find((n) => selection.steps.has(n.id)) : undefined
   // What ran is the pipeline as it is saved; a step that is only here has no data yet.

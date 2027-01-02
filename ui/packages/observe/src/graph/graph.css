@@ -578,12 +578,6 @@
   color: var(--bk-color-text-muted);
   font-size: var(--bk-text-xs);
 }
-.ob-state-loading {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 22px;
-}
 .ob-empty {
   border: 1px dashed var(--bk-color-border-strong);
   border-radius: var(--bk-radius-lg);

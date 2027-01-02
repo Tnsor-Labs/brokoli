@@ -9,6 +9,7 @@ import {
   ErrorScreen,
   LoadError,
   NotFound,
+  LoadingCanvas,
   LoadingLines,
   LoadingTable,
   PageLoading,
@@ -62,8 +63,8 @@ export const feedback: Section = {
       },
     },
     {
-      of: ['LoadingTable', 'LoadingLines', 'Skeleton', 'Spinner', 'PageLoading', 'BootScreen'],
-      use: 'What is loading looks like what comes, so nothing jumps: LoadingTable for a table, LoadingLines for text or a list, Skeleton for a chart or a tile. A spinner is for a button or a small answer. PageLoading is only for the code of a page that is still on its way.',
+      of: ['LoadingTable', 'LoadingLines', 'LoadingCanvas', 'Skeleton', 'Spinner', 'PageLoading', 'BootScreen'],
+      use: 'What is loading looks like what comes, so nothing jumps: LoadingTable for a table, LoadingLines for text or a list, LoadingCanvas for a drawing of steps, Skeleton for a chart or a tile. A spinner is for a button or a small answer. PageLoading is only for the code of a page that is still on its way.',
       states: {
         'A table': () => (
           <div className="rf-wide">
@@ -73,6 +74,11 @@ export const feedback: Section = {
         'Text or a list': () => (
           <div className="rf-wide">
             <LoadingLines label="Loading the log" rows={4} />
+          </div>
+        ),
+        'A drawing of steps': () => (
+          <div className="rf-wide">
+            <LoadingCanvas label="Loading the editor" toolbar />
           </div>
         ),
         'A chart': () => (

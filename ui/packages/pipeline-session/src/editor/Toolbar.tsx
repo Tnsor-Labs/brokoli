@@ -73,9 +73,11 @@ export function Toolbar({
         <nav className="ps-crumbs" aria-label="Breadcrumb">
           <Link to="/pipelines">Pipelines</Link>
           <span aria-hidden="true">/</span>
-          <Link to={runs} className="ps-crumb-name" title={pipeline.name}>
-            {pipeline.name}
-          </Link>
+          <h1 className="ps-crumb-name">
+            <Link to={runs} title={pipeline.name}>
+              {pipeline.name}
+            </Link>
+          </h1>
         </nav>
         {pipeline.draft && <span className="ps-pill is-draft">Draft</span>}
         {readonly && (

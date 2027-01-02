@@ -39,3 +39,22 @@ export function LoadingTable({
     </div>
   )
 }
+
+/** A drawing of steps that is on its way, with the bar above it if it has one. */
+export function LoadingCanvas({ label, toolbar = false }: { label: string; toolbar?: boolean }) {
+  return (
+    <div className="bk-loading-canvas" role="status" aria-label={label}>
+      {toolbar && (
+        <div className="bk-loading-canvas-bar">
+          <Skeleton height={16} width={220} />
+          <Skeleton height={28} width={180} />
+        </div>
+      )}
+      <div className="bk-loading-steps">
+        {times(4).map((i) => (
+          <Skeleton key={i} height={56} />
+        ))}
+      </div>
+    </div>
+  )
+}

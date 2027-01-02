@@ -355,15 +355,6 @@
   /* The page's own side padding, so the tabs line up with its header. */
   padding: 10px clamp(18px, 4vw, 44px) 0;
 }
-.bk-section-tabs-label {
-  width: 100%;
-  margin-bottom: 2px;
-  color: var(--bk-color-text-muted);
-  font-family: var(--bk-font-mono);
-  font-size: var(--bk-text-2xs);
-  letter-spacing: var(--bk-tracking-eyebrow);
-  text-transform: uppercase;
-}
 .bk-section-tab {
   display: inline-flex;
   align-items: center;

@@ -115,6 +115,9 @@ function LiveState({ live }: { live: boolean }) {
   )
 }
 
+const pipelineKinds = (all: number, enabled: number, drafts: number) =>
+  `${enabled} enabled, ${all - enabled - drafts} paused${drafts ? `, ${drafts} draft${drafts === 1 ? '' : 's'}` : ''}`
+
 /** `banner` lets an edition add its own panels (Enterprise puts plan usage, worker health and SLA breaches there). */
 export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
   const queryClient = useQueryClient()
@@ -135,8 +138,8 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
   useThrottledActivity(() => void activity.refetch(), 60_000)
 
   const s = stats.data
-  const { health, enabled, drafts } = summary.data ?? { health: {}, enabled: 0, drafts: 0 }
-  const pipelines = Object.values(health).reduce((sum, n) => sum + n, 0)
+  const counts = summary.data
+  const pipelines = Object.values(counts?.health ?? {}).reduce((sum, n) => sum + n, 0)
   // A schedule that never fires again has the zero time.
   const next = (schedule.data ?? []).filter((e) => (toDate(e.next_run)?.getTime() ?? 0) > 0)
   const heat = useMemo(() => buildHeatmap(activity.data ?? [], 365, now), [activity.data, now])
@@ -194,8 +197,8 @@ export function DashboardPage({ banner }: { banner?: ReactNode } = {}) {
             />
             <Stat
               label="Pipelines"
-              value={formatNumber(pipelines)}
-              foot={`${enabled} enabled, ${pipelines - enabled - drafts} paused${drafts ? `, ${drafts} draft${drafts === 1 ? '' : 's'}` : ''}`}
+              value={counts ? formatNumber(pipelines) : '-'}
+              foot={counts && pipelineKinds(pipelines, counts.enabled, counts.drafts)}
             />
             <Stat label="Last 7 days" value={s?.trends ? formatNumber(s.trends.reduce((n, t) => n + t.total, 0)) : '-'} foot="Runs per day">
               {s?.trends && <Sparkline trends={s.trends} />}

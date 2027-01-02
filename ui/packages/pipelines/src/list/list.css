@@ -46,7 +46,7 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
-  max-width: 440px;
+  max-width: 380px;
 }
 .bk-pl-name > div {
   display: flex;
@@ -104,6 +104,33 @@
 .bk-pl-schedule small {
   color: var(--bk-color-text-muted);
   font-size: var(--bk-text-xs);
+}
+/* A time or a schedule on two lines makes its row higher than the others. */
+.bk-pipelines-table td {
+  white-space: nowrap;
+}
+.bk-pl-schedule > span {
+  overflow: hidden;
+  max-width: 220px;
+  text-overflow: ellipsis;
+}
+@media (max-width: 640px) {
+  /* The name and how it went; the rest is one tap away, on its page. */
+  .bk-pipelines-table {
+    min-width: 0;
+    table-layout: fixed;
+  }
+  .bk-pipelines-table :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(6)),
+  .bk-pl-run,
+  .bk-pipelines-table .bk-tag {
+    display: none;
+  }
+  .bk-pipelines-table :is(th, td):nth-child(2) {
+    width: 112px;
+  }
+  .bk-pipelines-table :is(th, td):nth-child(7) {
+    width: 52px;
+  }
 }
 .bk-pl-actions {
   display: flex;

@@ -468,6 +468,7 @@ export function PipelinesPage() {
                               <div className="bk-pl-actions" onClick={(e) => e.stopPropagation()}>
                                 {session.can('pipelines.run') && (
                                   <Button
+                                    className="bk-pl-run"
                                     size="sm"
                                     icon={<Play size={14} aria-hidden="true" />}
                                     disabled={Boolean(runBlocked) || busyId === p.id}

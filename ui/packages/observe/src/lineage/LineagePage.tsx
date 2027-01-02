@@ -5,7 +5,7 @@ import { MarkerType, ReactFlowProvider, useNodesState, useReactFlow, type Edge }
 import { Cog, Database, FileText, Globe, RotateCcw, Waypoints, X } from 'lucide-react'
 import { observeApi, type LineageNode } from '@brokoli/api'
 import { paths } from '@brokoli/pipelines'
-import { Badge, Button, Callout, EmptyState, IconButton, LoadError, Page, PageHeader, SearchInput, Skeleton, cx, formatDateTime, formatNumber, formatRelative, type Tone } from '@brokoli/ui'
+import { Badge, Button, Callout, EmptyState, IconButton, LoadError, LoadingCanvas, Page, PageHeader, SearchInput, cx, formatDateTime, formatNumber, formatRelative, type Tone } from '@brokoli/ui'
 import { CARD_HEIGHT, CARD_WIDTH, FlowSurface, type CardNode } from '../graph/FlowSurface'
 import { layeredLayout } from '../graph/layout'
 import { buildModel, columnGroups, isAsset, kindOf, pipelinesOf, type LineageModel } from './model'
@@ -435,9 +435,8 @@ export function LineagePage() {
       {query.isError ? (
         <LoadError what="Lineage" error={query.error} onRetry={query.refetch} />
       ) : !model ? (
-        <div className="ob-graph-card ob-state-loading" aria-busy="true">
-          <Skeleton height={22} width="40%" />
-          <Skeleton height={360} />
+        <div className="ob-graph-card">
+          <LoadingCanvas label="Loading the lineage" />
         </div>
       ) : !model.nodes.length ? (
         <div className="ob-empty">

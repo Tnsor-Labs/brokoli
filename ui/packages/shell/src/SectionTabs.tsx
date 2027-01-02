@@ -11,7 +11,6 @@ export function SectionTabs({ sections, pathname }: { sections: Section[]; pathn
   return (
     <nav className="bk-section-tabs" aria-label={section.label}>
       <div className="bk-section-tabs-in">
-        <span className="bk-section-tabs-label">{section.label}</span>
         {section.tabs.map((t) => (
           <Link
             key={t.to}

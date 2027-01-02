@@ -46,8 +46,12 @@
 .ps-crumb-name {
   overflow: hidden;
   max-width: 260px;
+  margin: 0;
   color: var(--bk-color-text);
+  font-size: inherit;
   font-weight: 600;
+  letter-spacing: normal;
+  line-height: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
