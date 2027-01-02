@@ -527,6 +527,8 @@
 .bk-segmented {
   display: inline-flex;
   flex: none;
+  max-width: 100%;
+  overflow-x: auto;
   padding: 3px;
   border: 1px solid var(--bk-color-border);
   border-radius: var(--bk-radius-md);
@@ -884,6 +886,11 @@
   width: min(380px, calc(100vw - 36px));
   pointer-events: none;
 }
+/* An open drawer has its buttons in that corner. */
+body:has(.bk-drawer) .bk-toasts {
+  right: auto;
+  left: 18px;
+}
 .bk-toast {
   display: flex;
   align-items: flex-start;
@@ -1169,6 +1176,9 @@
   font-family: var(--bk-font-mono);
   font-size: var(--bk-text-xs);
   text-align: right;
+}
+.bk-table th.is-num {
+  font-family: inherit;
 }
 
 /* ---------- Text ---------- */

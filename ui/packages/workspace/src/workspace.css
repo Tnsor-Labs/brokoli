@@ -112,11 +112,6 @@
   background: var(--bk-color-surface-raised);
   color: var(--bk-color-text-secondary);
 }
-.ws-vendor-letter {
-  font: 600 var(--bk-text-2xs) / 1 var(--bk-font-mono);
-  letter-spacing: 0.03em;
-  color: var(--bk-color-text-secondary);
-}
 .ws-type-icon.is-storage {
   background: var(--bk-color-success-soft);
   color: var(--bk-color-success);

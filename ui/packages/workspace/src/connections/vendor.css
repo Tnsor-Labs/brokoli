@@ -1,0 +1,5 @@
+.ws-vendor-letter {
+  font: 600 var(--bk-text-2xs) / 1 var(--bk-font-mono);
+  letter-spacing: 0.03em;
+  color: var(--bk-color-text-secondary);
+}

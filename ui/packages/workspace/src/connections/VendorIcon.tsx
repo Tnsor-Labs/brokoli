@@ -9,7 +9,10 @@ import {
   siSqlite,
   type SimpleIcon,
 } from 'simple-icons'
-import { CATEGORY_ICON } from './ConnectionForm'
+import { Database, Globe, HardDrive, Plug } from 'lucide-react'
+import './vendor.css'
+
+const CATEGORY_ICON: Record<string, typeof Database> = { database: Database, storage: HardDrive, api: Globe, other: Plug }
 
 /*
  * Vendor marks for the connection type picker.
@@ -42,7 +45,7 @@ const LETTER: Record<string, string> = {
   flightsql: 'FS',
 }
 
-export function VendorIcon({ type, category, size = 18 }: { type: string; category: string; size?: number }) {
+export function VendorIcon({ type, category = 'database', size = 18 }: { type: string; category?: string; size?: number }) {
   const brand = BRAND[type]
   if (brand) {
     return (

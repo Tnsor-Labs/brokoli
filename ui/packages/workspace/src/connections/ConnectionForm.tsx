@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Database, Globe, HardDrive, Plug, PlugZap } from 'lucide-react'
+import { ArrowLeft, PlugZap } from 'lucide-react'
 import { connectionApi, driverApi, type Connection, type ConnectionTestResult, type ConnectionTypeMeta } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { Badge, Button, Callout, Checkbox, Field, Input, Modal, SearchInput, SegmentedControl, Select, Textarea, cx, errorMessage, useToast } from '@brokoli/ui'
@@ -12,8 +12,6 @@ import { useSecretStores } from '../secret-stores/useSecretStores'
 import { passwordFields } from './passwordSource'
 
 import { VendorIcon } from './VendorIcon'
-
-export const CATEGORY_ICON: Record<string, typeof Database> = { database: Database, storage: HardDrive, api: Globe, other: Plug }
 
 type Draft = {
   conn_id: string
