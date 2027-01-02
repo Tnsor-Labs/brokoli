@@ -161,6 +161,9 @@ func (m *migration) run(ctx context.Context, attempt int) (*common.DataSet, erro
 
 	rows, err := QueryDatabaseContext(ctx, m.sourceURI, m.query, m.args...)
 	if err != nil {
+		if table := getStr(m.node.Config, "source_table"); table != "" {
+			return nil, humanizeOr(err, dbErrorHints{Role: "source", Table: table}, "source query")
+		}
 		return nil, fmt.Errorf("source query: %w", err)
 	}
 	m.log(models.LogLevelInfo, "Source: %d rows, %d columns", len(rows.Rows), len(rows.Columns))

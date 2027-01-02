@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -94,6 +95,9 @@ func TestRetryClassification(t *testing.T) {
 		if !isNonRetryableDBError(errors.New(m)) {
 			t.Errorf("expected non-retryable: %q", m)
 		}
+		if plain := fmt.Errorf("step: %w", humanizeOr(errors.New(m), dbErrorHints{Table: "customers"}, "read")); !isNonRetryableDBError(plain) {
+			t.Errorf("non-retryable until it is said in plain words: %q", plain)
+		}
 	}
 	transient := []string{
 		`dial tcp 10.0.0.1:5432: connect: connection refused`,
@@ -105,6 +109,9 @@ func TestRetryClassification(t *testing.T) {
 	for _, m := range transient {
 		if isNonRetryableDBError(errors.New(m)) {
 			t.Errorf("transient error must not be non-retryable: %q", m)
+		}
+		if plain := humanizeOr(errors.New(m), dbErrorHints{Table: "customers"}, "read"); isNonRetryableDBError(plain) {
+			t.Errorf("transient until it is said in plain words: %q", plain)
 		}
 	}
 	// The runner's default, a retry, applies to an unknown error.

@@ -25,6 +25,8 @@ reconstruct from git archaeology.
   run stayed in the destination. It goes on from where its replication slot kept the log. _hc12r_
 - **A copy reads PostgreSQL names that have capitals.** A cursor column such as `updatedAt` was looked up as `updatedat`, and a table written with its
   quotes, such as `public."Orders"`, could be copied but not read from the change log. _hc12r_
+- **A copy whose source table or cursor column is gone fails at once.** An incremental copy, or one from a change log, tried it again for about half a
+  minute, as if the database had been away for a moment. A full copy says what is wrong in the same plain words now. _hc12r_
 - **Servers that start together on an empty PostgreSQL database all start.** Some could exit once with `duplicate key value violates unique constraint
   "pg_type_typname_nsp_index"`, because one of the sets of tables was created without waiting for its turn. _hc12r_
 - **A task can return several files that have a media type.** Each run of a task whose output is a collection of files failed when the files declared
