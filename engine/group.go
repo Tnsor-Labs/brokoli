@@ -59,93 +59,105 @@ func mappedGroupErrors(n models.Node) []string {
 		return nil
 	}
 	var errs []string
+	add := func(format string, args ...any) {
+		errs = append(errs, fmt.Sprintf("Node %q"+format, append([]any{n.Name}, args...)...))
+	}
 
 	// A group in this version is always mapped: the map block is what makes
 	// it run once per item. parseMapConfig also enforces the shared map
 	// limits (max_items, max_parallel, on_item_failure).
 	if _, ok := n.Config["map"]; !ok {
-		errs = append(errs, fmt.Sprintf("Node %q: a group needs a 'map' block; a group that does not map is not supported in this version", n.Name))
+		add(": a group needs a 'map' block; a group that does not map is not supported in this version")
 	} else if _, err := parseMapConfig(n); err != nil {
 		errs = append(errs, err.Error())
 	}
-
 	switch n.Collect {
 	case models.CollectUnion, models.CollectNone, models.CollectList:
 	default:
-		errs = append(errs, fmt.Sprintf("Node %q: collect must be \"union\", \"list\" or \"none\", got %q", n.Name, n.Collect))
+		add(": collect must be \"union\", \"list\" or \"none\", got %q", n.Collect)
 	}
-
 	if len(n.Nodes) == 0 {
-		errs = append(errs, fmt.Sprintf("Node %q: a group needs at least one inner node", n.Name))
+		add(": a group needs at least one inner node")
 		return errs
 	}
 
-	// Inner node identities, and the per-PR refusals.
-	ids := make(map[string]bool, len(n.Nodes))
+	types := make(map[string]models.NodeType, len(n.Nodes))
 	for _, inner := range n.Nodes {
 		if inner.ID == "" {
-			errs = append(errs, fmt.Sprintf("Node %q: an inner node has no id", n.Name))
+			add(": an inner node has no id")
 			continue
 		}
-		if ids[inner.ID] {
-			errs = append(errs, fmt.Sprintf("Node %q: duplicate inner node id %q", n.Name, inner.ID))
+		if _, twice := types[inner.ID]; twice {
+			add(": duplicate inner node id %q", inner.ID)
 		}
-		ids[inner.ID] = true
-		// An inner group is checked by the same rules. The messages carry the
-		// inner node's name, so the author sees which one is at fault
-		// however deep it is.
-		ve := &ValidationError{}
-		checkNode(inner).addTo(ve)
-		for _, msg := range ve.Errors {
-			errs = append(errs, fmt.Sprintf("Node %q > %s", n.Name, msg))
+		types[inner.ID] = inner.Type
+		innerNodeErrors(inner, add)
+	}
+	innerEdgeErrors(n.Edges, types, add)
+	if _, err := topoWaves(n.Nodes, n.Edges); err != nil {
+		add(": the group's subgraph %v", err)
+	}
+	groupShapeErrors(n, add)
+	return errs
+}
+
+// innerNodeErrors checks one step of a mapped group.
+func innerNodeErrors(inner models.Node, add func(format string, args ...any)) {
+	// An inner group is checked by the same rules. The messages carry the
+	// inner node's name, so the author sees which one is at fault
+	// however deep it is.
+	ve := &ValidationError{}
+	checkNode(inner).addTo(ve)
+	for _, msg := range ve.Errors {
+		add(" > %s", msg)
+	}
+	if inner.Type == models.NodeTypeGroup {
+		return
+	}
+	if readsAndArchives(inner) {
+		add(": inner node %q has after_read, which a group does not support: its items would each move the file", inner.ID)
+	}
+	if namedOutputs(inner) != nil {
+		add(": inner node %q names its outputs (%s), and a step of a mapped group has one result", inner.ID, strings.Join(outputPortsOf(inner), ", "))
+	}
+	if _, mapped := inner.Config["map"]; mapped {
+		add(": inner node %q is not a group but carries a 'map' block; only an inner group maps in this version", inner.ID)
+	}
+}
+
+// innerEdgeErrors checks that the edges of a mapped group lead between its own
+// steps. A conditional edge (one that carries a routing label) must leave a
+// condition node, as it does at the top level -- otherwise nothing produces the
+// decision it is labelled against.
+func innerEdgeErrors(edges []models.Edge, types map[string]models.NodeType, add func(format string, args ...any)) {
+	for _, e := range edges {
+		from, known := types[e.From]
+		if !known {
+			add(": inner edge references unknown node %q", e.From)
 		}
-		if inner.Type == models.NodeTypeGroup {
-			continue
+		if _, ok := types[e.To]; !ok {
+			add(": inner edge references unknown node %q", e.To)
 		}
-		if readsAndArchives(inner) {
-			errs = append(errs, fmt.Sprintf("Node %q: inner node %q has after_read, which a group does not support: its items would each move the file", n.Name, inner.ID))
+		if e.Condition != nil && known && from != models.NodeTypeCondition {
+			add(": inner edge %q -> %q carries a routing label but does not leave a condition node", e.From, e.To)
 		}
-		if namedOutputs(inner) != nil {
-			errs = append(errs, fmt.Sprintf("Node %q: inner node %q names its outputs (%s), and a step of a mapped group has one result", n.Name, inner.ID, strings.Join(outputPortsOf(inner), ", ")))
-		}
-		if _, mapped := inner.Config["map"]; mapped {
-			errs = append(errs, fmt.Sprintf("Node %q: inner node %q is not a group but carries a 'map' block; only an inner group maps in this version", n.Name, inner.ID))
+		if namesPorts(e) {
+			add(": inner edge %q -> %q names ports, which the steps of a mapped group do not have", e.From, e.To)
 		}
 	}
+}
 
-	// Inner node types, to check a conditional inner edge leaves a condition.
-	innerType := make(map[string]models.NodeType, len(n.Nodes))
-	for _, inner := range n.Nodes {
-		innerType[inner.ID] = inner.Type
-	}
-
-	// Edges reference only inner nodes, the subgraph is acyclic, and it has
-	// exactly one entry (no incoming edge) and one terminal (no outgoing). A
-	// conditional edge (one that carries a routing label) must leave a
-	// condition node, as it does at the top level -- otherwise nothing
-	// produces the decision it is labelled against.
+// groupShapeErrors checks that a mapped group has exactly one entry (no
+// incoming edge) and one terminal (no outgoing), and that each step gets as
+// many inputs as it reads.
+func groupShapeErrors(n models.Node, add func(format string, args ...any)) {
 	incoming := make(map[string]int, len(n.Nodes))
 	outgoing := make(map[string]int, len(n.Nodes))
 	routed := false
 	for _, e := range n.Edges {
-		if !ids[e.From] {
-			errs = append(errs, fmt.Sprintf("Node %q: inner edge references unknown node %q", n.Name, e.From))
-		}
-		if !ids[e.To] {
-			errs = append(errs, fmt.Sprintf("Node %q: inner edge references unknown node %q", n.Name, e.To))
-		}
-		if e.Condition != nil && ids[e.From] && innerType[e.From] != models.NodeTypeCondition {
-			errs = append(errs, fmt.Sprintf("Node %q: inner edge %q -> %q carries a routing label but does not leave a condition node", n.Name, e.From, e.To))
-		}
-		if namesPorts(e) {
-			errs = append(errs, fmt.Sprintf("Node %q: inner edge %q -> %q names ports, which the steps of a mapped group do not have", n.Name, e.From, e.To))
-		}
 		routed = routed || e.Condition != nil
 		outgoing[e.From]++
 		incoming[e.To]++
-	}
-	if _, err := topoWaves(n.Nodes, n.Edges); err != nil {
-		errs = append(errs, fmt.Sprintf("Node %q: the group's subgraph %v", n.Name, err))
 	}
 	var entries, terminals int
 	for _, inner := range n.Nodes {
@@ -164,16 +176,15 @@ func mappedGroupErrors(n models.Node) []string {
 			continue
 		}
 		if problem := inputCountProblem(inner, inputs); problem != "" {
-			errs = append(errs, fmt.Sprintf("Node %q > %s", n.Name, problem))
+			add(" > %s", problem)
 		}
 	}
 	if entries != 1 {
-		errs = append(errs, fmt.Sprintf("Node %q: a group's subgraph must have exactly one entry node (no inner input), got %d", n.Name, entries))
+		add(": a group's subgraph must have exactly one entry node (no inner input), got %d", entries)
 	}
 	if terminals != 1 {
-		errs = append(errs, fmt.Sprintf("Node %q: a group's subgraph must have exactly one terminal node (its output), got %d", n.Name, terminals))
+		add(": a group's subgraph must have exactly one terminal node (its output), got %d", terminals)
 	}
-	return errs
 }
 
 // runMappedGroup runs a mapped group node through the shared fanOut core,

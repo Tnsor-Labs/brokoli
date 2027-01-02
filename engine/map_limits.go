@@ -128,18 +128,18 @@ func (l mapLimits) runInstanceCeilingError(where string, declared int) error {
 
 // itemCeilingError refuses a declared item limit above the server's
 // ceiling, or returns nil. setting is the block's own name for it.
-func (l mapLimits) itemCeilingError(where, setting string, declared int) error {
+func (l mapLimits) itemCeilingError(setting string, declared int) error {
 	if declared <= l.MaxItems {
 		return nil
 	}
-	return fmt.Errorf("%s: '%s' is %d, above this server's ceiling of %d items (%s)", where, setting, declared, l.MaxItems, envMapMaxItems)
+	return fmt.Errorf("'%s' is %d, above this server's ceiling of %d items (%s)", setting, declared, l.MaxItems, envMapMaxItems)
 }
 
 // parallelCeilingError refuses a declared max_parallel above the server's
 // ceiling, or returns nil.
-func (l mapLimits) parallelCeilingError(where string, declared int) error {
+func (l mapLimits) parallelCeilingError(declared int) error {
 	if declared <= l.MaxParallel {
 		return nil
 	}
-	return fmt.Errorf("%s: 'map.max_parallel' is %d, above this server's ceiling of %d (%s)", where, declared, l.MaxParallel, envMapMaxParallel)
+	return fmt.Errorf("'map.max_parallel' is %d, above this server's ceiling of %d (%s)", declared, l.MaxParallel, envMapMaxParallel)
 }

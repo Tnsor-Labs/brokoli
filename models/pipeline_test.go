@@ -268,6 +268,13 @@ func TestPipelineValidate_IR21ConditionGraphFailsClosed(t *testing.T) {
 		t.Fatalf("unlabeled condition branch error = %v", err)
 	}
 
+	withoutCondition := base
+	withoutCondition.Edges = append([]Edge(nil), base.Edges...)
+	withoutCondition.Edges[0].Condition = &selected
+	if err := withoutCondition.Validate(); err == nil || !strings.Contains(err.Error(), "must originate from a condition node") {
+		t.Fatalf("a branch of another node error = %v", err)
+	}
+
 	unsupportedExpression := base
 	unsupportedExpression.Nodes = append([]Node(nil), base.Nodes...)
 	unsupportedExpression.Nodes[1].Config = map[string]any{"expression": "python()"}

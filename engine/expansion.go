@@ -327,8 +327,8 @@ func parseExpansionConfig(node models.Node) (*expansionConfig, error) {
 		}
 		cfg.MaxInstances = int(mi)
 		cfg.maxInstancesDeclared = true
-		if err := limits.itemCeilingError(fmt.Sprintf("node %s (%s)", node.Name, node.ID), "expansion.max_instances", cfg.MaxInstances); err != nil {
-			return nil, err
+		if err := limits.itemCeilingError("expansion.max_instances", cfg.MaxInstances); err != nil {
+			return nil, fmt.Errorf("node %s (%s): %w", node.Name, node.ID, err)
 		}
 	}
 
@@ -338,107 +338,141 @@ func parseExpansionConfig(node models.Node) (*expansionConfig, error) {
 
 // parseMapConfig parses a node's `map` block (ADR-050).
 func parseMapConfig(node models.Node) (*expansionConfig, error) {
-	where := fmt.Sprintf("node %s (%s)", node.Name, node.ID)
+	cfg, err := readMapBlock(node)
+	if err != nil {
+		return nil, fmt.Errorf("node %s (%s): %w", node.Name, node.ID, err)
+	}
+	return cfg, nil
+}
+
+// readMapBlock is parseMapConfig, with errors that do not name the node.
+func readMapBlock(node models.Node) (*expansionConfig, error) {
 	block, ok := node.Config["map"].(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("%s: 'map' must be an object", where)
+		return nil, errors.New("'map' must be an object")
 	}
 	for k := range block {
 		switch k {
 		case "over", "key", "group_by", "max_items", "max_parallel", "on_item_failure":
 		default:
-			return nil, fmt.Errorf("%s: 'map.%s' is not a map setting; the settings are over, key, group_by, max_items, max_parallel and on_item_failure", where, k)
+			return nil, fmt.Errorf("'map.%s' is not a map setting; the settings are over, key, group_by, max_items, max_parallel and on_item_failure", k)
 		}
 	}
 	limits := currentMapLimits()
 	cfg := &expansionConfig{MaxInstances: limits.DefaultItems, OnItemFailure: onItemFailureFail, fromMap: true, limits: limits}
-	switch over := block["over"].(type) {
-	case string:
-		if over == "" {
-			return nil, fmt.Errorf("%s: 'map.over' must name an upstream node", where)
-		}
-		cfg.Over = map[string]string{"item": over}
-	case map[string]any:
-		if len(over) == 0 {
-			return nil, fmt.Errorf("%s: 'map.over' must name an upstream node", where)
-		}
-		cfg.Over = make(map[string]string, len(over))
-		for param, v := range over {
-			id, ok := v.(string)
-			if !ok || id == "" {
-				return nil, fmt.Errorf("%s: 'map.over[%q]' must be an upstream node id", where, param)
-			}
-			cfg.Over[param] = id
-		}
-	default:
-		return nil, fmt.Errorf("%s: 'map.over' is required: an upstream node id, or an object of parameter name to upstream node id", where)
+	var err error
+	if cfg.Over, err = mapOver(block["over"]); err != nil {
+		return nil, err
 	}
 	if raw, ok := block["key"]; ok {
 		key, ok := raw.(string)
 		if !ok || strings.TrimSpace(key) == "" {
-			return nil, fmt.Errorf("%s: 'map.key' must be the name of an item column", where)
+			return nil, errors.New("'map.key' must be the name of an item column")
 		}
 		cfg.KeyColumn = key
 	}
 	if raw, ok := block["group_by"]; ok {
 		if !mappableSinks[node.Type] {
-			return nil, fmt.Errorf("%s: 'map.group_by' is for sinks; a %s node maps over rows", where, node.Type)
+			return nil, fmt.Errorf("'map.group_by' is for sinks; a %s node maps over rows", node.Type)
 		}
 		if cfg.KeyColumn != "" {
-			return nil, fmt.Errorf("%s: 'map.key' and 'map.group_by' cannot both be set: the group_by values are the key", where)
+			return nil, errors.New("'map.key' and 'map.group_by' cannot both be set: the group_by values are the key")
 		}
-		if column, ok := raw.(string); ok {
-			raw = []any{column}
-		}
-		columns, ok := raw.([]any)
-		if !ok || len(columns) == 0 {
-			return nil, fmt.Errorf("%s: 'map.group_by' must be a column name or a list of them", where)
-		}
-		for _, c := range columns {
-			column, _ := c.(string)
-			if strings.TrimSpace(column) == "" || slices.Contains(cfg.GroupBy, column) {
-				return nil, fmt.Errorf("%s: 'map.group_by' must be a column name or a list of them, each once", where)
-			}
-			cfg.GroupBy = append(cfg.GroupBy, column)
-		}
-	}
-	positive := func(name string) (int, error) {
-		raw, ok := block[name]
-		if !ok {
-			return 0, nil
-		}
-		n, ok := raw.(float64)
-		if !ok || n < 1 || n != float64(int(n)) {
-			return 0, fmt.Errorf("%s: 'map.%s' must be a whole number of at least 1", where, name)
-		}
-		return int(n), nil
-	}
-	maxItems, err := positive("max_items")
-	if err != nil {
-		return nil, err
-	}
-	if maxItems > 0 {
-		if err := limits.itemCeilingError(where, "map.max_items", maxItems); err != nil {
+		if cfg.GroupBy, err = mapGroupBy(raw); err != nil {
 			return nil, err
 		}
-		cfg.MaxInstances, cfg.maxInstancesDeclared = maxItems, true
 	}
-	if cfg.MaxParallel, err = positive("max_parallel"); err != nil {
-		return nil, err
-	}
-	if err := limits.parallelCeilingError(where, cfg.MaxParallel); err != nil {
+	if err := cfg.setMapLimits(block); err != nil {
 		return nil, err
 	}
 	if raw, ok := block["on_item_failure"]; ok {
-		policy, _ := raw.(string)
-		switch policy {
+		switch policy, _ := raw.(string); policy {
 		case onItemFailureFail, onItemFailureContinue, onItemFailureSkip:
 			cfg.OnItemFailure = policy
 		default:
-			return nil, fmt.Errorf("%s: 'map.on_item_failure' must be fail, continue or skip", where)
+			return nil, errors.New("'map.on_item_failure' must be fail, continue or skip")
 		}
 	}
 	return cfg, nil
+}
+
+// mapOver reads which upstream node each parameter takes its item from. One
+// node alone is the parameter "item".
+func mapOver(raw any) (map[string]string, error) {
+	switch over := raw.(type) {
+	case string:
+		if over != "" {
+			return map[string]string{"item": over}, nil
+		}
+	case map[string]any:
+		out := make(map[string]string, len(over))
+		for param, v := range over {
+			id, ok := v.(string)
+			if !ok || id == "" {
+				return nil, fmt.Errorf("'map.over[%q]' must be an upstream node id", param)
+			}
+			out[param] = id
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+	default:
+		return nil, errors.New("'map.over' is required: an upstream node id, or an object of parameter name to upstream node id")
+	}
+	return nil, errors.New("'map.over' must name an upstream node")
+}
+
+// mapGroupBy reads the columns whose values make one item: a name, or a list
+// of them.
+func mapGroupBy(raw any) ([]string, error) {
+	if column, ok := raw.(string); ok {
+		raw = []any{column}
+	}
+	list, ok := raw.([]any)
+	if !ok || len(list) == 0 {
+		return nil, errors.New("'map.group_by' must be a column name or a list of them")
+	}
+	columns := make([]string, 0, len(list))
+	for _, c := range list {
+		column, _ := c.(string)
+		if strings.TrimSpace(column) == "" || slices.Contains(columns, column) {
+			return nil, errors.New("'map.group_by' must be a column name or a list of them, each once")
+		}
+		columns = append(columns, column)
+	}
+	return columns, nil
+}
+
+// setMapLimits reads max_items and max_parallel, which may not pass what the
+// server allows.
+func (cfg *expansionConfig) setMapLimits(block map[string]any) error {
+	maxItems, err := positiveMapSetting(block, "max_items")
+	if err != nil {
+		return err
+	}
+	if maxItems > 0 {
+		if err := cfg.limits.itemCeilingError("map.max_items", maxItems); err != nil {
+			return err
+		}
+		cfg.MaxInstances, cfg.maxInstancesDeclared = maxItems, true
+	}
+	if cfg.MaxParallel, err = positiveMapSetting(block, "max_parallel"); err != nil {
+		return err
+	}
+	return cfg.limits.parallelCeilingError(cfg.MaxParallel)
+}
+
+// positiveMapSetting is a number of the map block, 0 when it is not set.
+func positiveMapSetting(block map[string]any, name string) (int, error) {
+	raw, ok := block[name]
+	if !ok {
+		return 0, nil
+	}
+	n, ok := raw.(float64)
+	if !ok || n < 1 || n != float64(int(n)) {
+		return 0, fmt.Errorf("'map.%s' must be a whole number of at least 1", name)
+	}
+	return int(n), nil
 }
 
 // instanceKeys returns each item's instance key: the item's key column when

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -303,134 +304,9 @@ func transformColumns(req ColumnLineageRequest) ColumnLineage {
 		}
 	}
 
-	// origin maps a currently-live column to the upstream columns it
-	// came from, and rule to how.
-	origin := map[string][]ColumnRef{}
-	rule := map[string]string{}
-	var order []string
-
-	for _, in := range req.Inputs {
-		for _, col := range in.Columns {
-			if _, seen := origin[col]; !seen {
-				order = append(order, col)
-			}
-			origin[col] = append(origin[col], ColumnRef{Node: in.Node, Column: col})
-			rule[col] = "passed through"
-		}
-	}
-
-	drop := func(name string) {
-		delete(origin, name)
-		delete(rule, name)
-		for i, c := range order {
-			if c == name {
-				order = append(order[:i], order[i+1:]...)
-				break
-			}
-		}
-	}
-	add := func(name string, from []ColumnRef, how string) {
-		if _, exists := origin[name]; !exists {
-			order = append(order, name)
-		}
-		origin[name] = from
-		rule[name] = how
-	}
-
+	columns := tracedInputs(req.Inputs)
 	for _, r := range rules {
-		switch normaliseTransformType(r.Type) {
-		case "rename":
-			// All at once, as renameColumns does it: columns may swap
-			// their names, or take one that another gives up.
-			was, wasRule, wasOrder := origin, rule, order
-			origin, rule, order = map[string][]ColumnRef{}, map[string]string{}, nil
-			for _, column := range wasOrder {
-				if to, ok := r.Mapping[column]; ok && to != column {
-					add(to, nil, "") // its place among the columns
-				} else {
-					add(column, was[column], wasRule[column])
-				}
-			}
-			for _, column := range wasOrder {
-				if to, ok := r.Mapping[column]; ok && to != column {
-					add(to, was[column], "renamed from "+column)
-				}
-			}
-			// Renaming a column this build has not seen. The mapping is
-			// still declared by the config, so the output column is
-			// recorded with no traceable origin rather than dropped: the
-			// pipeline says it exists.
-			for _, column := range slices.Sorted(maps.Keys(r.Mapping)) {
-				to := r.Mapping[column]
-				_, known := was[column]
-				if _, taken := origin[to]; !known && !taken && to != column {
-					add(to, nil, "renamed from "+column)
-				}
-			}
-		case "add_column":
-			if r.Name == "" {
-				continue
-			}
-			add(r.Name, resolveExpressionColumns(r.Expression, origin), r.Expression)
-		case "project":
-			next := map[string][]ColumnRef{}
-			nextRule := map[string]string{}
-			var nextOrder []string
-			for _, projection := range r.Projections {
-				next[projection.Name] = resolveNativeExpressionColumns(projection.Expr, origin)
-				nextRule[projection.Name] = "native expression"
-				nextOrder = append(nextOrder, projection.Name)
-			}
-			origin, rule, order = next, nextRule, nextOrder
-		case "drop":
-			for _, c := range r.Columns {
-				drop(c)
-			}
-		case "function":
-			// apply_function rewrites a column in place from itself.
-			if r.Column == "" {
-				continue
-			}
-			if src, known := origin[r.Column]; known {
-				add(r.Column, src, r.Function+"("+r.Column+")")
-			}
-		case "replace":
-			if r.Column == "" {
-				continue
-			}
-			if src, known := origin[r.Column]; known {
-				add(r.Column, src, "values replaced in "+r.Column)
-			}
-		case "aggregate":
-			// Aggregation replaces the column set entirely: the group-by
-			// keys plus one column per aggregation.
-			next := map[string][]ColumnRef{}
-			nextRule := map[string]string{}
-			var nextOrder []string
-			for _, g := range r.GroupBy {
-				if src, known := origin[g]; known {
-					next[g] = src
-				} else {
-					next[g] = nil
-				}
-				nextRule[g] = "grouped by " + g
-				nextOrder = append(nextOrder, g)
-			}
-			for _, f := range aggFieldsOf(r) {
-				name := f.Alias
-				if name == "" {
-					name = f.Function + "_" + f.Column
-				}
-				next[name] = origin[f.Column]
-				nextRule[name] = f.Function + "(" + f.Column + ")"
-				nextOrder = append(nextOrder, name)
-			}
-			origin, rule, order = next, nextRule, nextOrder
-		case "filter", "sort", "dedup":
-			// Row-level operations. The column set is untouched, which is
-			// why they are listed rather than defaulted: a reader can see
-			// they were considered.
-		default:
+		if !columns.apply(r) {
 			// A rule this build does not recognise may do anything to the
 			// column set, so the whole node stops making claims. Refusing
 			// per-rule would leave the earlier rules' mappings standing
@@ -441,15 +317,146 @@ func transformColumns(req ColumnLineageRequest) ColumnLineage {
 			}
 		}
 	}
+	return ColumnLineage{Derivations: columns.derivations()}
+}
 
-	out := make([]ColumnDerivation, 0, len(order))
-	for _, name := range order {
-		out = append(out, ColumnDerivation{
-			Output: name, From: origin[name],
-			Evidence: EvidenceDeclared, Rule: rule[name],
-		})
+// tracedColumns are the columns that a transform has after some of its rules,
+// and where each comes from.
+type tracedColumns struct {
+	names []string               // in their order
+	from  map[string][]ColumnRef // the upstream columns of each
+	how   map[string]string      // the rule that made it, for a person
+}
+
+func newTracedColumns() *tracedColumns {
+	return &tracedColumns{from: map[string][]ColumnRef{}, how: map[string]string{}}
+}
+
+func tracedInputs(inputs []NodeInput) *tracedColumns {
+	t := newTracedColumns()
+	for _, in := range inputs {
+		for _, col := range in.Columns {
+			t.set(col, append(t.from[col], ColumnRef{Node: in.Node, Column: col}), "passed through")
+		}
 	}
-	return ColumnLineage{Derivations: out}
+	return t
+}
+
+func (t *tracedColumns) has(name string) bool {
+	_, ok := t.from[name]
+	return ok
+}
+
+// set says where a column comes from. A new one goes to the end.
+func (t *tracedColumns) set(name string, from []ColumnRef, how string) {
+	if !t.has(name) {
+		t.names = append(t.names, name)
+	}
+	t.from[name] = from
+	t.how[name] = how
+}
+
+func (t *tracedColumns) drop(name string) {
+	delete(t.from, name)
+	delete(t.how, name)
+	t.names = slices.DeleteFunc(t.names, func(c string) bool { return c == name })
+}
+
+// apply does what a rule does to the columns. It is false for a rule that this
+// build does not know.
+func (t *tracedColumns) apply(r TransformRule) bool {
+	switch normaliseTransformType(r.Type) {
+	case "rename":
+		t.rename(r.Mapping)
+	case "add_column":
+		if r.Name != "" {
+			t.set(r.Name, resolveExpressionColumns(r.Expression, t.from), r.Expression)
+		}
+	case "project":
+		t.project(r.Projections)
+	case "drop":
+		for _, c := range r.Columns {
+			t.drop(c)
+		}
+	case "function":
+		// apply_function rewrites a column in place from itself.
+		if t.has(r.Column) {
+			t.how[r.Column] = r.Function + "(" + r.Column + ")"
+		}
+	case "replace":
+		if t.has(r.Column) {
+			t.how[r.Column] = "values replaced in " + r.Column
+		}
+	case "aggregate":
+		t.aggregate(r)
+	case "filter", "sort", "dedup":
+		// Row-level operations. The column set is untouched, which is
+		// why they are listed rather than defaulted: a reader can see
+		// they were considered.
+	default:
+		return false
+	}
+	return true
+}
+
+// rename gives columns new names, all at once as renameColumns does it: columns
+// may swap their names, or take one that another gives up.
+func (t *tracedColumns) rename(mapping map[string]string) {
+	was := *t
+	*t = *newTracedColumns()
+	renamed := func(column string) (to string, ok bool) {
+		to, ok = mapping[column]
+		return to, ok && to != column
+	}
+	for _, column := range was.names {
+		if to, ok := renamed(column); ok {
+			t.set(to, nil, "") // its place among the columns
+		} else {
+			t.set(column, was.from[column], was.how[column])
+		}
+	}
+	for _, column := range was.names {
+		if to, ok := renamed(column); ok {
+			t.set(to, was.from[column], "renamed from "+column)
+		}
+	}
+	// Renaming a column this build has not seen. The mapping is still
+	// declared by the config, so the output column is recorded with no
+	// traceable origin rather than dropped: the pipeline says it exists.
+	for _, column := range slices.Sorted(maps.Keys(mapping)) {
+		if to, ok := renamed(column); ok && !was.has(column) && !t.has(to) {
+			t.set(to, nil, "renamed from "+column)
+		}
+	}
+}
+
+func (t *tracedColumns) project(projections []ProjectionField) {
+	next := newTracedColumns()
+	for _, p := range projections {
+		next.set(p.Name, resolveNativeExpressionColumns(p.Expr, t.from), "native expression")
+	}
+	*t = *next
+}
+
+// aggregate replaces all columns: the group-by keys plus one column for each
+// aggregation.
+func (t *tracedColumns) aggregate(r TransformRule) {
+	next := newTracedColumns()
+	for _, g := range r.GroupBy {
+		next.set(g, t.from[g], "grouped by "+g)
+	}
+	for _, f := range aggFieldsOf(r) {
+		next.set(cmp.Or(f.Alias, f.Function+"_"+f.Column), t.from[f.Column], f.Function+"("+f.Column+")")
+	}
+	*t = *next
+}
+
+func (t *tracedColumns) derivations() []ColumnDerivation {
+	out := make([]ColumnDerivation, 0, len(t.names))
+	for _, name := range t.names {
+		out = append(out, ColumnDerivation{Output: name, From: t.from[name], Evidence: EvidenceDeclared, Rule: t.how[name]})
+	}
+	return out
 }
 
 // normaliseTransformType collapses the aliases applyRule accepts.

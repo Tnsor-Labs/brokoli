@@ -31,7 +31,8 @@ func (v *ValidationError) HasErrors() bool {
 	return len(v.Errors) > 0
 }
 
-// ValidatePipeline checks a pipeline for structural and config issues.
+// ValidatePipeline checks a pipeline for structural and config issues, and
+// reports all of them.
 //
 // executors is optional (variadic so existing callers compile unchanged).
 // An external node type is executable only when a non-nil executor claims it
@@ -39,7 +40,37 @@ func (v *ValidationError) HasErrors() bool {
 // validation only; they do not authorize execution.
 func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) *ValidationError {
 	ve := &ValidationError{}
+	validateSettings(p, ve)
+	if len(p.Nodes) == 0 {
+		ve.Add("Pipeline must have at least one node")
+		return ve
+	}
+	validateNodeIDs(p, ve, executors)
+	validateEdges(p, ve)
+	for _, problem := range portProblems(p.Nodes, p.Edges) {
+		ve.Add(problem)
+	}
+	validateEdgeSemantics(p.IRVersion, p.Nodes, p.Edges, ve, executors)
+	if _, err := topoSort(p.Nodes, p.Edges); err != nil {
+		ve.Add("Pipeline contains a cycle")
+	}
+	validateReach(p, ve, executors)
+	for _, n := range p.Nodes {
+		checkNode(n).addTo(ve)
+		// A group's 'map'/'collect'/subgraph is a 2.3 construct; a
+		// pipeline carrying one must declare at least that version, the
+		// same way a conditional edge must declare at least 2.1.
+		if n.Type == models.NodeTypeGroup && !models.IRVersionAtLeast(p.IRVersion, models.IRGroupsVersion) {
+			ve.Add(fmt.Sprintf("Node %q is a group, which requires pipeline IR %s or later", n.Name, models.IRGroupsVersion))
+		}
+	}
+	validateDeclaredJoinSchemas(p, ve)
+	validateGenerator(p, ve)
+	return ve
+}
 
+// validateSettings checks what belongs to the pipeline and not to a step.
+func validateSettings(p *models.Pipeline, ve *ValidationError) {
 	if p.Name == "" {
 		ve.Add("Pipeline name is required")
 	}
@@ -51,124 +82,97 @@ func ValidatePipeline(p *models.Pipeline, executors ...extensions.NodeExecutor) 
 	if err := ValidateSchedule(p.Schedule, p.ScheduleTimezone); err != nil {
 		ve.Add(fmt.Sprintf("Invalid schedule %q: %v", p.Schedule, err))
 	}
-
 	if !models.IsIRVersionSupported(p.IRVersion) {
 		ve.Add(fmt.Sprintf("Unsupported pipeline IR version %q (supported: %s)", p.IRVersion, strings.Join(models.SupportedIRVersions, ", ")))
 	}
-
 	if err := ValidateOverlap(p.Overlap); err != nil {
 		ve.Add(err.Error())
 	}
 
 	// The run-wide instance budget (ADR-050 phase 2c), if declared, must be
 	// positive and within the server's ceiling.
-	if p.MaxInstances != 0 {
-		if p.MaxInstances < 0 {
-			ve.Add(fmt.Sprintf("max_instances is %d; it must be a positive number of instances", p.MaxInstances))
-		} else if err := currentMapLimits().runInstanceCeilingError("pipeline", p.MaxInstances); err != nil {
+	if p.MaxInstances < 0 {
+		ve.Add(fmt.Sprintf("max_instances is %d; it must be a positive number of instances", p.MaxInstances))
+	} else if p.MaxInstances > 0 {
+		if err := currentMapLimits().runInstanceCeilingError("pipeline", p.MaxInstances); err != nil {
 			ve.Add(err.Error())
 		}
 	}
+}
 
-	if len(p.Nodes) == 0 {
-		ve.Add("Pipeline must have at least one node")
-		return ve
-	}
-
-	// Check for duplicate node IDs
-	nodeIDs := make(map[string]bool)
-	nodeTypes := make(map[string]models.NodeType)
+// validateNodeIDs checks that every node has an id of its own and a type that
+// this server can run.
+func validateNodeIDs(p *models.Pipeline, ve *ValidationError, executors []extensions.NodeExecutor) {
+	seen := make(map[string]bool, len(p.Nodes))
 	for _, n := range p.Nodes {
-		if n.ID == "" {
+		switch {
+		case n.ID == "":
 			ve.Add(fmt.Sprintf("Node %q has empty ID", n.Name))
-		} else {
-			if nodeIDs[n.ID] {
-				ve.Add(fmt.Sprintf("Duplicate node ID: %s", n.ID))
-			}
-			nodeIDs[n.ID] = true
-			nodeTypes[n.ID] = n.Type
+		case seen[n.ID]:
+			ve.Add(fmt.Sprintf("Duplicate node ID: %s", n.ID))
 		}
+		seen[n.ID] = true
 		if !IsBuiltInNodeType(n.Type) && !executorCanHandle(n.Type, executors) {
 			ve.Add(fmt.Sprintf("Node %q (%s) has unsupported type %q", n.Name, n.ID, n.Type))
 		}
 	}
+}
 
-	// Check edges reference valid nodes
+// validateEdges checks that the edges lead from node to node, and that those
+// of a condition, and no others, name their branch.
+func validateEdges(p *models.Pipeline, ve *ValidationError) {
+	types := make(map[string]models.NodeType, len(p.Nodes))
+	for _, n := range p.Nodes {
+		if n.ID != "" {
+			types[n.ID] = n.Type
+		}
+	}
+	branches := models.IRVersionAtLeast(p.IRVersion, models.ConditionalEdgesIRVersion)
 	for _, e := range p.Edges {
-		if !nodeIDs[e.From] {
+		if _, ok := types[e.From]; !ok {
 			ve.Add(fmt.Sprintf("Edge references unknown source node: %s", e.From))
 		}
-		if !nodeIDs[e.To] {
+		if _, ok := types[e.To]; !ok {
 			ve.Add(fmt.Sprintf("Edge references unknown target node: %s", e.To))
 		}
 		if e.From == e.To {
 			ve.Add(fmt.Sprintf("Self-loop on node: %s", e.From))
 		}
-		if e.Condition != nil {
-			if !models.IRVersionAtLeast(p.IRVersion, models.ConditionalEdgesIRVersion) {
-				ve.Add(fmt.Sprintf("Conditional edge %s -> %s requires pipeline IR %s or later", e.From, e.To, models.ConditionalEdgesIRVersion))
-			}
-			if nodeTypes[e.From] != models.NodeTypeCondition {
-				ve.Add(fmt.Sprintf("Conditional edge %s -> %s must originate from a condition node", e.From, e.To))
-			}
+		fromCondition := types[e.From] == models.NodeTypeCondition
+		if e.Condition != nil && !branches {
+			ve.Add(fmt.Sprintf("Conditional edge %s -> %s requires pipeline IR %s or later", e.From, e.To, models.ConditionalEdgesIRVersion))
 		}
-		if models.IRVersionAtLeast(p.IRVersion, models.ConditionalEdgesIRVersion) && nodeTypes[e.From] == models.NodeTypeCondition && e.Condition == nil {
+		if e.Condition != nil && !fromCondition {
+			ve.Add(fmt.Sprintf("Conditional edge %s -> %s must originate from a condition node", e.From, e.To))
+		}
+		if e.Condition == nil && fromCondition && branches {
 			ve.Add(fmt.Sprintf("Condition node edge %s -> %s requires an explicit true or false branch", e.From, e.To))
 		}
 	}
+}
 
-	for _, problem := range portProblems(p.Nodes, p.Edges) {
-		ve.Add(problem)
-	}
-
-	// Check semantic connection rules
-	validateEdgeSemantics(p.IRVersion, p.Nodes, p.Edges, ve, executors)
-
-	// Check for cycles
-	if _, err := topoSort(p.Nodes, p.Edges); err != nil {
-		ve.Add("Pipeline contains a cycle")
-	}
-
+// validateReach checks that the pipeline has a node to start with, and that no
+// node is left out of it.
+func validateReach(p *models.Pipeline, ve *ValidationError, executors []extensions.NodeExecutor) {
 	hasInput := make(map[string]bool, len(p.Edges))
+	connected := make(map[string]bool, len(p.Nodes))
 	for _, e := range p.Edges {
 		hasInput[e.To] = true
+		connected[e.From], connected[e.To] = true, true
 	}
 	if !slices.ContainsFunc(p.Nodes, func(n models.Node) bool {
 		return nodeIsSourceCapable(n, executors) || runsWithoutInput(n, executors) && !hasInput[n.ID]
 	}) {
 		ve.Add("Pipeline must start with a node that needs no input (source_file, source_api, source_db, dbt, migrate, call, task, code, bash or wait)")
 	}
-
-	// Check disconnected nodes
-	connected := make(map[string]bool)
-	for _, e := range p.Edges {
-		connected[e.From] = true
-		connected[e.To] = true
+	if len(p.Nodes) == 1 {
+		return
 	}
-	if len(p.Nodes) > 1 {
-		for _, n := range p.Nodes {
-			if !connected[n.ID] && !standsAlone(n, executors) {
-				ve.Add(fmt.Sprintf("Node %q (%s) is disconnected", n.Name, n.ID))
-			}
-		}
-	}
-
-	// Check required config per node type
 	for _, n := range p.Nodes {
-		checkNode(n).addTo(ve)
-		if n.Type == models.NodeTypeGroup {
-			// A group's 'map'/'collect'/subgraph is a 2.3 construct; a
-			// pipeline carrying one must declare at least that version, the
-			// same way a conditional edge must declare at least 2.1.
-			if !models.IRVersionAtLeast(p.IRVersion, models.IRGroupsVersion) {
-				ve.Add(fmt.Sprintf("Node %q is a group, which requires pipeline IR %s or later", n.Name, models.IRGroupsVersion))
-			}
+		if !connected[n.ID] && !standsAlone(n, executors) {
+			ve.Add(fmt.Sprintf("Node %q (%s) is disconnected", n.Name, n.ID))
 		}
 	}
-	validateDeclaredJoinSchemas(p, ve)
-	validateGenerator(p, ve)
-
-	return ve
 }
 
 // IsBuiltInNodeType reports whether the in-process runner implements nodeType.

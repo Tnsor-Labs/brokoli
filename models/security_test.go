@@ -252,13 +252,15 @@ func TestPipeline_Validate_ValidSLATimezone(t *testing.T) {
 	}
 }
 
-func TestPipeline_Validate_InvalidSLADeadline(t *testing.T) {
-	p := &Pipeline{
-		Name:        "Test",
-		SLADeadline: "invalid",
-	}
-	if err := p.Validate(); err == nil {
-		t.Error("invalid SLA deadline format should be rejected")
+func TestPipeline_Validate_SLADeadline(t *testing.T) {
+	for deadline, valid := range map[string]bool{
+		"": true, "07:30": true, "7:30": true, "23:59": true,
+		"invalid": false, "24:00": false, "10:60": false, "ab:cd": false, "10": false, "10:30:00": false,
+	} {
+		p := &Pipeline{Name: "test", SLADeadline: deadline}
+		if err := p.Validate(); (err == nil) != valid {
+			t.Errorf("deadline %q: %v, want it accepted: %v", deadline, err, valid)
+		}
 	}
 }
 

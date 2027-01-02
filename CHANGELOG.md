@@ -21,6 +21,8 @@ reconstruct from git archaeology.
 - **A filter in the database can use an index.** A filter on a whole-number column, or for one text, was written in a form that made PostgreSQL and MySQL
   read the whole table. For one id of a table with 2 million rows that took 300 ms, and takes less than 1 ms now. _hc12r_
 - **A filter such as `amount < Inf` runs.** The database took `Inf` and `NaN` for the names of columns, and the run failed. _hc12r_
+- **A service level's deadline must be a time of day.** Any text with a colon was accepted, such as `25:99`, and such a deadline could never be
+  watched. Saving a pipeline refuses it now. _hc12r_
 
 ## [0.40.1] - 2027-01-02
 
