@@ -1,4 +1,5 @@
 export * from './types'
+export { copiedNote } from './copied'
 export { shortId } from './shortId'
 export {
   API_BASE,

@@ -1191,6 +1191,11 @@ func (h *PipelineHandler) Clone(w http.ResponseWriter, r *http.Request) {
 	//     its own below (#590).
 	clone.WebhookToken = ""
 	clone.Source = models.PipelineSourceUI
+	// It would otherwise run with the original from now on and write the same
+	// data to the same place, before anybody has changed what it does.
+	if clone.Schedule != "" || len(clone.EffectiveDependencies()) > 0 {
+		clone.Enabled = false
+	}
 
 	// Map old node IDs to new ones
 	idMap := make(map[string]string, len(orig.Nodes))

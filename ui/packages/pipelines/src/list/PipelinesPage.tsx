@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { Copy, Download, FileUp, History, LayoutGrid, Pause, PencilLine, Play, Plus, Trash2, Workflow } from 'lucide-react'
-import { downloadText, pipelineApi, shortId, type PipelineSummary, type PipelineSummaryPage, type PipelineSummaryQuery } from '@brokoli/api'
+import { copiedNote, downloadText, pipelineApi, shortId, type PipelineSummary, type PipelineSummaryPage, type PipelineSummaryQuery } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import {
   Badge,
@@ -203,9 +203,9 @@ export function PipelinesPage() {
       try {
         const copy = await pipelineApi.clone(p.id)
         await queryClient.invalidateQueries({ queryKey: keys.summary })
-        toast.success(`Cloned as "${copy.name}"`)
+        toast.success(`Duplicated as "${copy.name}"`, copiedNote(copy))
       } catch (e) {
-        toast.error(`Could not clone ${p.name}`, e)
+        toast.error(`Could not duplicate ${p.name}`, e)
       }
     })
 
@@ -260,7 +260,7 @@ export function PipelinesPage() {
           icon: p.enabled === false ? <Play size={15} /> : <Pause size={15} />,
           onSelect: () => void toggle(p),
         },
-      session.can('pipelines.edit') && { id: 'clone', label: 'Clone', icon: <Copy size={15} />, onSelect: () => void clone(p) },
+      session.can('pipelines.edit') && { id: 'clone', label: 'Duplicate', icon: <Copy size={15} />, onSelect: () => void clone(p) },
       session.can('pipelines.export') && { id: 'export', label: 'Export YAML', icon: <Download size={15} />, onSelect: () => void exportYaml(p) },
       'separator',
       session.can('pipelines.delete') && {

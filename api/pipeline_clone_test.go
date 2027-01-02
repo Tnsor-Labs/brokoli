@@ -144,3 +144,36 @@ func TestCloningWhenEveryCopySlugIsTakenIsAConflict(t *testing.T) {
 		t.Fatalf("clone status = %d, want 409", code)
 	}
 }
+
+// A copy that is on would run together with the original and write the same
+// data to the same place.
+func TestACopyDoesNotStartByItself(t *testing.T) {
+	s := newOrgCheckStore(t)
+	h := NewPipelineHandler(s, nil)
+	change := map[string]func(*models.Pipeline){
+		"manual":      func(*models.Pipeline) {},
+		"scheduled":   func(p *models.Pipeline) { p.Schedule = "0 * * * *" },
+		"depends-on":  func(p *models.Pipeline) { p.DependsOn = []string{"id-manual"} },
+		"has-a-rule":  func(p *models.Pipeline) { p.DependencyRules = []models.DependencyRule{{PipelineID: "id-manual"}} },
+		"already-off": func(p *models.Pipeline) { p.Enabled = false },
+	}
+	for name := range change {
+		p := validClonablePipeline(name)
+		p.ID, p.Enabled, p.CreatedAt, p.UpdatedAt = "id-"+name, true, time.Now().UTC(), time.Now().UTC()
+		change[name](p)
+		if err := s.CreatePipeline(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name := range change {
+		on := name == "manual"
+		code, copy := clonePipeline(t, h, "id-"+name)
+		stored, err := s.GetPipeline(copy.ID)
+		if code != http.StatusCreated || err != nil || copy.Enabled != on || stored.Enabled != on {
+			t.Errorf("%s: status %d, %v; the copy is on: %t, want %t", name, code, err, copy.Enabled, on)
+		}
+		if original, _ := s.GetPipeline("id-" + name); original.Enabled != (name != "already-off") {
+			t.Errorf("%s: the original was turned on or off", name)
+		}
+	}
+}

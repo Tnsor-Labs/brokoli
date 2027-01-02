@@ -15,9 +15,13 @@ reconstruct from git archaeology.
 
 - **The Drivers page of a server without a catalog says what to do.** It said that no catalog is configured and, below, that the catalog has no
   package for the platform. _hc12r_
+- **A copy of a pipeline does not start by itself.** Duplicating a pipeline with a schedule or with dependencies gave a copy that was on. It ran together
+  with the original and wrote the same data to the same place. Such a copy is off until somebody turns it on, and the interface says so. _hc12r_
 - **A filter on a large id keeps that id only.** Whole numbers from 2^53 on were compared as doubles, which are the same for neighbouring numbers, so a
   native filter for `1234567890123456789` also kept the rows next to it. The number in the filter was changed in the same way when the pipeline was
   saved; such a pipeline has to be saved once more with the right number. _hc12r_
+- **The list of pipelines fits a window of 1280 pixels.** Its table was always at least 1040 pixels wide, so on such a screen the switch and the
+  beginning of each name could be scrolled out of sight. _hc12r_
 - **A filter in the database can use an index.** A filter on a whole-number column, or for one text, was written in a form that made PostgreSQL and MySQL
   read the whole table. For one id of a table with 2 million rows that took 300 ms, and takes less than 1 ms now. _hc12r_
 - **A filter such as `amount < Inf` runs.** The database took `Inf` and `NaN` for the names of columns, and the run failed. _hc12r_
