@@ -1,6 +1,7 @@
 import type { NodeRun, PipelineNode, Run } from '@brokoli/api'
-import { StatusBadge, cx, formatDuration, formatNumber, statusMeta, toDate } from '@brokoli/ui'
-import { attemptsByNode, isActive } from './model'
+import { Dot, cx, formatDuration, formatNumber, statusMeta, toDate } from '@brokoli/ui'
+import { FAILURE } from '../keys'
+import { attemptsByNode, isActive, stepsInOrder } from './model'
 
 /*
  * Execution timeline. One row per node of the pipeline, including nodes that
@@ -34,20 +35,9 @@ export function Timeline({
   const runEnd = Math.max(toDate(run.finished_at)?.getTime() ?? 0, ...spans.map((s) => s.end), isActive(run.status) ? now : 0)
   const total = Math.max(1, runEnd - runStart)
 
-  const known = new Set(nodes.map((n) => n.id))
-  const rows = [
-    ...nodes.map((n) => ({ id: n.id, name: n.name || n.id })),
-    // Node runs for nodes no longer in the definition (the run used an older version).
-    ...[...attempts.keys()].filter((id) => !known.has(id)).map((id) => ({ id, name: id })),
-  ].sort((a, b) => {
-    const sa = attempts.get(a.id)?.[0]
-    const sb = attempts.get(b.id)?.[0]
-    const ta = toDate(sa?.started_at)?.getTime() ?? Infinity
-    const tb = toDate(sb?.started_at)?.getTime() ?? Infinity
-    return ta - tb
-  })
+  const rows = stepsInOrder(run, nodes)
 
-  if (!rows.length) return <p className="bk-muted">This pipeline has no nodes.</p>
+  if (!rows.length) return <p className="bk-muted">This pipeline has no steps.</p>
   return (
     <div className="bk-timeline" role="list" aria-label="Execution timeline">
       <div className="bk-timeline-scale" aria-hidden="true">
@@ -63,16 +53,20 @@ export function Timeline({
         const list = attempts.get(row.id) ?? []
         const primary = list[list.length - 1]
         const s = primary ? span(primary) : null
+        const meta = primary ? statusMeta(primary.status) : { label: 'Did not run', tone: 'neutral' as const, pulse: false }
         return (
           <button
             key={row.id}
             type="button"
             role="listitem"
-            className={cx('bk-timeline-row', selected === row.id && 'is-selected', primary?.status === 'failed' && 'is-failed')}
+            className={cx('bk-timeline-row', selected === row.id && 'is-selected', primary && FAILURE.has(primary.status) && 'is-failed')}
             onClick={() => onSelect(row.id)}
             aria-pressed={selected === row.id}
           >
             <span className="bk-timeline-label">
+              <span title={meta.label} role="img" aria-label={meta.label}>
+                <Dot tone={meta.tone} pulse={meta.pulse} />
+              </span>
               <strong>{row.name}</strong>
               {list.length > 1 && <em title={`${list.length} attempts`}>x{list.length}</em>}
             </span>
@@ -99,7 +93,6 @@ export function Timeline({
               )}
             </span>
             <span className="bk-timeline-meta">
-              {primary && <StatusBadge status={primary.status} />}
               <span className="bk-mono">{s ? formatDuration(s.duration) : ''}</span>
               <span className="bk-mono bk-muted">{primary?.row_count ? `${formatNumber(primary.row_count, { compact: true })} rows` : ''}</span>
             </span>

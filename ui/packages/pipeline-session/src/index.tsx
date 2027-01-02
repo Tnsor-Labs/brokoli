@@ -10,3 +10,4 @@ export {
   irVersionFor,
   isConditionSupported,
 } from './document'
+export { stepLine } from './summary'

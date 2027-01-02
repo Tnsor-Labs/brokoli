@@ -33,15 +33,15 @@ describe('the output sample of a run', () => {
     }
     show({ ...orders, more: [refunds] })
     expect(await screen.findByText('order 1')).toBeTruthy()
-    expect(screen.queryByText(/not the full output/)).toBeNull()
+    expect(screen.getByText('All 1 rows.')).toBeTruthy()
     await userEvent.click(screen.getByRole('radio', { name: /refunds/ }))
     expect(screen.getByText('refund 1')).toBeTruthy()
-    expect(screen.getByText('This sample has 1 of 70 rows.')).toBeTruthy()
+    expect(screen.getByText('A sample: 1 of 70 rows.')).toBeTruthy()
   })
 
   it('has nothing to choose for any other node', async () => {
     show({ columns: ['id'], rows: [{ id: 'order 1' }], truncated: true })
-    expect(await screen.findByText('This sample has 1 of 71 rows.')).toBeTruthy()
-    expect(screen.queryByRole('radio')).toBeNull()
+    expect(await screen.findByText('A sample: 1 of 71 rows.')).toBeTruthy()
+    expect(screen.queryByRole('radiogroup', { name: 'Output' })).toBeNull()
   })
 })

@@ -457,6 +457,38 @@ export interface RunEvent {
   schema_version?: number
 }
 
+/** One dataset as a step saw it in a run. */
+export interface DatasetFact {
+  /** The step it came from, when it was read. */
+  node?: string
+  /** Which output of a step that names its outputs. */
+  port?: string
+  /** Of the stored bytes. Absent when the data went from step to step in memory: nobody can say then that it is the same. */
+  digest?: string
+  format?: string
+  row_count: number
+  columns?: string[]
+}
+
+/** What one step read and made in a run. */
+export interface NodeProvenance {
+  run_id: string
+  node_id: string
+  inputs?: DatasetFact[]
+  output?: DatasetFact
+  outputs?: DatasetFact[]
+  /** The tables and views that a dbt step built. */
+  relations?: { name: string; model: string }[]
+  recorded_at: string
+}
+
+export interface RunProvenance {
+  run_id: string
+  nodes: NodeProvenance[]
+  /** False for a run from before this was recorded. */
+  recorded: boolean
+}
+
 export interface PhysicalInstance {
   logical_node_id: string
   kind: string

@@ -34,6 +34,7 @@ export function useGraph({
   layoutIsSaved,
   cardData,
   onProblem,
+  start,
 }: {
   document: Pick<ReturnType<typeof useDocument>, 'doc' | 'docRef' | 'change'>
   readonly: boolean
@@ -42,8 +43,12 @@ export function useGraph({
   /** What a card shows besides its step. It must keep its identity while nothing changed. */
   cardData: (id: string) => Partial<NodeCardData>
   onProblem: (title: string, why: string) => void
+  /** The step to begin with, when a link led to it. */
+  start?: string | null
 }) {
-  const [selection, setSelection] = useState<Selection>(NOTHING)
+  const [selection, setSelection] = useState<Selection>(() =>
+    start ? { ...NOTHING, steps: new Set([start]) } : NOTHING,
+  )
   const [hovered, setHovered] = useState<string | null>(null)
   /** Two steps that can be connected in more than one way: the person decides. */
   const [ask, setAsk] = useState<{ from: string; to: string } | null>(null)

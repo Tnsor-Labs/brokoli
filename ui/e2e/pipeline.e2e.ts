@@ -63,7 +63,7 @@ test('an imported pipeline runs, and shows its result and its lineage', async ({
   await page.getByRole('link', { name: 'Large orders' }).click()
   await page.getByRole('button', { name: 'Run now' }).first().click()
   const run = page.getByRole('region', { name: /^Run / })
-  await expect(run.getByText('3 succeeded')).toBeVisible()
+  await expect(run.locator('header').first().getByText('Succeeded', { exact: true })).toBeVisible()
   await expect(
     run.getByRole('list', { name: 'Execution timeline' }).getByRole('listitem'),
   ).toContainText([/Read orders.*3 rows/s, /Keep large orders.*2 rows/s, /Save large orders/])
@@ -83,9 +83,12 @@ test('a failed run says why, and asks for attention on the home page', async ({ 
 
   await page.getByRole('link', { name: 'Missing orders' }).click()
   await page.getByRole('button', { name: 'Run now' }).first().click()
-  await expect(page.getByRole('region', { name: /^Run / }).getByRole('alert')).toContainText(
-    'Read orders (read) failed: load',
+  const run = page.getByRole('region', { name: /^Run / })
+  await expect(run.getByRole('alert')).toContainText(
+    /Read orders failed.*nowhere\.csv.*no such file/s,
   )
+  // It opens on the step that failed.
+  await expect(run.getByRole('region', { name: 'Step Read orders' })).toBeVisible()
 
   // Without a reload: Home follows the runs.
   await page.getByRole('link', { name: /^Home/ }).click()
@@ -155,7 +158,13 @@ test('a file source reads the newest match and moves it aside', async ({ page },
   await page.getByRole('link', { name: 'Pipelines', exact: true }).first().click()
   await page.getByRole('link', { name: 'Newest orders' }).click()
   await page.getByRole('button', { name: 'Run now' }).first().click()
-  await expect(page.getByRole('region', { name: /^Run / }).getByText('2 succeeded')).toBeVisible()
+  await expect(
+    page
+      .getByRole('region', { name: /^Run / })
+      .locator('header')
+      .first()
+      .getByText('Succeeded', { exact: true }),
+  ).toBeVisible()
   expect(await readFile(output, 'utf8')).toBe('file\norders_2.csv\n')
   expect(await readFile(info.outputPath('done/orders_2.csv'), 'utf8')).toBe('file\norders_2.csv\n')
   await expect(readFile(info.outputPath('orders_2.csv'))).rejects.toThrow()

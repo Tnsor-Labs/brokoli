@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useBlocker, useNavigate } from 'react-router-dom'
+import { Link, useBlocker, useNavigate, useSearchParams } from 'react-router-dom'
 import { ReactFlowProvider } from '@xyflow/react'
 import { Copy, CopyPlus, GitPullRequestArrow, Plus, Trash2 } from 'lucide-react'
 import { ApiError, pipelineApi, type Pipeline } from '@brokoli/api'
@@ -101,7 +101,8 @@ function Editor({ pipelineId, gitSave }: { pipelineId: string; gitSave?: GitSave
     (id: string) => ({ issue: issues.get(id), disabled: disabledTypes.has(types.get(id) ?? '') }),
     [issues, disabledTypes], // eslint-disable-line react-hooks/exhaustive-deps -- issues change with the steps
   )
-  const graph = useGraph({ document, readonly, layoutIsSaved: !viaGit, cardData, onProblem: toast.warning })
+  const start = useSearchParams()[0].get('step')
+  const graph = useGraph({ document, readonly, layoutIsSaved: !viaGit, cardData, onProblem: toast.warning, start })
   const notReady = (doc?.nodes ?? []).filter((n) => issues.get(n.id)?.errors.length).map((n) => n.name)
   const actions = usePipelineActions({ pipelineId, document, deployed: loaded.data, readonly, viaGit, gitSave, notReady })
   const { selection } = graph

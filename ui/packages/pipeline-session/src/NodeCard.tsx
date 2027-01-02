@@ -14,6 +14,8 @@ export type NodeCardData = {
   /** What is wrong with it, in the editor. */
   issue?: Issue
   readonly?: boolean
+  /** What it did in a run, in place of what it is set to do. */
+  did?: string
   /** Something comes after it. */
   hasNext?: boolean
   /** The server refuses this node type (BROKOLI_DISABLED_NODE_TYPES): it cannot run here. */
@@ -37,7 +39,7 @@ export function NodeCard({ data, selected }: NodeProps<FlowNode>) {
   const problem = other ? (end === 'target' ? actions.problem(from, node.id) : actions.problem(node.id, from)) : null
   const open = other && !problem ? end : null
   const todo = issue?.level === 'todo'
-  const does = todo ? 'Not set up yet' : node.type === 'group' ? groupSummary(node) : stepLine(node)
+  const does = data.did ? data.did : todo ? 'Not set up yet' : node.type === 'group' ? groupSummary(node) : stepLine(node)
   const wrong = [...(issue?.errors ?? []), ...(issue?.warnings ?? [])]
   return (
     <div

@@ -59,6 +59,7 @@ import type {
   PluginIndex,
   Run,
   RunEvent,
+  RunProvenance,
   RunPage,
   RunTriggerResult,
   SchedulePreview,
@@ -307,6 +308,7 @@ export const runApi = {
     request<RunEvent[] | null>(`/runs/${enc(id)}/events`).then((d) => d ?? []),
   instances: (id: string) =>
     request<PhysicalInstance[] | null>(`/runs/${enc(id)}/instances`).then((d) => d ?? []),
+  provenance: (id: string) => request<RunProvenance>(`/runs/${enc(id)}/provenance`),
   cancel: (id: string) =>
     request<{ status: string }>(`/runs/${enc(id)}/cancel`, { method: 'POST' }),
   // With no fromNode this is the plain resume (a failed run, from its first

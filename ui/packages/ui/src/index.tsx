@@ -10,7 +10,7 @@ export { Checkbox, Field, Input, SearchInput, SegmentedControl, Select, Switch, 
 export type { InputProps, SelectProps, TextareaProps } from './form'
 export { ConfirmDialog, ContextMenu, Drawer, Menu, Modal } from './overlay'
 export type { MenuItem } from './overlay'
-export { Callout, EmptyState, StatusBadge, ToastProvider, errorMessage, statusMeta, useToast } from './feedback'
+export { Callout, EmptyState, LoadError, StatusBadge, ToastProvider, errorMessage, statusMeta, useToast } from './feedback'
 export { AppShell, NavSection, Page, PageHeader, Pagination, Tabs } from './layout'
 export { BootScreen, ErrorScreen, NotMigrated, PageLoading } from './screens'
 export { isStaleBuildError, shouldReloadForNewBuild } from './staleBuild'

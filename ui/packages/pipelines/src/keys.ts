@@ -15,9 +15,11 @@ export const keys = {
   runLogs: (runId: string) => ['run', runId, 'logs'] as const,
   runEvents: (runId: string) => ['run', runId, 'events'] as const,
   runInstances: (runId: string) => ['run', runId, 'instances'] as const,
+  runProvenance: (runId: string) => ['run', runId, 'provenance'] as const,
   runAgents: (runId: string) => ['run', runId, 'agents'] as const,
   nodePreview: (runId: string, nodeId: string) => ['run', runId, 'preview', nodeId] as const,
   nodeProfile: (runId: string, nodeId: string) => ['run', runId, 'profile', nodeId] as const,
+  schedule: (input: string, zone: string) => ['schedule', input, zone] as const,
   nodeStats: (id: string) => ['pipeline', id, 'node-stats'] as const,
 }
 
@@ -33,7 +35,8 @@ export const paths = {
   list: '/pipelines',
   runs: (id: string, runId?: string) =>
     `/pipelines/${encodeURIComponent(id)}/runs${runId ? `?run=${encodeURIComponent(runId)}` : ''}`,
-  editor: (id: string) => `/pipelines/${encodeURIComponent(id)}/edit`,
+  editor: (id: string, step?: string) =>
+    `/pipelines/${encodeURIComponent(id)}/edit${step ? `?step=${encodeURIComponent(step)}` : ''}`,
   grid: (id: string) => `/pipelines/${encodeURIComponent(id)}/grid`,
   change: (id: string, changeId: string) =>
     `/pipelines/${encodeURIComponent(id)}/changes/${encodeURIComponent(changeId)}`,

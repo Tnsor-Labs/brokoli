@@ -15,6 +15,7 @@ export function PipelineGraph({
   nodes,
   edges,
   statuses,
+  lines,
   selected,
   onSelect,
   marks,
@@ -23,6 +24,8 @@ export function PipelineGraph({
   nodes: PipelineNode[]
   edges: PipelineEdge[]
   statuses?: Record<string, string>
+  /** What each step did in a run, as its second line. */
+  lines?: Record<string, string>
   selected?: string | null
   onSelect?: (nodeId: string) => void
   /** What a change request does to each node, for its review graph. */
@@ -34,8 +37,8 @@ export function PipelineGraph({
   // laid such pipelines out) is drawn laid out rather than stacked; a mapped
   // group is expanded into a container holding its inner subgraph.
   const graph = useMemo(
-    () => toFlowGraph(nodes, edges, (n) => ({ status: statuses?.[n.id], readonly: true, mark: marks?.[n.id] }), selected),
-    [nodes, edges, statuses, selected, marks],
+    () => toFlowGraph(nodes, edges, (n) => ({ status: statuses?.[n.id], readonly: true, did: lines?.[n.id], mark: marks?.[n.id] }), selected),
+    [nodes, edges, statuses, lines, selected, marks],
   )
   const flowNodes = graph.nodes
   const flowEdges = useMemo(() => toFlowEdges(graph.edges, statuses, undefined, edgeMarks), [graph.edges, statuses, edgeMarks])

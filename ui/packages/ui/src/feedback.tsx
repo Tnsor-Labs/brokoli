@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
 import { cx } from './cx'
-import { Badge, Dot, type Tone } from './primitives'
+import { Badge, Button, Dot, type Tone } from './primitives'
 
 /*
  * Run and node status vocabulary. Anything the server sends that is not in
@@ -122,6 +122,23 @@ type ToastApi = {
 }
 
 const ToastContext = createContext<ToastApi | null>(null)
+
+/** What takes the place of something that could not be read: what it is, why, and a way to try again. */
+export function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry: () => unknown }) {
+  return (
+    <Callout
+      tone="danger"
+      title={`${what} could not be loaded`}
+      action={
+        <Button size="sm" onClick={() => void onRetry()}>
+          Try again
+        </Button>
+      }
+    >
+      {errorMessage(error)}
+    </Callout>
+  )
+}
 
 export function errorMessage(error: unknown): string {
   if (!error) return ''

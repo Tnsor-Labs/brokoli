@@ -1,168 +1,32 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { CalendarClock, ChevronRight, LayoutGrid, PencilLine, Play, SlidersHorizontal } from 'lucide-react'
-import { pipelineApi, shortId, type PhysicalWorkUnit, type Run } from '@brokoli/api'
+import { Link, useNavigate } from 'react-router-dom'
+import { CalendarClock, History, LayoutGrid, ListTree, PencilLine, Play, SlidersHorizontal } from 'lucide-react'
+import { pipelineApi, schedulerApi, shortId } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import {
-  Badge,
-  Button,
-  Callout,
-  EmptyState,
-  Page,
-  PageHeader,
-  Skeleton,
-  StatusBadge,
-  cx,
-  errorMessage,
-  formatDateTime,
-  formatDuration,
-  formatRelative,
-  statusMeta,
-  toDate,
-  useToast,
-} from '@brokoli/ui'
+import { Badge, Button, EmptyState, LoadError, Menu, Skeleton, useToast } from '@brokoli/ui'
 import { FAILURE, SUCCESS, keys, paths } from '../keys'
 import { useNow, useRunActivity } from '../live'
 import { BackfillDialog, RunParamsDialog, backfillMessage } from './Dialogs'
 import { ChangeRequests } from './ChangeRequests'
 import { Generated } from './Generated'
-import { RunDetail } from './RunDetail'
-import { isActive, runDuration } from './model'
+import { PlanDialog } from './PlanDialog'
+import { RunDetail, RunLoading } from './RunDetail'
+import { RunStrip } from './RunStrip'
+import { useRunAddress } from './address'
+import { isActive, usualDuration } from './model'
 import './runs.css'
 
-const PAGE = 25
-const dayLabel = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+const PAGE = 50
 
-function localDay(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
-function PlanSection({ pipelineId }: { pipelineId: string }) {
-  const [open, setOpen] = useState(false)
-  const [unit, setUnit] = useState<PhysicalWorkUnit | null>(null)
-  const plan = useQuery({ queryKey: keys.plan(pipelineId), queryFn: () => pipelineApi.plan(pipelineId) })
-  if (plan.isPending) return null
-  if (plan.isError)
-    return (
-      <p className="bk-muted bk-plan-missing">
-        The execution plan is not available: {errorMessage(plan.error)}
-      </p>
-    )
-  const data = plan.data
+/** When a pipeline runs, in words: the server reads its schedule and says what it means. */
+function Schedule({ cron, zone }: { cron: string; zone?: string }) {
+  const said = useQuery({ queryKey: keys.schedule(cron, zone ?? ''), queryFn: () => schedulerApi.preview(cron, zone ?? ''), enabled: Boolean(cron), staleTime: Infinity })
   return (
-    <section className="bk-panel-card">
-      <button type="button" className="bk-disclosure" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        <ChevronRight size={16} aria-hidden="true" className="bk-disclosure-icon" />
-        <span>
-          <strong>Execution plan</strong>
-          <small>How Brokoli places the work before runtime data is known.</small>
-        </span>
-        <span className="bk-disclosure-meta">
-          {data.stages.length} stage{data.stages.length === 1 ? '' : 's'} · {data.static_instance_count}+ known instances
-          {data.dynamic_nodes > 0 && ` · ${data.dynamic_nodes} fan-out${data.dynamic_nodes === 1 ? '' : 's'}`}
-        </span>
-      </button>
-      {open && (
-        <div className="bk-plan">
-          <div className="bk-plan-stages">
-            {data.stages.map((stage) => (
-              <div key={stage.index} className="bk-plan-stage">
-                <span className="bk-plan-stage-label">Stage {stage.index + 1}</span>
-                {stage.work_units.map((u) => (
-                  <button
-                    key={u.logical_node_id}
-                    type="button"
-                    className={cx('bk-plan-unit', unit?.logical_node_id === u.logical_node_id && 'is-selected')}
-                    onClick={() => setUnit(unit?.logical_node_id === u.logical_node_id ? null : u)}
-                  >
-                    <i className={u.runtime_resolved ? 'is-dynamic' : ''} aria-hidden="true" />
-                    <strong>{u.logical_node_id}</strong>
-                    <small>
-                      {u.kind} · {u.runtime_resolved ? 'resolved at runtime' : `${u.static_instance_count} instance${u.static_instance_count === 1 ? '' : 's'}`}
-                    </small>
-                  </button>
-                ))}
-              </div>
-            ))}
-          </div>
-          {unit && (
-            <div className="bk-plan-detail">
-              <strong>
-                {unit.logical_node_id} <Badge>{unit.node_type}</Badge>
-              </strong>
-              <p>{unit.explain}</p>
-              <dl>
-                <dt>Retry scope</dt>
-                <dd>{unit.retry_scope}</dd>
-                <dt>Instance key</dt>
-                <dd className="bk-mono">{unit.instance_key_template || 'single'}</dd>
-                {unit.concurrency_group && (
-                  <>
-                    <dt>Pool</dt>
-                    <dd>{unit.concurrency_group}</dd>
-                  </>
-                )}
-                {unit.max_concurrency ? (
-                  <>
-                    <dt>Max concurrency</dt>
-                    <dd>{unit.max_concurrency}</dd>
-                  </>
-                ) : null}
-              </dl>
-            </div>
-          )}
-        </div>
-      )}
-    </section>
-  )
-}
-
-function History({ runs, selected, onSelect }: { runs: Run[]; selected: string | null; onSelect: (id: string) => void }) {
-  const days = useMemo(() => {
-    const map = new Map<string, Run[]>()
-    for (const r of runs) {
-      const d = toDate(r.started_at)
-      if (!d) continue
-      const key = localDay(d)
-      map.set(key, [...(map.get(key) ?? []), r])
-    }
-    return [...map.entries()]
-      .sort(([a], [b]) => b.localeCompare(a))
-      .slice(0, 14)
-      .map(([key, list]) => ({ key, list: list.sort((a, b) => (toDate(a.started_at)!.getTime() - toDate(b.started_at)!.getTime())) }))
-  }, [runs])
-  if (!days.length) return null
-  return (
-    <section className="bk-panel-card bk-history">
-      <header className="bk-section-head">
-        <h3>Recent activity</h3>
-        <span className="bk-muted">Each mark is one run, grouped by the day it started (local time).</span>
-      </header>
-      <div className="bk-history-days">
-        {days.map(({ key, list }) => (
-          <div key={key} className="bk-history-day">
-            <span className="bk-history-date">{dayLabel.format(new Date(`${key}T00:00:00`))}</span>
-            <span className="bk-history-cells">
-              {list.map((r) => {
-                const meta = statusMeta(r.status)
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    className={cx('bk-history-cell', `bk-tone-${meta.tone}`, selected === r.id && 'is-selected')}
-                    title={`${shortId(r.id)}: ${meta.label}, ${formatDateTime(r.started_at)}`}
-                    aria-label={`Run ${shortId(r.id)}, ${meta.label}, ${formatDateTime(r.started_at)}`}
-                    onClick={() => onSelect(r.id)}
-                  />
-                )
-              })}
-            </span>
-            <span className="bk-history-count">{list.length}</span>
-          </div>
-        ))}
-      </div>
-    </section>
+    <span className="rn-schedule" title={cron}>
+      <CalendarClock size={14} aria-hidden="true" />
+      {!cron ? 'Runs when started' : said.data?.valid ? said.data.description : cron}
+    </span>
   )
 }
 
@@ -171,8 +35,8 @@ export function RunsPage({ pipelineId, extra }: { pipelineId: string; extra?: Re
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const toast = useToast()
-  const [params, setParams] = useSearchParams()
-  const [dialog, setDialog] = useState<'params' | 'backfill' | null>(null)
+  const address = useRunAddress()
+  const [dialog, setDialog] = useState<'params' | 'backfill' | 'plan' | null>(null)
   const [starting, setStarting] = useState(false)
   const pipeline = useQuery({ queryKey: keys.pipeline(pipelineId), queryFn: () => pipelineApi.get(pipelineId) })
   const runs = useInfiniteQuery({
@@ -182,18 +46,11 @@ export function RunsPage({ pipelineId, extra }: { pipelineId: string; extra?: Re
     getNextPageParam: (last) => (last.has_next && last.cursor ? last.cursor : undefined),
   })
   const list = useMemo(() => runs.data?.pages.flatMap((p) => p.items ?? []) ?? [], [runs.data])
-  const selectedId = params.get('run') ?? list[0]?.id ?? null
-  const anyActive = list.some((r) => isActive(r.status))
-  const now = useNow(anyActive ? 1000 : 30_000)
-
-  const select = (runId: string) =>
-    setParams(
-      (p) => {
-        p.set('run', runId)
-        return p
-      },
-      { replace: false },
-    )
+  // The newest when the page opens. A run that starts later does not take the page from the reader.
+  const [newest, setNewest] = useState<string | null>(null)
+  if (!newest && list.length) setNewest(list[0].id)
+  const selectedId = address.run ?? newest
+  const now = useNow(list.some((r) => isActive(r.status)) ? 1000 : 30_000)
 
   useRunActivity(() => {
     void queryClient.invalidateQueries({ queryKey: keys.runs(pipelineId) })
@@ -201,19 +58,19 @@ export function RunsPage({ pipelineId, extra }: { pipelineId: string; extra?: Re
       void queryClient.invalidateQueries({ queryKey: keys.run(selectedId), exact: true })
       void queryClient.invalidateQueries({ queryKey: keys.runEvents(selectedId) })
       void queryClient.invalidateQueries({ queryKey: keys.runInstances(selectedId) })
+      void queryClient.invalidateQueries({ queryKey: keys.runProvenance(selectedId) })
     }
   })
 
   const p = pipeline.data
   const canRun = session.can('pipelines.run')
-  const runBlocked = !p ? 'Loading' : p.draft ? 'Drafts cannot run. Publish it from the editor first.' : ''
-  const backfillBlocked = runBlocked || (!p?.schedule ? 'Backfill needs a schedule: it runs one interval of the schedule at a time.' : '')
+  const runBlocked = !p ? 'Loading' : p.draft ? 'A draft cannot run. Publish it from the editor first.' : ''
 
   const start = async (runParams?: Record<string, string>) => {
     const result = await pipelineApi.run(pipelineId, runParams)
-    toast.success('Run started', `Run ${shortId(result.id)} is ${result.status}.`)
+    toast.success('Run started', `It is run ${shortId(result.id)}.`)
     await queryClient.invalidateQueries({ queryKey: keys.runs(pipelineId) })
-    select(result.id)
+    address.go({ run: result.id })
   }
   const runNow = async () => {
     setStarting(true)
@@ -226,167 +83,129 @@ export function RunsPage({ pipelineId, extra }: { pipelineId: string; extra?: Re
     }
   }
 
-  const latest = list[0]
-  const decided = list.filter((r) => SUCCESS.has(r.status) || FAILURE.has(r.status))
-  const successRate = decided.length ? Math.round((decided.filter((r) => SUCCESS.has(r.status)).length / decided.length) * 100) : null
-
   if (pipeline.isError)
     return (
-      <Page>
-        <Callout tone="danger" title="This pipeline could not be loaded" action={<Button onClick={() => navigate(paths.list)}>Back to pipelines</Button>}>
-          {errorMessage(pipeline.error)}
-        </Callout>
-      </Page>
+      <div className="rn-page">
+        <LoadError what="This pipeline" error={pipeline.error} onRetry={pipeline.refetch} />
+        <Link to={paths.list}>Back to pipelines</Link>
+      </div>
     )
 
+  const ended = list.filter((r) => SUCCESS.has(r.status) || FAILURE.has(r.status))
+  const well = ended.filter((r) => SUCCESS.has(r.status)).length
+  const at = list.findIndex((r) => r.id === selectedId)
+  const before = at < 0 ? undefined : list.slice(at + 1).find((r) => SUCCESS.has(r.status))
   return (
-    <Page wide className="bk-runs-page">
-      <nav className="bk-crumbs" aria-label="Breadcrumb">
-        <Link to={paths.list}>Pipelines</Link>
-        <span aria-hidden="true">/</span>
-        <span aria-current="page">{p?.name ?? 'Pipeline'}</span>
-      </nav>
-      <PageHeader
-        eyebrow="Runs"
-        title={p?.name ?? <Skeleton width={260} height={32} />}
-        description={p?.description || 'Run history, timing, output and logs for this pipeline.'}
-        meta={
-          p && (
-            <>
-              {p.draft && <Badge tone="warning">Draft</Badge>}
-              {p.enabled === false && <Badge tone="queued">Paused</Badge>}
-              <Badge tone={p.schedule ? 'accent' : 'neutral'}>
-                <CalendarClock size={12} aria-hidden="true" /> {p.schedule || 'Manual'}
-              </Badge>
-            </>
-          )
-        }
-        actions={
-          <>
-            <Button icon={<LayoutGrid size={15} aria-hidden="true" />} onClick={() => navigate(paths.grid(pipelineId))}>
-              Grid
+    <div className="rn-page">
+      <header className="rn-top">
+        <div>
+          <nav className="bk-crumbs" aria-label="Breadcrumb">
+            <Link to={paths.list}>Pipelines</Link>
+            <span aria-hidden="true">/</span>
+          </nav>
+          <h1>{p?.name ?? <Skeleton width={220} height={22} />}</h1>
+          {p?.draft && <Badge tone="warning">Draft</Badge>}
+          {p?.enabled === false && <Badge tone="queued">Paused</Badge>}
+          {p && <Schedule cron={p.schedule} zone={p.schedule_timezone} />}
+        </div>
+        <div className="rn-actions">
+          <Menu
+            label="More for this pipeline"
+            items={[
+              { id: 'grid', label: 'All runs, step by step', icon: <LayoutGrid size={15} />, onSelect: () => navigate(paths.grid(pipelineId)) },
+              { id: 'plan', label: 'Execution plan', icon: <ListTree size={15} />, onSelect: () => setDialog('plan') },
+              ...(canRun
+                ? ([
+                    'separator',
+                    { id: 'params', label: 'Run with parameters', icon: <SlidersHorizontal size={15} />, onSelect: () => setDialog('params'), disabled: Boolean(runBlocked) },
+                    {
+                      id: 'backfill',
+                      label: 'Run for past dates',
+                      icon: <History size={15} />,
+                      onSelect: () => setDialog('backfill'),
+                      disabled: Boolean(runBlocked) || !p?.schedule,
+                      hint: p && !p.schedule ? 'needs a schedule' : undefined,
+                    },
+                  ] as const)
+                : []),
+            ]}
+          />
+          <Button size="sm" icon={<PencilLine size={14} aria-hidden="true" />} onClick={() => navigate(paths.editor(pipelineId))}>
+            Open editor
+          </Button>
+          {canRun && (
+            <Button size="sm" variant="primary" icon={<Play size={14} aria-hidden="true" />} disabled={Boolean(runBlocked)} title={runBlocked || 'Run now'} loading={starting} onClick={runNow}>
+              Run now
             </Button>
-            <Button icon={<PencilLine size={15} aria-hidden="true" />} onClick={() => navigate(paths.editor(pipelineId))}>
-              Open editor
-            </Button>
-            {canRun && (
-              <>
-                <Button disabled={Boolean(backfillBlocked)} title={backfillBlocked || 'Run past schedule intervals'} onClick={() => setDialog('backfill')}>
-                  Backfill
-                </Button>
-                <Button
-                  icon={<SlidersHorizontal size={15} aria-hidden="true" />}
-                  disabled={Boolean(runBlocked)}
-                  title={runBlocked || 'Run with parameters'}
-                  onClick={() => setDialog('params')}
-                >
-                  With parameters
-                </Button>
-                <Button variant="primary" icon={<Play size={15} aria-hidden="true" />} disabled={Boolean(runBlocked)} title={runBlocked || 'Run now'} loading={starting} onClick={runNow}>
-                  Run now
-                </Button>
-              </>
-            )}
-          </>
-        }
-      />
+          )}
+        </div>
+      </header>
 
-      <ChangeRequests pipelineId={pipelineId} fromGit={pipeline.data?.source === 'git'} />
+      <ChangeRequests pipelineId={pipelineId} fromGit={p?.source === 'git'} />
       {p && <Generated pipeline={p} />}
       {extra}
 
-      {latest && (
-        <div className="bk-metrics">
-          <div className="bk-metric">
-            <span>Latest run</span>
-            <StatusBadge status={latest.status} />
-            <small>{formatRelative(latest.started_at, now)}</small>
-          </div>
-          <div className="bk-metric">
-            <span>Success rate</span>
-            <strong>{successRate === null ? 'No finished runs' : `${successRate}%`}</strong>
-            <small>of {decided.length} finished run{decided.length === 1 ? '' : 's'} loaded</small>
-          </div>
-          <div className="bk-metric">
-            <span>Latest duration</span>
-            <strong className="bk-mono">{formatDuration(runDuration(latest, now))}</strong>
-            <small>{isActive(latest.status) ? 'still running' : formatDateTime(latest.finished_at)}</small>
-          </div>
-          <div className="bk-metric">
-            <span>Runs loaded</span>
-            <strong>{list.length}</strong>
-            <small>{runs.hasNextPage ? 'more history available' : 'complete history'}</small>
-          </div>
-        </div>
-      )}
-
-      <PlanSection pipelineId={pipelineId} />
-      <History runs={list} selected={selectedId} onSelect={select} />
-
       {runs.isError ? (
-        <Callout tone="danger" title="Runs could not be loaded">
-          {errorMessage(runs.error)}
-        </Callout>
-      ) : runs.isPending ? (
-        <div className="bk-runs-layout">
-          <div className="bk-run-list">
-            {Array.from({ length: 5 }, (_, i) => (
-              <Skeleton key={i} height={62} />
-            ))}
-          </div>
-        </div>
-      ) : list.length === 0 ? (
-        <div className="bk-table-wrap">
-          <EmptyState
-            icon={<Play size={20} aria-hidden="true" />}
-            title="No runs yet"
-            action={
-              canRun && (
-                <Button variant="primary" onClick={runNow} disabled={Boolean(runBlocked)} title={runBlocked || undefined} loading={starting}>
-                  Run now
-                </Button>
-              )
-            }
-          >
-            {runBlocked || 'Start the first run to see its timeline, output and logs here.'}
-          </EmptyState>
-        </div>
-      ) : (
-        <div className="bk-runs-layout">
-          <div className="bk-run-list" role="listbox" aria-label="Runs">
-            {list.map((r) => {
-              const duration = runDuration(r, now)
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selectedId === r.id}
-                  className={cx('bk-run-item', selectedId === r.id && 'is-selected', `bk-tone-${statusMeta(r.status).tone}`)}
-                  onClick={() => select(r.id)}
-                >
-                  <span className="bk-run-item-top">
-                    <StatusBadge status={r.status} />
-                    <span className="bk-mono bk-muted">{shortId(r.id)}</span>
-                  </span>
-                  <span className="bk-run-item-bottom">
-                    <span title={formatDateTime(r.started_at)}>{r.started_at ? formatRelative(r.started_at, now) : 'Not started'}</span>
-                    <span className="bk-mono">{formatDuration(duration)}</span>
-                    {r.trigger && r.trigger !== 'manual' && <Badge>{r.trigger}</Badge>}
-                  </span>
-                </button>
-              )
-            })}
-            {runs.hasNextPage && (
-              <Button variant="ghost" onClick={() => void runs.fetchNextPage()} loading={runs.isFetchingNextPage}>
-                Load older runs
+        <LoadError what="The runs" error={runs.error} onRetry={runs.refetch} />
+      ) : runs.isPending || !p ? (
+        <>
+          <Skeleton height={44} />
+          <RunLoading />
+        </>
+      ) : !list.length && !address.run ? (
+        <EmptyState
+          icon={<Play size={20} aria-hidden="true" />}
+          title="It has not run yet"
+          action={
+            canRun && !runBlocked ? (
+              <Button variant="primary" onClick={runNow} loading={starting}>
+                Run now
               </Button>
+            ) : p.draft ? (
+              <Button onClick={() => navigate(paths.editor(pipelineId))}>Open editor</Button>
+            ) : undefined
+          }
+        >
+          {runBlocked || 'After the first run, its steps, its log and its data are here.'}
+        </EmptyState>
+      ) : (
+        <>
+          <div className="rn-runs">
+            <RunStrip
+              runs={list}
+              selected={selectedId}
+              now={now}
+              onSelect={(id) => address.go({ run: id })}
+              older={runs.hasNextPage ? { load: () => void runs.fetchNextPage(), loading: runs.isFetchingNextPage } : undefined}
+            />
+            {ended.length > 0 && (
+              <p>
+                <strong>
+                  {well} of {ended.length}
+                </strong>{' '}
+                succeeded
+              </p>
             )}
           </div>
-          {selectedId && p && <RunDetail key={selectedId} pipeline={p} runId={selectedId} now={now} onSelectRun={select} />}
-        </div>
+          {selectedId && (
+            <RunDetail
+              key={selectedId}
+              pipeline={p}
+              runId={selectedId}
+              now={now}
+              usual={usualDuration(list)}
+              before={before}
+              step={address.step}
+              view={address.view}
+              onStep={(step) => address.go({ run: selectedId, step })}
+              onView={(view) => address.go({ run: selectedId, view })}
+              onSelectRun={(id) => address.go({ run: id })}
+            />
+          )}
+        </>
       )}
 
+      {dialog === 'plan' && <PlanDialog pipelineId={pipelineId} names={Object.fromEntries((p?.nodes ?? []).map((n) => [n.id, n.name || n.id]))} onClose={() => setDialog(null)} />}
       {dialog === 'params' && p && <RunParamsDialog defaults={p.params} onRun={start} onClose={() => setDialog(null)} />}
       {dialog === 'backfill' && p && (
         <BackfillDialog
@@ -400,6 +219,6 @@ export function RunsPage({ pipelineId, extra }: { pipelineId: string; extra?: Re
           }}
         />
       )}
-    </Page>
+    </div>
   )
 }

@@ -2,13 +2,14 @@ import type {
   LogEntry,
   NodeRun,
   PipelineEdge,
+  PipelineNode,
   Run,
   RunAttribution,
   RunNotice,
   RunWait,
 } from '@brokoli/api'
-import { formatDateTime, toDate } from '@brokoli/ui'
-import { ACTIVE } from '../keys'
+import { formatDateTime, formatDuration, statusMeta, toDate } from '@brokoli/ui'
+import { ACTIVE, FAILURE, SUCCESS } from '../keys'
 
 export const isActive = (status: string | undefined | null) =>
   ACTIVE.has((status ?? '').toLowerCase())
@@ -112,12 +113,6 @@ export function nodeStatuses(run: Run | undefined): Record<string, string> {
   return Object.fromEntries([...primaryAttempts(run?.node_runs)].map(([id, nr]) => [id, nr.status]))
 }
 
-export function totalRows(run: Run | undefined) {
-  let sum = 0
-  for (const nr of primaryAttempts(run?.node_runs).values()) sum += nr.row_count || 0
-  return sum
-}
-
 export function runDuration(
   run: Pick<Run, 'started_at' | 'finished_at' | 'status'>,
   now: number,
@@ -173,28 +168,45 @@ export function mergeLiveTail(
   return fresh.length ? [...shown, ...fresh] : shown
 }
 
-export function chronicleLabel(eventType: string) {
-  return eventType
-    .replace(/^run\./, '')
-    .replace(/^attempt\./, 'attempt ')
-    .replace(/^retry\./, 'retry ')
-    .replaceAll('_', ' ')
+const EVENT_LABEL: Record<string, string> = {
+  'run.created': 'The run was made',
+  'run.queued': 'Waits for its turn',
+  'run.claimed': 'A worker took it',
+  'run.cancelled': 'Somebody cancelled it',
+  'run.parked': 'Waits for something outside',
+  'run.woken': 'Goes on',
+  'run.terminal': 'The run ended',
+  'run.lineage_incomplete': 'What it read and made was recorded only in part',
+  'run.file_read': 'Read a file',
+  'run.resumed_from_node': 'Started from one step of an earlier run',
+  'run.recovery_started': 'The server came back and looked after this run',
+  'run.recovery_completed': 'The run was recovered',
+  'run.recovery_failed': 'The run could not be recovered',
+  'run.recovery_requeued': 'The run starts again after the server came back',
+  'attempt.started': 'Started',
+  'attempt.completed': 'Succeeded',
+  'attempt.failed': 'Failed',
+  'attempt.skipped': 'Skipped',
+  'retry.scheduled': 'Will try again',
 }
 
+/** What an event of a run was, in words. An event that this page does not know keeps its own name. */
+export const chronicleLabel = (type: string) =>
+  EVENT_LABEL[type] ?? type.replace('.', ' ').replaceAll('_', ' ')
+
+/** What there is to add to it. Empty when its name says it all. */
 export function chronicleDetail(event: {
   event_type: string
   payload: Record<string, unknown> | null
-}) {
+}): string {
   const p = event.payload ?? {}
-  if (typeof p.error === 'string' && p.error) return p.error
+  if (typeof p.error === 'string' && p.error) return splitError(p.error).says
   if (event.event_type === 'run.file_read')
-    return `Read ${(p.file as { path?: string } | undefined)?.path ?? 'a file'}`
-  if (typeof p.backoff_ms === 'number') return `Waiting ${p.backoff_ms}ms before the next attempt`
-  if (typeof p.status === 'string' && p.status) return `Outcome recorded as ${p.status}`
-  if (event.event_type === 'run.recovery_started')
-    return 'The server began recovering this run after a restart'
-  if (event.event_type === 'run.recovery_completed') return 'Recovery finished'
-  return 'Execution fact recorded'
+    return (p.file as { path?: string } | undefined)?.path ?? ''
+  if (typeof p.backoff_ms === 'number') return `in ${formatDuration(p.backoff_ms)}`
+  if (event.event_type === 'run.terminal' && typeof p.status === 'string')
+    return statusMeta(p.status).label
+  return ''
 }
 
 /** Where telling an agent about a run stands, in words. */
@@ -213,4 +225,45 @@ export function noticeLabel(n: Pick<RunNotice, 'status' | 'reason'>): string {
     default:
       return n.status
   }
+}
+
+/** The steps in the order they started; those that did not start stay last, in the pipeline's order. */
+export function stepsInOrder(run: Run, nodes: PipelineNode[]): { id: string; name: string }[] {
+  const attempts = attemptsByNode(run.node_runs)
+  const known = new Set(nodes.map((n) => n.id))
+  const start = (id: string) => toDate(attempts.get(id)?.[0]?.started_at)?.getTime() ?? Infinity
+  return [
+    ...nodes.map((n) => ({ id: n.id, name: n.name || n.id })),
+    // Steps that the pipeline no longer has: the run used an older version of it.
+    ...[...attempts.keys()].filter((id) => !known.has(id)).map((id) => ({ id, name: id })),
+  ].sort((a, b) => (start(a.id) === start(b.id) ? 0 : start(a.id) - start(b.id)))
+}
+
+/** The step that broke a run: the first one that failed for good. */
+export function failedStep(run: Run): NodeRun | undefined {
+  // A step that was stopped counts as failed too, and did nothing wrong.
+  if (run.status === 'cancelled') return undefined
+  return [...primaryAttempts(run.node_runs).values()]
+    .filter((nr) => FAILURE.has(nr.status))
+    .sort(
+      (a, b) => (toDate(a.started_at)?.getTime() ?? 0) - (toDate(b.started_at)?.getTime() ?? 0),
+    )[0]
+}
+
+/** An error's first line, which says what is wrong, and all that came with it. */
+export function splitError(error: string): { says: string; more: string } {
+  const at = error.trim().indexOf('\n')
+  return at < 0
+    ? { says: error.trim(), more: '' }
+    : { says: error.trim().slice(0, at), more: error.trim().slice(at + 1) }
+}
+
+/** How long a run that succeeds usually takes: the one in the middle. Null with fewer than three to go by. */
+export function usualDuration(runs: Run[]): number | null {
+  const took = runs
+    .filter((r) => SUCCESS.has(r.status))
+    .map((r) => runDuration(r, 0))
+    .filter((ms): ms is number => ms !== null)
+    .sort((a, b) => a - b)
+  return took.length < 3 ? null : took[Math.floor(took.length / 2)]
 }
