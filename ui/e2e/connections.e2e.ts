@@ -34,10 +34,39 @@ test('an S3 connection keeps its bucket and keys when its description changes', 
   expect((await (await request.get(url)).json()).description).toBe('Where the exports go')
   expect(await tested()).toBe(before)
 
-  // One field over stored settings would replace the bucket and keys as well.
+  // Entered again, they replace what was stored, and the form asks for all of them.
   await page.getByRole('button', { name: 'Edit e2e-bucket' }).click()
-  await form.getByLabel('S3 endpoint').fill('https://objects.example.com')
-  await expect(form.getByText('The stored settings are replaced as a whole')).toBeVisible()
+  await form.getByRole('button', { name: 'Enter them again' }).click()
+  await form.getByRole('textbox', { name: 'Bucket' }).fill('e2e-bucket')
+  await form.getByRole('button', { name: 'Save changes' }).click()
+  await expect(form.getByText('Enter the region')).toBeVisible()
+  await form.getByRole('button', { name: 'Keep the stored ones' }).click()
+  // Nothing is left to save.
   await expect(form.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  expect(await tested()).toBe(before)
   await request.delete(url)
+})
+
+test('a new connection is created and tested in one step, and says what is missing', async ({
+  page,
+  request,
+}) => {
+  await request.delete('/api/connections/e2e-new')
+  await page.goto('/#/connections')
+  await page.getByRole('button', { name: 'New connection' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByRole('button', { name: /^SQLite/ }).click()
+  await expect(form.getByText('Enter an ID')).toBeHidden()
+  await form.getByRole('button', { name: 'Create and test' }).click()
+  await expect(form.getByText('Enter an ID')).toBeVisible()
+  await expect(form.getByLabel('Connection ID')).toBeFocused()
+
+  await form.getByLabel('Connection ID').fill('e2e-new')
+  await form.getByLabel('Database file').fill('/nowhere/at/all.db')
+  await form.getByRole('button', { name: 'Create and test' }).click()
+  await expect(form.getByText('Connection failed')).toBeVisible()
+  await form.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByRole('button', { name: 'Edit e2e-new' })).toBeVisible()
+  await request.delete('/api/connections/e2e-new')
 })

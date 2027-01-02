@@ -16,7 +16,7 @@ export const DEFAULT_PORT: Record<string, string> = {
   databricks: '443',
   flightsql: '32010',
   sftp: '22',
-  http: '443 (80 means plain http)',
+  http: '443',
 }
 
 /** Types some node can actually use: database URIs, Flight SQL through a native driver, http for API nodes, and sftp/s3/azure_blob for file nodes. */
@@ -38,6 +38,23 @@ export const USABLE_BY_NODES = new Set([
   'gcs',
   'azure_blob',
 ])
+
+export const HOST_EXAMPLE: Record<string, string> = {
+  snowflake: 'account.snowflakecomputing.com',
+  redshift: 'cluster.region.redshift.amazonaws.com',
+  databricks: 'workspace.cloud.databricks.com',
+  http: 'api.example.com',
+  sftp: 'files.example.com',
+}
+
+/** What a type calls the part of a server that it connects to. "Database" where nothing else is said. */
+export const SCHEMA_LABEL: Record<string, { label: string; example: string }> = {
+  snowflake: { label: 'Database and schema', example: 'ANALYTICS/PUBLIC' },
+  bigquery: { label: 'Project and dataset', example: 'my-project.analytics' },
+  databricks: { label: 'HTTP path of the warehouse', example: '/sql/1.0/warehouses/...' },
+  oracle: { label: 'Service name', example: 'ORCLPDB1' },
+  sftp: { label: 'Folder', example: '/upload' },
+}
 
 /** Driver options BuildURI reads from `extra` (models/connection.go allowlist). */
 export const DRIVER_OPTIONS: Record<string, string[]> = {

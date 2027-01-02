@@ -1,120 +1,100 @@
-import { useMemo, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, PlugZap } from 'lucide-react'
-import { connectionApi, driverApi, type Connection, type ConnectionTestResult, type ConnectionTypeMeta } from '@brokoli/api'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, ChevronRight, PlugZap } from 'lucide-react'
+import { connectionApi, type Connection, type ConnectionTestResult, type ConnectionTypeMeta } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { Badge, Button, Callout, Checkbox, Field, Input, Modal, SearchInput, SegmentedControl, Select, Textarea, cx, errorMessage, useToast } from '@brokoli/ui'
-import { CATEGORY_LABEL, DEFAULT_PORT, DRIVER_OPTIONS, USABLE_BY_NODES, externalSecret, formFields, groupTypes } from './catalog'
-import { EMPTY_REF, SecretRefPicker } from '../secret-stores/SecretRefPicker'
-import { composeSecretRef, isSecretRef, secretRefProblem, setExtraReference, type SecretRefParts } from '../secret-stores/reference'
+import { Button, Callout, Field, Input, Modal, errorMessage, useToast } from '@brokoli/ui'
 import { useSecretStores } from '../secret-stores/useSecretStores'
-import { connectionBody, draftFrom, draftProblems, driverIdentityKey, type Draft } from './draft'
-
+import { DEFAULT_PORT, HOST_EXAMPLE, SCHEMA_LABEL, USABLE_BY_NODES, externalSecret, formFields } from './catalog'
+import { connectionBody, draftFrom, draftProblems, entersSettings, type Draft, type Problems } from './draft'
+import { FormSection } from './FormSection'
+import { HostKeyFields } from './HostKeyFields'
+import { NativeDriverFields } from './NativeDriverFields'
+import { OtherSettings } from './OtherSettings'
+import { PasswordField } from './PasswordField'
+import { SettingFields } from './SettingFields'
+import { settingsOf } from './settings'
+import { TestResult } from './TestResult'
+import { TypeCatalog } from './TypeCatalog'
+import { useNativeDrivers } from './useNativeDrivers'
 import { VendorIcon } from './VendorIcon'
 
-export function TestResult({ result }: { result: ConnectionTestResult }) {
-  return (
-    <Callout tone={result.success ? 'success' : 'danger'} title={result.success ? 'Connection works' : 'Connection failed'}>
-      {result.success ? result.message || 'The server reached it.' : result.error || result.message || 'The server reported a failure without details.'}
-      {result.driver && <span className="ws-muted"> Driver: {result.driver}.</span>}
-    </Callout>
-  )
-}
+const FORM = 'ws-connection-form'
 
 /*
  * Create or edit a connection.
  *
- * Every field the server stores is sent back, including the ones this type
- * does not display, because an update is a full replace and would otherwise
- * blank them. Secrets are write-only: an empty password or extra keeps the
- * stored value. When the stored secret is an external reference (env://,
- * vault://, k8s://) the server ignores a typed value, so the field says
- * where the secret lives instead of accepting input that would be dropped.
+ * Secrets are write-only: an empty password keeps the stored one, and stored
+ * settings stay unless they are entered again. What a save sends is decided in
+ * draft.ts, what each type asks for in settings.ts.
  */
-export function ConnectionForm({
-  existing,
-  types,
-  onClose,
-}: {
-  existing?: Connection
-  types: ConnectionTypeMeta[]
-  onClose: () => void
-}) {
+export function ConnectionForm({ existing, types, onClose }: { existing?: Connection; types: ConnectionTypeMeta[]; onClose: () => void }) {
   const session = useSession()
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [saved, setSaved] = useState<Connection | undefined>(existing)
-  const [step, setStep] = useState<'catalog' | 'form'>(existing ? 'form' : 'catalog')
-  const [draft, setDraft] = useState<Draft>(() => draftFrom(existing))
-  const [pristine, setPristine] = useState<Draft>(() => draftFrom(existing))
-  const [query, setQuery] = useState('')
+  const secretStores = useSecretStores()
+  const [saved, setSaved] = useState(existing)
+  const [draft, setDraft] = useState(() => draftFrom(existing))
+  const [pristine, setPristine] = useState(draft)
   const [busy, setBusy] = useState<'save' | 'test' | null>(null)
   const [error, setError] = useState('')
   const [test, setTest] = useState<ConnectionTestResult | null>(null)
-  const editing = Boolean(saved)
-  const meta = types.find((t) => t.type === draft.type)
-  const fields = formFields(draft.type, meta)
-  const has = (f: string) => fields.includes(f)
-  const hint = (f: string) => meta?.hints?.[f]
-  const dirty = JSON.stringify(draft) !== JSON.stringify(pristine)
-  const secretStores = useSecretStores()
-  // A secret-store reference is edited with the picker; an operator-level one (env://, vault://, k8s://) is shown read-only.
-  const passwordSecret = isSecretRef(saved?.password_ref) ? null : externalSecret(saved?.password_ref)
-  const extraSecret = externalSecret(saved?.extra_ref)
-  const storedRefIsSecret = isSecretRef(saved?.password_ref)
+  // A problem is shown once its field was left, and every problem once a save was asked for.
+  const [left, setLeft] = useState<Set<string>>(new Set())
+  const [asked, setAsked] = useState(false)
+  const [advanced, setAdvanced] = useState(Boolean(existing?.driver_identity || existing?.max_concurrent))
+  const native = useNativeDrivers(draft, saved)
+  const outcome = useRef<HTMLDivElement>(null)
 
-  // Which installed drivers can serve this connection comes from the server
-  // (usable_by), the same mapping it validates a pin against: a type offers
-  // a native driver exactly when one installed here serves it. Flight SQL
-  // has no other driver, so it always does.
-  const installedDrivers = useQuery({
-    queryKey: ['drivers', 'installed'],
-    queryFn: driverApi.installed,
-    enabled: Boolean(draft.type),
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
-  const nativeDrivers = (installedDrivers.data?.drivers ?? []).filter((driver) => (driver.usable_by ?? []).includes(draft.type))
-  const nativeDriverType = draft.type === 'flightsql' || nativeDrivers.length > 0 || Boolean(saved?.driver_identity) ? draft.type : null
-  const nativeDriverLabel = meta?.label ?? draft.type
-  // Managed: the drivers are the platform's, on its workers, not this server's.
-  const driversManaged = Boolean(installedDrivers.data?.managed)
-  const selectedNativeDriver = nativeDrivers.find((driver) => driverIdentityKey(driver) === draft.driver_identity)
-  const nativeDriverRequired = draft.type === 'flightsql' || draft.use_native_driver
-  const nativeDriverSaveBlocked = nativeDriverRequired && (installedDrivers.isPending || !selectedNativeDriver)
-  // The test runs through the native driver, so it needs a server that can
-  // load one; the save does not, since another worker may run the connection.
-  const nativeDriverTestBlocked = nativeDriverRequired && installedDrivers.data?.native_worker_enabled === false
-  const [extraRefKey, setExtraRefKey] = useState('')
-  const [extraRef, setExtraRef] = useState<SecretRefParts>(EMPTY_REF)
-  const [extraRefOpen, setExtraRefOpen] = useState(false)
-  const extraRefProblem = !extraRefKey.trim() ? 'Name the setting' : secretRefProblem(extraRef, secretStores.shapeOf(extraRef.store))
+  useEffect(() => {
+    if (test || error) outcome.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+  }, [test, error])
+
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }))
     setTest(null)
+    setError('')
   }
 
-  const problems = draftProblems(draft, saved, secretStores.shapeOf)
-  const invalid = Object.keys(problems).length > 0
+  const pick = (type: string) => {
+    setDraft({ ...draftFrom(undefined, type), conn_id: draft.conn_id, description: draft.description })
+    setLeft(new Set())
+    setAsked(false)
+    setError('')
+  }
 
-  const filteredTypes = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return types.filter((t) => !q || `${t.label} ${t.type} ${t.description ?? ''}`.toLowerCase().includes(q))
-  }, [types, query])
+  if (!draft.type)
+    return <TypeCatalog types={types} onClose={onClose} onPick={pick} />
+
+  const meta = types.find((t) => t.type === draft.type)
+  const label = meta?.label ?? draft.type
+  const fields = formFields(draft.type, meta)
+  const has = (f: string) => fields.includes(f)
+  const dirty = JSON.stringify(draft) !== JSON.stringify(pristine)
+  const canEdit = session.can(saved ? 'connections.edit' : 'connections.create')
+  const canTest = session.can('connections.test')
+  const entering = has('extra') && entersSettings(draft, saved)
+  const outside = externalSecret(saved?.extra_ref)
+
+  const all: Problems = draftProblems(draft, saved, secretStores.shapeOf)
+  if (native.wanted && !native.loading && !native.selected) all.driver_identity = 'Choose a driver'
+  const invalid = Object.keys(all).length > 0
+  const problems: Problems = Object.fromEntries(Object.entries(all).filter(([name]) => asked || left.has(name)))
 
   const save = async (): Promise<Connection | null> => {
     setBusy('save')
     setError('')
-    const body = connectionBody(draft, saved, nativeDriverRequired ? selectedNativeDriver : undefined)
     try {
+      const body = connectionBody(draft, saved, native.selected)
       const result = saved ? await connectionApi.update(saved.conn_id, body) : await connectionApi.create(body)
       await queryClient.invalidateQueries({ queryKey: ['connections'] })
-      toast.success(saved ? `Updated ${result.conn_id}` : `Created ${result.conn_id}`)
+      toast.success(saved ? `Saved ${result.conn_id}` : `Created ${result.conn_id}`)
       setSaved(result)
-      const next = { ...draftFrom(result), password: '', extra: '' }
+      const next = draftFrom(result)
       setDraft(next)
       setPristine(next)
+      setLeft(new Set())
+      setAsked(false)
       return result
     } catch (e) {
       setError(errorMessage(e))
@@ -136,342 +116,215 @@ export function ConnectionForm({
     }
   }
 
+  /** Saves what changed. Shows what is wrong instead, when something is. */
+  const ready = async () => {
+    if (saved && !dirty) return saved
+    if (invalid) {
+      setAsked(true)
+      if (Object.keys(all).some(isAdvanced)) setAdvanced(true)
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`#${FORM} [aria-invalid=true]`)?.focus())
+      return null
+    }
+    return native.saveBlocked ? null : save()
+  }
+  const isAdvanced = (name: string) =>
+    name === 'max_concurrent' || name === 'extra' || (name === 'driver_identity' && !native.required) || settingsOf(draft.type).some((f) => f.place === 'advanced' && name === `settings.${f.key}`)
+
+  const saveAndTest = async () => {
+    const target = await ready()
+    if (target) await runTest(target)
+  }
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (invalid || busy || nativeDriverSaveBlocked) return
-    const result = await save()
-    if (result && existing) onClose()
+    if (busy) return
+    if (!saved && canTest && !native.testBlocked) return saveAndTest()
+    if ((await ready()) && existing) onClose()
   }
 
-  const canEdit = editing ? session.can('connections.edit') : session.can('connections.create')
-
-  if (step === 'catalog')
-    return (
-      <Modal title="New connection" description="Pick the system to connect to." size="lg" onClose={onClose}>
-        <div className="ws-catalog">
-          <SearchInput value={query} onChange={setQuery} placeholder="Search types, for example postgres, bucket, api" autoFocus />
-          {!types.length && <Callout tone="warning">The server returned no connection types.</Callout>}
-          {groupTypes(filteredTypes).map((g) => {
-            return (
-              <section key={g.category}>
-                <h3>{CATEGORY_LABEL[g.category]}</h3>
-                <div className="ws-catalog-grid">
-                  {g.types.map((t) => (
-                    <button
-                      key={t.type}
-                      type="button"
-                      className={cx('ws-type-card', `is-${g.category}`)}
-                      onClick={() => {
-                        setDraft({ ...draftFrom(undefined, t.type), conn_id: draft.conn_id, description: draft.description })
-                        setStep('form')
-                      }}
-                    >
-                      <span className="ws-type-icon is-brand">
-                        <VendorIcon type={t.type} category={t.category} size={18} />
-                      </span>
-                      <span>
-                        <strong>{t.label}</strong>
-                        <small>{t.description}</small>
-                      </span>
-                      {!USABLE_BY_NODES.has(t.type) && <Badge tone="warning">Not usable by nodes yet</Badge>}
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )
-          })}
-          {types.length > 0 && !filteredTypes.length && <p className="ws-muted">No connection type matches "{query}".</p>}
-        </div>
-      </Modal>
-    )
+  const settingFields = (place: 'where' | 'sign-in' | 'advanced') =>
+    entering && <SettingFields type={draft.type} place={place} values={draft.settings} problems={problems} onChange={(settings) => set({ settings })} />
+  const signsIn = has('login') || has('password') || (entering && settingsOf(draft.type).some((f) => f.place === 'sign-in'))
+  const created = Boolean(saved) && !existing
 
   return (
     <Modal
-      title={editing ? `Connection ${saved!.conn_id}` : `New ${meta?.label ?? draft.type} connection`}
-      description={meta?.description}
-      size="md"
+      title={
+        <span className="ws-connection-title">
+          <span className="ws-type-icon is-brand">
+            <VendorIcon type={draft.type} category={meta?.category ?? 'other'} size={18} />
+          </span>
+          {saved ? saved.conn_id : `New ${label} connection`}
+        </span>
+      }
+      description={saved ? `${label} connection` : meta?.description}
+      size="lg"
+      className="ws-connection"
       onClose={onClose}
       dismissible={!busy}
       footer={
         <>
-          {editing && session.can('connections.test') && (
+          {saved && canTest ? (
             <Button
               icon={<PlugZap size={15} aria-hidden="true" />}
               loading={busy === 'test'}
-              disabled={Boolean(busy) || nativeDriverTestBlocked || (dirty && (invalid || !canEdit))}
-              title={nativeDriverTestBlocked ? 'This server cannot load native drivers, so it cannot test this connection; a worker that can will run it' : dirty ? 'Saves your changes, then tests the saved connection' : 'Tests the saved connection from the server'}
-              onClick={async () => {
-                const target = dirty ? await save() : saved
-                if (target) await runTest(target)
-              }}
+              disabled={Boolean(busy) || native.testBlocked || (dirty && !canEdit)}
+              title={native.testBlocked ? 'This server cannot load ADBC drivers, so it cannot test the connection. A worker that can will use it.' : undefined}
+              onClick={saveAndTest}
             >
-              {dirty ? 'Save and test' : 'Test connection'}
+              {dirty ? 'Save and test' : 'Test'}
             </Button>
+          ) : (
+            !saved && (
+              <Button variant="ghost" icon={<ArrowLeft size={14} aria-hidden="true" />} className="ws-other-systems" onClick={() => setDraft({ ...draft, type: '' })}>
+                <span>Other systems</span>
+              </Button>
+            )
           )}
           <span className="ws-spacer" />
-          <Button variant="ghost" onClick={onClose} disabled={Boolean(busy)}>
-            {editing && !dirty ? 'Close' : 'Cancel'}
+          <Button variant={created && !dirty ? 'primary' : 'ghost'} onClick={onClose} disabled={Boolean(busy)}>
+            {created && !dirty ? 'Done' : saved && !dirty ? 'Close' : 'Cancel'}
           </Button>
-          {canEdit && (
-            <Button variant="primary" type="submit" form="ws-connection-form" loading={busy === 'save'} disabled={invalid || nativeDriverSaveBlocked || (editing && !dirty)}>
-              {editing ? 'Save changes' : 'Create connection'}
+          {canEdit && !(created && !dirty) && (
+            <Button variant="primary" type="submit" form={FORM} loading={busy === 'save' || (!saved && busy === 'test')} disabled={saved && !dirty}>
+              {saved ? 'Save changes' : canTest && !native.testBlocked ? 'Create and test' : 'Create connection'}
             </Button>
           )}
         </>
       }
     >
-      <form id="ws-connection-form" className="ws-form" onSubmit={submit} noValidate>
+      <form
+        id={FORM}
+        className="ws-form"
+        onSubmit={submit}
+        noValidate
+        onBlur={(e) => {
+          const { name, value } = e.target as unknown as HTMLInputElement
+          // Leaving an empty field on the way to another one is no mistake yet.
+          if (name && value) setLeft((was) => new Set(was).add(name))
+        }}
+      >
         <fieldset disabled={!canEdit} className="ws-fieldset">
-          {!editing && (
-            <button type="button" className="ws-change-type" onClick={() => setStep('catalog')}>
-              <ArrowLeft size={14} aria-hidden="true" /> Choose a different type
-            </button>
-          )}
           {!USABLE_BY_NODES.has(draft.type) && (
-            <Callout tone="warning" title="Pipelines cannot use this type yet">
-              The engine has no driver for {meta?.label ?? draft.type}, so database, file and API nodes will not accept it. You can still store it for reference.
+            <Callout tone="warning" title="Steps cannot use this connection yet">
+              You can store its settings here, and test whether the address answers. No step reads from it or writes to it.
             </Callout>
           )}
-          {nativeDriverType && draft.type !== 'flightsql' && (
-            <Callout tone="info" title={`${nativeDriverLabel} driver`}>
-              The standard {nativeDriverLabel} driver remains in use unless you explicitly select an installed native ADBC driver below.
-            </Callout>
-          )}
-          {draft.type === 'clickhouse' && draft.use_native_driver && (
-            <Callout tone="info" title="ClickHouse over HTTP">
-              The native ClickHouse driver uses the HTTP interface: port 8123, or 8443 with <code>&quot;secure&quot;: true</code>. Port 9000 is the native protocol the standard driver uses.
-            </Callout>
-          )}
-          {nativeDriverType && (
-            <>
-              {draft.type === 'flightsql' && (
-                <Callout tone="info" title="Read through a native driver">
-                  Flight SQL sources run the driver selected below in an isolated worker process and store their results as Arrow. Test runs <code>SELECT 1</code> through the same driver.
+          <FormSection title="Name" about="Steps refer to the connection by its ID.">
+            <Field label="Connection ID" required error={problems.conn_id} hint={saved ? 'It cannot change, because pipelines use it.' : 'Lowercase letters, digits, hyphens and underscores.'}>
+              <Input name="conn_id" mono value={draft.conn_id} disabled={Boolean(saved)} placeholder={`my_${draft.type}`} onChange={(e) => set({ conn_id: e.target.value.toLowerCase() })} autoFocus={!saved} data-autofocus={saved ? undefined : true} />
+            </Field>
+            <Field label="Description">
+              <Input name="description" value={draft.description} placeholder="What it is for" onChange={(e) => set({ description: e.target.value })} />
+            </Field>
+          </FormSection>
+
+          {has('extra') && saved?.extra_ref && !entering && (
+            <FormSection title="Settings">
+              {outside ? (
+                <Callout tone="info" title="The settings are set outside Brokoli">
+                  They are read from <code>{outside.ref}</code>. Change them there.
                 </Callout>
+              ) : (
+                <div className="ws-stored">
+                  <div>
+                    <strong>Stored and encrypted</strong>
+                    <p>{storedSettings(draft.type)} Nobody can read them back, also not here. They stay as they are when you save.</p>
+                  </div>
+                  <Button size="sm" onClick={() => set({ replace_settings: true })}>
+                    Enter them again
+                  </Button>
+                </div>
               )}
-              {draft.type !== 'flightsql' && (
-                <Checkbox
-                  label="Use an installed native ADBC driver"
-                  description={`Pins this connection to one installed ${nativeDriverLabel} driver. Leave unchecked to use the standard ${nativeDriverLabel} driver.`}
-                  checked={draft.use_native_driver}
-                  onChange={(e) => set({ use_native_driver: e.target.checked, driver_identity: e.target.checked ? draft.driver_identity : '' })}
-                />
-              )}
-              {nativeDriverRequired && (
-                <>
-                  {installedDrivers.isPending ? (
-                    <Callout tone="info" title={`Checking installed ${nativeDriverLabel} drivers`}>
-                      {driversManaged ? 'Loading the native drivers your platform provides.' : 'Loading the native drivers installed on this server.'}
-                    </Callout>
-                  ) : !nativeDrivers.length ? (
-                    <Callout tone="danger" title="Native ADBC driver required">
-                      {driversManaged
-                        ? <>Your platform provides no {nativeDriverLabel} driver, so this connection cannot be saved with one. <Link to="/drivers">See the provided drivers</Link>.</>
-                        : <>No installed {nativeDriverLabel} driver was discovered on this server. <Link to="/drivers">Browse managed drivers</Link> before saving this connection.</>}
-                    </Callout>
-                  ) : (
-                    <Field label={`${nativeDriverLabel} driver`} required hint="The selected installed driver identity is saved with this connection.">
-                      <Select value={draft.driver_identity} onChange={(e) => set({ driver_identity: e.target.value })}>
-                        <option value="">Choose an installed {nativeDriverLabel} driver</option>
-                        {nativeDrivers.map((driver) => (
-                          <option key={driverIdentityKey(driver)} value={driverIdentityKey(driver)}>
-                            {driver.name} {driver.version} ({driver.library_sha256})
-                          </option>
-                        ))}
-                      </Select>
+            </FormSection>
+          )}
+          {entering && draft.replace_settings && (
+            <Callout tone="warning" title="What you enter replaces all stored settings">
+              <p>Fill in everything the connection needs, secrets too.</p>
+              <Button size="sm" onClick={() => set({ replace_settings: false, settings: {}, extra: '' })}>
+                Keep the stored ones
+              </Button>
+            </Callout>
+          )}
+
+          {(has('host') || has('schema') || entering) && (
+            <FormSection title="Where it is">
+              {has('host') && (
+                <div className={has('port') ? 'ws-row' : undefined}>
+                  <Field label={draft.type === 'sqlite' ? 'Database file' : 'Host'} hint={draft.type === 'http' && draft.host.includes('://') ? 'Enter the host alone, without http:// or https://. The port decides which one it is.' : undefined}>
+                    <Input name="host" mono value={draft.host} placeholder={draft.type === 'sqlite' ? '/data/app.db' : HOST_EXAMPLE[draft.type] ?? 'db.internal.example.com'} onChange={(e) => set({ host: e.target.value })} />
+                  </Field>
+                  {has('port') && (
+                    <Field label="Port" error={problems.port}>
+                      <Input name="port" mono inputMode="numeric" value={draft.port} placeholder={DEFAULT_PORT[draft.type] ?? ''} onChange={(e) => set({ port: e.target.value.trim() })} />
                     </Field>
                   )}
-                </>
+                </div>
               )}
-            </>
-          )}
-          <Field label="Connection ID" required error={problems.conn_id} hint={editing ? 'Pipelines refer to the connection by this ID, so it cannot change.' : 'Nodes refer to the connection by this ID.'}>
-            <Input mono value={draft.conn_id} disabled={editing} placeholder={`my_${draft.type || 'connection'}`} onChange={(e) => set({ conn_id: e.target.value.toLowerCase() })} autoFocus={!editing} />
-          </Field>
-          <Field label="Description">
-            <Input value={draft.description} placeholder="Production warehouse" onChange={(e) => set({ description: e.target.value })} />
-          </Field>
-          {has('host') && (
-            <div className={cx(has('port') && 'ws-row')}>
-              <Field label={draft.type === 'sqlite' ? 'Database file path' : 'Host'}>
-                <Input mono value={draft.host} placeholder={draft.type === 'sqlite' ? '/data/app.db' : hint('host') ?? 'db.internal.example.com'} onChange={(e) => set({ host: e.target.value })} />
-              </Field>
-              {has('port') && (
-                <Field label="Port" error={problems.port}>
-                  <Input mono inputMode="numeric" value={draft.port} placeholder={DEFAULT_PORT[draft.type] ? `Default ${DEFAULT_PORT[draft.type]}` : hint('port') ?? ''} onChange={(e) => set({ port: e.target.value.trim() })} />
+              {has('schema') && (
+                <Field label={SCHEMA_LABEL[draft.type]?.label ?? 'Database'}>
+                  <Input name="schema" mono value={draft.schema} placeholder={SCHEMA_LABEL[draft.type]?.example ?? 'analytics'} onChange={(e) => set({ schema: e.target.value })} />
                 </Field>
               )}
-            </div>
+              {settingFields('where')}
+              {has('host_key') && <HostKeyFields draft={draft} saved={saved} onChange={set} />}
+              {native.required && <NativeDriverFields draft={draft} label={label} native={native} problems={problems} onChange={set} />}
+            </FormSection>
           )}
-          {draft.type === 'http' && draft.host.includes('://') && <p className="ws-warning">Enter the host without a scheme; the scheme comes from the port.</p>}
-          {has('schema') && (
-            <Field label={draft.type === 'bigquery' ? 'Project and dataset' : draft.type === 'sftp' ? 'Base directory' : 'Database or schema'}>
-              <Input mono value={draft.schema} placeholder={hint('schema') ?? 'analytics'} onChange={(e) => set({ schema: e.target.value })} />
-            </Field>
-          )}
-          {has('host_key') && (
-            <>
-              {!draft.skip_host_key_check && (
-                <Field
-                  label="Host key"
-                  hint={
-                    draft.host_key.trim()
-                      ? 'The key this server must present. The connection is refused when it presents another.'
-                      : `The key this server must present. Test the connection to see which one it is.${saved?.extra_ref ? ' It may still be in the extra settings, where older versions kept it.' : ''}`
-                  }
-                >
-                  <Input mono value={draft.host_key} placeholder={hint('host_key') ?? ''} onChange={(e) => set({ host_key: e.target.value })} />
+
+          {signsIn && (
+            <FormSection title="Sign in">
+              {has('login') && (
+                <Field label="Username">
+                  <Input name="login" value={draft.login} autoComplete="off" onChange={(e) => set({ login: e.target.value })} />
                 </Field>
               )}
-              <Checkbox
-                label="Skip the host key check"
-                description="Accepts any server that answers. Only for test servers whose keys keep changing."
-                checked={draft.skip_host_key_check}
-                onChange={(e) => set({ skip_host_key_check: e.target.checked })}
-              />
-            </>
-          )}
-          {has('login') && (
-            <Field label="Username">
-              <Input value={draft.login} autoComplete="off" placeholder={hint('login') ?? ''} onChange={(e) => set({ login: e.target.value })} />
-            </Field>
-          )}
-          {has('password') &&
-            (passwordSecret ? (
-              <Callout tone="info" title="Password from a secret store">
-                This connection reads its password from <code>{passwordSecret.ref}</code>. Change it there; a password typed here would be ignored.
-              </Callout>
-            ) : (
-              <>
-                {(secretStores.available && secretStores.stores.length > 0) || draft.password_source === 'store' ? (
-                  <SegmentedControl
-                    label="Where the password comes from"
-                    size="sm"
-                    value={draft.password_source}
-                    onChange={(v) => set({ password_source: v })}
-                    options={[
-                      { value: 'stored', label: 'Stored in Brokoli' },
-                      { value: 'store', label: 'From a secret store' },
-                    ]}
-                  />
-                ) : null}
-                {draft.password_source === 'store' ? (
-                  <>
-                    <SecretRefPicker
-                      idPrefix="ws-password-ref"
-                      stores={secretStores.stores}
-                      shapeOf={secretStores.shapeOf}
-                      value={draft.password_ref}
-                      onChange={(password_ref) => set({ password_ref })}
-                    />
-                    <p className="ws-muted">Read from your secret manager each time a run needs it, on the machine that runs the node. Brokoli never stores the value.</p>
-                  </>
-                ) : (
-                  <Field
-                    label="Password"
-                    error={problems.password}
-                    hint={
-                      storedRefIsSecret
-                        ? 'The password currently comes from a secret store. Enter one to store it in Brokoli instead.'
-                        : editing
-                          ? 'Leave empty to keep the stored password. It is encrypted and never shown again.'
-                          : 'Encrypted on the server and never shown again.'
-                    }
-                  >
-                    <Input type="password" autoComplete="new-password" value={draft.password} placeholder={editing && !storedRefIsSecret ? 'Unchanged' : hint('password') ?? ''} onChange={(e) => set({ password: e.target.value })} />
-                  </Field>
-                )}
-              </>
-            ))}
-          {has('extra') &&
-            (extraSecret ? (
-              <Callout tone="info" title="Extra settings from a secret store">
-                Read from <code>{extraSecret.ref}</code>. Change them there.
-              </Callout>
-            ) : (
-              <Field
-                label={DRIVER_OPTIONS[draft.type] && !meta?.fields?.includes('extra') ? 'Driver options (JSON)' : 'Extra settings (JSON)'}
-                error={problems.extra}
-                hint={
-                  <>
-                    {editing && 'Stored encrypted and never shown. Leave empty to keep the current value; anything you enter replaces all of it. '}
-                    {DRIVER_OPTIONS[draft.type] && <>Driver options read by the engine: {DRIVER_OPTIONS[draft.type].join(', ')}.</>}
-                  </>
-                }
-              >
-                <Textarea mono rows={4} value={draft.extra} placeholder={hint('extra') ?? (DRIVER_OPTIONS[draft.type] ? `{"${DRIVER_OPTIONS[draft.type][0]}": "..."}` : '{}')} onChange={(e) => set({ extra: e.target.value })} />
-              </Field>
-            ))}
-          {has('extra') && !extraSecret && secretStores.available && secretStores.stores.length > 0 && (
-            <div className="ws-secret-ref-builder">
-              {!extraRefOpen ? (
-                <Button size="sm" variant="ghost" onClick={() => setExtraRefOpen(true)}>
-                  Read one extra setting from a secret store
-                </Button>
-              ) : (
-                <>
-                  <Field label="Setting" required hint="The key in the extra settings whose value comes from the store, for example secret_key or private_key.">
-                    <Input id="ws-extra-ref-key" mono value={extraRefKey} placeholder="secret_key" onChange={(e) => setExtraRefKey(e.target.value.trim())} />
-                  </Field>
-                  <SecretRefPicker idPrefix="ws-extra-ref" stores={secretStores.stores} shapeOf={secretStores.shapeOf} value={extraRef} onChange={setExtraRef} />
-                  <div className="ws-inline">
-                    <Button
-                      size="sm"
-                      disabled={Boolean(extraRefProblem)}
-                      title={extraRefProblem || undefined}
-                      onClick={() => {
-                        set({ extra: setExtraReference(draft.extra, extraRefKey, composeSecretRef(extraRef)) })
-                        setExtraRefKey('')
-                        setExtraRef(EMPTY_REF)
-                        setExtraRefOpen(false)
-                      }}
-                    >
-                      Insert into extra settings
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setExtraRefOpen(false)}>
-                      Cancel
-                    </Button>
-                  </div>
-                  {editing && <p className="ws-muted">The extra settings you type replace all of the stored ones, so include every setting the connection needs.</p>}
-                </>
+              {has('password') && (
+                <PasswordField draft={draft} saved={saved} problems={problems} label={draft.type === 'databricks' ? 'Access token' : 'Password'} placeholder={draft.type === 'databricks' ? 'dapi...' : undefined} secretStores={secretStores} onChange={set} />
               )}
-            </div>
+              {settingFields('sign-in')}
+            </FormSection>
           )}
-          {draft.type === 's3' && !extraSecret && (
-            <>
-              <Field
-                label="S3 endpoint"
-                error={problems.s3_endpoint}
-                hint={`Leave empty for AWS S3. Set this for MinIO or another S3-compatible service.${editing ? ' The stored one is not shown.' : ''}`}
-              >
-                <Input mono value={draft.s3_endpoint} placeholder="https://objects.example.com" onChange={(e) => set({ s3_endpoint: e.target.value })} />
+
+          <details className="ws-advanced" open={advanced} onToggle={(e) => setAdvanced(e.currentTarget.open)}>
+            <summary>
+              <ChevronRight size={15} aria-hidden="true" /> Advanced
+            </summary>
+            <FormSection title="Limits and options" about="Most connections need none of these.">
+              <Field label="Steps at the same time" error={problems.max_concurrent} hint="How many steps may use this connection at once, over all servers. The others wait.">
+                <Input name="max_concurrent" inputMode="numeric" value={draft.max_concurrent} placeholder="No limit" onChange={(e) => set({ max_concurrent: e.target.value.trim() })} />
               </Field>
-              <Checkbox
-                label="Use path-style addressing"
-                description="Required by many S3-compatible services, including local MinIO."
-                checked={draft.s3_use_path_style}
-                onChange={(e) => set({ s3_use_path_style: e.target.checked })}
-              />
-            </>
-          )}
-          <Field label="Maximum concurrent nodes" error={problems.max_concurrent} hint="How many nodes may use this connection at once, over all servers. Empty or 0 means no limit; nodes over the limit wait.">
-            <Input inputMode="numeric" value={draft.max_concurrent} placeholder="No limit" onChange={(e) => set({ max_concurrent: e.target.value.trim() })} />
-          </Field>
+              {settingFields('advanced')}
+              {native.offered && !native.required && <NativeDriverFields draft={draft} label={label} native={native} problems={problems} onChange={set} />}
+              {entering && <OtherSettings draft={draft} problems={problems} secretStores={secretStores} onChange={set} />}
+            </FormSection>
+          </details>
         </fieldset>
-        {error && <Callout tone="danger" title="Not saved">{error}</Callout>}
-        {editing && !existing && !test && <Callout tone="success" title="Connection created">Test it now to check the server can reach it.</Callout>}
-        {test && <TestResult result={test} />}
-        {test?.host_key && !test.success && canEdit && !draft.skip_host_key_check && test.host_key !== draft.host_key.trim() && (
-          <Callout tone="warning" title="Is this the right server?">
-            <p>
-              It presented <code>{test.host_key}</code>. Confirm this key with whoever runs the server, by phone or in their documentation, before you use it.
-            </p>
-            <Button size="sm" onClick={() => set({ host_key: test.host_key })}>
-              Use this key
-            </Button>
-          </Callout>
-        )}
+
+        <div ref={outcome} className="ws-outcome" aria-live="polite">
+          {error && (
+            <Callout tone="danger" title="Not saved">
+              {error}
+            </Callout>
+          )}
+          {test && <TestResult result={test} />}
+          {test?.host_key && !test.success && canEdit && !draft.skip_host_key_check && test.host_key !== draft.host_key.trim() && (
+            <Callout tone="warning" title="Is this the right server?">
+              <p>
+                It presented <code>{test.host_key}</code>. Confirm this key with whoever runs the server, by phone or in their documentation, before you use it.
+              </p>
+              <Button size="sm" onClick={() => set({ host_key: test.host_key })}>
+                Use this key
+              </Button>
+            </Callout>
+          )}
+        </div>
       </form>
     </Modal>
   )
+}
+
+/** What the stored settings of a type are, for a person who cannot see them. */
+function storedSettings(type: string) {
+  const names = settingsOf(type).filter((f) => f.kind !== 'switch' && f.place !== 'advanced')
+  return names.length > 1 ? `They can hold: ${names.map((f) => f.label).join(', ')}.` : ''
 }

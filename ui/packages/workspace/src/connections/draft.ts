@@ -8,7 +8,7 @@ import {
 } from '../secret-stores/reference'
 import { externalSecret } from './catalog'
 import { passwordFields, type PasswordSource } from './passwordSource'
-import { s3Extra, s3Problem } from './s3Settings'
+import { mergedSettings, parseExtra, settingProblems, type Settings } from './settings'
 
 /** What the form holds while a connection is made or changed. */
 export type Draft = {
@@ -23,9 +23,12 @@ export type Draft = {
   /** Where the password comes from: typed and stored by Brokoli, or a reference into a secret store. */
   password_source: PasswordSource
   password_ref: SecretRefParts
+  /** The settings that have fields of their own, by their key in `extra`. */
+  settings: Settings
+  /** Any other settings, as JSON. */
   extra: string
-  s3_endpoint: string
-  s3_use_path_style: boolean
+  /** Stored settings are never shown, and what is sent replaces all of them. So they stay unless this is on. */
+  replace_settings: boolean
   use_native_driver: boolean
   driver_identity: string
   host_key: string
@@ -34,7 +37,8 @@ export type Draft = {
 }
 
 export type DriverIdentity = NonNullable<Connection['driver_identity']>
-export type Problems = Partial<Record<keyof Draft, string>>
+/** By field of the draft, or `settings.<key>`. */
+export type Problems = Record<string, string>
 
 const CONN_ID = /^[a-z0-9_-]+$/
 
@@ -54,9 +58,9 @@ export function draftFrom(c?: Connection, type = ''): Draft {
     password: '',
     password_source: isSecretRef(c?.password_ref) ? 'store' : 'stored',
     password_ref: parseSecretRef(c?.password_ref) ?? EMPTY_REF,
+    settings: {},
     extra: '',
-    s3_endpoint: '',
-    s3_use_path_style: false,
+    replace_settings: false,
     use_native_driver:
       c?.type === 'flightsql' || type === 'flightsql' || Boolean(c?.driver_identity),
     driver_identity: driverIdentityKey(c?.driver_identity),
@@ -66,6 +70,11 @@ export function draftFrom(c?: Connection, type = ''): Draft {
   }
 }
 
+/** Whether the form asks for the settings, or leaves the stored ones as they are. */
+export function entersSettings(draft: Draft, saved: Connection | undefined) {
+  return !externalSecret(saved?.extra_ref) && (!saved?.extra_ref || draft.replace_settings)
+}
+
 /** What keeps a draft from being saved, per field. */
 export function draftProblems(
   draft: Draft,
@@ -73,7 +82,7 @@ export function draftProblems(
   shapeOf: (store: string) => SecretShape | undefined,
 ): Problems {
   const p: Problems = {}
-  if (!draft.conn_id.trim()) p.conn_id = 'Required'
+  if (!draft.conn_id.trim()) p.conn_id = 'Enter an ID'
   else if (!CONN_ID.test(draft.conn_id))
     p.conn_id = 'Lowercase letters, digits, hyphens and underscores only'
   if (
@@ -88,21 +97,13 @@ export function draftProblems(
     if (problem) p.password_ref = problem
   } else if (isSecretRef(saved?.password_ref) && !draft.password)
     p.password = 'Enter the password to store it in Brokoli instead of the secret store'
-  if (draft.extra.trim()) {
-    try {
-      const v = JSON.parse(draft.extra)
-      if (!v || typeof v !== 'object' || Array.isArray(v)) p.extra = 'Must be a JSON object'
-    } catch {
-      p.extra = 'Not valid JSON'
-    }
-  }
-  if (draft.type === 's3') {
-    const problem = s3Problem(
-      draft.extra,
-      { endpoint: draft.s3_endpoint, pathStyle: draft.s3_use_path_style },
-      Boolean(saved?.extra_ref),
-    )
-    if (problem) p.s3_endpoint = problem
+  if (entersSettings(draft, saved)) {
+    if (!parseExtra(draft.extra)) p.extra = 'This is not a JSON object'
+    else
+      for (const [key, problem] of Object.entries(
+        settingProblems(draft.type, draft.settings, draft.extra),
+      ))
+        p[`settings.${key}`] = problem
   }
   return p
 }
@@ -151,12 +152,9 @@ export function connectionBody(
       operatorRef,
     ),
   )
-  if (!externalSecret(saved?.extra_ref)) {
-    const extra =
-      draft.type === 's3'
-        ? s3Extra(draft.extra, { endpoint: draft.s3_endpoint, pathStyle: draft.s3_use_path_style })
-        : draft.extra.trim()
-    if (extra) body.extra = extra
+  if (entersSettings(draft, saved)) {
+    const extra = mergedSettings(draft.type, draft.settings, draft.extra)
+    if (Object.keys(extra).length || draft.replace_settings) body.extra = JSON.stringify(extra)
   }
   // The server keeps an encrypted secret when its masked ref comes back, and an external ref stays authoritative.
   if (saved?.extra_ref) body.extra_ref = saved.extra_ref

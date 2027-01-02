@@ -29,10 +29,14 @@ describe('what a save sends', () => {
     const c = stored({ password_ref: MASK, extra_ref: MASK })
     expect(bodyOf(c)).not.toHaveProperty('password')
     expect(bodyOf(c)).not.toHaveProperty('extra')
-    expect(bodyOf(c, { password: 'p', extra: ' {"sslmode":"require"} ' })).toMatchObject({
+    const typed = { password: 'p', extra: ' {"sslmode":"require"} ' }
+    expect(bodyOf(c, typed)).not.toHaveProperty('extra')
+    expect(bodyOf(c, { ...typed, replace_settings: true })).toMatchObject({
       password: 'p',
       extra: '{"sslmode":"require"}',
     })
+    // Entered again with nothing in it: the stored ones go.
+    expect(bodyOf(c, { replace_settings: true }).extra).toBe('{}')
   })
 
   it('does not replace what an operator has set outside', () => {

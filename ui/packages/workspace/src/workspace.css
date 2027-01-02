@@ -303,20 +303,25 @@
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: flex-start;
-  gap: 4px 12px;
+  gap: 12px;
   padding: 12px;
-  border: 1px solid var(--bk-color-border-strong);
+  border: 1px solid var(--bk-color-border);
   border-radius: var(--bk-radius-md);
-  background: var(--bk-color-canvas-subtle);
+  background: var(--bk-color-surface);
   text-align: left;
+  transition:
+    border-color 120ms,
+    box-shadow 120ms;
 }
 .ws-type-card:hover,
 .ws-type-card:focus-visible {
   border-color: var(--bk-color-accent);
+  box-shadow: var(--bk-shadow-sm);
 }
-.ws-type-card > span:nth-child(2) {
+.ws-type-card > span:last-child {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 3px;
 }
 .ws-type-card strong {
@@ -324,17 +329,9 @@
   font-size: var(--bk-text-sm);
 }
 .ws-type-card small {
-  display: -webkit-box;
-  overflow: hidden;
   color: var(--bk-color-text-muted);
   font-size: var(--bk-text-xs);
   line-height: var(--bk-leading-snug);
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-.ws-type-card .bk-badge {
-  grid-column: 2;
-  justify-self: start;
 }
 
 /* Form */
@@ -346,7 +343,7 @@
 .ws-fieldset {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -357,16 +354,117 @@
   grid-template-columns: 1fr 150px;
   gap: 10px;
 }
-.ws-change-type {
+.ws-connection-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+/* A part of the form: what it is about on the left, its fields on the right. */
+.ws-form-section {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 12px 28px;
+}
+.ws-form-section:not(:first-child) {
+  padding-top: 20px;
+  border-top: 1px solid var(--bk-color-border);
+}
+.ws-form-section h3 {
+  font: 600 var(--bk-text-sm) / var(--bk-leading-snug) var(--bk-font-sans);
+}
+.ws-form-section > div:first-child p {
+  margin-top: 4px;
+  color: var(--bk-color-text-muted);
+  font-size: var(--bk-text-xs);
+  line-height: var(--bk-leading-snug);
+}
+.ws-form-section-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.ws-stored {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--bk-color-border);
+  border-radius: var(--bk-radius-md);
+}
+.ws-stored strong {
+  font-size: var(--bk-text-sm);
+}
+.ws-stored p {
+  margin-top: 2px;
+  color: var(--bk-color-text-secondary);
+  font-size: var(--bk-text-sm);
+  line-height: var(--bk-leading-snug);
+}
+.ws-stored .bk-button,
+.ws-start {
+  flex: none;
+  align-self: center;
+}
+.ws-start {
+  align-self: flex-start;
+}
+.ws-advanced {
+  padding-top: 14px;
+  border-top: 1px solid var(--bk-color-border);
+}
+.ws-advanced .ws-form-section {
+  padding-top: 0;
+  border-top: 0;
+}
+.ws-advanced > summary {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  align-self: flex-start;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--bk-color-accent);
-  font-size: var(--bk-text-sm);
+  color: var(--bk-color-text-secondary);
+  font: 600 var(--bk-text-sm) / var(--bk-leading-snug) var(--bk-font-sans);
+  cursor: pointer;
+  list-style: none;
+}
+.ws-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.ws-advanced > summary:hover {
+  color: var(--bk-color-text);
+}
+.ws-advanced[open] > summary {
+  margin-bottom: 14px;
+}
+.ws-advanced[open] > summary svg {
+  transform: rotate(90deg);
+}
+.ws-outcome {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ws-outcome:empty {
+  display: none;
+}
+@media (max-width: 680px) {
+  .ws-form-section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ws-other-systems span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .ws-stored {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .ws-stored .bk-button {
+    align-self: flex-start;
+  }
 }
 .ws-form code {
   padding: 1px 5px;
