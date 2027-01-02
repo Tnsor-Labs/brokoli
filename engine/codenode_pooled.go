@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 )
@@ -142,12 +143,12 @@ func executeCodeNodePooled(parent context.Context, script string, bundle *codeBu
 		return nil, "", err
 	}
 
-	var stderrLines []string
-	req.LogHandler = func(_, message string) { stderrLines = append(stderrLines, message) }
+	printed := newScriptPrinted(parent)
+	req.LogHandler = func(level, message string) { printed.keep(models.LogLevel(level), message) }
 	req.ProgressHandler = progress
 
 	res, err := codeexec.GlobalPool().Exec(parent, req)
-	stderrStr := strings.Join(stderrLines, "\n")
+	stderrStr := printed.String()
 	if err != nil {
 		return nil, stderrStr, scriptErrorToEngineError(err, language, limits, stderrStr)
 	}
@@ -235,12 +236,12 @@ func executeCodeNodeStreamedPooled(parent context.Context, script string, bundle
 	if err := handOverCodeFiles(dir, bundle); err != nil {
 		return nil, err
 	}
-	var stderrLines []string
-	req.LogHandler = func(_, message string) { stderrLines = append(stderrLines, message) }
+	printed := newScriptPrinted(parent)
+	req.LogHandler = func(level, message string) { printed.keep(models.LogLevel(level), message) }
 	req.ProgressHandler = progress
 
 	res, err := codeexec.GlobalPool().Exec(parent, req)
-	stderrStr := strings.Join(stderrLines, "\n")
+	stderrStr := printed.String()
 	if err != nil {
 		return nil, scriptErrorToEngineError(err, language, limits, stderrStr)
 	}

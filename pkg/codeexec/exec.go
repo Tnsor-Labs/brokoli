@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
@@ -24,17 +25,20 @@ type Request struct {
 	Params   map[string]string
 	// TaskParams are the run's resolved ADR-032 declared parameters,
 	// delivered to the script as its own `parameters` binding.
-	TaskParams      map[string]any
-	Timeout         time.Duration
-	Interpreter     string // resolved python; required
-	Limits          Limits
-	InlineRows      []json.RawMessage // see ExecInput.Rows
-	InputColumns    []string
-	InputNDJSON     string
-	InputArrow      string // like InputNDJSON, as Arrow streams
-	InputAs         string // "table": the script takes one Arrow table, from any input
-	OutputNDJSON    string // where file-mode output should land; required
-	OutputTable     string // where a table that the script returns should land
+	TaskParams   map[string]any
+	Timeout      time.Duration
+	Interpreter  string // resolved python; required
+	Limits       Limits
+	InlineRows   []json.RawMessage // see ExecInput.Rows
+	InputColumns []string
+	InputNDJSON  string
+	InputArrow   string // like InputNDJSON, as Arrow streams
+	InputAs      string // "table": the script takes one Arrow table, from any input
+	OutputNDJSON string // where file-mode output should land; required
+	OutputTable  string // where a table that the script returns should land
+
+	// What the script prints and reports, while it runs. Neither is called
+	// after Exec has returned.
 	LogHandler      func(level, message string)
 	ProgressHandler func(percent int, message string)
 
@@ -168,6 +172,9 @@ func (p *Pool) Exec(ctx context.Context, req Request) (*Result, error) {
 		msg.Bundle = &ExecBundle{Dir: req.TaskBundleDir, Entry: req.TaskBundleEntry, Files: req.TaskBundleFiles}
 	}
 
+	stopHandlers := req.guardHandlers()
+	defer stopHandlers()
+
 	type outcome struct {
 		result *Result
 		err    error
@@ -206,6 +213,37 @@ func (p *Pool) Exec(ctx context.Context, req Request) (*Result, error) {
 		worker.kill()
 		p.release(worker, false)
 		return nil, ctx.Err()
+	}
+}
+
+// guardHandlers makes the handlers ones that do nothing once stop was called.
+// On a timeout and on a cancellation Exec does not wait for the goroutine that
+// reads the worker's frames, and the killed script may have left lines there.
+func (r *Request) guardHandlers() (stop func()) {
+	var mu sync.Mutex
+	stopped := false
+	if log := r.LogHandler; log != nil {
+		r.LogHandler = func(level, message string) {
+			mu.Lock()
+			defer mu.Unlock()
+			if !stopped {
+				log(level, message)
+			}
+		}
+	}
+	if progress := r.ProgressHandler; progress != nil {
+		r.ProgressHandler = func(percent int, message string) {
+			mu.Lock()
+			defer mu.Unlock()
+			if !stopped {
+				progress(percent, message)
+			}
+		}
+	}
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		stopped = true
 	}
 }
 

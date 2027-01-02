@@ -627,6 +627,8 @@ func (r *Runner) runCodeExpansion(ctx context.Context, node models.Node, edgeInp
 		runParams = r.varCtx.Params
 	}
 
+	budget := &logBudget{remaining: maxOutputLogLines} // of all the items
+	defer r.logDroppedLines(node.ID, budget)
 	runLocally := func(ctx context.Context, input *common.DataSet) (*common.DataSet, string, error) {
 		return ExecuteCodeNodeContext(ctx, script, input, config, runParams, r.parameters, timeoutSec)
 	}
@@ -652,8 +654,7 @@ func (r *Runner) runCodeExpansion(ctx context.Context, node models.Node, edgeInp
 					RunParams: runParams, TypedParams: r.parameters, TimeoutSeconds: timeoutSec, LogAs: logAs,
 				}, timeoutSec, nil)
 			}
-			out, stderr, err := runLocally(ctx, rowDataset(row))
-			r.logStderr(node.ID, logAs, stderr)
+			out, _, err := runLocally(r.withScriptLog(ctx, node.ID, logAs, budget), rowDataset(row))
 			return out, err
 		})
 	})

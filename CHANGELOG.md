@@ -20,6 +20,15 @@ reconstruct from git archaeology.
 - **A task can return several files that have a media type.** Each run of a task whose output is a collection of files failed when the files declared
   one, such as `text/csv`: core looked for it on the collection, where it cannot be, and refused the files as `application/octet-stream`. Found
   by @DarzVadckawy. _hc12r_
+- **What a script prints is in the log while the script runs.** The lines of a code step arrived together when it ended, and were lost when it was stopped
+  or ran out of time. They also keep their level: a `print` is `info`, what goes to stderr is `warning`, and `console.error` is `error`. All of them were
+  warnings. This holds for mapped steps, remote workers and `BROKOLI_CODE_POOL=0`, where the output of `print` was not logged at all. _hc12r_
+- **A thread that a script leaves behind no longer prints into the log of the next script.** Both ran in the same warm Python worker. _hc12r_
+- **A script that ends with `print(..., end="")` and returns no rows keeps its columns.** The text was glued to the result. _hc12r_
+
+### Changed
+
+- **A code step logs at most 10,000 printed lines**, as `bash` and `task` steps do, and says how many more there were. A line is cut at 16 KiB. _hc12r_
 
 ## [0.40.0] - 2027-01-01
 
