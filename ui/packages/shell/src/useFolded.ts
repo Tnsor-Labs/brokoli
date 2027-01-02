@@ -34,6 +34,7 @@ function useMedia(query: string): boolean {
  */
 export function useFolded(forPage: boolean): {
   folded: boolean
+  phone: boolean
   canToggle: boolean
   toggle: () => void
 } {
@@ -53,6 +54,7 @@ export function useFolded(forPage: boolean): {
     }
   }
   return {
+    phone,
     folded: !phone && (narrow || chosen || (forPage && !opened)),
     // In a narrow window there is no room for it open.
     canToggle: !phone && !narrow,

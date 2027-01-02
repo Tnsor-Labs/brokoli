@@ -1,13 +1,7 @@
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Blocks, Bot, CircleHelp, House, KeyRound, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Settings, Waypoints, Workflow, type LucideIcon } from 'lucide-react'
-import { SectionTabs, ShellOverlays, SidebarSearch, SidebarStatus, itemActive, type Section, type ShellPage, useFolded } from '@brokoli/shell'
-import { SidebarAccount } from '@brokoli/auth'
-import { AppShell, Brand, BrandIcon, IconButton, Menu, NavSection, cx, type BrandIconName } from '@brokoli/ui'
+import { Outlet, useNavigate } from 'react-router-dom'
+import { Blocks, Bot, House, KeyRound, LayoutDashboard, Settings, Waypoints, Workflow } from 'lucide-react'
+import { AppFrame, type PlaceGroup, type Section, type ShellPage } from '@brokoli/shell'
 import { useFollowRuns, useNeedsYou } from './home/needsYou'
-import './shell.css'
-
-// The icon is a Lucide component, except Connections, which keeps its brand-sprite glyph.
-type Item = { to: string; label: string; icon: LucideIcon | BrandIconName; match: string[]; count?: boolean }
 
 /*
  * Community navigation: eight places, grouped by what a person is doing,
@@ -15,10 +9,10 @@ type Item = { to: string; label: string; icon: LucideIcon | BrandIconName; match
  * and a tab strip (SECTIONS below), each keeping its own address; Settings
  * and Help sit at the bottom. Search finds every page by its own name.
  */
-const NAV: { label?: string; items: Item[] }[] = [
+const places = (needsYou: number): PlaceGroup[] => [
   {
     items: [
-      { to: '/home', label: 'Home', icon: House, match: ['/home'], count: true },
+      { to: '/home', label: 'Home', icon: House, match: ['/home'], count: needsYou },
       { to: '/pipelines', label: 'Pipelines', icon: Workflow, match: ['/pipelines'] },
       { to: '/agents', label: 'Agents', icon: Bot, match: ['/agents'] },
     ],
@@ -66,92 +60,23 @@ const PAGES: ShellPage[] = [
   { to: '/api', label: 'API and CLI reference', group: 'Help', key: 'a' },
 ]
 
-function NavItem({ item, collapsed, pathname, count }: { item: Item; collapsed: boolean; pathname: string; count: number }) {
-  const active = itemActive(item.match, pathname)
-  return (
-    <NavLink
-      to={item.to}
-      title={collapsed ? (count > 0 ? `${item.label}, ${count} need you` : item.label) : undefined}
-      aria-current={active ? 'page' : undefined}
-      className={() => cx('bk-nav-item', active && 'active')}
-    >
-      {typeof item.icon === 'string' ? <BrandIcon name={item.icon} size={18} /> : <item.icon size={18} aria-hidden="true" />}
-      {!collapsed && <span className="cm-nav-label">{item.label}</span>}
-      {count > 0 &&
-        (collapsed ? (
-          <span className="cm-nav-dot" aria-hidden="true" />
-        ) : (
-          <span className="cm-nav-count" aria-label={`${count} need you`}>
-            {count > 99 ? '99+' : count}
-          </span>
-        ))}
-    </NavLink>
-  )
-}
-
-function HelpMenu({ collapsed }: { collapsed: boolean }) {
+export function Shell() {
   const navigate = useNavigate()
+  useFollowRuns()
+  const needs = useNeedsYou()
   return (
-    <Menu
-      label="Help"
-      align="start"
-      items={[
+    <AppFrame
+      edition="Community"
+      places={places(needs.ready ? needs.total : 0)}
+      bottom={[{ to: '/settings', label: 'Settings', icon: Settings, match: ['/settings', '/api'] }]}
+      help={[
         { id: 'api', label: 'API and CLI reference', onSelect: () => navigate('/api') },
         { id: 'docs', label: 'Documentation', hint: 'on GitHub', onSelect: () => window.open('https://github.com/Tnsor-Labs/brokoli/tree/main/docs', '_blank', 'noopener') },
       ]}
-      trigger={(props) => (
-        <button type="button" {...props} className={cx('bk-nav-item', 'cm-help-trigger')} title={collapsed ? 'Help' : undefined}>
-          <CircleHelp size={18} aria-hidden="true" />
-          {!collapsed && <span className="cm-nav-label">Help</span>}
-        </button>
-      )}
-    />
-  )
-}
-
-export function Shell() {
-  const { pathname } = useLocation()
-  useFollowRuns()
-  const needs = useNeedsYou()
-  // The editor needs the width for its canvas; the sidebar folds to a rail there without changing the saved preference.
-  const inEditor = /\/edit$/.test(pathname)
-  const { folded: collapsed, canToggle, toggle } = useFolded(inEditor)
-  const count = needs.ready ? needs.total : 0
-  return (
-    <AppShell
-      collapsed={collapsed}
-      sidebar={
-        <>
-          <div className="cm-sidebar-head">
-            <Brand edition={collapsed ? undefined : 'Community'} compact={collapsed} />
-            {canToggle && (
-              <IconButton size="sm" label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggle} className="cm-collapse">
-                {collapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
-              </IconButton>
-            )}
-          </div>
-          <div className="cm-sidebar-nav">
-            <SidebarSearch collapsed={collapsed} />
-            {NAV.map((section, i) => (
-              <NavSection key={section.label ?? i} label={collapsed ? undefined : section.label}>
-                {section.items.map((item) => (
-                  <NavItem key={item.to} item={item} collapsed={collapsed} pathname={pathname} count={item.count ? count : 0} />
-                ))}
-              </NavSection>
-            ))}
-          </div>
-          <div className="cm-sidebar-bottom">
-            <NavItem item={{ to: '/settings', label: 'Settings', icon: Settings, match: ['/settings', '/api'] }} collapsed={collapsed} pathname={pathname} count={0} />
-            <HelpMenu collapsed={collapsed} />
-          </div>
-          <SidebarStatus collapsed={collapsed} />
-          <SidebarAccount collapsed={collapsed} />
-        </>
-      }
+      sections={SECTIONS}
+      pages={PAGES}
     >
-      <SectionTabs sections={SECTIONS} pathname={pathname} />
       <Outlet />
-      <ShellOverlays pages={PAGES} />
-    </AppShell>
+    </AppFrame>
   )
 }

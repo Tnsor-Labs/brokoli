@@ -40,3 +40,17 @@ test('the plugin catalog lists what can be installed', async ({ page }) => {
   await page.goto('/#/plugins')
   await expect(page.getByText('example-hello', { exact: true })).toBeVisible()
 })
+
+test('on a phone everything in the menu is within reach', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/#/settings')
+  await expect(page.getByRole('link', { name: 'Settings' })).toBeInViewport()
+  await page.getByRole('button', { name: 'Search' }).click()
+  await expect(page.getByRole('combobox')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Help' }).click()
+  await expect(page.getByRole('menuitem', { name: 'API and CLI reference' })).toBeInViewport()
+  await page.keyboard.press('Escape')
+  for (const name of [/^Inbox|^Alerts/, /^Switch to/, 'Sign out'])
+    await expect(page.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+})

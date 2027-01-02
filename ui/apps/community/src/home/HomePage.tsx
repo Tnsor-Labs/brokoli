@@ -73,7 +73,7 @@ function FailedRuns({
             <li key={p.id}>
               <Link className="cm-home-row" to={paths.runs(p.id)}>
                 <span className="cm-home-main">
-                  <strong className="bk-mono">{p.name}</strong>
+                  <strong>{p.name}</strong>
                   {p.last_run_error && <span className="cm-home-detail">{p.last_run_error}</span>}
                 </span>
                 {p.last_run_at && (
@@ -128,7 +128,7 @@ function ToReview({ changes, now }: { changes: WorkspaceChange[]; now: number })
                   <span className="cm-home-main">
                     <strong>{c.title}</strong>
                     <span className="cm-home-detail">
-                      <span className="bk-mono">{c.pipeline_name}</span> &middot; {changeBy(c)}{' '}
+                      <span>{c.pipeline_name}</span> &middot; {changeBy(c)}{' '}
                       &middot; {formatRelative(c.created_at, now)}
                     </span>
                   </span>
