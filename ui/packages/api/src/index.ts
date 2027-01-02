@@ -1,4 +1,5 @@
 export * from './types'
+export { shortId } from './shortId'
 export {
   API_BASE,
   ApiError,

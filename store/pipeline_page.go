@@ -10,8 +10,8 @@ import (
 	"modernc.org/sqlite"
 )
 
-// How the newest run of a pipeline went, and PipelinePaused for a pipeline
-// that is not enabled. A pipeline whose newest run was cancelled or skipped is
+// How the newest run of a pipeline went, PipelineDraft for one that is not
+// published, and PipelinePaused for another that is not enabled. A pipeline whose newest run was cancelled or skipped is
 // in none of these.
 const (
 	PipelineHealthy  = "healthy"
@@ -19,6 +19,7 @@ const (
 	PipelineActive   = "active"
 	PipelineNeverRun = "never"
 	PipelinePaused   = "paused"
+	PipelineDraft    = "draft"
 )
 
 // The orders of a page of pipelines.
@@ -50,7 +51,7 @@ func (q PipelineQuery) Check() error {
 	switch {
 	case len(q.IDs) > maxPageSize:
 		return fmt.Errorf("at most %d pipelines can be named", maxPageSize)
-	case !slices.Contains(append(groups, PipelinePaused), q.Health):
+	case !slices.Contains(append(groups, PipelinePaused, PipelineDraft), q.Health):
 		return fmt.Errorf("health must be healthy, failing, active, never or paused")
 	case !slices.Contains(groups, q.LastRun):
 		return fmt.Errorf("last_run must be healthy, failing, active or never")
@@ -79,6 +80,8 @@ const pipelineGroup = `CASE COALESCE(newest.status, '')
 	WHEN 'failed' THEN 'failing'
 	WHEN 'running' THEN 'active' WHEN 'pending' THEN 'active' WHEN 'waiting' THEN 'active'
 	ELSE '' END`
+
+const pipelineHealth = `CASE WHEN draft THEN 'draft' WHEN enabled THEN last_run ELSE 'paused' END`
 
 func init() {
 	// SQLite's own lower changes only the letters of ASCII.
@@ -177,8 +180,8 @@ func (s sqlStore) PipelinePage(orgID, workspaceID string, q PipelineQuery) (Pipe
 			SELECT listed.*, newest.started_at, `+pipelineGroup+` AS last_run
 			FROM listed LEFT JOIN runs AS newest ON newest.id = listed.run_id),
 		judged AS MATERIALIZED (
-			SELECT id, name, enabled, draft, sort_key, started_at, last_run, CASE WHEN enabled THEN last_run ELSE 'paused' END AS health,
-				matches AND ? IN ('', last_run) AND ? IN ('', CASE WHEN enabled THEN last_run ELSE 'paused' END) AS wanted
+			SELECT id, name, enabled, draft, sort_key, started_at, last_run, `+pipelineHealth+` AS health,
+				matches AND ? IN ('', last_run) AND ? IN ('', `+pipelineHealth+`) AS wanted
 			FROM grouped),
 		page AS (
 			SELECT id, ROW_NUMBER() OVER (ORDER BY `+order+`) AS place FROM judged WHERE wanted ORDER BY place LIMIT ? OFFSET ?)

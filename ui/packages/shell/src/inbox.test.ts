@@ -14,7 +14,9 @@ describe('inbox', () => {
   })
   it('labels a link by what the server named it', () => {
     expect(linkLabel({ kind: 'pipeline', id: 'p', label: 'orders_daily' })).toBe('orders_daily')
-    expect(linkLabel({ kind: 'run', id: '01a1959b-74f3' })).toBe('Run 01a1959b')
+    expect(linkLabel({ kind: 'run', id: '01a1959b-5456-7ef5-9ef4-06247ed9bf0e' })).toBe(
+      'Run 7ed9bf0e',
+    )
   })
   it('colours the levels', () => {
     expect(levelTone('urgent')).toBe('danger')

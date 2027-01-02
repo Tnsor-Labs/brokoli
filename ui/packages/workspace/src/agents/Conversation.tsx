@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { messagesApi, type AgentMessage, type MessageLink } from '@brokoli/api'
+import { messagesApi, shortId, type AgentMessage, type MessageLink } from '@brokoli/api'
 import {
   AgentAvatar,
   Badge,
@@ -44,7 +44,7 @@ function linkPath(l: MessageLink): string | null {
 
 function linkLabel(l: MessageLink): string {
   if (l.label) return l.label
-  if (l.kind === 'run') return `Run ${l.id.slice(0, 8)}`
+  if (l.kind === 'run') return `Run ${shortId(l.id)}`
   return l.kind === 'change_request' ? 'Change request' : l.id
 }
 

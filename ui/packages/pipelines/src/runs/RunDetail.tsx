@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Ban, Maximize2, Redo2, RotateCcw, StepForward } from 'lucide-react'
-import { ApiError, pipelineApi, runApi, type Pipeline } from '@brokoli/api'
+import { ApiError, pipelineApi, runApi, shortId, type Pipeline } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { PipelineGraph } from '@brokoli/pipeline-session'
 import {
@@ -64,7 +64,7 @@ export function RunDetail({
   if (run.isPending)
     return (
       <section className="bk-run-detail bk-run-detail-loading" aria-busy="true">
-        <Spinner /> Loading run {runId.slice(0, 8)}
+        <Spinner /> Loading run {shortId(runId)}
       </section>
     )
   if (run.isError)
@@ -102,7 +102,7 @@ export function RunDetail({
     setBusy('resume')
     try {
       const next = await runApi.resume(r.id)
-      toast.success('Resumed as a new run', `Nodes that already succeeded are reused. New run ${next.id.slice(0, 8)}.`)
+      toast.success('Resumed as a new run', `Nodes that already succeeded are reused. New run ${shortId(next.id)}.`)
       refresh()
       onSelectRun(next.id)
     } catch (e) {
@@ -115,7 +115,7 @@ export function RunDetail({
     setBusy('rerun')
     try {
       const next = await pipelineApi.run(pipeline.id, r.params && Object.keys(r.params).length ? r.params : undefined)
-      toast.success('Run started', `Run ${next.id.slice(0, 8)} uses the current pipeline definition${r.params ? ' and the same parameters' : ''}.`)
+      toast.success('Run started', `Run ${shortId(next.id)} uses the current pipeline definition${r.params ? ' and the same parameters' : ''}.`)
       refresh()
       onSelectRun(next.id)
     } catch (e) {
@@ -130,18 +130,18 @@ export function RunDetail({
     const from = rerunFrom
     if (!from) return
     const next = await runApi.resume(r.id, from)
-    toast.success(`Re-running from ${nodeNames[from] ?? from}`, `New run ${next.id.slice(0, 8)} re-runs that node and everything downstream. This run stays as it is.`)
+    toast.success(`Re-running from ${nodeNames[from] ?? from}`, `New run ${shortId(next.id)} re-runs that node and everything downstream. This run stays as it is.`)
     refresh()
     setRerunFrom(null)
     onSelectRun(next.id)
   }
 
   return (
-    <section className="bk-run-detail" aria-label={`Run ${r.id.slice(0, 8)}`}>
+    <section className="bk-run-detail" aria-label={`Run ${shortId(r.id)}`}>
       <header className="bk-run-head">
         <div>
           <h2>
-            Run <span className="bk-mono">{r.id.slice(0, 8)}</span>
+            Run <span className="bk-mono">{shortId(r.id)}</span>
           </h2>
           <div className="bk-run-head-meta">
             <StatusBadge status={r.status} />
@@ -150,7 +150,7 @@ export function RunDetail({
             {r.cancel_requested && isActive(r.status) && <Badge tone="warning">Cancelling</Badge>}
             {r.resumed_from_run_id && (
               <button type="button" className="bk-link" onClick={() => onSelectRun(r.resumed_from_run_id!)}>
-                Resumed from {r.resumed_from_run_id.slice(0, 8)}
+                Resumed from {shortId(r.resumed_from_run_id)}
               </button>
             )}
           </div>

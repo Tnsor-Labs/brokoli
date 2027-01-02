@@ -13,6 +13,8 @@ reconstruct from git archaeology.
 
 ### Fixed
 
+- **Runs that started together have different names.** The interface named a run by the beginning of its id, which is the time, so runs started within about a minute all had the same name. It uses the end of the id now, and so does the name of a downloaded log file. _hc12r_
+- **A draft is counted as a draft.** The list of pipelines counted it under "Paused", next to a row that says "Never run". It has a group of its own, also in `GET /api/pipelines/summary` (`health=draft`), and the groups show no number until the list has loaded. _hc12r_
 - **Servers that start together on an empty PostgreSQL database all start.** Some could exit once with `duplicate key value violates unique constraint
   "pg_type_typname_nsp_index"`, because one of the sets of tables was created without waiting for its turn. _hc12r_
 - **A task can return several files that have a media type.** Each run of a task whose output is a collection of files failed when the files declared
