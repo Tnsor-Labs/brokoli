@@ -1,28 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
+import { copyText } from './clipboard'
 import { useToast } from './feedback'
 import { Button, IconButton } from './primitives'
-
-/** Puts a text on the clipboard. Browsers offer navigator.clipboard only over https and on localhost, so a server on plain http needs the older way. */
-export async function copyText(text: string): Promise<void> {
-  if (navigator.clipboard) return navigator.clipboard.writeText(text)
-  const field = document.createElement('textarea')
-  field.value = text
-  field.style.position = 'fixed'
-  field.style.opacity = '0'
-  const before = document.activeElement
-  // Inside an open dialog, because a dialog takes the focus back from anything outside it.
-  ;(before?.closest('dialog, [role="dialog"]') ?? document.body).append(field)
-  field.focus()
-  field.select()
-  try {
-    if (!document.execCommand('copy'))
-      throw new Error('The browser did not allow it. Select the text and copy it by hand.')
-  } finally {
-    field.remove()
-    if (before instanceof HTMLElement) before.focus()
-  }
-}
 
 /** Copies a text and says so on the button itself. With children it is a button with words, without them an icon. */
 export function CopyButton({
@@ -74,5 +54,41 @@ export function CopyButton({
     <IconButton {...shared} label={copied ? 'Copied' : label}>
       {icon}
     </IconButton>
+  )
+}
+
+/** A text in full, in its own box, with its copy button: an address, a command, a link. */
+export function CopyRow({ text, label }: { text: string; label: string }) {
+  return (
+    <div className="bk-copy-row">
+      <code>{text}</code>
+      <CopyButton text={text} label={label} variant="secondary">
+        Copy
+      </CopyButton>
+    </div>
+  )
+}
+
+/**
+ * A secret the server shows only now: what it is, the text with its copy
+ * button, and where it goes (the children). It stays until the reader says it
+ * is saved, because nobody can read it again.
+ */
+export function ShownOnce({ values, children, onSaved }: { values: { label: string; text: string }[]; children: ReactNode; onSaved?: () => void }) {
+  return (
+    <section className="bk-once" role="status">
+      {values.map((v) => (
+        <div key={v.label}>
+          <strong>{v.label}</strong>
+          <CopyRow text={v.text} label={`Copy: ${v.label}`} />
+        </div>
+      ))}
+      <p>{children}</p>
+      {onSaved && (
+        <Button size="sm" variant="ghost" onClick={onSaved}>
+          I have saved it
+        </Button>
+      )}
+    </section>
   )
 }

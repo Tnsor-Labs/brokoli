@@ -288,6 +288,48 @@
   background-size: 300% 100%;
   animation: bk-shimmer 1.4s ease infinite;
 }
+.bk-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--bk-color-border-strong);
+  border-radius: var(--bk-radius-md);
+  background: var(--bk-color-surface);
+}
+.bk-copy-row code {
+  flex: 1;
+  min-width: 0;
+  font: 400 var(--bk-text-xs) / 1.5 var(--bk-font-mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.bk-copy-row .bk-button {
+  flex: none;
+}
+.bk-once {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--bk-color-accent-border);
+  border-radius: var(--bk-radius-lg);
+  background: var(--bk-color-accent-soft);
+}
+.bk-once > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  font-size: var(--bk-text-sm);
+}
+.bk-once > p {
+  margin: 0;
+  color: var(--bk-color-text-secondary);
+  font-size: var(--bk-text-sm);
+}
 .bk-loading-lines {
   display: flex;
   flex-direction: column;

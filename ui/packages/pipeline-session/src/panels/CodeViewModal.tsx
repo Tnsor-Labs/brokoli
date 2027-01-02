@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { Copy } from 'lucide-react'
 import { dump } from 'js-yaml'
 import type { Pipeline } from '@brokoli/api'
 import { Button, CopyButton, Modal, SegmentedControl } from '@brokoli/ui'

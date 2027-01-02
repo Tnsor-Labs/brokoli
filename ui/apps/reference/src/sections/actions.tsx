@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { MoreHorizontal, Play, Plus, Trash2 } from 'lucide-react'
-import { Button, CopyButton, IconButton } from '@brokoli/ui'
+import { Button, CopyButton, CopyRow, IconButton, ShownOnce } from '@brokoli/ui'
 import type { Section } from '../reference'
 
 export const actions: Section = {
@@ -67,6 +67,24 @@ export const actions: Section = {
             <code>3f1c9a</code>
             <CopyButton text="3f1c9a" label="Copy the digest" />
           </>
+        ),
+      },
+    },
+    {
+      of: ['CopyRow', 'ShownOnce'],
+      use: 'CopyRow is a text in full with its copy button. ShownOnce is for a secret nobody can read again: it says so, says where it goes, and stays until the reader has saved it.',
+      states: {
+        CopyRow: () => (
+          <div className="rf-wide">
+            <CopyRow text="https://brokoli.example/api/git/webhook" label="Copy the webhook address" />
+          </div>
+        ),
+        ShownOnce: () => (
+          <div className="rf-wide">
+            <ShownOnce values={[{ label: 'Pool token', text: 'an-example-of-a-token' }]} onSaved={() => {}}>
+              The token is shown only now. Put it on the machine that runs the worker.
+            </ShownOnce>
+          </div>
         ),
       },
     },

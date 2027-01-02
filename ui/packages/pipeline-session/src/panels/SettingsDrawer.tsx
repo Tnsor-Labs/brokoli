@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Copy, KeyRound, X } from 'lucide-react'
+import { KeyRound, X } from 'lucide-react'
 import type { Pipeline } from '@brokoli/api'
 import { Badge, Button, CopyButton, Drawer, Field, Input, Select, Textarea, timeZones } from '@brokoli/ui'
 import { sanitizeTags } from '../document'

@@ -1,7 +1,7 @@
 import { Fragment, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Copy, Plus, RotateCw, Zap } from 'lucide-react'
+import { Plus, RotateCw, Zap } from 'lucide-react'
 import {
   pipelineApi,
   triggersApi,
@@ -9,7 +9,7 @@ import {
   type AgentTrigger,
   type TriggerEventType,
 } from '@brokoli/api'
-import { Badge, Button, Callout, Checkbox, ConfirmDialog, Drawer, EmptyState, Field, IconButton, Input, LoadError, LoadingLines, LoadingTable, Menu, Modal, SegmentedControl, Select, Switch, errorMessage, formatDateTime, formatRelative, useToast } from '@brokoli/ui'
+import { Badge, Button, Callout, Checkbox, ConfirmDialog, Drawer, EmptyState, Field, IconButton, Input, LoadError, LoadingLines, LoadingTable, Menu, Modal, SegmentedControl, Select, ShownOnce, Switch, errorMessage, formatDateTime, formatRelative, useToast } from '@brokoli/ui'
 import {
   COOLDOWNS,
   canRedeliver,
@@ -263,32 +263,10 @@ export function AgentTriggers({ agent }: { agent: Agent }) {
 }
 
 function SecretOnce({ secret, onDismiss }: { secret: string; onDismiss: () => void }) {
-  const toast = useToast()
   return (
-    <div className="ag-once" role="status">
-      <strong>The signing secret</strong>
-      <div className="ag-once-row">
-        <code>{secret}</code>
-        <IconButton
-          label="Copy the secret"
-          onClick={() =>
-            navigator.clipboard
-              .writeText(secret)
-              .then(() => toast.success('Copied'))
-              .catch((e) => toast.error('Could not copy', e))
-          }
-        >
-          <Copy size={15} aria-hidden="true" />
-        </IconButton>
-      </div>
-      <p className="ws-muted">
-        This is the only time it is shown. The receiver verifies each delivery with it (Standard
-        Webhooks).
-      </p>
-      <Button size="sm" variant="ghost" onClick={onDismiss}>
-        I have saved it
-      </Button>
-    </div>
+    <ShownOnce values={[{ label: 'The signing secret', text: secret }]} onSaved={onDismiss}>
+      This is the only time it is shown. The receiver verifies each delivery with it (Standard Webhooks).
+    </ShownOnce>
   )
 }
 

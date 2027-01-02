@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Copy } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import { agentsApi, currentWorkspace, messagesApi, type Agent } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { AgentAvatar, Badge, Button, Callout, Checkbox, ConfirmDialog, Field, IconButton, Input, LoadError, LoadingLines, Page, PageHeader, Select, formatDateTime, formatRelative, useToast } from '@brokoli/ui'
+import { AgentAvatar, Badge, Button, Callout, Checkbox, ConfirmDialog, Field, Input, LoadError, LoadingLines, Page, PageHeader, Select, ShownOnce, formatDateTime, formatRelative, useToast } from '@brokoli/ui'
 import { AGENTS_KEY } from './AgentsPage'
 import { AgentAvatarPicker } from './AgentAvatarPicker'
 import { AgentTriggers } from './AgentTriggers'
@@ -192,30 +192,9 @@ function Tokens({ agent }: { agent: Agent }) {
         </div>
       </div>
       {issued && (
-        <div className="ag-once" role="status">
-          <strong>Connect a client with it</strong>
-          <div className="ag-once-row">
-            <code>{command}</code>
-            <IconButton
-              label="Copy the command"
-              onClick={() =>
-                navigator.clipboard
-                  .writeText(command)
-                  .then(() => toast.success('Copied'))
-                  .catch((e) => toast.error('Could not copy', e))
-              }
-            >
-              <Copy size={15} aria-hidden="true" />
-            </IconButton>
-          </div>
-          <p className="ws-muted">
-            This is the only time the token is shown. Paste it where the agent runs before you
-            leave.
-          </p>
-          <Button size="sm" variant="ghost" onClick={() => setIssued(null)}>
-            I have saved it
-          </Button>
-        </div>
+        <ShownOnce values={[{ label: 'Connect a client with it', text: command }]} onSaved={() => setIssued(null)}>
+          This is the only time the token is shown. Paste it where the agent runs before you leave.
+        </ShownOnce>
       )}
       <form className="ag-issue" onSubmit={issue}>
         <Field label="Where it is used" required>

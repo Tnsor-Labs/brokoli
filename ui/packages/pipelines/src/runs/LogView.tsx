@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, Copy, Download, WrapText } from 'lucide-react'
+import { ArrowDown, Download, WrapText } from 'lucide-react'
 import { downloadText, runApi, runLogsKey, watchKey, type LogEntry, type Run } from '@brokoli/api'
 import { Button, CopyButton, IconButton, LoadError, LoadingLines, SearchInput, Select, cx, useToast } from '@brokoli/ui'
 import { keys } from '../keys'

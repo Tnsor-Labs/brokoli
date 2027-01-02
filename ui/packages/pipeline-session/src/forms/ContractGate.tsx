@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from 'react'
 import { Button, Callout, Field, Input, Select, Textarea } from '@brokoli/ui'
-import { Section, str, type FormCtx, type TypeFormProps } from './fields'
+import { Section, type FormCtx, type TypeFormProps } from './fields'
 
 type Predicate = {
   op: string

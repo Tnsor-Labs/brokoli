@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Copy, Database, ShieldAlert } from 'lucide-react'
+import { Database, ShieldAlert } from 'lucide-react'
 import type { RunEvent } from '@brokoli/api'
 import { CopyButton, EmptyState, cx } from '@brokoli/ui'
 import { classifyStatement, groupQueries, statementReason } from './runQueries'

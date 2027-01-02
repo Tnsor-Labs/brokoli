@@ -1,14 +1,9 @@
 {
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "composite": true,
-    "target": "ES2023",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "strict": true,
     "declaration": true,
     "emitDeclarationOnly": true,
     "outDir": "dist",
-    "skipLibCheck": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"]
   },
   "include": ["src"],

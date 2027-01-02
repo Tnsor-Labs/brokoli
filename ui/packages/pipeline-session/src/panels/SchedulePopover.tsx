@@ -22,7 +22,6 @@ export function SchedulePopover({ pipeline, readonly, onChange }: { pipeline: Pi
   const [input, setInput] = useState(pipeline.schedule ?? '')
   const [touched, setTouched] = useState(false)
   const [preview, setPreview] = useState<SchedulePreview | null>(null)
-  const [checking, setChecking] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const change = useRef(onChange)
   change.current = onChange
@@ -41,12 +40,10 @@ export function SchedulePopover({ pipeline, readonly, onChange }: { pipeline: Pi
     const text = input.trim()
     if (!text) {
       setPreview(null)
-      setChecking(false)
       if (touched && stored) change.current({ schedule: '' })
       return
     }
     const controller = new AbortController()
-    setChecking(true)
     const timer = setTimeout(async () => {
       try {
         const result = await schedulerApi.preview(text, tz, controller.signal)
@@ -54,8 +51,6 @@ export function SchedulePopover({ pipeline, readonly, onChange }: { pipeline: Pi
         if (touched && result.valid && result.cron !== stored) change.current({ schedule: result.cron })
       } catch (e) {
         if (!controller.signal.aborted) setPreview({ valid: false, error: `The schedule could not be checked: ${errorMessage(e)}` })
-      } finally {
-        if (!controller.signal.aborted) setChecking(false)
       }
     }, 250)
     return () => {
@@ -74,7 +69,6 @@ export function SchedulePopover({ pipeline, readonly, onChange }: { pipeline: Pi
 
   const pending = touched && input.trim() !== '' && !(preview?.valid && preview.cron === stored)
   const summary = !stored ? 'Manual' : preview?.valid && preview.cron === stored ? preview.description || stored : stored
-  const zone = preview?.valid ? preview.timezone || 'UTC' : tz || 'UTC'
 
   return (
     <div className="ps-schedule" ref={root}>

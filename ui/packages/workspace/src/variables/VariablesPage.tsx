@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Braces, Copy, KeyRound, PencilLine, Plus, Trash2 } from 'lucide-react'
+import { Braces, KeyRound, PencilLine, Plus, Trash2 } from 'lucide-react'
 import { variableApi, type Variable, type VariableType } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { Badge, Button, Callout, ConfirmDialog, CopyButton, EmptyState, Field, IconButton, Input, LoadError, LoadingTable, Modal, Page, PageHeader, Pagination, SearchInput, Select, Spinner, Textarea, errorMessage, formatRelative, useToast, type Tone } from '@brokoli/ui'
@@ -172,7 +172,6 @@ function DeleteVariable({ variable, onClose }: { variable: Variable; onClose: ()
 
 export function VariablesPage() {
   const session = useSession()
-  const toast = useToast()
   const list = useQuery({ queryKey: ['variables'], queryFn: variableApi.list })
   const [params] = useSearchParams()
   const [search, setSearch] = useState(() => params.get('q') ?? '')

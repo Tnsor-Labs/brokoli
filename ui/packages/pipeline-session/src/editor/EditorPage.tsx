@@ -190,7 +190,6 @@ function Editor({ pipelineId, gitSave, runs }: { pipelineId: string; gitSave?: G
   const chosen = selection.steps.size === 1 ? doc.nodes.find((n) => selection.steps.has(n.id)) : undefined
   // What ran is the pipeline as it is saved; a step that is only here has no data yet.
   const deployed = loaded.data ?? pipeline
-  const names = Object.fromEntries(doc.nodes.map((n) => [n.id, n.name]))
   const updatePipeline = (patch: Partial<Pipeline>) =>
     change((d) => ({ ...d, pipeline: { ...d.pipeline, ...patch } }), false)
   const addFromLibrary = (type: string) => {

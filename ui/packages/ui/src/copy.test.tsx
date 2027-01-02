@@ -26,24 +26,6 @@ it('copies the text and says so for a moment', async () => {
   vi.useRealTimers()
 })
 
-it('copies on a server without https, where the browser has no clipboard', async () => {
-  let copied = ''
-  document.execCommand = () => {
-    copied = (document.activeElement as HTMLTextAreaElement).value
-    return true
-  }
-  show(
-    <CopyButton text="the address" label="Copy the address">
-      Copy
-    </CopyButton>,
-  )
-  await act(
-    async () => void fireEvent.click(screen.getByRole('button', { name: 'Copy the address' })),
-  )
-  expect(copied).toBe('the address')
-  expect(document.querySelector('textarea')).toBeNull()
-})
-
 it('says when it could not copy', async () => {
   clipboard({ writeText: () => Promise.reject(new Error('Not allowed.')) })
   show(<CopyButton text="x" label="Copy it" />)
