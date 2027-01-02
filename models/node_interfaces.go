@@ -35,7 +35,7 @@ func mustParseInterface(doc string) map[string]any {
 //     the node's own config.response, not on its type alone -- a static
 //     per-type table cannot honestly express that; needs per-node
 //     computation, not a table entry.
-//   - join: takes exactly two inputs (engine/node_handlers.go), but
+//   - join: takes exactly two inputs (runJoin), but
 //     models.Edge carries no port/handle identifier -- edge list order,
 //     not port identity, currently distinguishes left from right. A
 //     named-port interface would claim a distinction the wire format
@@ -125,9 +125,9 @@ var NodeTypeInterfaces = map[NodeType]map[string]any{
 		"outputs": {}
 	}`),
 	// migrate reads directly from source_uri/dest_uri (no dataset input;
-	// engine/node_handlers.go runMigrate(node models.Node) takes no input
+	// the engine runMigrate(node models.Node) takes no input
 	// parameter) and its output is a small, precisely known summary row
-	// (engine/node_handlers.go:migrateSummary), not the migrated rows
+	// (migrateSummary), not the migrated rows
 	// themselves -- this is the one entry precise enough to declare a
 	// real record shape instead of an unknown row. It poses no
 	// assignability risk: migrate cannot have outgoing edges

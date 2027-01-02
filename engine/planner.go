@@ -362,3 +362,89 @@ func stringMapToInterface(m map[string]string) map[string]any {
 	}
 	return out
 }
+
+// topoSort performs Kahn's algorithm for topological ordering.
+// savePhysicalPlan computes and persists the run's physical plan, best
+// effort. Skips silently if the store doesn't implement the optional
+// PhysicalPlanStore capability, if planning fails (the executable
+// validator already rejects unplannable graphs at save time), or if the
+// write fails — none of which should abort a run.
+func (r *Runner) savePhysicalPlan() {
+	pp, ok := r.store.(store.PhysicalPlanStore)
+	if !ok {
+		return
+	}
+	plan, err := PlanPipeline(r.pipe, r.executors...)
+	if err != nil {
+		return
+	}
+	planJSON, err := json.Marshal(plan)
+	if err != nil {
+		return
+	}
+	if err := pp.SaveRunPlan(r.run.ID, string(planJSON)); err != nil {
+		r.log("", models.LogLevelWarning, "could not persist physical plan: %v", err)
+	}
+}
+
+// savePhysicalInstances persists the run's physical instances, best
+// effort. Runs at Execute exit (deferred), by which point node_runs and
+// any expansion_instances are written, so the projection is complete.
+// Skips silently if the store lacks the optional capability or the run
+// row never got created.
+func (r *Runner) savePhysicalInstances() {
+	pi, ok := r.store.(store.PhysicalInstanceStore)
+	if !ok || r.run == nil {
+		return
+	}
+	instances, err := ProjectRunInstances(r.store, r.run.ID)
+	if err != nil || len(instances) == 0 {
+		return
+	}
+	if err := pi.SavePhysicalInstances(r.run.ID, instances); err != nil {
+		r.log("", models.LogLevelWarning, "could not persist physical instances: %v", err)
+	}
+}
+
+func topoSort(nodes []models.Node, edges []models.Edge) ([]models.Node, error) {
+	nodeMap := make(map[string]models.Node)
+	inDegree := make(map[string]int)
+	adj := make(map[string][]string)
+
+	for _, n := range nodes {
+		nodeMap[n.ID] = n
+		inDegree[n.ID] = 0
+	}
+
+	for _, e := range edges {
+		adj[e.From] = append(adj[e.From], e.To)
+		inDegree[e.To]++
+	}
+
+	var queue []string
+	for _, n := range nodes {
+		if inDegree[n.ID] == 0 {
+			queue = append(queue, n.ID)
+		}
+	}
+
+	var sorted []models.Node
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		sorted = append(sorted, nodeMap[id])
+
+		for _, next := range adj[id] {
+			inDegree[next]--
+			if inDegree[next] == 0 {
+				queue = append(queue, next)
+			}
+		}
+	}
+
+	if len(sorted) != len(nodes) {
+		return nil, fmt.Errorf("cycle detected in pipeline graph")
+	}
+
+	return sorted, nil
+}

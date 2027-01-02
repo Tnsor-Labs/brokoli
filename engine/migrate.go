@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	"github.com/Tnsor-Labs/brokoli/models"
@@ -511,4 +512,25 @@ func migratedRowsFromSummary(ds *common.DataSet) (int, bool) {
 		return int(n), true
 	}
 	return 0, false
+}
+
+// redactURI returns uri with any embedded userinfo password replaced by
+// url.URL.Redacted()'s "xxxxx" placeholder, for logging a connection
+// string without leaking the credential it carries. Connection.BuildURI()
+// builds these via url.UserPassword(...).String(), which embeds the
+// plaintext password -- Redacted() is Go's own answer to exactly this
+// (net/url's doc comment: "for cases such as logging"). Uses of this
+// value are never for anything but display: the real, unredacted uri is
+// what QueryDatabaseContext/GenerateSQL/ExecuteSQLContext actually connect with.
+//
+// A uri that doesn't parse as a URL (SQLite's BuildURI returns a bare
+// file path, not a URL) has no userinfo component for Redacted() to
+// find in the first place, so it comes back unchanged -- this is a
+// no-op for that case, not a failure.
+func redactURI(uri string) string {
+	u, err := url.Parse(uri)
+	if err != nil {
+		return uri
+	}
+	return u.Redacted()
 }

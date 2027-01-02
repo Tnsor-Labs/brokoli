@@ -1,13 +1,17 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
+	"github.com/Tnsor-Labs/brokoli/store"
 )
 
 // ColumnProfile holds statistics for a single column.
@@ -229,4 +233,84 @@ func ExtractSchema(p *DataProfile) *SchemaSnapshot {
 		}
 	}
 	return &SchemaSnapshot{Columns: cols}
+}
+
+// saveNodeProfile makes runtime schema and profile evidence available to
+// lineage consumers. Profiling is intentionally bounded to a sample so a
+// large successful node cannot turn observability into a second full scan,
+// and runs off the node's own execution path — it is best-effort
+// observability, not a correctness dependency of the run, and must not add
+// profiling CPU or a synchronous DB write to every successful node's
+// latency (and, since downstream nodes wait on this call's caller
+// returning, to the pipeline's own wall-clock time).
+func (r *Runner) saveNodeProfile(nodeID string, result nodeExecutionResult) {
+	profiles, ok := r.store.(store.NodeProfileStore)
+	if !ok || r.dryRun {
+		return
+	}
+	if r.profileWG != nil {
+		r.profileWG.Add(1)
+	}
+	go func() {
+		if r.profileWG != nil {
+			defer r.profileWG.Done()
+		}
+		defer func() {
+			if rec := recover(); rec != nil {
+				r.log(nodeID, models.LogLevelError, "PANIC while saving node profile for %s: %v", nodeID, rec)
+			}
+		}()
+
+		profile := profileOf(result)
+		if profile == nil {
+			return
+		}
+		schema := ExtractSchema(profile)
+		profileJSON, profileErr := json.Marshal(profile)
+		schemaJSON, schemaErr := json.Marshal(schema)
+		if profileErr != nil || schemaErr != nil {
+			return
+		}
+		if err := profiles.SaveNodeProfile(r.run.ID, nodeID, string(profileJSON), string(schemaJSON), "[]"); err != nil {
+			r.noteLineageGap(lineageProfile, nodeID, err)
+		}
+	}()
+}
+
+// profileOf is the profile of what a node returned, or nil when it returned no
+// rows that this process has seen.
+func profileOf(result nodeExecutionResult) *DataProfile {
+	switch {
+	case result.ports != nil:
+		all := &DataProfile{}
+		for _, port := range slices.Sorted(maps.Keys(result.ports)) {
+			one := profileOf(result.ports[port])
+			if one == nil {
+				continue
+			}
+			for _, column := range one.Columns {
+				column.Name, column.Output = port+"."+column.Name, port
+				all.Columns = append(all.Columns, column)
+			}
+			all.RowCount += one.RowCount
+			all.ColumnCount += one.ColumnCount
+			all.ProfilingMs += one.ProfilingMs
+		}
+		return all
+	case result.output != nil:
+		sample := *result.output
+		if len(sample.Rows) > 10000 {
+			sample.Rows = sample.Rows[:10000]
+		}
+		profile := ProfileDataSet(&sample)
+		profile.RowCount = len(result.output.Rows)
+		return profile
+	case result.outputRef != nil:
+		profile := &DataProfile{RowCount: int(result.outputRef.RowCount), ColumnCount: len(result.outputRef.Columns)}
+		for _, column := range result.outputRef.Columns {
+			profile.Columns = append(profile.Columns, ColumnProfile{Name: column, Type: "unknown"})
+		}
+		return profile
+	}
+	return nil
 }

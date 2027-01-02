@@ -259,7 +259,7 @@ func validateEdgeSemantics(irVersion string, nodes []models.Node, edges []models
 			// emits one edge per ref, and .expand() only ever produces
 			// one CollectionRef — so a single edge here is a legitimate
 			// "identity union" this issue introduces, not a gap in this
-			// check. See runUnion (engine/node_handlers.go) for the
+			// check. See runUnion for the
 			// matching runtime pass-through.
 			count := inputDegree[n.ID]
 			if count < 2 && !(count == 1 && unionFedBySingleExpansion(n.ID, edges, nodesByID)) {
