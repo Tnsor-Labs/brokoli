@@ -56,7 +56,7 @@
   padding: 0;
   border: 0;
 }
-.ps-inspector-fields:disabled .bk-button:not(.ps-script-open) {
+.ps-inspector-fields:disabled .bk-button {
   display: none;
 }
 .ps-inspector-foot {

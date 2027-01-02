@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Copy, KeyRound, X } from 'lucide-react'
 import type { Pipeline } from '@brokoli/api'
-import { Badge, Button, Drawer, Field, Input, Select, Textarea, useToast, timeZones } from '@brokoli/ui'
+import { Badge, Button, CopyButton, Drawer, Field, Input, Select, Textarea, timeZones } from '@brokoli/ui'
 import { sanitizeTags } from '../document'
 import { MapEditor } from '../forms/fields'
 import { DependencyPicker } from './DependencyPicker'
@@ -30,7 +30,6 @@ export function SettingsDrawer({
   onChange: (patch: Partial<Pipeline>) => void
   onClose: () => void
 }) {
-  const toast = useToast()
   const [tag, setTag] = useState('')
   const tags = pipeline.tags ?? []
   const tzs = useMemo(() => timeZones(pipeline.sla_timezone), [pipeline.sla_timezone])
@@ -46,14 +45,6 @@ export function SettingsDrawer({
     const next = sanitizeTags([...tags, ...raw.split(',')])
     if (next.length !== tags.length) onChange({ tags: next })
     setTag('')
-  }
-  const copy = async (text: string, what: string) => {
-    try {
-      await navigator.clipboard.writeText(text)
-      toast.success(`${what} copied`)
-    } catch (e) {
-      toast.error(`Could not copy the ${what.toLowerCase()}`, e)
-    }
   }
 
   return (
@@ -135,9 +126,9 @@ export function SettingsDrawer({
             <>
               <div className="ps-webhook">
                 <code>{`${pipeline.webhook_token.slice(0, 12)}${'•'.repeat(12)}`}</code>
-                <Button size="sm" icon={<Copy size={13} aria-hidden="true" />} onClick={() => void copy(pipeline.webhook_token!, 'Token')}>
+                <CopyButton text={pipeline.webhook_token} label="Copy the token" variant="secondary">
                   Copy token
-                </Button>
+                </CopyButton>
                 {!readonly && (
                   <Button size="sm" variant="danger" onClick={() => onChange({ webhook_token: null })}>
                     Revoke
@@ -146,9 +137,9 @@ export function SettingsDrawer({
               </div>
               <div className="ps-webhook-url">
                 <code>POST {webhookUrl}</code>
-                <Button size="sm" variant="ghost" icon={<Copy size={13} aria-hidden="true" />} onClick={() => void copy(webhookUrl, 'URL')}>
+                <CopyButton text={webhookUrl} label="Copy the address">
                   Copy URL
-                </Button>
+                </CopyButton>
               </div>
               <p className="ps-form-note">Send the token in the X-Webhook-Token header. At most one call every 10 seconds; drafts refuse webhook runs.</p>
             </>

@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
-import { Check, Copy, Database, ShieldAlert } from 'lucide-react'
+import { useMemo } from 'react'
+import { Copy, Database, ShieldAlert } from 'lucide-react'
 import type { RunEvent } from '@brokoli/api'
-import { EmptyState, IconButton, cx, useToast } from '@brokoli/ui'
+import { CopyButton, EmptyState, cx } from '@brokoli/ui'
 import { classifyStatement, groupQueries, statementReason } from './runQueries'
 import { highlightSql } from './sqlHighlight'
 
@@ -74,27 +74,8 @@ function StatementBlock({ statement, index, total }: { statement: string; index:
             {tokens.map((t, i) => (t.cls ? <span key={i} className={`bk-sql-${t.cls}`}>{t.text}</span> : t.text))}
           </code>
         </pre>
-        <CopyButton statement={statement} />
+        <CopyButton className="bk-query-copy" text={statement} label="Copy statement" />
       </div>
     </li>
-  )
-}
-
-function CopyButton({ statement }: { statement: string }) {
-  const toast = useToast()
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(statement)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch (e) {
-      toast.error('Could not copy', e)
-    }
-  }
-  return (
-    <IconButton className="bk-query-copy" size="sm" variant="ghost" label={copied ? 'Copied' : 'Copy statement'} onClick={() => void copy()}>
-      {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-    </IconButton>
   )
 }

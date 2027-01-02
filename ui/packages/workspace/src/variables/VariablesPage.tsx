@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Braces, Copy, KeyRound, PencilLine, Plus, Trash2 } from 'lucide-react'
 import { variableApi, type Variable, type VariableType } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
-import { Badge, Button, Callout, ConfirmDialog, EmptyState, Field, IconButton, Input, LoadError, LoadingTable, Modal, Page, PageHeader, Pagination, SearchInput, Select, Spinner, Textarea, errorMessage, formatRelative, useToast, type Tone } from '@brokoli/ui'
+import { Badge, Button, Callout, ConfirmDialog, CopyButton, EmptyState, Field, IconButton, Input, LoadError, LoadingTable, Modal, Page, PageHeader, Pagination, SearchInput, Select, Spinner, Textarea, errorMessage, formatRelative, useToast, type Tone } from '@brokoli/ui'
 import '../workspace.css'
 
 const PAGE_SIZE = 25
@@ -196,14 +196,6 @@ export function VariablesPage() {
   const rows = filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
   const canEdit = session.can('variables.edit')
 
-  const copy = async (key: string) => {
-    try {
-      await navigator.clipboard.writeText(reference(key))
-      toast.success('Reference copied', reference(key))
-    } catch (e) {
-      toast.error('Could not copy', e)
-    }
-  }
 
   return (
     <Page>
@@ -326,9 +318,7 @@ export function VariablesPage() {
                           <td>{formatRelative(v.updated_at)}</td>
                           <td>
                             <div className="ws-actions" onClick={(e) => e.stopPropagation()}>
-                              <IconButton size="sm" label={`Copy the reference to ${v.key}`} onClick={() => void copy(v.key)}>
-                                <Copy size={15} aria-hidden="true" />
-                              </IconButton>
+                              <CopyButton text={reference(v.key)} label={`Copy the reference to ${v.key}`} />
                               {canEdit && (
                                 <IconButton size="sm" label={`Edit ${v.key}`} onClick={() => setEditing(v)}>
                                   <PencilLine size={15} aria-hidden="true" />

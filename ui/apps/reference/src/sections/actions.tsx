@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { MoreHorizontal, Play, Plus, Trash2 } from 'lucide-react'
-import { Button, IconButton } from '@brokoli/ui'
+import { Button, CopyButton, IconButton } from '@brokoli/ui'
 import type { Section } from '../reference'
 
 export const actions: Section = {
@@ -49,6 +49,23 @@ export const actions: Section = {
               Create sync
             </Button>
             <span className="bk-muted">Say next to it what is missing.</span>
+          </>
+        ),
+      },
+    },
+    {
+      of: ['CopyButton'],
+      use: 'For every text a reader takes elsewhere: a token, an address, a digest. It says "Copied" itself, so no message in the corner, and it works on a server without https too.',
+      states: {
+        'With words': () => (
+          <CopyButton text="https://brokoli.example/hook" label="Copy the address" variant="secondary">
+            Copy address
+          </CopyButton>
+        ),
+        'Beside the text': () => (
+          <>
+            <code>3f1c9a</code>
+            <CopyButton text="3f1c9a" label="Copy the digest" />
           </>
         ),
       },

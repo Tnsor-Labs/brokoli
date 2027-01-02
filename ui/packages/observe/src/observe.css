@@ -74,9 +74,6 @@
   margin-top: 10px;
   font-size: var(--bk-text-sm);
 }
-.ob-footnote {
-  margin-top: -6px;
-}
 
 /* Figures */
 .ob-stats,

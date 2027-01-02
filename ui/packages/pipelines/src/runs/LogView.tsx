@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'reac
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, Copy, Download, WrapText } from 'lucide-react'
 import { downloadText, runApi, runLogsKey, watchKey, type LogEntry, type Run } from '@brokoli/api'
-import { Button, IconButton, LoadError, LoadingLines, SearchInput, Select, cx, useToast } from '@brokoli/ui'
+import { Button, CopyButton, IconButton, LoadError, LoadingLines, SearchInput, Select, cx, useToast } from '@brokoli/ui'
 import { keys } from '../keys'
 import { blocks, filterLines, matches, rowsOf } from './logs'
 import { isActive, mergeLiveTail, type LiveLine } from './model'
@@ -91,11 +91,7 @@ export function LogView({ run, step, nodeNames, onWhole }: { run: Run; step: str
       setExporting(false)
     }
   }
-  const copy = () =>
-    navigator.clipboard.writeText(visible.map((l) => `${l.timestamp} ${l.level} ${nodeNames[l.node_id] ?? l.node_id} ${l.message}`).join('\n')).then(
-      () => toast.success('Copied', `${visible.length} ${visible.length === 1 ? 'line' : 'lines'}`),
-      (e) => toast.error('Could not copy', e),
-    )
+  const shown = () => visible.map((l) => `${l.timestamp} ${l.level} ${nodeNames[l.node_id] ?? l.node_id} ${l.message}`).join('\n')
 
   if (history.isError) return <LoadError what="The log" error={history.error} onRetry={history.refetch} />
   return (
@@ -115,9 +111,7 @@ export function LogView({ run, step, nodeNames, onWhole }: { run: Run; step: str
         <IconButton size="sm" label={wrap ? 'Do not wrap long lines' : 'Wrap long lines'} active={wrap} onClick={() => setWrap((v) => !v)}>
           <WrapText size={15} aria-hidden="true" />
         </IconButton>
-        <IconButton size="sm" label="Copy these lines" onClick={() => void copy()} disabled={!visible.length}>
-          <Copy size={14} aria-hidden="true" />
-        </IconButton>
+        <CopyButton text={shown} label="Copy these lines" disabled={!visible.length} />
         <IconButton size="sm" label="Download the whole log" onClick={() => void download()} disabled={exporting || !lines.length}>
           <Download size={15} aria-hidden="true" />
         </IconButton>
