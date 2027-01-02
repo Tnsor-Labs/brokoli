@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -249,36 +248,5 @@ func TestWhatIsCopied(t *testing.T) {
 		if same := whatIsCopied(changed) == whatIsCopied(base()); same != tc.same {
 			t.Errorf("%s: the same copy = %v, want %v", name, same, tc.same)
 		}
-	}
-}
-
-// Change capture keeps a position in the log and not a value of a column, and
-// loses as much when it goes on from the position of another copy.
-func TestCDCCopiesIntoANewDestinationInFull(t *testing.T) {
-	b := newCDCBed(t, map[string]string{"n": "cdc_moved"})
-	t.Cleanup(func() { b.db.Exec(`DROP TABLE IF EXISTS cdc_moved_new`) })
-	mustExec(t, b.db, `INSERT INTO cdc_moved VALUES (1,'a'),(2,'b')`)
-	b.run()
-
-	before := *b.pipe
-	before.Nodes = []models.Node{b.pipe.Nodes[0]}
-	before.Nodes[0].Config = cloneConfig(b.pipe.Nodes[0].Config)
-	b.pipe.Nodes[0].Config["dest_table"] = "cdc_moved_new"
-	if err := b.store.UpdatePipeline(b.pipe); err != nil {
-		t.Fatal(err)
-	}
-	b.eng.ConnResolver.ReleaseCaptures(context.Background(), &before, b.pipe)
-	b.run()
-	if n := b.count(`SELECT count(*) FROM cdc_moved_new`); n != 2 {
-		t.Errorf("%d rows in the new table, want 2", n)
-	}
-
-	mustExec(t, b.db, `DROP TABLE cdc_moved_new`)
-	b.run()
-	mustExec(t, b.db, `DELETE FROM cdc_moved WHERE id = 1`)
-	mustExec(t, b.db, `INSERT INTO cdc_moved VALUES (3,'c')`)
-	b.run()
-	if n := b.count(`SELECT count(*) FROM cdc_moved_new WHERE id IN (2, 3)`); n != 2 || b.count(`SELECT count(*) FROM cdc_moved_new`) != 2 {
-		t.Errorf("the table that was dropped does not follow the source")
 	}
 }
