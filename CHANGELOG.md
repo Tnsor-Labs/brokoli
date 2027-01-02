@@ -39,6 +39,8 @@ reconstruct from git archaeology.
   now. Found by @DarzVadckawy. _hc12r_
 - **Servers that start together on an empty PostgreSQL database all start.** Some could exit once with `duplicate key value violates unique constraint
   "pg_type_typname_nsp_index"`, because one of the sets of tables was created without waiting for its turn. _hc12r_
+- **A worker stops renewing a job before it settles it.** A renewal that was under way when a run ended could reach the queue after the job was
+  done, which then answered with an error about a claim that was no longer held. _hc12r_
 - **A task can return several files that have a media type.** Each run of a task whose output is a collection of files failed when the files declared
   one, such as `text/csv`: core looked for it on the collection, where it cannot be, and refused the files as `application/octet-stream`. Found
   by @DarzVadckawy. _hc12r_

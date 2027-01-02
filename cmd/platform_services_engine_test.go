@@ -142,7 +142,7 @@ func TestStartPlatformServicesStillStartsWithoutAnEngine(t *testing.T) {
 // is exactly when runs are in flight on remote workers, so that boot sweep
 // was the most exposed one of all.
 //
-// The ordering lives inside serveCmd.RunE, which cannot be called from a
+// The ordering lives inside runServe, which cannot be called from a
 // test without standing up a server. Asserting it against the source is
 // worth more than leaving an invariant this sharp guarded only by a
 // comment: reordering the two lines is a one-line change that silently
@@ -152,7 +152,7 @@ func TestPlatformServicesAreStartedBeforeTheStartupRecoverySweep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read serve.go: %v", err)
 	}
-	start := bytes.Index(src, []byte("startPlatformServices(Extensions, RunMode, s, eng)"))
+	start := bytes.Index(src, []byte("startPlatformServices(ext, RunMode, s, eng)"))
 	sweep := bytes.Index(src, []byte("eng.RecoverNonTerminalRuns()"))
 	if start < 0 {
 		t.Fatal("startPlatformServices call not found in serve.go")

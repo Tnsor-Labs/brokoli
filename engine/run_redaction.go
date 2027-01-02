@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -9,8 +10,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
+	"github.com/Tnsor-Labs/brokoli/pkg/secrets"
 )
 
 // Resolved credentials are redacted from what a run records (ADR-041
@@ -259,3 +262,61 @@ func dropRunRedactions(runID string) {
 		runRedactions.Delete(runID)
 	}
 }
+
+// redactedRunError is a failed run's error as it leaves the runner: the
+// message its run row records, wrapping the original for errors.Is/As.
+type redactedRunError struct {
+	msg string
+	err error
+}
+
+func (e *redactedRunError) Error() string { return e.msg }
+
+func (e *redactedRunError) Unwrap() error { return e.err }
+
+// workspaceID is the workspace this run's pipeline belongs to, "" for a
+// runner built without a pipeline. Connections resolve only within it.
+// credScope is the secrets scope a node's references resolve in: its
+// pipeline's workspace, this run, and the node (ADR-041 section 5).
+func (r *Runner) credScope(nodeID string) secrets.Scope {
+	scope := secrets.Scope{WorkspaceID: r.workspaceID(), NodeID: nodeID}
+	if r.run != nil {
+		scope.RunID = r.secretsKey()
+	}
+	return scope
+}
+
+// secretsKey is what the secrets this runner resolves are filed under.
+func (r *Runner) secretsKey() string { return cmp.Or(r.secretsID, r.run.ID) }
+
+// resolveVariablesWith sets what the ${...} references of this run resolve
+// to: params over the pipeline's, for a run that started at startedAt.
+func (r *Runner) resolveVariablesWith(params map[string]string, startedAt time.Time) {
+	r.varCtx = runVariableContext(r.pipe, r.run, params, r.varStore, startedAt)
+	r.varCtx.onSecret = func(value string) { addRunSecret(r.secretsKey(), value) }
+}
+
+// holdSecrets starts masking what this runner resolves, until long after the
+// function it returns has made this process forget it: a cancelled run is
+// reported before its nodes have ended, and what one of them still says is
+// logged.
+func (r *Runner) holdSecrets() (forget func()) {
+	key := r.secretsKey()
+	r.redactions = redactionsOf(key)
+	return func() { dropRunSecretState(key) }
+}
+
+// redact masks this run's resolved credentials in msg (run_redaction.go).
+func (r *Runner) redact(msg string) string {
+	if r.redactions != nil {
+		return r.redactions.mask(msg)
+	}
+	if r.run == nil {
+		return msg
+	}
+	return redactRun(r.secretsKey(), msg)
+}
+
+// masked is err without the secrets of the run in its text, for what keeps or
+// sends errors: the store, the server's own log and the traces.
+func (r *Runner) masked(err error) error { return errors.New(r.redact(err.Error())) }

@@ -10,7 +10,7 @@ import "context"
 //     election over a dedicated `scheduler_leader` table, for multi-instance
 //     Postgres deployments.
 //   - NoopLeaderElector (below) is used for SQLite, which is documented as
-//     single-instance-only — see cmd/serve.go's startup warning. A single
+//     single-instance-only — see cmd/scheduler.go's startup warning. A single
 //     process is trivially "the leader," so there is nothing to coordinate.
 //
 // engine.Scheduler holds one of these and consults IsLeader() before firing

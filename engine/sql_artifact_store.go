@@ -35,7 +35,7 @@ import (
 // process has no cross-pod problem to solve, and routing every artifact
 // through the database instead of local disk would add write load and row
 // bloat for zero benefit there. See instanceDispatchEnabled's own gate in
-// cmd/serve.go — this store activates alongside the same opt-in, since
+// cmd/job_queue.go — this store activates alongside the same opt-in, since
 // remote instance dispatch is precisely the case that needs it.
 //
 // Rows hold plain text — the NDJSON of encodeNDJSON — not a binary column, so
@@ -98,7 +98,7 @@ func NewSQLArtifactStore(db *sql.DB, dialect string, spillDir string) (*SQLArtif
 // mechanism (node_output_store.go's nodeOutputs, gated on
 // r.artifactStore.(BlobStoreProvider)) works under this store too.
 //
-// Found live implementing that ADR: cmd/serve.go swaps eng.ArtifactStore
+// Found live implementing that ADR: cmd/job_queue.go swaps eng.ArtifactStore
 // to SQLArtifactStore only alongside instance-level remote dispatch
 // (instanceDispatchEnabled) — exactly the deployment shape most likely to
 // run large, memory-heavy pipelines across real worker pods — and

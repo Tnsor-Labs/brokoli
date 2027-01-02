@@ -237,3 +237,18 @@ func formatCyclePath(ids []string, names map[string]string) string {
 	}
 	return strings.Join(parts, " -> ")
 }
+
+// hasTriggerOn reports whether any trigger-mode rule on the summary depends on
+// upstreamID and is satisfied by status. A trigger rule carries a state
+// (defaulting to "succeeded") just as a gate rule does, so it must fire only on
+// a terminal status that satisfies it -- a state: "succeeded" trigger does not
+// fire after the upstream fails. This is the same matchesState check gate mode
+// applies (engine/dependencies.go).
+func hasTriggerOn(sum *models.PipelineDepSummary, upstreamID string, status models.RunStatus) bool {
+	for _, rule := range sum.Triggers() {
+		if rule.PipelineID == upstreamID && matchesState(status, rule.State) {
+			return true
+		}
+	}
+	return false
+}

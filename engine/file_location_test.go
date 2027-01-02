@@ -24,7 +24,7 @@ import (
 )
 
 // ADR-040 end to end: real runs through the engine, a stored sftp
-// connection resolved the way serve.go resolves it, and a real SSH server
+// connection resolved the way cmd/serve_setup.go resolves it, and a real SSH server
 // with the SFTP subsystem on loopback.
 
 const ordersCSV = "id,total\n1,10\n2,25\n3,7\n"

@@ -220,7 +220,7 @@ func executeSourceAPIPageWorkOrder(ctx context.Context, wo *extensions.InstanceW
 
 // ExecuteInstanceJob is the full worker-side handling of a WorkOrder-
 // bearing job for a worker sharing the SAME store as the dispatcher — the
-// case for e.g. a Redis-JobQueue worker in cmd/serve.go's RunMode=="worker"
+// case for e.g. a Redis-JobQueue worker in cmd/worker_loop.go's
 // mode, which reads and writes the same database the dispatching engine
 // does. It executes the work order, then settles the claim directly via
 // CompleteAttempt/FailAttempt and writes the result through ArtifactStore

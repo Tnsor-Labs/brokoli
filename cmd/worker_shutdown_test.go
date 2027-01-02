@@ -50,7 +50,7 @@ func TestDrainWorkerSlotsWaitsForInFlightJobs(t *testing.T) {
 // TestDrainWorkerSlotsTimesOutWithJobsStillRunning covers the bounded-wait
 // half of the contract: a job that won't finish in time must not block
 // shutdown indefinitely — it's abandoned to the execution-attempt lease/
-// recovery system instead (see cmd/serve.go's drainWorkerSlots doc comment).
+// recovery system instead (see cmd/worker_loop.go's drainWorkerSlots doc comment).
 func TestDrainWorkerSlotsTimesOutWithJobsStillRunning(t *testing.T) {
 	capacity := 2
 	slots := make(chan struct{}, capacity)

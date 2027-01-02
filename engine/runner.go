@@ -1,33 +1,25 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
-	"net/http"
 	"os"
 	"runtime"
 	"runtime/debug"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/Tnsor-Labs/brokoli/extensions"
 	"github.com/Tnsor-Labs/brokoli/models"
-	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/datacap"
-	"github.com/Tnsor-Labs/brokoli/pkg/netguard"
-	"github.com/Tnsor-Labs/brokoli/pkg/secrets"
 	"github.com/Tnsor-Labs/brokoli/pkg/tracing"
 	"github.com/Tnsor-Labs/brokoli/store"
 	"go.opentelemetry.io/otel/attribute"
@@ -213,7 +205,7 @@ type Runner struct {
 
 	// checkpointStore persists/restores mid-pagination progress for
 	// source_api nodes using execution().checkpoint_every. See
-	// PaginationCheckpointStore and runSourceAPI in node_handlers.go. Nil
+	// PaginationCheckpointStore and runSourceAPI. Nil
 	// disables checkpointing entirely — a node with checkpoint_every set
 	// against a nil checkpointStore just runs the full paginated fetch
 	// every attempt, exactly like before issue #41 M2 existed.
@@ -247,82 +239,6 @@ type Runner struct {
 	// onStart and onEnd tell the engine that the run began and that Execute
 	// is done with it, whatever its status then is. Nil for a preview.
 	onStart, onEnd func(*models.Pipeline, *models.Run)
-}
-
-type nodeExecutionResult struct {
-	output    *common.DataSet
-	condition *bool
-	// outputRef is the ADR-019 Milestone 1 alternative to output: the
-	// node's result already in the blob store, never materialized. At
-	// most one of output/outputRef is set; every consumer of output in
-	// executeNode's success path has a ref-aware branch.
-	outputRef *artifact.DatasetRef
-	// ports has a result for each output of a task that names its outputs, and
-	// then output, outputRef and outputTable are not set.
-	ports map[string]nodeExecutionResult
-	// outputTable is ADR-023's TableRef: the node's rows are still in their
-	// database and were never read out. At most one of output/outputRef/
-	// outputTable is set.
-	outputTable *TableRef
-	// pushedRowCount is the row count the server reported for a segment that
-	// executed in the database, which is the only count source such a
-	// segment has.
-	pushedRowCount int64
-	// pushedAbsorbed names the nodes whose work a pushed-down segment
-	// already performed, so each can be credited with the segment's count.
-	pushedAbsorbed []string
-	// inputRead is the input of a node that was offered a table reference
-	// and could not use it, once its rows had been read.
-	inputRead *nodeInputs
-	// relations are the tables and views that a dbt step built.
-	relations []models.BuiltRelation
-	// outputSchema is what this node could say about its output columns'
-	// real types (#363). Nil is the normal answer -- most nodes cannot
-	// say, and a consumer that gets nothing infers, as it always did.
-	outputSchema columnSchema
-}
-
-// onlyOutput returns the result of a task where there is room for one.
-func (res nodeExecutionResult) onlyOutput() (*common.DataSet, error) {
-	if res.ports != nil {
-		return nil, fmt.Errorf("the task returned the outputs %s, and only a single result can be used here",
-			strings.Join(slices.Sorted(maps.Keys(res.ports)), ", "))
-	}
-	return res.output, nil
-}
-
-// nodeRowCount is what a completed node reports as its row count.
-//
-// Order matters. A terminal node — every sink — produces no dataset, so
-// deriving the count from the output alone reported 0 rows for the one
-// node an operator most wants a number from: "how many rows did we
-// actually load?", answered by the run summary as zero, for every sink,
-// always. What a sink consumed is what it wrote, so the input is the
-// fallback.
-//
-// inputRef is checked before input because a streamed node has both: the
-// reference it actually read, and the empty placeholder executeNode
-// substitutes so non-source handlers never see a nil input. Checking
-// input first matched that placeholder and reported 0 rows for every
-// streamed sink.
-func nodeRowCount(output *common.DataSet, outputRef *artifact.DatasetRef, input *common.DataSet, inputRef *artifact.DatasetRef) int {
-	switch {
-	case output != nil:
-		// A migrate node's output is a one-row SUMMARY, not the rows it
-		// moved: reporting len(Rows)=1 told the monitor a sync of 5,000 rows
-		// moved one. The summary carries the true count in migrated_rows.
-		if n, ok := migratedRowsFromSummary(output); ok {
-			return n
-		}
-		return len(output.Rows)
-	case outputRef != nil:
-		return int(outputRef.RowCount)
-	case inputRef != nil:
-		return int(inputRef.RowCount)
-	case input != nil:
-		return len(input.Rows)
-	}
-	return 0
 }
 
 // NewRunner creates a runner for the given pipeline.
@@ -599,86 +515,6 @@ func (r *Runner) nodeFailed(node models.Node, attempts int, policy attemptPolicy
 	return fmt.Errorf("node %s (%s) failed: %w", node.Name, node.ID, cause)
 }
 
-// saveNodeProfile makes runtime schema and profile evidence available to
-// lineage consumers. Profiling is intentionally bounded to a sample so a
-// large successful node cannot turn observability into a second full scan,
-// and runs off the node's own execution path — it is best-effort
-// observability, not a correctness dependency of the run, and must not add
-// profiling CPU or a synchronous DB write to every successful node's
-// latency (and, since downstream nodes wait on this call's caller
-// returning, to the pipeline's own wall-clock time).
-func (r *Runner) saveNodeProfile(nodeID string, result nodeExecutionResult) {
-	profiles, ok := r.store.(store.NodeProfileStore)
-	if !ok || r.dryRun {
-		return
-	}
-	if r.profileWG != nil {
-		r.profileWG.Add(1)
-	}
-	go func() {
-		if r.profileWG != nil {
-			defer r.profileWG.Done()
-		}
-		defer func() {
-			if rec := recover(); rec != nil {
-				r.log(nodeID, models.LogLevelError, "PANIC while saving node profile for %s: %v", nodeID, rec)
-			}
-		}()
-
-		profile := profileOf(result)
-		if profile == nil {
-			return
-		}
-		schema := ExtractSchema(profile)
-		profileJSON, profileErr := json.Marshal(profile)
-		schemaJSON, schemaErr := json.Marshal(schema)
-		if profileErr != nil || schemaErr != nil {
-			return
-		}
-		if err := profiles.SaveNodeProfile(r.run.ID, nodeID, string(profileJSON), string(schemaJSON), "[]"); err != nil {
-			r.noteLineageGap(lineageProfile, nodeID, err)
-		}
-	}()
-}
-
-// profileOf is the profile of what a node returned, or nil when it returned no
-// rows that this process has seen.
-func profileOf(result nodeExecutionResult) *DataProfile {
-	switch {
-	case result.ports != nil:
-		all := &DataProfile{}
-		for _, port := range slices.Sorted(maps.Keys(result.ports)) {
-			one := profileOf(result.ports[port])
-			if one == nil {
-				continue
-			}
-			for _, column := range one.Columns {
-				column.Name, column.Output = port+"."+column.Name, port
-				all.Columns = append(all.Columns, column)
-			}
-			all.RowCount += one.RowCount
-			all.ColumnCount += one.ColumnCount
-			all.ProfilingMs += one.ProfilingMs
-		}
-		return all
-	case result.output != nil:
-		sample := *result.output
-		if len(sample.Rows) > 10000 {
-			sample.Rows = sample.Rows[:10000]
-		}
-		profile := ProfileDataSet(&sample)
-		profile.RowCount = len(result.output.Rows)
-		return profile
-	case result.outputRef != nil:
-		profile := &DataProfile{RowCount: int(result.outputRef.RowCount), ColumnCount: len(result.outputRef.Columns)}
-		for _, column := range result.outputRef.Columns {
-			profile.Columns = append(profile.Columns, ColumnProfile{Name: column, Type: "unknown"})
-		}
-		return profile
-	}
-	return nil
-}
-
 // renewAttemptLease keeps the short claim on an attempt until ctx is done
 // (Tnsor-Labs/brokoli#90 M3). The interval is well below the length of the
 // claim, so one renewal that comes late does not cost it, and one that fails
@@ -711,16 +547,6 @@ func (r *Runner) renewAttemptLease(ctx context.Context, attemptStore store.Execu
 func (r *Runner) persistSkippedNode(node models.Node, readyAt time.Time) error {
 	r.log(node.ID, models.LogLevelInfo, "Skipping node %s: all incoming edges are inactive", node.Name)
 	return r.persistSkippedOutcome(node, readyAt, false, nil, "")
-}
-
-// recordDryRun keeps a node's preview result.
-func (r *Runner) recordDryRun(res *DryRunNodeResult) {
-	r.dryRunMu.Lock()
-	defer r.dryRunMu.Unlock()
-	if r.dryRunResults == nil {
-		r.dryRunResults = make(map[string]*DryRunNodeResult)
-	}
-	r.dryRunResults[res.NodeID] = res
 }
 
 func (r *Runner) persistSkippedOutcome(node models.Node, readyAt time.Time, reused bool, conditionResult *bool, artifactRunID string) error {
@@ -783,10 +609,6 @@ func nodeAttemptIdempotencyKey(runID, nodeID string, attempt int) string {
 	return fmt.Sprintf("%s:%s:%d", runID, nodeID, attempt)
 }
 
-func outputExecutionResult(output *common.DataSet, err error) (nodeExecutionResult, error) {
-	return nodeExecutionResult{output: output}, err
-}
-
 // checkNodeTypeGate reports whether the org's plan allows this node type.
 //
 // It applies to every node type regardless of which mechanism executes it: a
@@ -835,64 +657,6 @@ func externalExecutorMustReturnData(n models.Node) bool {
 	return !externalExecutorSinkTypes[n.Type]
 }
 
-// cancelIntentPollInterval is how often the watcher below re-reads the
-// run's durable cancel flag while nodes execute. A var so tests can
-// shrink it; 5s keeps a cancelled run's worst-case convergence in
-// single-digit seconds at the cost of one primary-key read per interval
-// per in-flight run.
-var cancelIntentPollInterval = 5 * time.Second
-
-// startCancelIntentWatcher polls the run's durable cancel_requested flag
-// WHILE nodes execute, cancelling the run context the moment it appears.
-// Returns a stop func for the caller to defer.
-//
-// runNodes looks at the flag before it starts a node, which is not enough
-// while one node runs for a long time: a message that was lost then left a
-// cancelled run going to its end. With this a run converges within
-// cancelIntentPollInterval, whatever happens to the message.
-func (r *Runner) startCancelIntentWatcher() func() {
-	if r.run == nil || r.store == nil {
-		return func() {}
-	}
-	runID := r.run.ID
-	done := make(chan struct{})
-	// Read the interval before spawning: the goroutine can outlive its
-	// Execute call by a scheduling beat, and tests override the package
-	// var between sequential runs — an async read would race that write.
-	interval := cancelIntentPollInterval
-	go func() {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-r.ctx.Done():
-				return
-			case <-ticker.C:
-				if r.cancelRequested(runID) {
-					r.Cancel()
-					return
-				}
-			}
-		}
-	}()
-	return func() { close(done) }
-}
-
-// cancelRequested reads runID's durable cancel flag. A store that can read
-// the flag alone does (store.RunCancelRequestReader); GetRun also loads
-// every node run. A read failure counts as no request: this is the
-// backstop, not the primary cancel path.
-func (r *Runner) cancelRequested(runID string) bool {
-	if cr, ok := r.store.(store.RunCancelRequestReader); ok {
-		requested, err := cr.RunCancelRequested(runID)
-		return err == nil && requested
-	}
-	stored, err := r.store.GetRun(runID)
-	return err == nil && stored.CancelRequested
-}
-
 // reclaimTransientBlobs deletes the run's blob scratch namespace when the
 // run is terminal and the artifact store declares the namespace transient
 // (TransientBlobJanitor). Best-effort: a failure here costs disk, never
@@ -912,31 +676,6 @@ func (r *Runner) reclaimTransientBlobs() {
 		common.SLog().Warn("transient blob reclaim failed",
 			common.RunAttr(r.run.ID), "error", err)
 	}
-}
-
-// finalizeCancelled persists the run as cancelled and emits the cancellation
-// event, hook, and log line. It returns the "pipeline cancelled" error the
-// caller should propagate as Execute's error.
-func (r *Runner) finalizeCancelled() error {
-	r.endStepWaits(extensions.StopCancelled)
-	r.flushLogs()
-	finishTime := time.Now().UTC()
-	r.run.Status = models.RunStatusCancelled
-	r.run.FinishedAt = &finishTime
-	// A cancellation is a terminal outcome with a reason, and it is the
-	// projection's value for this run too (RunEventCancelled sets
-	// run.Error from this payload).
-	r.run.Error = "cancelled"
-	if err := r.storeState(stateEvent(r.run, models.RunEventCancelled)); err != nil {
-		return fmt.Errorf("persist cancelled run: %w", err)
-	}
-	r.emit(models.Event{Type: models.EventRunFailed, RunID: r.run.ID, PipelineID: r.pipe.ID, Status: models.RunStatusCancelled, Error: "cancelled"})
-	// No on_failure: a cancel is someone's decision, not a failure, and a
-	// hook that pages on failure would page for every cancel. It called
-	// on_failure with "cancelled by user" until it was decided otherwise.
-	common.SLog().Info("run finished", common.RunAttr(r.run.ID), common.PipelineAttr(r.pipe.ID),
-		"status", models.RunStatusCancelled)
-	return ErrRunCancelled
 }
 
 func (r *Runner) failRun(err error) error {
@@ -987,37 +726,6 @@ func (r *Runner) failRun(err error) error {
 	return &redactedRunError{msg: msg, err: err}
 }
 
-// redactedRunError is a failed run's error as it leaves the runner: the
-// message its run row records, wrapping the original for errors.Is/As.
-type redactedRunError struct {
-	msg string
-	err error
-}
-
-func (e *redactedRunError) Error() string { return e.msg }
-func (e *redactedRunError) Unwrap() error { return e.err }
-
-func (r *Runner) emit(e models.Event) {
-	e.Timestamp = time.Now().UTC()
-	e.Message = r.redact(e.Message)
-	e.Error = r.redact(e.Error)
-	e.OrgID = r.orgID // tenant isolation
-	// Stamp the pipeline's name at emit time so downstream consumers never
-	// have to resolve an ID back to a name. That resolution is impossible
-	// once a pipeline is deleted — the row is gone, but its historical runs
-	// remain and should still say what they ran (Tnsor-Labs/brokoli#75).
-	// r.pipe is nil for Runners built without a pipeline (DryRun, and tests
-	// that construct a Runner directly), and emit is reached from the
-	// logging path in those cases — so this must stay nil-safe.
-	if e.PipelineName == "" && r.pipe != nil {
-		e.PipelineName = r.pipe.Name
-	}
-	select {
-	case r.eventCh <- e:
-	default:
-	}
-}
-
 // raiseFailureAlert records a durable, readable alert for a failed run.
 // Distinct from sendNotification just below: that pushes outbound to Slack
 // and is lost if nobody is watching, this persists so the failure can be
@@ -1052,208 +760,6 @@ func (r *Runner) raiseFailureAlert(runErr error) {
 		common.SLog().Warn("create failure alert", common.RunAttr(r.run.ID),
 			common.PipelineAttr(r.pipe.ID), "error", err)
 	}
-}
-
-// appendEvent appends an event that no record is stored with: storeWithEvent is
-// for one that is. A failure is logged, and the run goes on.
-func (r *Runner) appendEvent(ev models.RunEvent) {
-	ev.Payload.Error = r.redact(ev.Payload.Error)
-	if err := r.store.AppendEvent(&ev); err != nil {
-		r.metrics.incrEventsAppendFailed()
-		r.log(ev.NodeID, models.LogLevelWarning, "append run event %s: %v", ev.EventType, err)
-		return
-	}
-	r.metrics.incrEventsAppended()
-}
-
-func (r *Runner) log(nodeID string, level models.LogLevel, format string, args ...any) {
-	r.logWithTrace(nodeID, level, "", 0, nil, format, args...)
-}
-
-// flushLogs waits until every log line written so far is stored, so a
-// reader who sees the run's final status also sees all of its lines.
-func (r *Runner) flushLogs() { r.logs.flush() }
-
-func (r *Runner) logWithTrace(nodeID string, level models.LogLevel, spanID string, attempt int, metadata map[string]string, format string, args ...any) {
-	if r.store == nil || r.run == nil {
-		return
-	}
-	msg := r.redact(fmt.Sprintf(format, args...))
-	// A copy: the caller may use its map for more than one line.
-	metadata = maps.Clone(metadata)
-	for k, v := range metadata {
-		metadata[k] = r.redact(v)
-	}
-	// AppendLog is called from ~70 sites across engine/*.go for routine
-	// informational logging (source/transform/sink node bodies, retries,
-	// hooks, etc.). Unlike CreateNodeRun/UpdateNodeRun/SaveNodePreview/
-	// AddToDLQ above — each a single call site guarding a specific
-	// durability-critical transition — making every one of those ~70 sites
-	// check and propagate a log-write failure would mean a transient log
-	// persistence error aborts an otherwise-successful pipeline node, a much
-	// larger behavior change than this fix warrants. Surface the failure
-	// loudly via the process log instead of silently discarding it (the
-	// previous behavior) without changing this function's signature or
-	// making log persistence load-bearing for node success.
-	entry := &models.LogEntry{
-		RunID:     r.run.ID,
-		NodeID:    nodeID,
-		Level:     level,
-		Message:   msg,
-		Timestamp: time.Now().UTC(),
-		TraceID:   r.traceID,
-		SpanID:    spanID,
-		Attempt:   attempt,
-		Metadata:  metadata,
-	}
-	if batcher, ok := r.store.(store.LogBatchAppender); ok {
-		// Stored in the background (logBatcher); flushLogs before the run
-		// records its final status.
-		r.logs.append(batcher, entry)
-	} else if err := r.store.AppendLog(entry); err != nil {
-		common.SLog().Warn("append log entry failed",
-			common.RunAttr(r.run.ID), common.NodeAttr(nodeID), "error", err)
-	}
-	r.emit(models.Event{
-		Type:    models.EventLog,
-		RunID:   r.run.ID,
-		NodeID:  nodeID,
-		Level:   level,
-		Message: msg,
-	})
-}
-
-// topoSort performs Kahn's algorithm for topological ordering.
-// savePhysicalPlan computes and persists the run's physical plan, best
-// effort. Skips silently if the store doesn't implement the optional
-// PhysicalPlanStore capability, if planning fails (the executable
-// validator already rejects unplannable graphs at save time), or if the
-// write fails — none of which should abort a run.
-func (r *Runner) savePhysicalPlan() {
-	pp, ok := r.store.(store.PhysicalPlanStore)
-	if !ok {
-		return
-	}
-	plan, err := PlanPipeline(r.pipe, r.executors...)
-	if err != nil {
-		return
-	}
-	planJSON, err := json.Marshal(plan)
-	if err != nil {
-		return
-	}
-	if err := pp.SaveRunPlan(r.run.ID, string(planJSON)); err != nil {
-		r.log("", models.LogLevelWarning, "could not persist physical plan: %v", err)
-	}
-}
-
-// savePhysicalInstances persists the run's physical instances, best
-// effort. Runs at Execute exit (deferred), by which point node_runs and
-// any expansion_instances are written, so the projection is complete.
-// Skips silently if the store lacks the optional capability or the run
-// row never got created.
-func (r *Runner) savePhysicalInstances() {
-	pi, ok := r.store.(store.PhysicalInstanceStore)
-	if !ok || r.run == nil {
-		return
-	}
-	instances, err := ProjectRunInstances(r.store, r.run.ID)
-	if err != nil || len(instances) == 0 {
-		return
-	}
-	if err := pi.SavePhysicalInstances(r.run.ID, instances); err != nil {
-		r.log("", models.LogLevelWarning, "could not persist physical instances: %v", err)
-	}
-}
-
-func topoSort(nodes []models.Node, edges []models.Edge) ([]models.Node, error) {
-	nodeMap := make(map[string]models.Node)
-	inDegree := make(map[string]int)
-	adj := make(map[string][]string)
-
-	for _, n := range nodes {
-		nodeMap[n.ID] = n
-		inDegree[n.ID] = 0
-	}
-
-	for _, e := range edges {
-		adj[e.From] = append(adj[e.From], e.To)
-		inDegree[e.To]++
-	}
-
-	var queue []string
-	for _, n := range nodes {
-		if inDegree[n.ID] == 0 {
-			queue = append(queue, n.ID)
-		}
-	}
-
-	var sorted []models.Node
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-		sorted = append(sorted, nodeMap[id])
-
-		for _, next := range adj[id] {
-			inDegree[next]--
-			if inDegree[next] == 0 {
-				queue = append(queue, next)
-			}
-		}
-	}
-
-	if len(sorted) != len(nodes) {
-		return nil, fmt.Errorf("cycle detected in pipeline graph")
-	}
-
-	return sorted, nil
-}
-
-// ── Lifecycle Hooks ─────────────────────────────────────────
-
-func (r *Runner) fireHook(hookName string, extra map[string]string) {
-	if r.pipe.Hooks == nil {
-		return
-	}
-	hook, ok := r.pipe.Hooks[hookName]
-	if !ok || !hook.Enabled || hook.URL == "" {
-		return
-	}
-
-	payload := map[string]any{
-		"event":       hookName,
-		"pipeline_id": r.pipe.ID,
-		"pipeline":    r.pipe.Name,
-		"run_id":      r.run.ID,
-		"timestamp":   time.Now().UTC().Format(time.RFC3339),
-	}
-	for k, v := range extra {
-		payload[k] = v
-	}
-
-	data, _ := json.Marshal(payload)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, "POST", hook.URL, strings.NewReader(string(data)))
-	if err != nil {
-		r.log("", models.LogLevelWarning, "Hook %s: failed to create request: %v", hookName, err)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	// hook.URL is arbitrary pipeline-editor-supplied config
-	// (models.Pipeline.Hooks), so it must use the operator-configured
-	// outbound policy. There was no SSRF protection here previously.
-	client := netguard.Outbound().Client(10 * time.Second)
-	resp, err := client.Do(req)
-	if err != nil {
-		r.log("", models.LogLevelWarning, "Hook %s: request failed: %v", hookName, err)
-		return
-	}
-	resp.Body.Close()
-	r.log("", models.LogLevelInfo, "Hook %s fired: HTTP %d", hookName, resp.StatusCode)
 }
 
 // defaultMaxParallelNodes decides how many of a run's nodes may execute
@@ -1315,53 +821,6 @@ const (
 	// unbounded number of database connections at once.
 	maxMaxParallelNodes = 64
 )
-
-// workspaceID is the workspace this run's pipeline belongs to, "" for a
-// runner built without a pipeline. Connections resolve only within it.
-// credScope is the secrets scope a node's references resolve in: its
-// pipeline's workspace, this run, and the node (ADR-041 section 5).
-func (r *Runner) credScope(nodeID string) secrets.Scope {
-	scope := secrets.Scope{WorkspaceID: r.workspaceID(), NodeID: nodeID}
-	if r.run != nil {
-		scope.RunID = r.secretsKey()
-	}
-	return scope
-}
-
-// secretsKey is what the secrets this runner resolves are filed under.
-func (r *Runner) secretsKey() string { return cmp.Or(r.secretsID, r.run.ID) }
-
-// resolveVariablesWith sets what the ${...} references of this run resolve
-// to: params over the pipeline's, for a run that started at startedAt.
-func (r *Runner) resolveVariablesWith(params map[string]string, startedAt time.Time) {
-	r.varCtx = runVariableContext(r.pipe, r.run, params, r.varStore, startedAt)
-	r.varCtx.onSecret = func(value string) { addRunSecret(r.secretsKey(), value) }
-}
-
-// holdSecrets starts masking what this runner resolves, until long after the
-// function it returns has made this process forget it: a cancelled run is
-// reported before its nodes have ended, and what one of them still says is
-// logged.
-func (r *Runner) holdSecrets() (forget func()) {
-	key := r.secretsKey()
-	r.redactions = redactionsOf(key)
-	return func() { dropRunSecretState(key) }
-}
-
-// redact masks this run's resolved credentials in msg (run_redaction.go).
-func (r *Runner) redact(msg string) string {
-	if r.redactions != nil {
-		return r.redactions.mask(msg)
-	}
-	if r.run == nil {
-		return msg
-	}
-	return redactRun(r.secretsKey(), msg)
-}
-
-// masked is err without the secrets of the run in its text, for what keeps or
-// sends errors: the store, the server's own log and the traces.
-func (r *Runner) masked(err error) error { return errors.New(r.redact(err.Error())) }
 
 func (r *Runner) workspaceID() string {
 	if r.pipe == nil {

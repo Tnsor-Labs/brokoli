@@ -80,7 +80,7 @@ type PostgresLeaderElector struct {
 	renewInterval time.Duration
 
 	// OnAcquire/OnRelease/OnLoss are optional observability hooks invoked
-	// synchronously from the election loop. cmd/serve.go does not wire
+	// synchronously from the election loop. cmd/scheduler.go does not wire
 	// these today — every acquire/release/loss is already unconditionally
 	// logged via common.SLog() inside attempt()/release() below, which is
 	// sufficient for this PR's structured-log-lines requirement — but they

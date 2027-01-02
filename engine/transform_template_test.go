@@ -75,7 +75,7 @@ func TestTransformRule_UITemplateShapes(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Mimic the exact unmarshal path node_handlers.go:runTransform
+			// Mimic the exact unmarshal path runTransform
 			// uses: parse the raw JSON into []TransformRule.
 			var rules []TransformRule
 			if err := json.Unmarshal([]byte("["+tc.ruleJSON+"]"), &rules); err != nil {

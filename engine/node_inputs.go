@@ -284,3 +284,12 @@ func usesInput(t models.NodeType) bool {
 		return !isSource(t)
 	}
 }
+
+func (r *Runner) nodeByID(id string) *models.Node {
+	for i := range r.pipe.Nodes {
+		if r.pipe.Nodes[i].ID == id {
+			return &r.pipe.Nodes[i]
+		}
+	}
+	return nil
+}
