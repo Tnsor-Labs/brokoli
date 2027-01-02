@@ -20,6 +20,7 @@ import (
 	"github.com/Tnsor-Labs/brokoli/pkg/artifact"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/taskbundlev2"
+	"github.com/Tnsor-Labs/brokoli/pkg/taskinterface"
 	"github.com/Tnsor-Labs/brokoli/store"
 )
 
@@ -344,5 +345,17 @@ func TestMappedTaskStoresTheFilesOfEveryItem(t *testing.T) {
 				t.Fatalf("files = %s (columns %v), want %s", s, ds.Columns, c.want)
 			}
 		})
+	}
+}
+
+// Only an input is refused: a task that runs once per item gives several values
+// through the same port.
+func TestOneValueIsAskedOfAnInputOnly(t *testing.T) {
+	one := taskinterface.PortValue{Kind: taskinterface.ValueScalar}
+	if newRowContract(one, 2, taskinterface.DirectionInput, "input", ErrTaskInputContractViolation) == nil {
+		t.Error("an input for one value is not checked")
+	}
+	if newRowContract(one, 2, taskinterface.DirectionOutput, "result", ErrTaskInputContractViolation) != nil {
+		t.Error("an output for one value refuses one for each item")
 	}
 }
