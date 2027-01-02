@@ -28,8 +28,12 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	if len(keyColumns) == 0 {
 		return nil, fmt.Errorf("migrate: CDC needs key_columns to apply changes by key")
 	}
-	ws, ok := r.store.(nodeWatermarkStore)
-	if !ok || r.run == nil {
+	destDialect := getStr(node.Config, "dialect")
+	if destDialect == "" {
+		destDialect = dialectForURI(destURI)
+	}
+	mark := r.copyMark(ctx, node, destURI, destDialect)
+	if mark == nil {
 		return nil, fmt.Errorf("migrate: CDC needs a run with a watermark store to keep its log position")
 	}
 	pipelineID := r.run.PipelineID
@@ -37,12 +41,7 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	if sourceTable == "" {
 		return nil, fmt.Errorf("migrate: CDC needs source_table to know what to capture")
 	}
-	destDialect := getStr(node.Config, "dialect")
-	if destDialect == "" {
-		destDialect = dialectForURI(destURI)
-	}
-
-	last, has, err := ws.GetNodeWatermark(pipelineID, node.ID)
+	last, anew, err := mark.read()
 	if err != nil {
 		return nil, fmt.Errorf("migrate: read CDC position: %w", err)
 	}
@@ -50,14 +49,16 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	if err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	if has {
+	if anew == "" {
 		// The stored position means nothing without the slot that kept the
 		// log from it, so the table is copied again.
-		if has, err = source.slotExists(ctx); err != nil {
+		kept, err := source.slotPosition(ctx)
+		if err != nil {
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
-		if !has {
+		if kept == "" {
 			r.log(node.ID, models.LogLevelWarning, "cdc: the source no longer has replication slot %q, so the changes since the last run are lost; copying the table again. Rows deleted at the source since then stay in %s", source.slotName, destTable)
+			anew = "the source no longer has its replication slot"
 		}
 	}
 
@@ -65,24 +66,19 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	// no change during the snapshot is missed, snapshot the table in full, then
 	// record the position. Draining from it next run replays the snapshot's
 	// window too, which the idempotent upsert absorbs.
-	if !has {
-		startPos, created, err := source.EnsureSetup(ctx, []string{sourceTable})
+	if anew != "" {
+		startPos, err := source.EnsureSetup(ctx, []string{sourceTable})
 		if err != nil {
 			return nil, humanizeOr(err, dbErrorHints{Role: "source", Table: sourceTable},
 				"migrate: set up change capture (needs wal_level=logical and a role with REPLICATION)")
 		}
-		if !created || startPos == "" {
-			if startPos, err = source.CurrentPosition(ctx); err != nil {
-				return nil, fmt.Errorf("migrate: read current log position: %w", err)
-			}
-		}
-		r.log(node.ID, models.LogLevelInfo, "cdc: first run, taking a full snapshot and starting capture at %s", startPos)
+		r.log(node.ID, models.LogLevelInfo, "cdc: %s, so the table is copied in full and its changes are captured from %s", anew, startPos)
 
 		res, err := r.runMigrateSingle(ctx, cdcSnapshotNode(node), attempt)
 		if err != nil {
 			return nil, err
 		}
-		if serr := ws.SetNodeWatermark(pipelineID, node.ID, startPos); serr != nil {
+		if serr := mark.advance(startPos); serr != nil {
 			return nil, fmt.Errorf("migrate: record CDC start position: %w", serr)
 		}
 		return res, nil
@@ -95,9 +91,11 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	)
 	newPos, err := source.Drain(ctx, last, cdcMaxBatch(node), func(events []ChangeEvent) error {
 		if dest == nil {
-			if dest, applyErr = (changeApplier{
-				uri: destURI, dialect: destDialect, table: destTable, keyColumns: keyColumns, softDelete: softDelete,
-			}).begin(ctx); applyErr != nil {
+			a := changeApplier{uri: destURI, dialect: destDialect, table: destTable, keyColumns: keyColumns, softDelete: softDelete}
+			if a.columns, applyErr = r.fitTableToChanges(ctx, node, sourceURI, a); applyErr != nil {
+				return applyErr
+			}
+			if dest, applyErr = a.begin(ctx); applyErr != nil {
 				return applyErr
 			}
 		}
@@ -119,7 +117,7 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 		}
 	}
 	if newPos != last {
-		if serr := ws.SetNodeWatermark(pipelineID, node.ID, newPos); serr != nil {
+		if serr := mark.advance(newPos); serr != nil {
 			return nil, fmt.Errorf("migrate: advance CDC position: %w", serr)
 		}
 	}
@@ -132,6 +130,33 @@ func (r *Runner) runCDCMigrate(ctx context.Context, node models.Node, sourceURI,
 	}
 	r.log(node.ID, models.LogLevelInfo, "cdc: applied %d change(s) to %s (%d row(s) written, %d removed); position %s", dest.changes, destTable, dest.upserts, dest.deletes, newPos)
 	return migrateSummary(dest.changes, destTable, 1), nil
+}
+
+// fitTableToChanges gives the destination the columns that the source has
+// gained, as the drift policy says, and returns what it has then. It runs
+// before the first change is written, when the end of the drain is known. So a
+// column in a change that is still not there is one the source has dropped, or
+// one that the node does not copy.
+//
+// Nil means that the change is written as it is: the node does not manage its
+// table, or one of the two cannot be read.
+func (r *Runner) fitTableToChanges(ctx context.Context, node models.Node, sourceURI string, a changeApplier) (map[string]bool, error) {
+	if !boolConfig(node.Config["create_table"]) {
+		return nil, nil
+	}
+	types, columns, ok := sourceColumnTypes(ctx, sourceURI, getStr(node.Config, "source_query"))
+	if !ok {
+		return nil, nil
+	}
+	d := getDialect(a.dialect)
+	if _, err := r.reconcileDestSchema(ctx, node, a.uri, d, a.table, columns, types, nil, ModeUpsert, a.keyColumns); err != nil {
+		return nil, err
+	}
+	_, has, ok := destTableColumns(ctx, a.uri, d, a.table)
+	if !ok {
+		return nil, nil
+	}
+	return lowerColumnSet(has), nil
 }
 
 // cdcSnapshotNode is the node used for a CDC first-run snapshot: the same node

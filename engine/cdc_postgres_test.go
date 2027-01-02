@@ -43,12 +43,12 @@ func TestPostgresCDCEndToEnd(t *testing.T) {
 	})
 
 	// Set up capture BEFORE the changes, so the slot holds every one of them.
-	startPos, created, err := src.EnsureSetup(ctx, []string{"cdc_src"})
+	startPos, err := src.EnsureSetup(ctx, []string{"cdc_src"})
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
-	if !created || startPos == "" {
-		t.Fatalf("expected a fresh slot with a start position, got created=%v pos=%q", created, startPos)
+	if startPos == "" {
+		t.Fatal("a fresh slot without a start position")
 	}
 
 	keys := []string{"id"}

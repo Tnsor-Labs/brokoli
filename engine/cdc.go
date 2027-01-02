@@ -61,10 +61,10 @@ type ChangeEvent struct {
 // the new position to persist only after the caller has applied the changes.
 type CDCSource interface {
 	// EnsureSetup prepares the backend to capture the given tables (a Postgres
-	// publication + replication slot, say) and returns the log position at
-	// which a consistent initial snapshot sits. created reports whether this
-	// call made the capture objects (so the caller knows to take the snapshot).
-	EnsureSetup(ctx context.Context, tables []string) (startPos string, created bool, err error)
+	// publication + replication slot, say) and returns where to read on from
+	// after a snapshot that is taken now: no later than now, and as early as
+	// the log was kept from, so that it also holds what was deleted since.
+	EnsureSetup(ctx context.Context, tables []string) (startPos string, err error)
 	// Drain reads changes from fromPos up to the log's current end, in commit
 	// order, and hands them to apply in parts of max events. It returns the
 	// position to store once what apply did is durable. It stops at the end
@@ -73,9 +73,6 @@ type CDCSource interface {
 	// caller must undo every part. fromPos must already be applied and
 	// stored: the source is told it may forget the log before it.
 	Drain(ctx context.Context, fromPos string, max int, apply func([]ChangeEvent) error) (newPos string, err error)
-	// CurrentPosition returns the log's current end, the start position for a
-	// snapshot taken against capture objects that already exist.
-	CurrentPosition(ctx context.Context) (string, error)
 	// Drop removes the capture objects. They must survive between runs, so
 	// this is only for a capture that will not run again. It is not an error
 	// when they are already gone.
@@ -91,6 +88,9 @@ type changeApplier struct {
 	// softDelete stamps a removed row's tombstone column instead of deleting
 	// the row, and clears the stamp when the row comes back.
 	softDelete bool
+	// columns are the lower-case names of what the table has, and the rest of
+	// a row is left out. Nil writes every column.
+	columns map[string]bool
 }
 
 // cdcUpsertBatch is how many rows one upsert statement carries.
@@ -274,6 +274,9 @@ func (a changeApplier) collapse(events []ChangeEvent) (left finalState, err erro
 			}
 		}
 		row := maps.Clone(ev.After)
+		if a.columns != nil {
+			maps.DeleteFunc(row, func(c string, _ any) bool { return !a.columns[strings.ToLower(c)] })
+		}
 		if a.softDelete {
 			row[deletedAtColumn] = nil
 		}
