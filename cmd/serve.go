@@ -345,17 +345,6 @@ var serveCmd = &cobra.Command{
 			}
 		}
 
-		// Only start scheduler if mode is "all" or "scheduler"
-		var sched *engine.Scheduler
-		if RunMode == "all" || RunMode == "scheduler" {
-			started, stopScheduler, err := startScheduler(eng, s)
-			if err != nil {
-				return err
-			}
-			defer stopScheduler()
-			sched = started
-		}
-
 		var uiFS fs.FS
 		if UIOverride != nil {
 			uiFS = UIOverride
@@ -451,19 +440,6 @@ var serveCmd = &cobra.Command{
 			log.Printf("Encryption: per-scope tenant binding installed (%s)", RunMode)
 		}
 
-		// Agent triggers (ADR-047): run events delivered to agents. The
-		// dispatcher works only while the scheduler leads, so it starts
-		// where a scheduler does; it needs the users and the key, which
-		// exist only from here.
-		if sched != nil {
-			stopTriggers, err := api.StartAgentTriggers(s, userStore, cryptoCfg, sched, os.Getenv("BROKOLI_PUBLIC_URL"))
-			if err != nil {
-				log.Printf("agent triggers unavailable: %v", err)
-			} else {
-				defer stopTriggers()
-			}
-		}
-
 		// Wire variable store and connection resolver into engine
 		eng.VarStore = engine.NewVarStoreAdapter(s, cryptoCfg)
 		secretsChain := secrets.NewDefaultChain(cryptoCfg)
@@ -518,6 +494,27 @@ var serveCmd = &cobra.Command{
 
 		wireDataCapIssuer(eng)
 		wireGenerators(eng, s, Extensions, RunMode)
+
+		// The scheduler, in the modes that have one. It is started at the
+		// very end, by serveWithScheduler.
+		var sched *engine.Scheduler
+		if RunMode == "all" || RunMode == "scheduler" {
+			created, stopScheduler := newScheduler(eng, s)
+			defer stopScheduler()
+			sched = created
+		}
+
+		// Agent triggers (ADR-047): run events delivered to agents. The
+		// dispatcher works only while the scheduler leads, so it starts
+		// where a scheduler does.
+		if sched != nil {
+			stopTriggers, err := api.StartAgentTriggers(s, userStore, cryptoCfg, sched, os.Getenv("BROKOLI_PUBLIC_URL"))
+			if err != nil {
+				log.Printf("agent triggers unavailable: %v", err)
+			} else {
+				defer stopTriggers()
+			}
+		}
 
 		// Worker-only mode: pull jobs from the queue and execute them
 		if RunMode == "worker" {
@@ -852,13 +849,13 @@ var serveCmd = &cobra.Command{
 			log.Printf("Scheduler mode: starting HTTP server (health/metrics/leader) on port %d", port)
 			srv := api.NewMinimalServer(port, s, eng, sched)
 			srv.Host = host
-			return srv.Start()
+			return serveWithScheduler(sched, srv.Start)
 		}
 
 		// API or all mode: start HTTP server
 		srv := api.NewServer(port, s, eng, uiFS, auth, userStore, sched, Extensions, cryptoCfg)
 		srv.Host = host
-		return srv.Start()
+		return serveWithScheduler(sched, srv.Start)
 	},
 }
 
@@ -1349,6 +1346,37 @@ func drainWorkerSlots(slots chan struct{}, capacity int, timeout time.Duration) 
 	}
 }
 
+// newScheduler creates the scheduler without starting it. stop gives up the
+// leadership as well, and works for a scheduler that was never started.
+func newScheduler(eng *engine.Engine, s store.Store) (sched *engine.Scheduler, stop func()) {
+	leader, cleanupLeader := newLeaderElector(s)
+	sched = engine.NewScheduler(eng, s, leader)
+	return sched, func() {
+		sched.Stop()
+		cleanupLeader()
+	}
+}
+
+// serveWithScheduler starts the scheduler, if this mode has one, and then the
+// HTTP server.
+//
+// The scheduler comes last on purpose: it starts the runs that were missed
+// while the server was down at once, and a run needs all of the engine. When it
+// was started earlier, those runs read their connections before there was a key
+// to decrypt them with. Building the server belongs to what comes before it,
+// because a distribution adds to the engine there.
+//
+// A scheduler that cannot start is an error and not a warning: a server that
+// carries on without one runs nothing on a schedule.
+func serveWithScheduler(sched *engine.Scheduler, serve func() error) error {
+	if sched != nil {
+		if err := sched.Start(); err != nil {
+			return fmt.Errorf("scheduler failed to start: %w", err)
+		}
+	}
+	return serve()
+}
+
 // newLeaderElector builds the LeaderElector this instance's Scheduler
 // should use (Tnsor-Labs/brokoli#10): a real Postgres-backed election for
 // PostgresStore, or the always-leader NoopLeaderElector for anything else
@@ -1357,25 +1385,6 @@ func drainWorkerSlots(slots chan struct{}, capacity int, timeout time.Duration) 
 // the caller; it stops the background election loop and, for the Postgres
 // case, releases held leadership so a replacement doesn't have to wait out
 // the full lease duration on a clean shutdown.
-// startScheduler starts the scheduler, or fails. A scheduler that could
-// not start used to be a warning: the process went on serving with no
-// scheduler at all, so nothing ran on a schedule and only that log line
-// said so. Failing makes the process exit, and an orchestrator restarts
-// it. stop stops the scheduler and then releases leadership.
-func startScheduler(eng *engine.Engine, s store.Store) (sched *engine.Scheduler, stop func(), err error) {
-	leader, cleanupLeader := newLeaderElector(s)
-	sched = engine.NewScheduler(eng, s, leader)
-	if err := sched.Start(); err != nil {
-		sched.Stop()
-		cleanupLeader()
-		return nil, nil, fmt.Errorf("scheduler failed to start: %w", err)
-	}
-	return sched, func() {
-		sched.Stop()
-		cleanupLeader()
-	}, nil
-}
-
 func newLeaderElector(s store.Store) (leader store.LeaderElector, cleanup func()) {
 	pg, ok := s.(*store.PostgresStore)
 	if !ok {

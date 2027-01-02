@@ -876,6 +876,22 @@ jobs:
             exit 1
           fi
 
+  # How files are renamed and shared differs on Windows, for which binaries
+  # are released. Only the packages whose code depends on it run here.
+  test-windows:
+    name: Test (Windows files)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+      - run: go test -count=1 ./pkg/artifact/
+      - run: go test -count=20 -run TestManyWritersOfOneContent ./pkg/artifact/
+
   build:
     name: Build
     runs-on: ubuntu-latest
@@ -962,6 +978,7 @@ jobs:
       - test-secret-store-aws
       - test-secret-store-infisical
       - test-bash-memory-cgroup
+      - test-windows
       - build
     steps:
       - name: Fail if any CI job failed or was cancelled
