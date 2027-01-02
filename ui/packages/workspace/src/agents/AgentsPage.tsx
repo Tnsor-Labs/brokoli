@@ -75,7 +75,7 @@ export function AgentsPage() {
         </div>
       ) : (
         <div className="bk-table-wrap">
-          <table className="bk-table ag-table">
+          <table className="bk-table is-stacking ag-table">
             <thead>
               <tr>
                 <th scope="col">Agent</th>
@@ -107,8 +107,8 @@ export function AgentsPage() {
                     </div>
                   </td>
                   <td>{a.disabled ? <Badge tone="neutral">Disabled</Badge> : roleLabel(a.role)}</td>
-                  <td>{a.owner_name ?? a.owner_id}</td>
-                  <td>{a.last_used_at ? formatRelative(a.last_used_at) : 'never'}</td>
+                  <td data-label="Owner">{a.owner_name ?? a.owner_id}</td>
+                  <td data-label="Last used">{a.last_used_at ? formatRelative(a.last_used_at) : 'never'}</td>
                 </tr>
               ))}
             </tbody>

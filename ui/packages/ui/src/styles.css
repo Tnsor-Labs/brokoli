@@ -1281,6 +1281,60 @@ body:has(.bk-drawer) .bk-toasts {
 .bk-table th.is-num {
   font-family: inherit;
 }
+/* On a phone each row is a card: its first cell on a line of its own, the
+   others after each other and its actions at the right. A cell that says
+   little without its heading gets the heading as data-label; is-wide-only
+   leaves a cell out. */
+@media (max-width: 680px) {
+  .bk-table.is-stacking {
+    display: block;
+    min-width: 0;
+  }
+  .bk-table.is-stacking thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .bk-table.is-stacking tbody {
+    display: block;
+  }
+  .bk-table.is-stacking tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 14px;
+  }
+  .bk-table.is-stacking tbody tr + tr {
+    border-top: 1px solid var(--bk-color-border);
+  }
+  .bk-table.is-stacking td {
+    height: auto;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  .bk-table.is-stacking td:first-child {
+    flex: 1 0 100%;
+  }
+  .bk-table.is-stacking td:is(:empty, .is-wide-only) {
+    display: none;
+  }
+  .bk-table.is-stacking .is-actions {
+    margin-left: auto;
+  }
+  .bk-table.is-stacking td[data-label]::before {
+    content: attr(data-label) ' ';
+    color: var(--bk-color-text-muted);
+    font-family: var(--bk-font-sans);
+    font-size: var(--bk-text-xs);
+  }
+}
 
 /* ---------- Text ---------- */
 .bk-muted {

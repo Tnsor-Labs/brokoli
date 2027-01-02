@@ -280,7 +280,7 @@ export function VariablesPage() {
           ) : (
             <>
               <div className="bk-table-wrap">
-                <table className="bk-table ws-table">
+                <table className="bk-table is-stacking ws-table">
                   <thead>
                     <tr>
                       <th scope="col">Variable</th>
@@ -314,8 +314,8 @@ export function VariablesPage() {
                           <td className="bk-mono ws-value">
                             {v.type === 'secret' ? <span className="ws-muted">Encrypted, not shown</span> : v.value ? v.value : <span className="ws-muted">Empty</span>}
                           </td>
-                          <td>{formatRelative(v.updated_at)}</td>
-                          <td>
+                          <td data-label="Updated">{formatRelative(v.updated_at)}</td>
+                          <td className="is-actions">
                             <div className="ws-actions" onClick={(e) => e.stopPropagation()}>
                               <CopyButton text={reference(v.key)} label={`Copy the reference to ${v.key}`} />
                               {canEdit && (

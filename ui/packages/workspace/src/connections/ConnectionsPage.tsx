@@ -220,7 +220,7 @@ export function ConnectionsPage() {
           ) : (
             <>
               <div className="bk-table-wrap">
-                <table className="bk-table ws-table">
+                <table className="bk-table is-stacking ws-table">
                   <thead>
                     <tr>
                       <th scope="col">Connection</th>
@@ -267,15 +267,15 @@ export function ConnectionsPage() {
                             )}
                             {c.schema && <small>{c.schema}</small>}
                           </td>
-                          <td>
+                          <td data-label="Limit" className={c.max_concurrent ? undefined : 'is-wide-only'}>
                             {c.max_concurrent ? (
                               `${c.max_concurrent} at once`
                             ) : (
                               <span className="ws-muted">None</span>
                             )}
                           </td>
-                          <td>{formatRelative(c.updated_at)}</td>
-                          <td>
+                          <td data-label="Updated">{formatRelative(c.updated_at)}</td>
+                          <td className="is-actions">
                             <div className="ws-actions" onClick={(e) => e.stopPropagation()}>
                               {session.can('connections.test') && (
                                 <Button

@@ -153,7 +153,7 @@ export function DriversPage() {
           </div>
         ) : (
           <div className="bk-table-wrap">
-            <table className="bk-table ws-table">
+            <table className="bk-table is-stacking ws-table">
               <thead>
                 <tr>
                   <th scope="col">Driver</th>
@@ -189,7 +189,7 @@ export function DriversPage() {
                     <td>
                       <DriverState driver={d} managed={managed} />
                     </td>
-                    <td>
+                    <td className="is-actions">
                       <div className="ws-actions">
                         {d.installed && canManage ? (
                           <IconButton

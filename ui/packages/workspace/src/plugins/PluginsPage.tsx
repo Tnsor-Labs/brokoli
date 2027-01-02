@@ -102,7 +102,7 @@ export function PluginsPage() {
           </div>
         ) : (
           <div className="bk-table-wrap">
-            <table className="bk-table ws-table">
+            <table className="bk-table is-stacking ws-table">
               <thead>
                 <tr>
                   <th scope="col">Package</th>
@@ -140,7 +140,7 @@ export function PluginsPage() {
                       </div>
                     </td>
                     <td>{p.packaged ? <Badge title={p.archive_sha256 ? `sha256 ${p.archive_sha256}` : undefined}>Package</Badge> : <Badge tone="queued">Directory</Badge>}</td>
-                    <td>
+                    <td className="is-actions">
                       {canManage && (
                         <div className="ws-actions">
                           {p.previous_version && (
@@ -178,7 +178,7 @@ export function PluginsPage() {
             <p className="ws-muted">The catalog is reachable but lists no packages.</p>
           ) : (
             <div className="bk-table-wrap">
-              <table className="bk-table ws-table">
+              <table className="bk-table is-stacking ws-table">
                 <thead>
                   <tr>
                     <th scope="col">Package</th>
@@ -205,7 +205,7 @@ export function PluginsPage() {
                           </div>
                         </td>
                         <td className="bk-mono">{entry.version}</td>
-                        <td>
+                        <td className="is-actions">
                           <div className="ws-actions">
                             {have && <Badge tone={have.version === entry.version ? 'success' : 'warning'}>{have.version === entry.version ? 'Installed' : `Installed ${have.version}`}</Badge>}
                             {canManage && have?.version !== entry.version && (

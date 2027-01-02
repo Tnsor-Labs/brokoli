@@ -414,3 +414,10 @@
 .ws-rows > .bk-button {
   align-self: flex-start;
 }
+/* A card has room for the whole description. */
+@media (max-width: 680px) {
+  .ws-table .ws-name small {
+    max-width: none;
+    white-space: normal;
+  }
+}
