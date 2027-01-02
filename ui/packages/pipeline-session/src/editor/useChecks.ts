@@ -7,6 +7,9 @@ import type { Doc } from './useDocument'
 /** `todo` is a step that nobody has set up yet: it lacks settings, and that is no mistake. */
 export type Issue = { level: 'error' | 'warning' | 'todo'; errors: string[]; warnings: string[] }
 
+/** How far the server's check of the steps as they are now has come. */
+export type CheckState = 'checking' | 'done' | 'failed'
+
 /** The server's "'path' is required for sink_file", for a person who sees a form with a field Path. */
 export const inWords = (message: string) =>
   message.replace(/^'(\w+(?:' or '\w+)*)' is required for \w+$/, (_, keys: string) => {
@@ -24,8 +27,13 @@ const PAUSE = 600
  * What is wrong with each step, found while the pipeline is edited: what the
  * editor sees by itself at once, and what the server says shortly after.
  */
-export function useChecks(doc: Doc | null, disabledTypes: ReadonlySet<string>): Map<string, Issue> {
+export function useChecks(
+  doc: Doc | null,
+  disabledTypes: ReadonlySet<string>,
+): { issues: Map<string, Issue>; state: CheckState; again: () => void } {
   const [server, setServer] = useState<Map<string, NodeIssue>>(new Map())
+  const [state, setState] = useState<CheckState>('checking')
+  const [asked, setAsked] = useState(0)
   const nodes = doc?.nodes
   const ask = useCallback(
     async (signal: AbortSignal) => {
@@ -35,9 +43,12 @@ export function useChecks(doc: Doc | null, disabledTypes: ReadonlySet<string>): 
           { ...doc.pipeline, nodes: doc.nodes, edges: doc.edges },
           signal,
         )
-        if (!signal.aborted) setServer(new Map(list.map((i) => [i.node_id, i])))
+        if (signal.aborted) return
+        setServer(new Map(list.map((i) => [i.node_id, i])))
+        setState('done')
       } catch {
-        // The server checks again when the pipeline is saved and run, and says so there.
+        // No answer is not the answer that all is well.
+        if (!signal.aborted) setState('failed')
       }
     },
     // Only the steps are checked: a move of the schedule or a connection asks nothing.
@@ -45,14 +56,17 @@ export function useChecks(doc: Doc | null, disabledTypes: ReadonlySet<string>): 
   )
   useEffect(() => {
     const controller = new AbortController()
+    setState('checking')
     const timer = setTimeout(() => void ask(controller.signal), PAUSE)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [ask])
+  }, [ask, asked])
 
-  return useMemo(() => {
+  const again = useCallback(() => setAsked((n) => n + 1), [])
+
+  const issues = useMemo(() => {
     const found = new Map<string, Issue>()
     for (const node of doc?.nodes ?? []) {
       const said = server.get(node.id)
@@ -68,4 +82,5 @@ export function useChecks(doc: Doc | null, disabledTypes: ReadonlySet<string>): 
     }
     return found
   }, [doc, server, disabledTypes])
+  return { issues, state, again }
 }

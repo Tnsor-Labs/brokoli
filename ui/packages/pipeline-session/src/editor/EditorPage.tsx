@@ -99,7 +99,7 @@ function Editor({ pipelineId, gitSave, runs }: { pipelineId: string; gitSave?: G
     : { readonlyReason: '', viaGit: false }
   const readonly = Boolean(readonlyReason)
 
-  const issues = useChecks(doc, disabledTypes)
+  const { issues, state: checkState, again: checkAgain } = useChecks(doc, disabledTypes)
   const types = new Map(doc?.nodes.map((n) => [n.id, n.type]))
   // The run on the canvas is in the address, so it is still there after a reload.
   const [address, setAddress] = useSearchParams()
@@ -352,6 +352,8 @@ function Editor({ pipelineId, gitSave, runs }: { pipelineId: string; gitSave?: G
         nodes={doc.nodes}
         connections={doc.edges.length}
         issues={issues}
+        checkState={checkState}
+        onCheckAgain={checkAgain}
         readonly={readonly}
         onSelect={(id) => {
           setShowVersions(false)

@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CircleCheck, CircleDashed, CircleX, Keyboard, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  Keyboard,
+  RotateCcw,
+  X,
+} from 'lucide-react'
 import type { PipelineNode } from '@brokoli/api'
 import { IconButton, Kbd, cx } from '@brokoli/ui'
-import type { Issue } from '../editor/useChecks'
+import type { CheckState, Issue } from '../editor/useChecks'
 
 type Level = Issue['level']
 const ICON = { error: CircleX, todo: CircleDashed, warning: AlertTriangle }
@@ -27,12 +35,16 @@ export function StatusBar({
   nodes,
   connections,
   issues,
+  checkState,
+  onCheckAgain,
   readonly,
   onSelect,
 }: {
   nodes: PipelineNode[]
   connections: number
   issues: ReadonlyMap<string, Issue>
+  checkState: CheckState
+  onCheckAgain: () => void
   readonly: boolean
   onSelect: (id: string) => void
 }) {
@@ -53,12 +65,19 @@ export function StatusBar({
   const found = nodes.flatMap((node) => {
     const issue = issues.get(node.id)
     const line = (level: Level) => (message: string) => ({ node, level, message })
-    return issue ? [...issue.errors.map(line(issue.level === 'todo' ? 'todo' : 'error')), ...issue.warnings.map(line('warning'))] : []
+    return issue
+      ? [
+          ...issue.errors.map(line(issue.level === 'todo' ? 'todo' : 'error')),
+          ...issue.warnings.map(line('warning')),
+        ]
+      : []
   })
   const count = (level: Level) => nodes.filter((n) => issues.get(n.id)?.level === level).length
   const [errors, todo, warnings] = [count('error'), count('todo'), count('warning')]
   const worst: Level | null = errors ? 'error' : todo ? 'todo' : warnings ? 'warning' : null
-  const Worst = worst ? ICON[worst] : CircleCheck
+  const unchecked = nodes.length > 0 && checkState === 'failed'
+  const checking = !worst && nodes.length > 0 && checkState === 'checking'
+  const Worst = worst ? ICON[worst] : checking ? CircleDashed : CircleCheck
   const toggle = (what: 'problems' | 'keys') => setOpen((o) => (o === what ? null : what))
   const showProblems = open === 'problems' && found.length > 0
   return (
@@ -105,31 +124,47 @@ export function StatusBar({
         </section>
       )}
       <div className="ps-status-bar">
-        <button
-          type="button"
-          className={cx('ps-status-problems', worst && `is-${worst}`)}
-          aria-expanded={showProblems}
-          disabled={!found.length}
-          onClick={() => toggle('problems')}
-        >
-          <Worst size={14} aria-hidden="true" />
-          {worst
-            ? [
-                errors && `${errors} ${errors === 1 ? 'step' : 'steps'} will not run`,
-                todo && `${todo} to set up`,
-                warnings && `${warnings} worth checking`,
-              ]
-                .filter(Boolean)
-                .join(', ')
-            : nodes.length
-              ? 'No problems found'
-              : 'No steps yet'}
-        </button>
+        {(worst || !unchecked) && (
+          <button
+            type="button"
+            className={cx('ps-status-problems', worst && `is-${worst}`, checking && 'is-checking')}
+            aria-expanded={showProblems}
+            disabled={!found.length}
+            onClick={() => toggle('problems')}
+          >
+            <Worst size={14} aria-hidden="true" />
+            {worst
+              ? [
+                  errors && `${errors} ${errors === 1 ? 'step' : 'steps'} will not run`,
+                  todo && `${todo} to set up`,
+                  warnings && `${warnings} worth checking`,
+                ]
+                  .filter(Boolean)
+                  .join(', ')
+              : nodes.length
+                ? checking
+                  ? 'Checking the steps'
+                  : 'No problems found'
+                : 'No steps yet'}
+          </button>
+        )}
+        {unchecked && (
+          <button type="button" className="ps-status-failed" onClick={onCheckAgain}>
+            <RotateCcw size={14} aria-hidden="true" /> The server could not check the steps. Try
+            again
+          </button>
+        )}
         <span className="ps-status-count">
-          {nodes.length} {nodes.length === 1 ? 'step' : 'steps'}, {connections} {connections === 1 ? 'connection' : 'connections'}
+          {nodes.length} {nodes.length === 1 ? 'step' : 'steps'}, {connections}{' '}
+          {connections === 1 ? 'connection' : 'connections'}
         </span>
         {!readonly && (
-          <button type="button" className="ps-status-keys" aria-expanded={open === 'keys'} onClick={() => toggle('keys')}>
+          <button
+            type="button"
+            className="ps-status-keys"
+            aria-expanded={open === 'keys'}
+            onClick={() => toggle('keys')}
+          >
             <Keyboard size={14} aria-hidden="true" /> Keyboard
           </button>
         )}

@@ -196,6 +196,12 @@
 .ps-status-problems svg {
   color: var(--bk-color-success);
 }
+.ps-status-problems.is-checking svg {
+  color: var(--bk-color-text-muted);
+}
+.ps-status-failed {
+  color: var(--bk-color-warning);
+}
 .ps-status-problems.is-todo svg,
 .ps-problems .is-todo {
   color: var(--bk-color-accent);
