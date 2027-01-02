@@ -181,7 +181,7 @@ func TestExecuteInstanceWorkOrder_NilWorkOrder(t *testing.T) {
 
 // channelJobQueue is a real, working extensions.JobQueue backed by a Go
 // channel — not a fake that simulates a worker's response, but genuine
-// enqueue/dequeue plumbing a real worker loop (cmd/serve.go's
+// enqueue/dequeue plumbing a real worker loop (cmd/worker_loop.go's
 // RunMode=="worker", simplified here to its dequeue-execute-settle core)
 // consumes from, calling the exact same ExecuteInstanceJob production
 // function that loop calls. Proving this test passes is direct evidence
@@ -215,7 +215,7 @@ func (q *channelJobQueue) Fail(jobID string, err error) error { return nil }
 func (q *channelJobQueue) Len() int                           { return len(q.jobs) }
 func (q *channelJobQueue) Close() error                       { close(q.jobs); return nil }
 
-// runFakeInstanceWorkerLoop mirrors cmd/serve.go's RunMode=="worker" loop's
+// runFakeInstanceWorkerLoop mirrors cmd/worker_loop.go's loop's
 // core cycle for a WorkOrder-bearing job — dequeue, execute via
 // ExecuteInstanceJob, Ack/Fail — with the HTTP health server, signal
 // handling, and whole-pipeline branch stripped out since none of that is

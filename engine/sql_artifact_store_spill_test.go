@@ -19,7 +19,7 @@ import (
 // docs/adr/018-chunked-execution-and-backpressure.md: before
 // SQLArtifactStore.Blobs() existed, r.artifactStore.(BlobStoreProvider)
 // failed for any deployment using SQLArtifactStore (every instance-dispatch
-// deployment, cmd/serve.go), so nodeOutputs.spillEnabled() was always false
+// deployment, cmd/job_queue.go), so nodeOutputs.spillEnabled() was always false
 // and every node's output stayed fully in memory regardless of size —
 // silently, with no error, in exactly the deployment shape most likely to
 // run large pipelines across real worker pods. Mirrors
