@@ -1,27 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock, ChevronDown } from 'lucide-react'
 import { schedulerApi, type Pipeline, type SchedulePreview } from '@brokoli/api'
-import { Checkbox, Field, Input, Select, Spinner, cx, errorMessage } from '@brokoli/ui'
-
-function timezones(current?: string) {
-  let list: string[] = []
-  try {
-    list = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? []
-  } catch {
-    list = []
-  }
-  const browser = Intl.DateTimeFormat().resolvedOptions().timeZone
-  const all = new Set(['UTC', ...list, browser, ...(current ? [current] : [])])
-  return [...all]
-}
-
-function formatNext(iso: string, timeZone: string) {
-  try {
-    return new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone }).format(new Date(iso))
-  } catch {
-    return iso
-  }
-}
+import { Checkbox, Field, Input, ScheduleEcho, Select, cx, errorMessage, timeZones } from '@brokoli/ui'
 
 /* It applies to every start, not only to the schedule's. */
 const OVERLAP_HINT = {
@@ -48,7 +28,7 @@ export function SchedulePopover({ pipeline, readonly, onChange }: { pipeline: Pi
   change.current = onChange
   const stored = pipeline.schedule ?? ''
   const tz = pipeline.schedule_timezone || ''
-  const zones = useMemo(() => timezones(pipeline.schedule_timezone), [pipeline.schedule_timezone])
+  const zones = useMemo(() => timeZones(pipeline.schedule_timezone), [pipeline.schedule_timezone])
 
   // A stored schedule changed underneath us (version restore): show it.
   const seen = useRef(stored)
@@ -155,40 +135,21 @@ export function SchedulePopover({ pipeline, readonly, onChange }: { pipeline: Pi
             onChange={(e) => change.current({ catchup: e.target.checked })}
           />
           {input.trim() && (
-            <div className={cx('ps-schedule-echo', preview && !preview.valid && 'is-invalid')} aria-live="polite">
-              {checking && !preview ? (
-                <span className="ps-schedule-checking">
-                  <Spinner size="sm" /> Checking
-                </span>
-              ) : preview?.valid ? (
-                <>
-                  <strong>
-                    {preview.description || 'Custom schedule'} <span className="bk-muted">({zone})</span>
-                  </strong>
-                  <code>{preview.cron}</code>
-                  {preview.next.length > 0 && <span>Next: {preview.next.map((n) => formatNext(n, zone)).join(' · ')}</span>}
-                  {pipeline.catchup && <em>Catch-up is on, so changing this also changes what a backfill covers.</em>}
-                </>
-              ) : preview ? (
-                <>
-                  <strong>Not a schedule the server accepts</strong>
-                  <span>{preview.error}</span>
-                  {preview.suggestion && !readonly && (
-                    <button
-                      type="button"
-                      className="bk-link"
-                      onClick={() => {
-                        setTouched(true)
-                        setInput(preview.suggestion!)
-                      }}
-                    >
-                      Use "{preview.suggestion}"
-                    </button>
-                  )}
-                  {stored && <span className="bk-muted">The saved schedule stays {stored}.</span>}
-                </>
-              ) : null}
-            </div>
+            <ScheduleEcho
+              said={preview}
+              onSuggestion={
+                readonly
+                  ? undefined
+                  : (text) => {
+                      setTouched(true)
+                      setInput(text)
+                    }
+              }
+            >
+              {preview?.valid
+                ? pipeline.catchup && <em>Catch-up is on, so changing this also changes what a backfill covers.</em>
+                : stored && <span className="bk-muted">The saved schedule stays {stored}.</span>}
+            </ScheduleEcho>
           )}
         </div>
       )}

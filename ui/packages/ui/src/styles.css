@@ -1171,6 +1171,165 @@
   text-align: right;
 }
 
+/* ---------- Text ---------- */
+.bk-muted {
+  color: var(--bk-color-text-muted);
+}
+.bk-mono {
+  font-family: var(--bk-font-mono);
+}
+.bk-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.bk-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bk-color-accent);
+  font-size: var(--bk-text-xs);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ---------- Runs at a glance ---------- */
+.bk-run-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.bk-run-bars i {
+  width: 8px;
+  height: 20px;
+  border-radius: 2px;
+  background: var(--tone);
+}
+.bk-run-bars i.is-empty {
+  border: 1px dashed var(--bk-color-border-strong);
+  background: transparent;
+}
+
+/* ---------- Cards to choose from ---------- */
+.bk-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.bk-card-choice {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--bk-color-border-strong);
+  border-radius: var(--bk-radius-md);
+  background: var(--bk-color-canvas-subtle);
+  cursor: pointer;
+  transition:
+    border-color var(--bk-duration-fast) var(--bk-ease),
+    background var(--bk-duration-fast) var(--bk-ease);
+}
+.bk-card-choice input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.bk-card-choice:hover {
+  border-color: var(--bk-color-border-hover);
+}
+.bk-card-choice:has(input:checked) {
+  border-color: var(--bk-color-accent);
+  background: var(--bk-color-accent-soft);
+}
+.bk-card-choice:has(input:focus-visible) {
+  outline: 2px solid var(--bk-color-focus);
+  outline-offset: 2px;
+}
+.bk-card-choice:has(input:disabled) {
+  border-color: var(--bk-color-border);
+  cursor: not-allowed;
+}
+.bk-card-choice:has(input:disabled) strong {
+  color: var(--bk-color-text-muted);
+}
+.bk-card-choice-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border: 1px solid var(--bk-color-border-strong);
+  border-radius: var(--bk-radius-sm);
+  color: var(--bk-color-accent);
+}
+.bk-card-choice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 14px;
+}
+.bk-card-choice-text strong {
+  color: var(--bk-color-text);
+  font-size: var(--bk-text-sm);
+}
+.bk-card-choice-text small {
+  color: var(--bk-color-text-muted);
+  font-size: var(--bk-text-xs);
+  line-height: var(--bk-leading-snug);
+}
+.bk-card-choice-check {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  color: var(--bk-color-accent);
+}
+.bk-card-choice:not(:has(input:checked)) .bk-card-choice-check {
+  display: none;
+}
+
+/* ---------- A schedule in words ---------- */
+.bk-schedule-echo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border: 1px solid var(--bk-color-accent-border);
+  border-radius: var(--bk-radius-md);
+  background: var(--bk-color-accent-soft);
+  color: var(--bk-color-text-secondary);
+  font-size: var(--bk-text-xs);
+}
+.bk-schedule-echo.is-invalid {
+  border-color: var(--bk-color-danger-soft);
+  background: var(--bk-color-danger-soft);
+}
+.bk-schedule-echo strong {
+  color: var(--bk-color-text);
+  font-size: var(--bk-text-sm);
+}
+.bk-schedule-echo code {
+  color: var(--bk-color-text);
+}
+.bk-schedule-echo em {
+  color: var(--bk-color-warning);
+  font-style: normal;
+}
+.bk-schedule-checking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* ---------- Breadcrumbs ---------- */
 .bk-crumbs {
   display: flex;

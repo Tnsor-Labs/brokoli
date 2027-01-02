@@ -2,11 +2,12 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { CalendarClock, History, LayoutGrid, ListTree, PencilLine, Play, SlidersHorizontal } from 'lucide-react'
-import { pipelineApi, schedulerApi, shortId } from '@brokoli/api'
+import { pipelineApi, shortId } from '@brokoli/api'
 import { useSession } from '@brokoli/auth'
 import { Badge, Button, EmptyState, LoadError, Menu, Skeleton, useToast } from '@brokoli/ui'
 import { FAILURE, SUCCESS, keys, paths } from '../keys'
 import { useNow, useRunActivity } from '../live'
+import { ScheduleWords } from '../schedule'
 import { BackfillDialog, RunParamsDialog, backfillMessage } from './Dialogs'
 import { ChangeRequests } from './ChangeRequests'
 import { Generated } from './Generated'
@@ -18,17 +19,6 @@ import { isActive, usualDuration } from './model'
 import './runs.css'
 
 const PAGE = 50
-
-/** When a pipeline runs, in words: the server reads its schedule and says what it means. */
-function Schedule({ cron, zone }: { cron: string; zone?: string }) {
-  const said = useQuery({ queryKey: keys.schedule(cron, zone ?? ''), queryFn: () => schedulerApi.preview(cron, zone ?? ''), enabled: Boolean(cron), staleTime: Infinity })
-  return (
-    <span className="rn-schedule" title={cron}>
-      <CalendarClock size={14} aria-hidden="true" />
-      {!cron ? 'Runs when started' : said.data?.valid ? said.data.description : cron}
-    </span>
-  )
-}
 
 export function RunsPage({ pipelineId, extra }: { pipelineId: string; extra?: ReactNode }) {
   const session = useSession()
@@ -106,7 +96,10 @@ export function RunsPage({ pipelineId, extra }: { pipelineId: string; extra?: Re
           <h1>{p?.name ?? <Skeleton width={220} height={22} />}</h1>
           {p?.draft && <Badge tone="warning">Draft</Badge>}
           {p?.enabled === false && <Badge tone="queued">Paused</Badge>}
-          {p && <Schedule cron={p.schedule} zone={p.schedule_timezone} />}
+          {p && <span className="rn-schedule">
+            <CalendarClock size={14} aria-hidden="true" />
+            <ScheduleWords cron={p.schedule} zone={p.schedule_timezone} />
+          </span>}
         </div>
         <div className="rn-actions">
           <Menu

@@ -14,6 +14,7 @@ import {
   Page,
   PageHeader,
   Pagination,
+  RunBars,
   SearchInput,
   SegmentedControl,
   Select,
@@ -75,21 +76,6 @@ function tidy(items: (MenuItem | false)[]): MenuItem[] {
   }
   if (out[out.length - 1] === 'separator') out.pop()
   return out
-}
-
-function RunHistory({ history }: { history: string[] | null }) {
-  const slots = Array.from({ length: 5 }, (_, i) => history?.[i] ?? '')
-  const known = slots.filter(Boolean)
-  const label = known.length
-    ? `Last ${known.length} run${known.length === 1 ? '' : 's'}, newest first: ${known.map((s) => statusMeta(s).label).join(', ')}`
-    : 'No runs yet'
-  return (
-    <span className="bk-run-bars" role="img" aria-label={label} title={label}>
-      {slots.map((s, i) => (
-        <i key={i} className={s ? `bk-tone-${statusMeta(s).tone}` : 'is-empty'} />
-      ))}
-    </span>
-  )
 }
 
 export function PipelinesPage() {
@@ -484,7 +470,7 @@ export function PipelinesPage() {
                             </td>
                             <td>{status ? <StatusBadge status={status} /> : <span className="bk-muted">Never run</span>}</td>
                             <td>
-                              <RunHistory history={p.run_history} />
+                              <RunBars statuses={p.run_history} />
                             </td>
                             <td>
                               {p.schedule ? (

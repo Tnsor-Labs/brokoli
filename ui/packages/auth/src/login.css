@@ -150,14 +150,6 @@
   margin-left: auto;
   white-space: nowrap;
 }
-.bk-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
 
 /* Right-hand composition, after the landing hero and feature panels. */
 .bk-login-aside {

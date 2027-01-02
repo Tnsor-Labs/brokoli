@@ -9,7 +9,7 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react'
-import { ChevronDown, Search, X } from 'lucide-react'
+import { Check, ChevronDown, Search, X } from 'lucide-react'
 import { cx } from './cx'
 
 type ControlA11y = { id?: string; 'aria-describedby'?: string; 'aria-invalid'?: boolean }
@@ -236,6 +236,60 @@ export function SegmentedControl<T extends string>({
           {o.count !== undefined && <span className="bk-segmented-count">{o.count}</span>}
         </button>
       ))}
+    </div>
+  )
+}
+
+export type RadioCard<T extends string> = {
+  value: T
+  title: ReactNode
+  text?: ReactNode
+  icon?: ReactNode
+  /** Why it cannot be chosen. It takes the place of the text. */
+  blocked?: ReactNode
+}
+
+/** One choice of a few that each need a sentence: cards that are radio buttons, so the arrow keys work. */
+export function RadioCards<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+  disabled = false,
+  children,
+}: {
+  label: string
+  options: RadioCard<T>[]
+  value: T
+  onChange: (value: T) => void
+  disabled?: boolean
+  /** Cards that are still on their way. */
+  children?: ReactNode
+}) {
+  const name = useId()
+  return (
+    <div className="bk-cards" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <label key={o.value} className="bk-card-choice">
+          <input
+            type="radio"
+            name={name}
+            value={o.value}
+            checked={o.value === value}
+            disabled={disabled || Boolean(o.blocked)}
+            aria-labelledby={`${name}-${o.value}`}
+            aria-describedby={o.blocked || o.text ? `${name}-${o.value}-text` : undefined}
+            onChange={() => onChange(o.value)}
+          />
+          {o.icon && <span className="bk-card-choice-icon">{o.icon}</span>}
+          <span className="bk-card-choice-text">
+            <strong id={`${name}-${o.value}`}>{o.title}</strong>
+            {(o.blocked || o.text) && <small id={`${name}-${o.value}-text`}>{o.blocked ?? o.text}</small>}
+          </span>
+          <Check className="bk-card-choice-check" size={16} aria-hidden="true" />
+        </label>
+      ))}
+      {children}
     </div>
   )
 }

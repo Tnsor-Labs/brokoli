@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { Check, Code2, FilePlus2, FileText, GitMerge, Globe, LayoutTemplate } from 'lucide-react'
+import { Code2, FilePlus2, FileText, GitMerge, Globe, LayoutTemplate } from 'lucide-react'
 import { pipelineApi, templateApi } from '@brokoli/api'
-import { Button, Callout, Field, Input, Modal, Skeleton, Textarea, cx, errorMessage, useToast } from '@brokoli/ui'
+import { Button, Callout, Field, Input, Modal, RadioCards, Skeleton, Textarea, browserTimeZone, errorMessage, useToast } from '@brokoli/ui'
 import { keys, paths } from '../keys'
 
 const SCRATCH = '__scratch__'
@@ -16,14 +16,6 @@ function templateIcon(slug: string) {
   if (slug === 'merge') return <GitMerge {...props} />
   if (slug === 'code') return <Code2 {...props} />
   return <LayoutTemplate {...props} />
-}
-
-function browserTimezone() {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  } catch {
-    return 'UTC'
-  }
 }
 
 /*
@@ -58,7 +50,7 @@ export function CreatePipelineModal({ initialTemplate, onClose }: { initialTempl
         nodes: template?.nodes ?? [],
         edges: template?.edges ?? [],
         ...(template ? {} : { draft: true }),
-        schedule_timezone: browserTimezone(),
+        schedule_timezone: browserTimeZone(),
       })
       await queryClient.invalidateQueries({ queryKey: keys.summary })
       toast.success('Pipeline created', created.name)
@@ -91,45 +83,22 @@ export function CreatePipelineModal({ initialTemplate, onClose }: { initialTempl
       <form id="bk-create-pipeline" className="bk-create" onSubmit={submit}>
         <fieldset className="bk-create-templates">
           <legend>Starting point</legend>
-          <div className="bk-create-grid" role="radiogroup" aria-label="Starting point">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={choice === SCRATCH}
-              className={cx('bk-template', choice === SCRATCH && 'is-selected')}
-              onClick={() => setChoice(SCRATCH)}
-            >
-              <span className="bk-template-icon">
-                <FilePlus2 size={18} aria-hidden="true" />
-              </span>
-              <span className="bk-template-text">
-                <strong>Empty draft</strong>
-                <small>Build it node by node. Drafts do not run until you publish them.</small>
-              </span>
-              {choice === SCRATCH && <Check className="bk-template-check" size={16} aria-hidden="true" />}
-            </button>
-            {templates.isPending &&
-              [0, 1, 2].map((i) => <Skeleton key={i} height={74} className="bk-template-skeleton" />)}
-            {templates.data?.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="radio"
-                aria-checked={choice === t.id}
-                className={cx('bk-template', choice === t.id && 'is-selected')}
-                onClick={() => setChoice(t.id)}
-              >
-                <span className="bk-template-icon">{templateIcon(t.icon)}</span>
-                <span className="bk-template-text">
-                  <strong>{t.name}</strong>
-                  <small>
-                    {t.description || 'Template'} · {t.nodes?.length ?? 0} nodes
-                  </small>
-                </span>
-                {choice === t.id && <Check className="bk-template-check" size={16} aria-hidden="true" />}
-              </button>
-            ))}
-          </div>
+          <RadioCards
+            label="Starting point"
+            value={choice}
+            onChange={setChoice}
+            options={[
+              { value: SCRATCH, title: 'Empty draft', text: 'Build it node by node. Drafts do not run until you publish them.', icon: <FilePlus2 size={18} aria-hidden="true" /> },
+              ...(templates.data ?? []).map((t) => ({
+                value: t.id,
+                title: t.name,
+                text: `${t.description || 'Template'} · ${t.nodes?.length ?? 0} nodes`,
+                icon: templateIcon(t.icon),
+              })),
+            ]}
+          >
+            {templates.isPending && [0, 1, 2].map((i) => <Skeleton key={i} height={74} />)}
+          </RadioCards>
           {templates.isError && (
             <Callout tone="warning">Templates could not be loaded ({errorMessage(templates.error)}). You can still start from an empty draft.</Callout>
           )}

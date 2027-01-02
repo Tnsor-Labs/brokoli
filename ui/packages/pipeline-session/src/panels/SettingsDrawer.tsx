@@ -1,23 +1,13 @@
 import { useMemo, useState } from 'react'
 import { Copy, KeyRound, X } from 'lucide-react'
 import type { Pipeline } from '@brokoli/api'
-import { Badge, Button, Drawer, Field, Input, Select, Textarea, useToast } from '@brokoli/ui'
+import { Badge, Button, Drawer, Field, Input, Select, Textarea, useToast, timeZones } from '@brokoli/ui'
 import { sanitizeTags } from '../document'
 import { MapEditor } from '../forms/fields'
 import { DependencyPicker } from './DependencyPicker'
 import { PipelineAgents } from './PipelineAgents'
 
 const NAME_FORBIDDEN = /[<>"'&]/
-
-function zones(current?: string) {
-  let list: string[] = []
-  try {
-    list = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? []
-  } catch {
-    list = []
-  }
-  return [...new Set(['UTC', ...list, ...(current ? [current] : [])])]
-}
 
 function generateToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(24))
@@ -43,7 +33,7 @@ export function SettingsDrawer({
   const toast = useToast()
   const [tag, setTag] = useState('')
   const tags = pipeline.tags ?? []
-  const tzs = useMemo(() => zones(pipeline.sla_timezone), [pipeline.sla_timezone])
+  const tzs = useMemo(() => timeZones(pipeline.sla_timezone), [pipeline.sla_timezone])
   const nameError = !pipeline.name.trim()
     ? 'A pipeline needs a name'
     : NAME_FORBIDDEN.test(pipeline.name)

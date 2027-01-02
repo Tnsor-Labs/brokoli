@@ -554,15 +554,6 @@
   white-space: nowrap;
 }
 
-.bk-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--bk-color-accent);
-  font-size: var(--bk-text-xs);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 .bk-panel-card {
   margin-bottom: 16px;
   border: 1px solid var(--bk-color-border);

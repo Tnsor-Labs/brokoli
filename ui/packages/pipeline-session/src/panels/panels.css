@@ -1,22 +1,6 @@
 .ps-spacer {
   flex: 1;
 }
-.bk-muted {
-  color: var(--bk-color-text-muted);
-}
-.bk-mono {
-  font-family: var(--bk-font-mono);
-}
-.bk-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--bk-color-accent);
-  font-size: var(--bk-text-xs);
-  text-align: left;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 .bk-inline-loading {
   display: flex;
   align-items: center;
@@ -376,38 +360,6 @@
   box-shadow: var(--bk-shadow-lg);
   transform: translateX(-50%);
 }
-.ps-schedule-echo {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 11px 12px;
-  border: 1px solid var(--bk-color-accent-border);
-  border-radius: var(--bk-radius-md);
-  background: var(--bk-color-accent-soft);
-  color: var(--bk-color-text-secondary);
-  font-size: var(--bk-text-xs);
-}
-.ps-schedule-echo.is-invalid {
-  border-color: var(--bk-color-danger-soft);
-  background: var(--bk-color-danger-soft);
-}
-.ps-schedule-echo strong {
-  color: var(--bk-color-text);
-  font-size: var(--bk-text-sm);
-}
-.ps-schedule-echo code {
-  color: var(--bk-color-text);
-}
-.ps-schedule-echo em {
-  color: var(--bk-color-warning);
-  font-style: normal;
-}
-.ps-schedule-checking {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 /* Settings */
 .ps-settings {
   display: flex;
