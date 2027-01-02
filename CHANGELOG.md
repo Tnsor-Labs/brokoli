@@ -11,6 +11,8 @@ reconstruct from git archaeology.
 
 ## [Unreleased]
 
+## [0.40.1] - 2027-01-02
+
 ### Fixed
 
 - **Runs that started together have different names.** The interface named a run by the beginning of its id, which is the time, so runs started within about a minute all had the same name. It uses the end of the id now, and so does the name of a downloaded log file. _hc12r_
