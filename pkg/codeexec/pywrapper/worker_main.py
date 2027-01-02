@@ -11,9 +11,9 @@ for the next one).
 
 Per-request state rides os.environ (BROKED_*) exactly as the wrapper
 expects; the worker is strictly single-execution-at-a-time, so this is
-safe. stdout/stderr are captured per execution and forwarded as typed
-log frames; the wrapper's inline result (small datasets, zero-emit) is
-recovered from the LAST line of captured stdout — user prints land
+safe. stdout/stderr are forwarded line by line as typed log frames
+while the script runs; the wrapper's inline result (small datasets,
+zero-emit) is the LAST line of stdout — user prints land
 BEFORE the wrapper's final output print, so unlike the v1 stdin
 transport a print() cannot corrupt the result.
 
@@ -23,11 +23,14 @@ itself, not just user code.
 """
 
 import argparse
+import collections
 import io
 import json
 import os
+import re
 import socket
 import sys
+import threading
 import traceback
 
 # Apply resource ceilings first (same env contract as wrapper.py's own
@@ -77,41 +80,107 @@ _ENV_KEYS = (
 )
 
 
-_PROGRESS_RE = None
+_PROGRESS_RE = re.compile(r"^#PROGRESS:(\d+)\s*(.*)$")
 
-def _forward_captured(sock_file, exec_id, captured, level, skip_last_json=False):
-    """Send captured output lines as log frames — except the wrapper's
-    #PROGRESS: markers, which become typed progress frames (they were
-    emitted and DISCARDED for the whole life of the legacy transport).
-    Returns the trailing JSON payload when skip_last_json found one
-    (the inline result)."""
-    global _PROGRESS_RE
-    if _PROGRESS_RE is None:
-        import re
-        _PROGRESS_RE = re.compile(r"^#PROGRESS:(\d+)\s*(.*)$")
-    raw_lines = [l for l in captured.getvalue().splitlines() if l.strip()]
-    lines = []
-    for line in raw_lines:
-        m = _PROGRESS_RE.match(line)
-        if m:
-            protocol.write_frame(sock_file, protocol.FRAME_PROGRESS,
-                                 {"exec_id": exec_id, "percent": int(m.group(1)),
-                                  "message": m.group(2)})
+# print() does not hold sys.stdout while it writes to it (seen with CPython 3.12). A
+# thread that a script left behind can be in the middle of that when the script's
+# stream is replaced, and the process crashes if nothing else holds the stream.
+_last_streams = collections.deque(maxlen=64)
+
+
+class _Forwarded(io.TextIOBase):
+    """A script's stdout or stderr. Each line goes to the host as it is
+    printed, as a log frame; the wrapper's #PROGRESS: markers go as progress
+    frames.
+
+    The wrapper prints an inline result as the last line of stdout. So a line
+    that may be one (it starts like a JSON object) waits for the next line, and
+    close_script returns it if it was the last.
+
+    What an earlier script left behind may still print: a thread, which finds
+    the sys.stdout of the script that runs now, and a forked process. Their
+    lines are dropped, or they would be in the log of another run or in the
+    middle of another frame."""
+
+    _TAIL = 100  # lines kept for the message of a refused script
+
+    def __init__(self, sock_file, exec_id, level, lock):
+        self._sock_file, self._exec_id, self._level, self._lock = sock_file, exec_id, level, lock
+        self._pid = os.getpid()
+        self._strangers = set(threading.enumerate()) - {threading.current_thread()}
+        self._open = True
+        self._parts = []  # of a line that has not ended yet
+        self._held = None
+        self._tail = collections.deque(maxlen=self._TAIL)
+
+    def writable(self):
+        return True
+
+    def write(self, text):
+        if not isinstance(text, str):
+            raise TypeError(f"string argument expected, got {type(text).__name__!r}")
+        if os.getpid() != self._pid or (self._strangers and threading.current_thread() in self._strangers):
+            return len(text)
+        with self._lock:
+            if self._open:
+                # A progress bar ends its lines with a carriage return.
+                end = max(text.rfind("\n"), text.rfind("\r")) + 1
+                if text == "\n" and len(self._parts) == 1:  # what print() does
+                    line, self._parts = self._parts[0], []
+                    self._line(line)
+                elif end:
+                    ready, self._parts = "".join(self._parts) + text[:end], []
+                    for line in ready.splitlines():
+                        self._line(line)
+                if end < len(text):
+                    self._parts.append(text[end:])
+        return len(text)
+
+    def _line(self, line):
+        if not line.strip():
+            return
+        if self._held is not None:
+            held, self._held = self._held, None
+            self._send(held)
+        if line.startswith("{"):
+            self._held = line
         else:
-            lines.append(line)
-    inline = None
-    if skip_last_json and lines:
-        try:
-            candidate = json.loads(lines[-1])
-            if isinstance(candidate, dict) and "columns" in candidate and "rows" in candidate:
-                inline = candidate
-                lines = lines[:-1]
-        except ValueError:
-            pass
-    for line in lines:
-        protocol.write_frame(sock_file, protocol.FRAME_LOG,
-                             {"exec_id": exec_id, "level": level, "message": line})
-    return inline
+            self._send(line)
+
+    def _send(self, line):
+        progress = line.startswith("#") and _PROGRESS_RE.match(line)
+        if progress:
+            protocol.write_frame(self._sock_file, protocol.FRAME_PROGRESS,
+                                 {"exec_id": self._exec_id, "percent": int(progress.group(1)),
+                                  "message": progress.group(2)})
+            return
+        line = line.encode("utf-8", "backslashreplace").decode("utf-8")  # as Python does on stderr
+        self._tail.append(line)
+        protocol.write_frame(self._sock_file, protocol.FRAME_LOG,
+                             {"exec_id": self._exec_id, "level": self._level, "message": line})
+
+    def close_script(self, with_result=False):
+        """Ends the stream and returns the inline result, if there is one."""
+        with self._lock:
+            rest, self._parts = "".join(self._parts), []
+            for line in rest.splitlines():
+                self._line(line)
+            self._open = False
+            held, self._held = self._held, None
+            if held is None:
+                return None
+            if with_result:
+                try:
+                    result = json.loads(held)
+                    if "columns" in result and "rows" in result:
+                        return result
+                except ValueError:
+                    pass
+            self._send(held)
+            return None
+
+    def text(self):
+        return "\n".join(self._tail)
 
 
 def _bundle_import_paths(bundle_dir):
@@ -252,9 +321,12 @@ def _run_exec(sock_file, msg, wrapper_code, tmpdir):
     ns = {"__name__": "__main__", "__file__": _WRAPPER_PATH, "__builtins__": __builtins__}
     module_snapshot = set(sys.modules) if bundle_dir else None
     real_stdin, real_stdout, real_stderr = sys.stdin, sys.stdout, sys.stderr
-    captured_out, captured_err = io.StringIO(), io.StringIO()
+    lock = threading.RLock()  # a destructor or a signal handler may print inside a print
+    printed_out = _Forwarded(sock_file, exec_id, "info", lock)
+    printed_err = _Forwarded(sock_file, exec_id, "warning", lock)
+    _last_streams.extend((printed_out, printed_err))
     sys.stdin = io.StringIO(stdin_payload)
-    sys.stdout, sys.stderr = captured_out, captured_err
+    sys.stdout, sys.stderr = printed_out, printed_err
     failure = None
     try:
         exec(wrapper_code, ns)
@@ -262,7 +334,7 @@ def _run_exec(sock_file, msg, wrapper_code, tmpdir):
         code = e.code if isinstance(e.code, int) else 1
         if code == 3:
             failure = {"kind": "mutation_after_pass",
-                       "message": captured_err.getvalue().strip() or "mutation after the pass was refused"}
+                       "message": printed_err.text().strip() or "mutation after the pass was refused"}
         elif code != 0:
             failure = {"kind": "user_exception", "message": f"script exited with status {code}"}
     except MemoryError:
@@ -309,9 +381,8 @@ def _run_exec(sock_file, msg, wrapper_code, tmpdir):
             except OSError:
                 pass
 
-    inline_result = _forward_captured(sock_file, exec_id, captured_out, "info",
-                                      skip_last_json=failure is None)
-    _forward_captured(sock_file, exec_id, captured_err, "warning")
+    inline_result = printed_out.close_script(with_result=failure is None)
+    printed_err.close_script()
 
     if failure is not None:
         failure["exec_id"] = exec_id

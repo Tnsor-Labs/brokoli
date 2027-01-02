@@ -216,10 +216,9 @@ func (r *Runner) previewCode(ctx context.Context, node models.Node, input *commo
 	}
 	defer staged.remove()
 
-	out, err := executeCodeNodeStreamed(ctx, script, bundle, staged, configForScript, runParams, r.parameters, timeoutSec, nil)
-	if out != nil {
-		r.logStderr(node.ID, "python", out.stderr)
-	}
+	budget := &logBudget{remaining: maxOutputLogLines}
+	defer r.logDroppedLines(node.ID, budget)
+	out, err := executeCodeNodeStreamed(r.withScriptLog(ctx, node.ID, "python", budget), script, bundle, staged, configForScript, runParams, r.parameters, timeoutSec, nil)
 	if err != nil {
 		return nodeExecutionResult{}, true, err
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tnsor-Labs/brokoli/models"
 	"github.com/Tnsor-Labs/brokoli/pkg/codeexec"
 	"github.com/Tnsor-Labs/brokoli/pkg/common"
 	"github.com/Tnsor-Labs/brokoli/pkg/proctree"
@@ -49,10 +51,15 @@ func (s *oneShotScript) run(parent context.Context) (*codeStreamResult, error) {
 	if err != nil {
 		return res, err
 	}
-	if res.stdout, res.stderr, err = runScript(ctx, cmd, limits, s.timeoutSec); err != nil {
-		return res, err
+	printed := newScriptPrinted(parent)
+	lines := newScriptStdout(printed)
+	if res.stdout, res.stderr, err = runScript(ctx, cmd, limits, s.timeoutSec, lines, printed); err == nil {
+		err = res.claim(dir)
 	}
-	return res, res.claim(dir)
+	if err != nil || res.outputPath != "" { // the last line is not the result
+		lines.release()
+	}
+	return res, err
 }
 
 // The files a script writes in its folder.
@@ -103,6 +110,7 @@ func (s *oneShotScript) command(ctx context.Context, dir *userCodeDir, limits co
 		"BROKED_OUTPUT_COLUMNS="+dir.join(scriptColumnsFile),
 		"BROKED_OUTPUT_TABLE="+dir.join(scriptTableFile),
 		"BROKED_INPUT_AS="+s.input.as,
+		"PYTHONUNBUFFERED=1", // what it prints is in the log while it runs
 	)
 	cmd.Env = append(cmd.Env, limits.Env()...)
 	cmd.Stdin = bytes.NewReader(s.stdin)
@@ -167,20 +175,21 @@ func (res *codeStreamResult) claim(dir *userCodeDir) error {
 }
 
 // runScript runs the interpreter of a script that has a process of its own, and
-// returns what it printed. ctx carries the script's timeout.
-func runScript(ctx context.Context, cmd *exec.Cmd, limits codeexec.Limits, timeoutSec int) (stdout []byte, stderr string, err error) {
-	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errOut
+// returns its standard output and the end of what it printed on stderr. The
+// lines go to lines and printed while it runs. ctx carries the script's timeout.
+func runScript(ctx context.Context, cmd *exec.Cmd, limits codeexec.Limits, timeoutSec int, lines *scriptStdout, printed *scriptPrinted) (stdout []byte, stderr string, err error) {
+	var out bytes.Buffer
+	errLines := &lineWriter{emit: func(line string) {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#PROGRESS:") {
+			printed.keep(models.LogLevelWarning, line)
+		}
+	}}
+	cmd.Stdout, cmd.Stderr = io.MultiWriter(&out, lines), errLines
 	proctree.StopGently(cmd, childGrace)
 	err = proctree.Run(cmd)
-
-	var lines []string
-	for line := range strings.Lines(errOut.String()) {
-		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#PROGRESS:") {
-			lines = append(lines, line)
-		}
-	}
-	stderr = strings.Join(lines, "\n")
+	lines.flush()
+	errLines.flush()
+	stderr = printed.String()
 	if err == nil {
 		return out.Bytes(), stderr, nil
 	}

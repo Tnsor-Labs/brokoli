@@ -618,6 +618,11 @@ def begin_emit(columns=None):
     _emit_state["mode"] = True
     if columns is not None:
         _emit_state["cols"] = list(columns)
+def _print_result(text):
+    """Print the result on a line of its own, also after a print(end="")."""
+    print("\n" + text)
+
+
 def emit(row):
     if not _emit_state["mode"]:
         begin_emit()
@@ -680,7 +685,7 @@ if _emit_state["mode"]:
     if _emit_state["f"] is None:
         # Few rows, or none, which is a real, intentional result (a filter that
         # matched nothing): they travel as stdout JSON, without a file.
-        print('{"columns": %s, "rows": [%s]}' % (json.dumps(_emit_state["cols"] or []), ", ".join(_emit_state["few"])))
+        _print_result('{"columns": %s, "rows": [%s]}' % (json.dumps(_emit_state["cols"] or []), ", ".join(_emit_state["few"])))
     else:
         if _output_columns:
             with open(_output_columns, 'w') as _f:
@@ -720,7 +725,7 @@ elif _output_ndjson and _out_rows is not None:
         # Preserve the original contract exactly: no rows means no NDJSON
         # file, and the result travels as stdout JSON instead.
         os.remove(_output_ndjson)
-        print(json.dumps({"columns": list(_out_cols) if _out_cols is not None else [], "rows": []}))
+        _print_result(json.dumps({"columns": list(_out_cols) if _out_cols is not None else [], "rows": []}))
     else:
         if _output_columns:
             # Column-order sidecar: NDJSON rows are JSON objects, whose key
@@ -739,4 +744,4 @@ else:
         _printed = _dumps(output_data)
     except TypeError:
         _printed = _dumps({**output_data, "rows": [_marked(r) for r in output_data["rows"]]})
-    print(_printed)
+    _print_result(_printed)
