@@ -10,6 +10,7 @@
     { "path": "./packages/observe" },
     { "path": "./packages/shell" },
     { "path": "./apps/community" },
+    { "path": "./apps/reference" },
     { "path": "./e2e" }
   ]
 }

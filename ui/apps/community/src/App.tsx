@@ -5,7 +5,7 @@ import { HomePage } from './home/HomePage'
 import { LoginRoute, OAuthConsentPage, RequireAuth, SessionProvider } from '@brokoli/auth'
 import { observeRoutes } from '@brokoli/observe'
 import { pipelineRoutes } from '@brokoli/pipelines'
-import { ErrorScreen, NotMigrated, ToastProvider } from '@brokoli/ui'
+import { ErrorScreen, NotFound, ToastProvider } from '@brokoli/ui'
 import { agentRoutes, workspaceRoutes } from '@brokoli/workspace'
 import { Shell } from './Shell'
 
@@ -43,7 +43,7 @@ const router = createHashRouter([
                   ...workspaceRoutes(),
                   ...agentRoutes(),
                   ...observeRoutes(),
-                  { path: '*', element: <NotMigrated title="This page">There is no page at this address.</NotMigrated> },
+                  { path: '*', element: <NotFound /> },
                 ],
               },
             ],

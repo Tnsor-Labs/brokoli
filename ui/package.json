@@ -5,10 +5,12 @@
   "type": "module",
   "workspaces": [
     "apps/community",
+    "apps/reference",
     "packages/*"
   ],
   "scripts": {
     "dev": "npm run dev -w @brokoli/community",
+    "reference": "npm run dev -w @brokoli/reference",
     "build": "npm run build -w @brokoli/community",
     "typecheck": "tsc -b",
     "test": "vitest run",

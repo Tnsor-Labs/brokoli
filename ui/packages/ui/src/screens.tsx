@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { Construction, RefreshCw, TriangleAlert } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Compass, RefreshCw, TriangleAlert } from 'lucide-react'
 import { Brand, Button, Spinner } from './primitives'
 import { EmptyState, errorMessage } from './feedback'
 import { isStaleBuildError, shouldReloadForNewBuild } from './staleBuild'
@@ -23,15 +23,20 @@ export function PageLoading({ label = 'Loading' }: { label?: string }) {
   )
 }
 
-/**
- * A route whose Svelte page has not been ported yet. Says so plainly rather
- * than rendering an empty frame.
- */
-export function NotMigrated({ title, children }: { title: string; children?: ReactNode }) {
+/** What an address that leads nowhere shows. */
+export function NotFound() {
   return (
-    <div className="bk-not-migrated">
-      <EmptyState icon={<Construction size={20} aria-hidden="true" />} title={`${title} is not in the new interface yet`}>
-        {children ?? 'This area is still being migrated from the previous interface. Pipelines, their editor and their runs are available now.'}
+    <div className="bk-screen">
+      <EmptyState
+        icon={<Compass size={20} aria-hidden="true" />}
+        title="There is no page at this address"
+        action={
+          <a className="bk-button bk-button-primary bk-button-md" href="#/">
+            Go to the start page
+          </a>
+        }
+      >
+        The link may be old, or the thing it led to has been deleted.
       </EmptyState>
     </div>
   )
@@ -43,7 +48,13 @@ export function NotMigrated({ title, children }: { title: string; children?: Rea
  * a deploy) reloads once to get the new build; past that, and for any
  * other failure, it says what happened and offers a reload.
  */
-export function ErrorScreen({ error, reload = () => window.location.reload() }: { error: unknown; reload?: () => void }) {
+export function ErrorScreen({
+  error,
+  reload = () => window.location.reload(),
+}: {
+  error: unknown
+  reload?: () => void
+}) {
   const stale = isStaleBuildError(error)
   const [reloading] = useState(() => stale && shouldReloadForNewBuild())
   useEffect(() => {
@@ -56,13 +67,22 @@ export function ErrorScreen({ error, reload = () => window.location.reload() }: 
     </Button>
   )
   return (
-    <div className="bk-not-migrated" role="alert">
+    <div className="bk-screen" role="alert">
       {stale ? (
-        <EmptyState icon={<RefreshCw size={20} aria-hidden="true" />} title="Brokoli has been updated" action={action}>
-          This page was opened before the update. Reload to get the new version; nothing you saved is lost.
+        <EmptyState
+          icon={<RefreshCw size={20} aria-hidden="true" />}
+          title="Brokoli has been updated"
+          action={action}
+        >
+          This page was opened before the update. Reload to get the new version; nothing you saved
+          is lost.
         </EmptyState>
       ) : (
-        <EmptyState icon={<TriangleAlert size={20} aria-hidden="true" />} title="This page could not be shown" action={action}>
+        <EmptyState
+          icon={<TriangleAlert size={20} aria-hidden="true" />}
+          title="This page could not be shown"
+          action={action}
+        >
           {describe(error)}
         </EmptyState>
       )}
