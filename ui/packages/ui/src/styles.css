@@ -430,7 +430,7 @@
   min-width: 0;
   height: var(--bk-control-md);
   padding: 0 11px;
-  border: 1px solid var(--bk-color-border-strong);
+  border: 1px solid var(--bk-color-field);
   border-radius: var(--bk-radius-md);
   outline: none;
   background: var(--bk-color-canvas-subtle);
@@ -444,7 +444,7 @@
   background: var(--bk-color-surface);
 }
 .bk-input:hover:not(:disabled) {
-  border-color: var(--bk-color-border-hover);
+  border-color: var(--bk-color-field-hover);
 }
 .bk-input:focus,
 .bk-input:focus-visible {

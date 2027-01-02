@@ -44,6 +44,8 @@ const backgrounds = [
   '--bk-color-surface-raised',
   '--bk-color-surface-overlay',
 ]
+// The outline of a field is how people see that it is one: WCAG 1.4.11.
+const outlines = ['--bk-color-field', '--bk-color-field-hover']
 const foregrounds = [
   '--bk-color-text',
   '--bk-color-text-secondary',
@@ -67,6 +69,11 @@ describe.each([
       expect(tokens[name], name).toMatch(/^#[0-9a-f]{6}$/i)
   })
 
+  it.each(outlines)('%s reaches 3:1 on every background', (outline) => {
+    for (const bg of backgrounds)
+      expect(contrast(tokens[outline], tokens[bg]), bg).toBeGreaterThanOrEqual(3)
+  })
+
   it.each(foregrounds)('%s reaches 4.5:1 on every background', (fg) => {
     for (const bg of backgrounds) {
       const ratio = contrast(tokens[fg], tokens[bg])
@@ -81,6 +88,20 @@ describe.each([
     expect(
       contrast(tokens['--bk-color-on-primary'], tokens['--bk-color-primary']),
     ).toBeGreaterThanOrEqual(7)
+  })
+})
+
+describe('fields', () => {
+  it.each([
+    ['ui/src/styles.css', '.bk-input'],
+    ['shell/src/shell.css', '.sh-search'],
+    ['pipeline-session/src/panels/panels.css', '.ps-tags'],
+  ])('%s draws %s with the outline of a field', (file, selector) => {
+    const sheet = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), 'utf8')
+    const start = sheet.indexOf(`\n${selector} {`)
+    expect(sheet.slice(start, sheet.indexOf('}', start))).toContain(
+      'border: 1px solid var(--bk-color-field);',
+    )
   })
 })
 

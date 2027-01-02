@@ -39,6 +39,9 @@
   --bk-color-border: rgba(232, 234, 236, 0.11);
   --bk-color-border-strong: rgba(232, 234, 236, 0.2);
   --bk-color-border-hover: rgba(232, 234, 236, 0.32);
+  /* The outline of what people type in or pick from: 3:1 on every surface. */
+  --bk-color-field: #666c7a;
+  --bk-color-field-hover: #8b909c;
 
   --bk-color-text: #f2f1ed;
   --bk-color-text-secondary: #c2c5c7;
@@ -186,6 +189,8 @@
   --bk-color-border: rgba(40, 54, 92, 0.13);
   --bk-color-border-strong: rgba(40, 54, 92, 0.22);
   --bk-color-border-hover: rgba(40, 54, 92, 0.36);
+  --bk-color-field: #838ca5;
+  --bk-color-field-hover: #5f6987;
 
   --bk-color-text: #131517;
   --bk-color-text-secondary: #3b4044;

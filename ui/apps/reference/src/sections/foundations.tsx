@@ -29,7 +29,7 @@ export const foundations: Section = {
           <Colors
             of={names(
               'color',
-              'canvas canvas-subtle surface surface-raised surface-overlay hover border border-strong',
+              'canvas canvas-subtle surface surface-raised surface-overlay hover border border-strong field',
             )}
           />
         ),
