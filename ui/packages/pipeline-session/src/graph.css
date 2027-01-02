@@ -22,7 +22,9 @@
   --xy-controls-button-border-color-default: var(--bk-color-border);
   --xy-controls-box-shadow-default: var(--bk-shadow-sm);
   --xy-minimap-background-color-default: var(--bk-color-surface);
-  --xy-minimap-mask-background-color-default: var(--bk-color-scrim);
+  --xy-minimap-mask-background-color-default: var(--bk-color-pressed);
+  --xy-minimap-mask-stroke-color-default: var(--bk-color-border-hover);
+  --xy-minimap-mask-stroke-width-default: 1;
   --xy-minimap-node-background-color-default: var(--bk-color-border-strong);
   --xy-selection-background-color-default: var(--bk-color-accent-soft);
   --xy-selection-border-default: 1px dashed var(--bk-color-accent);
@@ -38,7 +40,7 @@
   overflow: hidden;
   border: 1px solid var(--bk-color-border);
   border-radius: var(--bk-radius-md);
-  background-color: var(--bk-color-canvas-subtle);
+  background-color: var(--bk-color-surface);
 }
 /*
  * The canvas nodes are calm (a monochrome icon, a faint family wash), so the
@@ -90,7 +92,7 @@
   height: 64px;
   border: 1px solid var(--bk-color-border-strong);
   border-radius: var(--bk-radius-md);
-  background: var(--bk-color-surface-raised);
+  background: var(--bk-color-surface);
   box-shadow: var(--bk-shadow-sm);
   color: var(--bk-color-text);
   transition:

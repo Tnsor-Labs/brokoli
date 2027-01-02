@@ -17,11 +17,11 @@
  * Worst case across the four backgrounds (tokens.test.ts enforces the floor):
  *
  *   dark  text 14.50  secondary 9.45  muted 5.94  subtle 5.35
- *   light text 16.46  secondary 9.43  muted 6.19  subtle 5.31
+ *   light text 17.50  secondary 10.03  muted 6.58  subtle 5.65
  *
- * Minimum type size is 12px, with one exception: uppercase mono eyebrows at
- * 11px (--bk-text-2xs), which the landing uses and which stay legible
- * because of their tracking and contrast. Nothing is smaller than that.
+ * Minimum type size is 12px. 11px (--bk-text-2xs) is for counts in a badge and
+ * the edition next to the name. Labels above a group are 12px in the text's own
+ * typeface, not in spaced capitals.
  */
 :root {
   /* Surfaces, darkest to lightest: depth comes from the step, not shadow. */
@@ -91,7 +91,7 @@
   /* Typography */
   --bk-font-sans: 'DM Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --bk-font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
-  --bk-text-2xs: 11px; /* uppercase mono eyebrows only */
+  --bk-text-2xs: 11px; /* counts and the edition only */
   --bk-text-xs: 12px;
   --bk-text-sm: 13px;
   --bk-text-base: 14px;
@@ -157,9 +157,10 @@
 }
 
 /*
- * Light theme. Same roles, retuned values: the surface is the lightest layer
- * so cards lift off a tinted canvas, and every status color is darkened until
- * it clears 4.5:1 on all four backgrounds.
+ * Light theme. Same roles, retuned values: what you work on is white, and the
+ * frame around it (canvas-subtle) has a faint cool tint. Cards stand on the
+ * white by their border. Every status color is darkened until it clears 4.5:1
+ * on all four backgrounds.
  */
 :root[data-theme='light'] {
   --bk-color-avatar-broccoli: #e3f6ea;
@@ -171,20 +172,20 @@
   --bk-color-avatar-kohlrabi: #ebe8f6;
   --bk-color-avatar-seedling: #edf6e6;
   --bk-color-avatar-eye: #15201a;
-  --bk-color-canvas: #f3f3f0;
-  --bk-color-canvas-subtle: #eeeeea;
+  --bk-color-canvas: #ffffff;
+  --bk-color-canvas-subtle: #f5f7fb;
   --bk-color-surface: #ffffff;
-  --bk-color-surface-raised: #f8f8f6;
+  --bk-color-surface-raised: #f8fafd;
   --bk-color-surface-overlay: #ffffff;
   --bk-color-brand-tile-light: #ffffff;
   --bk-color-brand-tile-dark: #151515;
-  --bk-color-hover: rgba(19, 21, 23, 0.045);
-  --bk-color-pressed: rgba(19, 21, 23, 0.08);
+  --bk-color-hover: rgba(40, 54, 92, 0.05);
+  --bk-color-pressed: rgba(40, 54, 92, 0.09);
   --bk-color-scrim: rgba(19, 21, 23, 0.36);
 
-  --bk-color-border: rgba(19, 21, 23, 0.12);
-  --bk-color-border-strong: rgba(19, 21, 23, 0.2);
-  --bk-color-border-hover: rgba(19, 21, 23, 0.34);
+  --bk-color-border: rgba(40, 54, 92, 0.13);
+  --bk-color-border-strong: rgba(40, 54, 92, 0.22);
+  --bk-color-border-hover: rgba(40, 54, 92, 0.36);
 
   --bk-color-text: #131517;
   --bk-color-text-secondary: #3b4044;
@@ -222,11 +223,11 @@
   --bk-color-tax-migration: #2f7b7b;
   --bk-color-tax-control: #a84848;
 
-  --bk-color-canvas-dot: rgba(19, 21, 23, 0.16);
+  --bk-color-canvas-dot: rgba(40, 54, 92, 0.17);
   --bk-color-edge: #7c86a3;
   --bk-color-edge-active: #4459a3;
 
-  --bk-color-code-bg: #f6f6f3;
+  --bk-color-code-bg: #f5f7fb;
   --bk-color-code-text: #23262d;
 
   --bk-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.07);

@@ -71,7 +71,9 @@
   --xy-controls-button-border-color-default: var(--bk-color-border);
   --xy-controls-box-shadow-default: var(--bk-shadow-sm);
   --xy-minimap-background-color-default: var(--bk-color-surface);
-  --xy-minimap-mask-background-color-default: var(--bk-color-scrim);
+  --xy-minimap-mask-background-color-default: var(--bk-color-pressed);
+  --xy-minimap-mask-stroke-color-default: var(--bk-color-border-hover);
+  --xy-minimap-mask-stroke-width-default: 1;
   --xy-minimap-node-background-color-default: var(--bk-color-border-strong);
   --xy-edge-label-background-color-default: var(--bk-color-surface-overlay);
   --xy-edge-label-color-default: var(--bk-color-text);
@@ -354,9 +356,7 @@
 }
 .ob-detail h3 {
   color: var(--bk-color-text-muted);
-  font: 500 var(--bk-text-2xs) / 1 var(--bk-font-mono);
-  letter-spacing: var(--bk-tracking-eyebrow);
-  text-transform: uppercase;
+  font: 600 var(--bk-text-xs) / 1 var(--bk-font-sans);
 }
 .ob-detail p {
   color: var(--bk-color-text-secondary);

@@ -292,9 +292,7 @@
 .ws-catalog h3 {
   margin-bottom: 8px;
   color: var(--bk-color-text-muted);
-  font: 500 var(--bk-text-2xs) / 1 var(--bk-font-mono);
-  letter-spacing: var(--bk-tracking-eyebrow);
-  text-transform: uppercase;
+  font: 600 var(--bk-text-xs) / 1 var(--bk-font-sans);
 }
 .ws-catalog-grid {
   display: grid;

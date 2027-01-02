@@ -11,7 +11,7 @@
   min-height: 0;
   padding: 14px 12px;
   border-right: 1px solid var(--bk-color-border);
-  background: var(--bk-color-canvas-subtle);
+  background: var(--bk-color-canvas);
 }
 .ps-palette header {
   display: flex;
@@ -40,9 +40,7 @@
 .ps-palette-groups h4 {
   margin: 0 4px 6px;
   color: var(--bk-color-text-muted);
-  font: 500 var(--bk-text-2xs) / 1 var(--bk-font-mono);
-  letter-spacing: var(--bk-tracking-eyebrow);
-  text-transform: uppercase;
+  font: 600 var(--bk-text-xs) / 1 var(--bk-font-sans);
 }
 .ps-palette-item {
   display: flex;
@@ -168,7 +166,7 @@
 .ps-status {
   position: relative;
   border-top: 1px solid var(--bk-color-border);
-  background: var(--bk-color-canvas-subtle);
+  background: var(--bk-color-canvas);
   font-size: var(--bk-text-xs);
 }
 .ps-status-bar {

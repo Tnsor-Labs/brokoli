@@ -77,8 +77,6 @@
   color: var(--bk-color-accent);
   font-size: var(--bk-text-2xs);
   font-weight: 600;
-  letter-spacing: var(--bk-tracking-eyebrow);
-  text-transform: uppercase;
 }
 .bk-cr-doc-for {
   color: var(--bk-color-text-secondary);
@@ -189,8 +187,6 @@
   color: var(--bk-color-text-muted);
   font-size: var(--bk-text-2xs);
   font-weight: 600;
-  letter-spacing: var(--bk-tracking-eyebrow);
-  text-transform: uppercase;
 }
 .bk-cr-details dd {
   margin: 0;
@@ -489,8 +485,6 @@
   margin-bottom: 4px;
   font-size: var(--bk-text-xs);
   color: var(--bk-color-text-muted);
-  text-transform: uppercase;
-  letter-spacing: var(--bk-tracking-eyebrow);
 }
 .bk-cr-table {
   max-height: 320px;

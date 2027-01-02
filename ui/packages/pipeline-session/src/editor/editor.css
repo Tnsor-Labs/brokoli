@@ -20,7 +20,6 @@
   min-height: var(--bk-toolbar-height);
   padding: 8px 14px;
   border-bottom: 1px solid var(--bk-color-border);
-  background: var(--bk-color-canvas-subtle);
 }
 .ps-toolbar-left,
 .ps-toolbar-right {

@@ -74,9 +74,7 @@
   align-items: center;
   gap: 10px;
   color: var(--bk-color-accent);
-  font: 500 var(--bk-text-2xs) / 1.2 var(--bk-font-mono);
-  letter-spacing: var(--bk-tracking-eyebrow);
-  text-transform: uppercase;
+  font: 600 var(--bk-text-xs) / 1.2 var(--bk-font-sans);
 }
 .bk-eyebrow::before {
   content: '';
@@ -1014,6 +1012,7 @@ body:has(.bk-drawer) .bk-toasts {
   display: grid;
   grid-template-columns: var(--bk-sidebar-width) minmax(0, 1fr);
   height: 100%;
+  background: var(--bk-color-canvas-subtle);
 }
 .bk-shell.is-collapsed {
   grid-template-columns: var(--bk-sidebar-rail) minmax(0, 1fr);
@@ -1022,13 +1021,15 @@ body:has(.bk-drawer) .bk-toasts {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--bk-color-border);
-  background: var(--bk-color-canvas-subtle);
 }
+/* The page is a sheet that lies in the frame. */
 .bk-shell-content {
   min-width: 0;
   min-height: 0;
+  margin: 8px 8px 8px 0;
   overflow: auto;
+  border: 1px solid var(--bk-color-border);
+  border-radius: 14px;
   background: var(--bk-color-canvas);
 }
 .bk-nav-section {
@@ -1047,9 +1048,7 @@ body:has(.bk-drawer) .bk-toasts {
 .bk-nav-section-label {
   padding: 0 10px 6px;
   color: var(--bk-color-text-muted);
-  font: 500 var(--bk-text-2xs) / 1 var(--bk-font-mono);
-  letter-spacing: var(--bk-tracking-eyebrow);
-  text-transform: uppercase;
+  font: 600 var(--bk-text-xs) / 1 var(--bk-font-sans);
 }
 .bk-nav-item {
   position: relative;
@@ -1077,7 +1076,7 @@ body:has(.bk-drawer) .bk-toasts {
 }
 .bk-nav-item.active,
 .bk-nav-item[aria-current='page'] {
-  background: var(--bk-color-pressed);
+  background: var(--bk-color-accent-soft);
   color: var(--bk-color-text);
 }
 .bk-nav-item.active svg,
@@ -1688,9 +1687,10 @@ body:has(.bk-drawer) .bk-toasts {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
-  .bk-sidebar {
-    border-right: 0;
-    border-bottom: 1px solid var(--bk-color-border);
+  .bk-shell-content {
+    margin: 0;
+    border-width: 1px 0 0;
+    border-radius: 14px 14px 0 0;
   }
   .bk-nav-item::before {
     display: none;

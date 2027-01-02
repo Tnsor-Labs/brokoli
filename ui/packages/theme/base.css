@@ -14,7 +14,7 @@ body,
 }
 
 html {
-  background: var(--bk-color-canvas);
+  background: var(--bk-color-canvas-subtle);
   color-scheme: dark;
 }
 

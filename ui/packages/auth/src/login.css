@@ -283,8 +283,6 @@
   margin-bottom: 8px;
   color: var(--bk-color-text-muted);
   font-size: var(--bk-text-xs);
-  letter-spacing: var(--bk-tracking-eyebrow);
-  text-transform: uppercase;
 }
 .bk-consent-identity label {
   display: flex;
