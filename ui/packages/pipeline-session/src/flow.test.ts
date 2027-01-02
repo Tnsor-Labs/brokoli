@@ -195,7 +195,7 @@ describe('the label of an edge', () => {
       { from: 'a', to: 'b', to_port: 'paid' },
       { from: 'a', to: 'b', from_port: 'orders', to_port: 'paid' },
     ]
-    expect(toFlowEdges(edges).map((e) => e.label)).toEqual([
+    expect(toFlowEdges(edges).map((e) => e.data?.text)).toEqual([
       undefined,
       'false',
       'orders',
@@ -210,12 +210,6 @@ describe('the label of an edge', () => {
       { from: 'a', to: 'b', from_port: 'refunds' },
       { from: 'a', to: 'c', from_port: 'refunds' },
     ]
-    const styles = toFlowEdges(edges).map((e) => [e.labelStyle, e.labelBgStyle])
-    const at = (y: number) => ({ transform: `translateY(${y}px)` })
-    expect(styles).toEqual([
-      [at(-10), at(-10)],
-      [at(10), at(10)],
-      [undefined, undefined],
-    ])
+    expect(toFlowEdges(edges).map((e) => e.data?.shift ?? 0)).toEqual([-10, 10, 0])
   })
 })

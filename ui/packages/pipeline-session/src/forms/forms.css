@@ -21,6 +21,10 @@
   background: color-mix(in srgb, var(--family) 14%, transparent);
   color: var(--family);
 }
+.ps-inspector-head > div {
+  flex: 1;
+  min-width: 0;
+}
 .ps-inspector-head h3 {
   font-size: var(--bk-text-md);
   font-weight: 600;

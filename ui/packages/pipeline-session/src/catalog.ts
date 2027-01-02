@@ -327,8 +327,12 @@ export const CATALOG: CatalogEntry[] = [
 
 const BY_TYPE = new Map(CATALOG.map((e) => [e.type, e]))
 
-/** The palette's groups for a search, leaving out entries without a group and the types the server refuses. */
-export function paletteGroups(query: string, hidden: ReadonlySet<string> = new Set()) {
+/** The groups of steps for a search, without the types the server refuses and those `fits` turns down. */
+export function paletteGroups(
+  query: string,
+  hidden: ReadonlySet<string> = new Set(),
+  fits: (entry: CatalogEntry) => boolean = () => true,
+) {
   const q = query.trim().toLowerCase()
   return PALETTE_GROUPS.map((group) => ({
     group,
@@ -336,6 +340,7 @@ export function paletteGroups(query: string, hidden: ReadonlySet<string> = new S
       (e) =>
         e.group === group &&
         !hidden.has(e.type) &&
+        fits(e) &&
         (!q || `${e.label} ${e.description} ${e.type}`.toLowerCase().includes(q)),
     ),
   })).filter((g) => g.items.length)

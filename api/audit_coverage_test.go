@@ -109,6 +109,7 @@ var auditedRoutes = map[string]string{
 	"POST /api/pipelines/{id}/webhook":                                         "none: no caller, the run says a webhook started it",
 	"POST /api/pipelines/{id}/validate-nodes":                                  "none: changes nothing",
 	"POST /api/pipelines/validate":                                             "none: changes nothing",
+	"POST /api/pipelines/validate-nodes":                                       "none: changes nothing",
 	"POST /api/schedule/preview":                                               "none: changes nothing",
 	"POST /api/task-bundles/{digest}":                                          "none: code runs only once a pipeline names it",
 	"POST /api/task-bundles-v2/{digest}":                                       "none: code runs only once a pipeline names it",

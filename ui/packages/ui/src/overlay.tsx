@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -7,6 +6,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { MoreHorizontal, X } from 'lucide-react'
@@ -206,50 +206,46 @@ export type MenuItem =
   | 'separator'
 
 /*
- * Action menu. Rendered in a portal with fixed positioning so a row inside
+ * The open menu. Rendered in a portal with fixed positioning so a row inside
  * an overflow container can still open it fully. Closes on outside press,
  * Escape, Tab, scroll and resize; arrow keys move between items.
  */
-export function Menu({
+function MenuList({
   items,
-  label = 'More actions',
-  trigger,
-  align = 'end',
+  label,
+  place,
+  within,
+  onClose,
 }: {
   items: MenuItem[]
-  label?: string
-  trigger?: (props: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup': 'menu' }) => ReactNode
-  align?: 'start' | 'end'
+  label: string
+  /** Where the menu goes, once its size is known. */
+  place: (size: { width: number; height: number }) => { top: number; left: number; minWidth?: number }
+  /** A press in here is not outside: it is the button that opened the menu. */
+  within?: RefObject<HTMLElement | null>
+  /** `back` when the focus belongs on what opened the menu again. */
+  onClose: (back: boolean) => void
 }) {
-  const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState<{ top: number; left: number; minWidth: number } | null>(null)
-  const anchor = useRef<HTMLSpanElement>(null)
   const menu = useRef<HTMLDivElement>(null)
-
-  const place = useCallback(() => {
-    const rect = anchor.current?.getBoundingClientRect()
-    if (!rect) return
-    const width = menu.current?.offsetWidth ?? 200
-    const height = menu.current?.offsetHeight ?? 0
-    const left = align === 'end' ? rect.right - width : rect.left
-    const below = rect.bottom + 6
-    const top = below + height > window.innerHeight - 8 && rect.top - height - 6 > 8 ? rect.top - height - 6 : below
-    setPos({ top, left: Math.max(8, Math.min(left, window.innerWidth - width - 8)), minWidth: Math.max(180, rect.width) })
-  }, [align])
+  const [pos, setPos] = useState<{ top: number; left: number; minWidth?: number } | null>(null)
+  const now = useRef({ place, onClose })
+  now.current = { place, onClose }
 
   useLayoutEffect(() => {
-    if (!open) return
-    place()
-    menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus()
-  }, [open, place])
+    const el = menu.current
+    if (!el) return
+    const size = { width: el.offsetWidth || 200, height: el.offsetHeight }
+    const at = now.current.place(size)
+    setPos({ ...at, left: Math.max(8, Math.min(at.left, window.innerWidth - size.width - 8)) })
+    el.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus()
+  }, [])
 
   useEffect(() => {
-    if (!open) return
     const onPointer = (e: PointerEvent) => {
       const t = e.target as Node
-      if (!menu.current?.contains(t) && !anchor.current?.contains(t)) setOpen(false)
+      if (!menu.current?.contains(t) && !within?.current?.contains(t)) now.current.onClose(false)
     }
-    const dismiss = () => setOpen(false)
+    const dismiss = () => now.current.onClose(false)
     document.addEventListener('pointerdown', onPointer, true)
     window.addEventListener('resize', dismiss)
     window.addEventListener('scroll', dismiss, true)
@@ -258,12 +254,7 @@ export function Menu({
       window.removeEventListener('resize', dismiss)
       window.removeEventListener('scroll', dismiss, true)
     }
-  }, [open])
-
-  const closeAndReturn = () => {
-    setOpen(false)
-    anchor.current?.querySelector<HTMLElement>('button')?.focus()
-  }
+  }, [within])
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
     const list = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [])]
@@ -277,10 +268,64 @@ export function Menu({
       list[e.key === 'Home' ? 0 : list.length - 1]?.focus()
     } else if (e.key === 'Escape') {
       e.stopPropagation()
-      closeAndReturn()
-    } else if (e.key === 'Tab') setOpen(false)
+      onClose(true)
+    } else if (e.key === 'Tab') onClose(false)
   }
 
+  return createPortal(
+    <div
+      ref={menu}
+      role="menu"
+      aria-label={label}
+      className="bk-menu"
+      style={pos ?? { visibility: 'hidden' }}
+      onKeyDown={onKeyDown}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {items.map((item, i) =>
+        item === 'separator' ? (
+          <hr key={`sep-${i}`} className="bk-menu-separator" />
+        ) : (
+          <button
+            key={item.id}
+            type="button"
+            role="menuitem"
+            disabled={item.disabled}
+            className={cx('bk-menu-item', item.tone === 'danger' && 'is-danger')}
+            onClick={() => {
+              onClose(false)
+              item.onSelect()
+            }}
+          >
+            {item.icon && <span className="bk-menu-icon">{item.icon}</span>}
+            <span className="bk-menu-label">{item.label}</span>
+            {item.hint && <span className="bk-menu-hint">{item.hint}</span>}
+          </button>
+        ),
+      )}
+    </div>,
+    document.body,
+  )
+}
+
+/** Above an edge when there is no room below it. */
+const fitBelow = (below: number, above: number, height: number) =>
+  below + height > window.innerHeight - 8 && above - height > 8 ? above - height : below
+
+/** Actions behind a button, "More actions" unless there is another trigger. */
+export function Menu({
+  items,
+  label = 'More actions',
+  trigger,
+  align = 'end',
+}: {
+  items: MenuItem[]
+  label?: string
+  trigger?: (props: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup': 'menu' }) => ReactNode
+  align?: 'start' | 'end'
+}) {
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLSpanElement>(null)
   const toggle = () => setOpen((v) => !v)
   return (
     <span ref={anchor} className="bk-menu-anchor" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
@@ -291,42 +336,49 @@ export function Menu({
           <MoreHorizontal size={16} aria-hidden="true" />
         </IconButton>
       )}
-      {open &&
-        createPortal(
-          <div
-            ref={menu}
-            role="menu"
-            aria-label={label}
-            className="bk-menu"
-            style={pos ? { top: pos.top, left: pos.left, minWidth: pos.minWidth } : { visibility: 'hidden' }}
-            onKeyDown={onKeyDown}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {items.map((item, i) =>
-              item === 'separator' ? (
-                <hr key={`sep-${i}`} className="bk-menu-separator" />
-              ) : (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="menuitem"
-                  disabled={item.disabled}
-                  className={cx('bk-menu-item', item.tone === 'danger' && 'is-danger')}
-                  onClick={() => {
-                    setOpen(false)
-                    item.onSelect()
-                  }}
-                >
-                  {item.icon && <span className="bk-menu-icon">{item.icon}</span>}
-                  <span className="bk-menu-label">{item.label}</span>
-                  {item.hint && <span className="bk-menu-hint">{item.hint}</span>}
-                </button>
-              ),
-            )}
-          </div>,
-          document.body,
-        )}
+      {open && (
+        <MenuList
+          items={items}
+          label={label}
+          within={anchor}
+          place={({ width, height }) => {
+            const rect = anchor.current!.getBoundingClientRect()
+            return {
+              top: fitBelow(rect.bottom + 6, rect.top - 6, height),
+              left: align === 'end' ? rect.right - width : rect.left,
+              minWidth: Math.max(180, rect.width),
+            }
+          }}
+          onClose={(back) => {
+            setOpen(false)
+            if (back) anchor.current?.querySelector<HTMLElement>('button')?.focus()
+          }}
+        />
+      )}
     </span>
+  )
+}
+
+/** The same menu where the pointer is, for a right click. */
+export function ContextMenu({
+  items,
+  label,
+  at,
+  onClose,
+}: {
+  items: MenuItem[]
+  label: string
+  at: { x: number; y: number }
+  onClose: () => void
+}) {
+  return (
+    <MenuList
+      key={`${at.x},${at.y}`}
+      items={items}
+      label={label}
+      place={({ height }) => ({ top: fitBelow(at.y, at.y, height), left: at.x, minWidth: 200 })}
+      onClose={onClose}
+    />
   )
 }
 

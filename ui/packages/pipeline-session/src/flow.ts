@@ -183,14 +183,25 @@ function portLabel(e: PipelineEdge) {
 
 const LABEL_HEIGHT = 20
 
-export type FlowEdgeData = { index: number; condition?: boolean }
+export type FlowEdgeData = {
+  /** Its place in the pipeline's list of edges. */
+  index: number
+  /** The branch or the ports it stands for. */
+  text?: string
+  tone?: 'true' | 'false'
+  /** Moves the text off the texts of other edges on the same line. */
+  shift?: number
+  hovered?: boolean
+  [key: string]: unknown
+}
 
 export function toFlowEdges(
   edges: PipelineEdge[],
   statuses?: Record<string, string>,
   selected?: string | null,
   marks?: Record<string, 'added' | 'removed'>,
-): Edge<FlowEdgeData>[] {
+  hovered?: string | null,
+): Edge<FlowEdgeData, 'step'>[] {
   const line = (e: PipelineEdge) => `${e.from}->${e.to}`
   // Edges that connect other ports of the same two nodes are one line, with
   // their labels in a stack on it.
@@ -199,9 +210,9 @@ export function toFlowEdges(
   return edges.map((e, index) => {
     const parallel = onLine.get(line(e))!
     const shift = (parallel.indexOf(e) - (parallel.length - 1) / 2) * LABEL_HEIGHT
-    const labelStyle = shift ? { transform: `translateY(${shift}px)` } : undefined
     const mark = marks?.[line(e)]
     const id = edgeId(e, index)
+    const branch = e.condition === undefined ? undefined : e.condition ? 'true' : 'false'
     const flowing =
       statuses &&
       statuses[e.from] &&
@@ -211,23 +222,21 @@ export function toFlowEdges(
       id,
       source: e.from,
       target: e.to,
-      type: 'smoothstep',
+      type: 'step',
       selected: selected === id,
       animated: Boolean(flowing),
       markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
-      data: { index, condition: e.condition },
-      label: e.condition === undefined ? portLabel(e) : e.condition ? 'true' : 'false',
+      data: {
+        index,
+        text: branch ?? portLabel(e),
+        ...(branch && { tone: branch }),
+        ...(shift && { shift }),
+        ...(hovered === id && { hovered: true }),
+      },
       className:
-        [
-          e.condition === false ? 'is-false-branch' : e.condition === true ? 'is-true-branch' : '',
-          mark ? `is-diff-${mark}` : '',
-        ]
+        [branch ? `is-${branch}-branch` : '', mark ? `is-diff-${mark}` : '']
           .filter(Boolean)
           .join(' ') || undefined,
-      labelStyle,
-      labelBgStyle: labelStyle,
-      labelBgPadding: [6, 3] as [number, number],
-      labelBgBorderRadius: 4,
     }
   })
 }

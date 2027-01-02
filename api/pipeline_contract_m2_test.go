@@ -6,12 +6,15 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/Tnsor-Labs/brokoli/engine"
 )
 
 func postJSON(t *testing.T, handler http.HandlerFunc, path, body string) *httptest.ResponseRecorder {
@@ -148,5 +151,23 @@ func TestStatelessValidate(t *testing.T) {
 	pipelines, _ := s.ListPipelines()
 	if len(pipelines) != 0 {
 		t.Fatal("stateless validate persisted something")
+	}
+}
+
+func TestValidateDocumentNodesNamesTheNode(t *testing.T) {
+	h := NewPipelineHandler(newOrgCheckStore(t), nil)
+	doc := `{"name":"p","nodes":[
+		{"id":"ok","type":"source_file","name":"Read","config":{"path":"in.csv"}},
+		{"id":"bad","type":"source_db","name":"Query","config":{}}],"edges":[]}`
+	rec := postJSON(t, h.ValidateDocumentNodes, "/pipelines/validate-nodes", doc)
+	var got struct{ Issues []engine.NodeValidationResult }
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("%d %s: %v", rec.Code, rec.Body, err)
+	}
+	if len(got.Issues) != 1 || got.Issues[0].NodeID != "bad" || len(got.Issues[0].Errors) == 0 {
+		t.Errorf("issues = %+v, want errors for the node bad only", got.Issues)
+	}
+	if rec := postJSON(t, h.ValidateDocumentNodes, "/pipelines/validate-nodes", `{"nodes":1}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("a document that is not a pipeline: %d, want 400", rec.Code)
 	}
 }

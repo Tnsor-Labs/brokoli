@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Copy, Trash2 } from 'lucide-react'
+import { Copy, Trash2, X } from 'lucide-react'
 import type { PipelineEdge, PipelineNode } from '@brokoli/api'
-import { Button, Callout, Field, Input, Kbd, Textarea } from '@brokoli/ui'
+import { Button, Callout, Field, IconButton, Input, Kbd, Textarea } from '@brokoli/ui'
 import { FAMILY_COLOR, catalogEntry } from '../catalog'
 import { patchConfig } from '../document'
 import { NumberField, Section, SelectField, type FormCtx } from './fields'
 import { OWNS_TIMEOUT, TYPE_FORMS } from './typeForms'
+import type { Issue } from '../editor/useChecks'
 import './forms.css'
+
+const TONE = { error: 'danger', warning: 'warning', todo: 'info' } as const
+const TITLE = { error: 'This step will not run as it is', warning: 'Worth checking', todo: 'To set up' } as const
 
 /*
  * Configuration for one node. Name, type-specific settings, and the
@@ -23,15 +27,17 @@ export function NodeInspector({
   onChange,
   onDelete,
   onDuplicate,
+  onClose,
 }: {
   node: PipelineNode
   nodes: PipelineNode[]
   edges: PipelineEdge[]
-  issue?: { level: 'error' | 'warning'; messages: string[] }
+  issue?: Issue
   readonly: boolean
   onChange: (node: PipelineNode, historyKey?: string | boolean) => void
   onDelete: () => void
   onDuplicate: () => void
+  onClose: () => void
 }) {
   const entry = catalogEntry(node.type)
   const ctx = useMemo<FormCtx>(
@@ -55,23 +61,26 @@ export function NodeInspector({
           <h3 className="panel-title">{entry.label}</h3>
           <p>{entry.description}</p>
         </div>
+        <IconButton size="sm" label="Close (Esc)" onClick={onClose}>
+          <X size={15} aria-hidden="true" />
+        </IconButton>
       </header>
       <div className="ps-inspector-body">
         <fieldset disabled={readonly} className="ps-inspector-fields">
           {issue && (
-            <Callout tone={issue.level === 'error' ? 'danger' : 'warning'} title={issue.level === 'error' ? 'This node will not run as configured' : 'Worth checking'}>
+            <Callout tone={TONE[issue.level]} title={TITLE[issue.level]}>
               <ul className="ps-issue-list">
-                {issue.messages.map((m, i) => (
-                  <li key={i}>{m}</li>
+                {[...issue.errors, ...issue.warnings].map((m) => (
+                  <li key={m}>{m}</li>
                 ))}
               </ul>
             </Callout>
           )}
-          <Field label="Name" error={!node.name.trim() ? 'A node needs a name' : undefined}>
+          <Field label="Name" error={!node.name.trim() ? 'A step needs a name' : undefined}>
             <Input value={node.name} onChange={(e) => onChange({ ...node, name: e.target.value }, `name:${node.id}`)} />
           </Field>
           {Form ? <Form ctx={ctx} nodes={nodes} edges={edges} /> : <RawConfig node={node} readonly={readonly} onChange={onChange} />}
-          <Section title="Execution" description="Applies to every attempt of this node.">
+          <Section title="Execution" description="Applies to every attempt of this step.">
             <NumberField ctx={ctx} name="max_retries" label="Retries" defaultValue={0} min={0} max={10} />
             <NumberField ctx={ctx} name="retry_delay" label="Delay between retries (ms)" defaultValue={1000} min={0} step={500} />
             <SelectField

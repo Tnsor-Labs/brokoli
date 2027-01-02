@@ -1,25 +1,39 @@
 import { useMemo, useState } from 'react'
-import { SearchInput } from '@brokoli/ui'
+import { X } from 'lucide-react'
+import { IconButton, SearchInput } from '@brokoli/ui'
 import { FAMILY_COLOR, paletteGroups } from '../catalog'
 import './panels.css'
 
 export const PALETTE_MIME = 'application/x-brokoli-node'
 
 /**
- * Node library. Drag an item onto the canvas, or click it to add it at the centre of the view.
+ * The step library. Drag an item onto the canvas, or click it to add it at the centre of the view.
  * `hidden` holds the node types this server refuses; they are not offered.
  */
-export function Palette({ onAdd, hidden }: { onAdd: (type: string) => void; hidden?: ReadonlySet<string> }) {
+export function Palette({
+  onAdd,
+  hidden,
+  onClose,
+}: {
+  onAdd: (type: string) => void
+  hidden?: ReadonlySet<string>
+  onClose: () => void
+}) {
   const [query, setQuery] = useState('')
   const groups = useMemo(() => paletteGroups(query, hidden), [query, hidden])
 
   return (
-    <aside className="ps-palette" aria-label="Node library">
+    <aside className="ps-palette" aria-label="Step library">
       <header>
-        <h3>Node library</h3>
-        <p>Drag onto the canvas, or click to add.</p>
+        <div>
+          <h3>Steps</h3>
+          <p>Drag onto the canvas, or click to add.</p>
+        </div>
+        <IconButton size="sm" label="Close the library" onClick={onClose}>
+          <X size={15} aria-hidden="true" />
+        </IconButton>
       </header>
-      <SearchInput value={query} onChange={setQuery} placeholder="Find a node" aria-label="Search nodes" />
+      <SearchInput value={query} onChange={setQuery} placeholder="Find a step" aria-label="Find a step" />
       <div className="ps-palette-groups">
         {groups.map(({ group, items }) => (
           <section key={group}>
@@ -50,7 +64,7 @@ export function Palette({ onAdd, hidden }: { onAdd: (type: string) => void; hidd
             ))}
           </section>
         ))}
-        {!groups.length && <p className="ps-palette-empty">No node matches "{query}".</p>}
+        {!groups.length && <p className="ps-palette-empty">No step matches "{query}".</p>}
       </div>
     </aside>
   )

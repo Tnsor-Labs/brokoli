@@ -156,6 +156,7 @@ func (a *apiRoutes) registerPipelines(r chi.Router) {
 	// sibling: validation reads no tenant data. Plugins are asked only
 	// for a caller that ph.mayChange allows.
 	r.Post("/pipelines/validate", ph.ValidateDocument)
+	r.Post("/pipelines/validate-nodes", ph.ValidateDocumentNodes)
 	// What a schedule input means, before anything is saved. Read-only
 	// and gated like any other authenticated route (#552).
 	r.Post("/schedule/preview", SchedulePreview)

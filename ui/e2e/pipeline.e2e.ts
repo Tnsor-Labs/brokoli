@@ -101,7 +101,7 @@ test('a pipeline is built on the canvas, saved, and still there after a reload',
   await dialog.getByLabel('Name').fill('Built by hand')
   await dialog.getByRole('button', { name: 'Create and open editor' }).click()
 
-  const library = page.getByRole('complementary', { name: 'Node library' })
+  const library = page.getByRole('complementary', { name: 'Step library' })
   await library.getByRole('button', { name: 'File Source' }).click()
   await library.getByRole('button', { name: 'Transform' }).click()
   const nodes = page.locator('.react-flow__node')

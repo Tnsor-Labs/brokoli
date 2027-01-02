@@ -1273,13 +1273,7 @@ func (h *PipelineHandler) ValidateNodes(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	results := engine.ValidateNodes(p.Nodes)
-	if results == nil {
-		results = []engine.NodeValidationResult{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"issues": results,
-	})
+	writeNodeIssues(w, p)
 }
 
 func (h *PipelineHandler) Export(w http.ResponseWriter, r *http.Request) {

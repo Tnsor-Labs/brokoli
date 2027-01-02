@@ -14,7 +14,7 @@
   position: relative;
   z-index: var(--bk-z-sticky);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, auto);
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   min-height: var(--bk-toolbar-height);
@@ -121,62 +121,43 @@
 .ps-banner-body {
   white-space: pre-wrap;
 }
-.ps-issues {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 10px 14px 0;
-}
-.ps-issue {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 420px;
-  height: 30px;
-  padding: 0 11px;
-  border: 1px solid var(--bk-color-border-strong);
-  border-radius: var(--bk-radius-pill);
-  background: var(--bk-color-surface);
-  color: var(--bk-color-text-secondary);
-  font-size: var(--bk-text-xs);
-  white-space: nowrap;
-}
-.ps-issue i {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-}
-.ps-issue.is-error i {
-  background: var(--bk-color-danger);
-}
-.ps-issue.is-warning i {
-  background: var(--bk-color-warning);
-}
-.ps-issue strong {
-  color: var(--bk-color-text);
-}
-.ps-issue span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Workspace */
+/* Workspace: the canvas has all of it; the library and a step's settings are there only when wanted. */
 .ps-workspace {
-  display: grid;
-  grid-template-columns: 216px minmax(0, 1fr) 328px;
+  display: flex;
   flex: 1;
   min-height: 0;
-  margin-top: 10px;
-  border-top: 1px solid var(--bk-color-border);
 }
-/* Without the palette, which a read-only pipeline does not show. */
-.ps-workspace.is-readonly {
-  grid-template-columns: minmax(0, 1fr) 328px;
-}
-.ps-canvas {
+.ps-stage {
+  position: relative;
+  flex: 1;
   min-width: 0;
   min-height: 0;
+}
+.ps-add {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  box-shadow: var(--bk-shadow-sm);
+}
+.ps-many {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 14px;
+  border: 1px solid var(--bk-color-border-strong);
+  border-radius: var(--bk-radius-lg);
+  background: var(--bk-color-surface-overlay);
+  font-size: var(--bk-text-sm);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  box-shadow: var(--bk-shadow-md);
+}
+.ps-many strong {
+  margin-right: 6px;
+  font-weight: 550;
 }
 .ps-canvas-empty {
   position: absolute;
@@ -203,25 +184,11 @@
   font-size: var(--bk-text-sm);
   line-height: var(--bk-leading-normal);
 }
-.ps-edge-hint {
-  position: absolute;
-  top: 12px;
-  left: 50%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 12px;
-  border: 1px solid var(--bk-color-border-strong);
-  border-radius: var(--bk-radius-pill);
-  background: var(--bk-color-surface-overlay);
-  color: var(--bk-color-text-secondary);
-  font-size: var(--bk-text-xs);
-  transform: translateX(-50%);
-  box-shadow: var(--bk-shadow-sm);
-}
 .ps-side {
   display: flex;
+  flex: none;
   flex-direction: column;
+  width: clamp(320px, 27vw, 420px);
   min-height: 0;
   border-left: 1px solid var(--bk-color-border);
   background: var(--bk-color-surface);
@@ -263,30 +230,34 @@
   font-size: var(--bk-text-xs);
 }
 
-@media (max-width: 1280px) {
+/* Narrow: what opens lies over the canvas instead of squeezing it. */
+@media (max-width: 1080px) {
   .ps-workspace {
-    grid-template-columns: 210px minmax(0, 1fr) 300px;
+    position: relative;
   }
-  .ps-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
+  .ps-workspace .ps-palette,
+  .ps-workspace .ps-side {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 4;
+    box-shadow: var(--bk-shadow-lg);
   }
-  .ps-toolbar-center {
-    grid-column: 1 / -1;
-    grid-row: 2;
+  .ps-workspace .ps-palette {
+    left: 0;
+  }
+  .ps-workspace .ps-side {
+    right: 0;
+    width: min(100%, 380px);
   }
 }
-@media (max-width: 960px) {
-  .ps-workspace {
+@media (max-width: 900px) {
+  .ps-toolbar {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(360px, 1fr) auto;
+    row-gap: 6px;
   }
-  .ps-workspace.is-readonly {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(360px, 1fr) auto;
-  }
-  .ps-side {
-    max-height: 50vh;
-    border-top: 1px solid var(--bk-color-border);
-    border-left: 0;
+  .ps-toolbar-right {
+    flex-wrap: wrap;
+    justify-content: flex-start;
   }
 }

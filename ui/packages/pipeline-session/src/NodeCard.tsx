@@ -1,16 +1,21 @@
-import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { AlertTriangle } from 'lucide-react'
+import { Handle, Position, useConnection, type Node, type NodeProps } from '@xyflow/react'
+import { AlertTriangle, Plus } from 'lucide-react'
 import type { PipelineNode } from '@brokoli/api'
 import { cx, statusMeta } from '@brokoli/ui'
 import { FAMILY_COLOR, catalogEntry, portsFor } from './catalog'
+import { useCanvasActions } from './editor/canvasActions'
+import type { Issue } from './editor/useChecks'
+import { stepLine } from './summary'
 
 export type NodeCardData = {
   node: PipelineNode
   /** Runtime status (read-only graphs on the runs page). */
   status?: string
-  /** Validation result from the server, or structural warnings from the editor. */
-  issue?: { level: 'error' | 'warning'; messages: string[] }
+  /** What is wrong with it, in the editor. */
+  issue?: Issue
   readonly?: boolean
+  /** Something comes after it. */
+  hasNext?: boolean
   /** The server refuses this node type (BROKOLI_DISABLED_NODE_TYPES): it cannot run here. */
   disabled?: boolean
   /** What a change request does to this node (its review graph). */
@@ -24,12 +29,16 @@ export function NodeCard({ data, selected }: NodeProps<FlowNode>) {
   const entry = catalogEntry(node.type)
   const ports = portsFor(node)
   const meta = status ? statusMeta(status) : null
-  const kind =
-    node.type === 'migrate'
-      ? `${entry.label.toLowerCase()} · standalone`
-      : node.type === 'group'
-        ? groupSummary(node)
-        : entry.label.toLowerCase()
+  const actions = useCanvasActions()
+  // A connection that is being drawn may be let go anywhere on a step that can take it.
+  const from = useConnection((c) => (c.inProgress ? c.fromNode.id : null))
+  const end = useConnection((c) => (c.inProgress ? (c.fromHandle.type === 'source' ? 'target' : 'source') : null))
+  const other = actions && from !== null && from !== node.id
+  const problem = other ? (end === 'target' ? actions.problem(from, node.id) : actions.problem(node.id, from)) : null
+  const open = other && !problem ? end : null
+  const todo = issue?.level === 'todo'
+  const does = todo ? 'Not set up yet' : node.type === 'group' ? groupSummary(node) : stepLine(node)
+  const wrong = [...(issue?.errors ?? []), ...(issue?.warnings ?? [])]
   return (
     <div
       className={cx(
@@ -40,29 +49,46 @@ export function NodeCard({ data, selected }: NodeProps<FlowNode>) {
         meta && 'has-status',
         disabled && 'is-disabled-type',
         mark && `is-diff-${mark}`,
+        data.hasNext && 'has-next',
+        open && 'is-open',
+        problem && 'is-closed',
       )}
       style={{ ['--family' as string]: FAMILY_COLOR[entry.family] }}
-      title={issue ? issue.messages.join('\n') : undefined}
+      title={problem ?? (wrong.length ? wrong.join('\n') : `${entry.label}: ${node.name}`)}
     >
-      {ports.input && <Handle type="target" position={Position.Left} className="ps-handle" />}
+      {ports.input && <Handle type="target" position={Position.Left} className={cx('ps-handle', open === 'target' && 'is-whole')} />}
       <span className="ps-node-badge" aria-hidden="true">
-        <entry.glyph size={19} strokeWidth={1.75} />
+        <entry.glyph size={18} strokeWidth={1.75} />
       </span>
       <span className="ps-node-text">
         <strong>{node.name || entry.label}</strong>
-        <small>{disabled ? `${kind} · disabled` : mark ? `${kind} · ${mark}` : kind}</small>
+        <small>{disabled ? `${entry.label}: disabled here` : does}</small>
       </span>
       {meta && (
         <span className={cx('ps-node-status', meta.pulse && 'is-live')} title={meta.label} aria-label={meta.label}>
           <i />
         </span>
       )}
-      {issue && (
-        <span className="ps-node-issue" aria-label={issue.messages.join('. ')}>
+      {issue && !todo && (
+        <span className="ps-node-issue" aria-label={wrong.join('. ')}>
           <AlertTriangle size={12} aria-hidden="true" />
         </span>
       )}
-      {ports.output && <Handle type="source" position={Position.Right} className="ps-handle" />}
+      {ports.output && <Handle type="source" position={Position.Right} className={cx('ps-handle', open === 'source' && 'is-whole')} />}
+      {actions && ports.output && (
+        <button
+          type="button"
+          className="ps-node-add nodrag nopan"
+          aria-label={`Add a step after ${node.name}`}
+          title="Add the next step"
+          onClick={(e) => {
+            e.stopPropagation()
+            actions.add({ kind: 'after', step: node.id }, e.currentTarget.getBoundingClientRect())
+          }}
+        >
+          <Plus size={14} strokeWidth={2.25} aria-hidden="true" />
+        </button>
+      )}
     </div>
   )
 }

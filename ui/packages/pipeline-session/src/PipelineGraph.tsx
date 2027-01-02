@@ -3,6 +3,7 @@ import { Background, BackgroundVariant, Controls, ReactFlow, ReactFlowProvider }
 import '@xyflow/react/dist/style.css'
 import type { PipelineEdge, PipelineNode } from '@brokoli/api'
 import { nodeTypes } from './NodeCard'
+import { edgeTypes } from './StepEdge'
 import { toFlowEdges, toFlowGraph } from './flow'
 import './graph.css'
 
@@ -45,6 +46,7 @@ export function PipelineGraph({
           nodes={flowNodes}
           edges={flowEdges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           fitView
           fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
           minZoom={0.2}

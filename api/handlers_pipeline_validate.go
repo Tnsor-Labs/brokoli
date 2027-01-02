@@ -50,6 +50,26 @@ func (h *PipelineHandler) ValidateDocument(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, h.validate(r, p, p.Validate()))
 }
 
+// ValidateDocumentNodes says what is wrong with each node of the pipeline in
+// the request's body. It saves nothing and asks no plugin, so an editor can
+// call it while somebody types.
+func (h *PipelineHandler) ValidateDocumentNodes(w http.ResponseWriter, r *http.Request) {
+	p, err := models.DecodePipelineStrict(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeNodeIssues(w, p)
+}
+
+func writeNodeIssues(w http.ResponseWriter, p *models.Pipeline) {
+	issues := engine.ValidateNodes(p.Nodes)
+	if issues == nil {
+		issues = []engine.NodeValidationResult{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"issues": issues})
+}
+
 // validate checks what saving p would, and then asks the plugins about their
 // nodes. first is what was found wrong before.
 func (h *PipelineHandler) validate(r *http.Request, p *models.Pipeline, first error) validation {

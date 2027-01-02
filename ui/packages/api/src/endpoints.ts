@@ -226,6 +226,12 @@ export const pipelineApi = {
     request<{ issues: NodeIssue[] | null }>(`/pipelines/${enc(id)}/validate-nodes`, {
       method: 'POST',
     }).then((d) => d.issues ?? []),
+  /** What is wrong with each node of a pipeline that is not saved. Cheap enough to ask while somebody edits. */
+  checkNodes: (pipeline: Pipeline, signal?: AbortSignal) =>
+    request<{ issues: NodeIssue[] | null }>('/pipelines/validate-nodes', {
+      json: pipeline,
+      signal,
+    }).then((d) => d.issues ?? []),
   dryRun: (id: string) =>
     request<DryRunResponse>(`/pipelines/${enc(id)}/dry-run`, {
       method: 'POST',

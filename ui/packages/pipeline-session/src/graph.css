@@ -24,8 +24,6 @@
   --xy-minimap-background-color-default: var(--bk-color-surface);
   --xy-minimap-mask-background-color-default: var(--bk-color-scrim);
   --xy-minimap-node-background-color-default: var(--bk-color-border-strong);
-  --xy-edge-label-background-color-default: var(--bk-color-surface-overlay);
-  --xy-edge-label-color-default: var(--bk-color-text);
   --xy-selection-background-color-default: var(--bk-color-accent-soft);
   --xy-selection-border-default: 1px dashed var(--bk-color-accent);
   background: var(--bk-color-canvas);
@@ -76,15 +74,6 @@
 .react-flow__edge.is-false-branch path.react-flow__edge-path {
   stroke-dasharray: 6 5;
 }
-.react-flow__edge-text {
-  font: 500 var(--bk-text-2xs) var(--bk-font-mono);
-}
-.react-flow__edge.is-true-branch .react-flow__edge-text {
-  fill: var(--bk-color-success);
-}
-.react-flow__edge.is-false-branch .react-flow__edge-text {
-  fill: var(--bk-color-danger);
-}
 .react-flow__edge.selected path.react-flow__edge-path,
 .react-flow__edge:hover path.react-flow__edge-path {
   stroke: var(--bk-color-edge-active);
@@ -97,17 +86,17 @@
   position: relative;
   display: flex;
   align-items: stretch;
-  width: 224px;
-  height: 62px;
+  width: 220px;
+  height: 64px;
   border: 1px solid var(--bk-color-border-strong);
   border-radius: var(--bk-radius-md);
   background: var(--bk-color-surface-raised);
   box-shadow: var(--bk-shadow-sm);
   color: var(--bk-color-text);
-  overflow: hidden;
   transition:
     border-color var(--bk-duration-fast) var(--bk-ease),
-    box-shadow var(--bk-duration-fast) var(--bk-ease);
+    box-shadow var(--bk-duration-fast) var(--bk-ease),
+    opacity var(--bk-duration-fast) var(--bk-ease);
 }
 .ps-node:hover {
   border-color: var(--bk-color-border-hover);
@@ -118,6 +107,12 @@
     0 0 0 3px var(--bk-color-accent-soft),
     var(--bk-shadow-md);
 }
+.ps-node.has-todo {
+  border-style: dashed;
+}
+.ps-node.has-todo .ps-node-text small {
+  color: var(--bk-color-accent);
+}
 .ps-node.has-warning {
   border-color: var(--bk-color-warning);
 }
@@ -126,6 +121,11 @@
 }
 .ps-node.has-status {
   border-color: var(--tone);
+}
+/* Selected is seen whatever else a step has to say. */
+.ps-node.is-selected {
+  outline: 2px solid var(--bk-color-accent);
+  outline-offset: 1px;
 }
 /* A node of a type this server refuses: dashed, and its type line says so. */
 .ps-node.is-disabled-type {
@@ -138,24 +138,26 @@
 .ps-node-badge {
   display: grid;
   place-items: center;
-  width: 48px;
+  width: 32px;
+  height: 32px;
+  margin: auto 0 auto 14px;
   flex: none;
-  border-right: 1px solid var(--bk-color-border);
-  background: color-mix(in srgb, var(--family) 7%, transparent);
-  color: var(--bk-color-text-secondary);
+  border-radius: var(--bk-radius-sm);
+  background: color-mix(in srgb, var(--family) 12%, transparent);
+  color: color-mix(in srgb, var(--family) 62%, var(--bk-color-text));
 }
 .ps-node-text {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 5px;
+  gap: 2px;
   min-width: 0;
-  padding: 0 30px 0 14px;
+  padding: 0 18px 0 11px;
 }
 .ps-node-text strong {
   overflow: hidden;
   color: var(--bk-color-text);
-  font: 500 var(--bk-text-sm) / 1 var(--bk-font-mono);
+  font: 600 var(--bk-text-sm) / 1.2 var(--bk-font-sans);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -198,18 +200,153 @@
   background: var(--bk-color-danger);
 }
 .ps-handle.react-flow__handle {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
   border: 2px solid var(--bk-color-canvas);
   background: var(--bk-color-edge);
 }
+/* The dot is small to look at and large to hit. */
+.ps-canvas .ps-handle.react-flow__handle::after {
+  position: absolute;
+  inset: -11px;
+  border-radius: 50%;
+  content: '';
+}
 .ps-handle.react-flow__handle:hover,
-.react-flow__handle.connectingto,
+.react-flow__handle.connectingfrom,
 .react-flow__handle.valid {
   background: var(--bk-color-accent);
 }
+/* While a connection is drawn, a step that can take it is one big place to let go. */
+.ps-canvas .ps-handle.react-flow__handle.is-whole {
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: var(--bk-radius-md);
+  background: transparent;
+  transform: none;
+}
+.ps-node.is-open {
+  border-color: var(--bk-color-accent-border);
+}
+.ps-node.is-open:has(.react-flow__handle.valid) {
+  border-color: var(--bk-color-accent);
+  box-shadow: 0 0 0 3px var(--bk-color-accent-soft);
+}
+.ps-node.is-closed {
+  opacity: 0.4;
+}
 .ps-graph .ps-handle.react-flow__handle {
   opacity: 0;
+}
+
+/* The plus that adds the next step: always there on a loose end, else while the step is pointed at. */
+.ps-node-add {
+  position: absolute;
+  top: 50%;
+  right: -36px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--bk-color-border-strong);
+  border-radius: 50%;
+  background: var(--bk-color-surface-raised);
+  color: var(--bk-color-text-secondary);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity var(--bk-duration-fast) var(--bk-ease);
+}
+/* Keeps the pointer on the step on its way to the plus. */
+.ps-node-add::before {
+  position: absolute;
+  inset: -12px -6px -12px -2px;
+  z-index: -1;
+  content: '';
+}
+/* Where a connection starts it would lie on the buttons of that connection. */
+.ps-node.has-next .ps-node-add {
+  top: 100%;
+  right: -10px;
+}
+.ps-node:not(.has-next) .ps-node-add,
+.ps-node:hover .ps-node-add,
+.ps-node-add:focus-visible {
+  opacity: 1;
+}
+.ps-node-add:hover,
+.ps-node-add:focus-visible {
+  border-color: var(--bk-color-accent);
+  background: var(--bk-color-accent);
+  color: var(--bk-color-on-primary);
+}
+.ps-canvas:has(.react-flow__connection) .ps-node-add {
+  visibility: hidden;
+}
+
+/* The middle of a connection: what it stands for and, in the editor, its two buttons. */
+.ps-edge-middle {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+.ps-edge-label {
+  padding: 2px 7px;
+  border: 1px solid var(--bk-color-border);
+  border-radius: var(--bk-radius-pill);
+  background: var(--bk-color-surface-overlay);
+  color: var(--bk-color-text);
+  font: 500 var(--bk-text-2xs) / 1.4 var(--bk-font-sans);
+}
+.ps-edge-label.is-true {
+  color: var(--bk-color-success);
+}
+.ps-edge-label.is-false {
+  color: var(--bk-color-danger);
+}
+.ps-edge-actions {
+  display: none;
+  gap: 4px;
+}
+.ps-edge-middle.is-hovered,
+.ps-edge-middle.is-selected,
+.ps-edge-middle:hover,
+.ps-edge-middle:focus-within {
+  z-index: 3;
+  pointer-events: all;
+}
+.ps-edge-middle:is(.is-hovered, .is-selected, :hover, :focus-within) .ps-edge-actions {
+  display: flex;
+}
+.ps-edge-actions button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--bk-color-border-strong);
+  border-radius: 50%;
+  background: var(--bk-color-surface-raised);
+  color: var(--bk-color-text-secondary);
+  box-shadow: var(--bk-shadow-sm);
+}
+.ps-edge-actions button:hover,
+.ps-edge-actions button:focus-visible {
+  border-color: var(--bk-color-accent);
+  background: var(--bk-color-accent);
+  color: var(--bk-color-on-primary);
+}
+.ps-edge-actions button + button:hover,
+.ps-edge-actions button + button:focus-visible {
+  border-color: var(--bk-color-danger);
+  background: var(--bk-color-danger);
 }
 
 /* A change request's review graph: what the change adds, changes and removes. */
