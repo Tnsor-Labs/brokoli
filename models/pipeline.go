@@ -517,55 +517,47 @@ func (p *Pipeline) WithoutWebhookToken() *Pipeline {
 
 // Validate checks a pipeline for structural errors before persisting.
 func (p *Pipeline) Validate() error {
-	if !IsIRVersionSupported(p.IRVersion) {
+	for _, check := range []func() error{p.checkText, p.checkTimes, p.checkDependencies, p.checkGraph} {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Pipeline) checkText() error {
+	switch {
+	case !IsIRVersionSupported(p.IRVersion):
 		return fmt.Errorf("unsupported pipeline IR version %q", p.IRVersion)
-	}
-	if p.Name == "" {
+	case p.Name == "":
 		return fmt.Errorf("pipeline name is required")
-	}
-	if strings.ContainsAny(p.Name, "<>\"'&") {
+	case strings.ContainsAny(p.Name, "<>\"'&"):
 		return fmt.Errorf("pipeline name contains invalid characters")
-	}
-	if len(p.Name) > 255 {
+	case len(p.Name) > 255:
 		return fmt.Errorf("pipeline name too long (max 255 characters)")
-	}
-	if len(p.Description) > 2000 {
+	case len(p.Description) > 2000:
 		return fmt.Errorf("description too long (max 2000 characters)")
 	}
-	if len(p.Nodes) > 500 {
-		return fmt.Errorf("too many nodes (max 500)")
+	return taskinterface.ValidateParameters(p.Parameters)
+}
+
+func (p *Pipeline) checkTimes() error {
+	if _, err := time.LoadLocation(p.ScheduleTimezone); err != nil { // "" is UTC
+		return fmt.Errorf("invalid schedule timezone %q: %w", p.ScheduleTimezone, err)
 	}
-	if p.ScheduleTimezone != "" {
-		if _, err := time.LoadLocation(p.ScheduleTimezone); err != nil {
-			return fmt.Errorf("invalid schedule timezone %q: %w", p.ScheduleTimezone, err)
-		}
+	if _, err := time.LoadLocation(p.SLATimezone); err != nil {
+		return fmt.Errorf("invalid timezone %q: %w", p.SLATimezone, err)
 	}
-	if p.SLATimezone != "" {
-		if _, err := time.LoadLocation(p.SLATimezone); err != nil {
-			return fmt.Errorf("invalid timezone %q: %w", p.SLATimezone, err)
-		}
+	if p.SLADeadline == "" {
+		return nil
 	}
-	if p.SLADeadline != "" {
-		parts := strings.SplitN(p.SLADeadline, ":", 2)
-		if len(parts) != 2 {
-			return fmt.Errorf("invalid SLA deadline format, expected HH:MM")
-		}
+	if _, err := time.Parse("15:04", p.SLADeadline); err != nil {
+		return fmt.Errorf("invalid SLA deadline %q, expected HH:MM", p.SLADeadline)
 	}
-	if err := taskinterface.ValidateParameters(p.Parameters); err != nil {
-		return err
-	}
-	// Check for duplicate node IDs
-	seen := make(map[string]bool)
-	nodeTypes := make(map[string]NodeType)
-	inputDegree := make(map[string]int)
-	for _, n := range p.Nodes {
-		if seen[n.ID] {
-			return fmt.Errorf("duplicate node ID: %s", n.ID)
-		}
-		seen[n.ID] = true
-		nodeTypes[n.ID] = n.Type
-	}
-	// Validate dependency rules
+	return nil
+}
+
+func (p *Pipeline) checkDependencies() error {
 	for i := range p.DependencyRules {
 		if err := p.DependencyRules[i].Validate(); err != nil {
 			return err
@@ -574,45 +566,66 @@ func (p *Pipeline) Validate() error {
 			return fmt.Errorf("dependency rule: pipeline cannot depend on itself")
 		}
 	}
-	for _, dep := range p.DependsOn {
-		if dep == p.ID && p.ID != "" {
-			return fmt.Errorf("depends_on: pipeline cannot depend on itself")
-		}
+	if p.ID != "" && slices.Contains(p.DependsOn, p.ID) {
+		return fmt.Errorf("depends_on: pipeline cannot depend on itself")
 	}
-	// Validate edges reference existing nodes
+	return nil
+}
+
+// checkGraph checks that the edges lead from node to node, and that the
+// branches of a condition are told apart.
+func (p *Pipeline) checkGraph() error {
+	if len(p.Nodes) > 500 {
+		return fmt.Errorf("too many nodes (max 500)")
+	}
+	types := make(map[string]NodeType, len(p.Nodes))
+	for _, n := range p.Nodes {
+		if _, twice := types[n.ID]; twice {
+			return fmt.Errorf("duplicate node ID: %s", n.ID)
+		}
+		types[n.ID] = n.Type
+	}
+	inputs := make(map[string]int)
 	for _, e := range p.Edges {
-		if !seen[e.From] {
+		if _, ok := types[e.From]; !ok {
 			return fmt.Errorf("edge references unknown source node: %s", e.From)
 		}
-		if !seen[e.To] {
+		if _, ok := types[e.To]; !ok {
 			return fmt.Errorf("edge references unknown target node: %s", e.To)
 		}
-		inputDegree[e.To]++
-		if e.Condition != nil {
-			if !IRVersionAtLeast(p.IRVersion, ConditionalEdgesIRVersion) {
-				return fmt.Errorf("conditional edge %s -> %s requires pipeline IR %s or later", e.From, e.To, ConditionalEdgesIRVersion)
-			}
-			if nodeTypes[e.From] != NodeTypeCondition {
-				return fmt.Errorf("conditional edge %s -> %s must originate from a condition node", e.From, e.To)
-			}
+		if err := p.checkBranch(e, types[e.From] == NodeTypeCondition); err != nil {
+			return err
 		}
-		if IRVersionAtLeast(p.IRVersion, ConditionalEdgesIRVersion) && nodeTypes[e.From] == NodeTypeCondition && e.Condition == nil {
-			return fmt.Errorf("condition node edge %s -> %s requires an explicit true or false branch", e.From, e.To)
+		inputs[e.To]++
+	}
+	if !IRVersionAtLeast(p.IRVersion, ConditionalEdgesIRVersion) {
+		return nil
+	}
+	for _, n := range p.Nodes {
+		if n.Type != NodeTypeCondition {
+			continue
+		}
+		if inputs[n.ID] != 1 {
+			return fmt.Errorf("condition node %s must have exactly 1 input, got %d", n.ID, inputs[n.ID])
+		}
+		if expression, ok := n.Config["expression"].(string); !ok || !IsConditionExpressionSupported(expression) {
+			return fmt.Errorf("condition node %s has an unsupported expression", n.ID)
 		}
 	}
-	if IRVersionAtLeast(p.IRVersion, ConditionalEdgesIRVersion) {
-		for _, n := range p.Nodes {
-			if n.Type != NodeTypeCondition {
-				continue
-			}
-			if inputDegree[n.ID] != 1 {
-				return fmt.Errorf("condition node %s must have exactly 1 input, got %d", n.ID, inputDegree[n.ID])
-			}
-			expression, ok := n.Config["expression"].(string)
-			if !ok || !IsConditionExpressionSupported(expression) {
-				return fmt.Errorf("condition node %s has an unsupported expression", n.ID)
-			}
-		}
+	return nil
+}
+
+// checkBranch checks that an edge names a branch if it comes from a condition,
+// and only then. IR versions before ConditionalEdgesIRVersion have no branches.
+func (p *Pipeline) checkBranch(e Edge, fromCondition bool) error {
+	branches := IRVersionAtLeast(p.IRVersion, ConditionalEdgesIRVersion)
+	switch {
+	case e.Condition != nil && !branches:
+		return fmt.Errorf("conditional edge %s -> %s requires pipeline IR %s or later", e.From, e.To, ConditionalEdgesIRVersion)
+	case e.Condition != nil && !fromCondition:
+		return fmt.Errorf("conditional edge %s -> %s must originate from a condition node", e.From, e.To)
+	case e.Condition == nil && fromCondition && branches:
+		return fmt.Errorf("condition node edge %s -> %s requires an explicit true or false branch", e.From, e.To)
 	}
 	return nil
 }
