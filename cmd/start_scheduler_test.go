@@ -20,9 +20,9 @@ func (listFailsStore) ListPipelineOutlines() ([]store.PipelineOutline, error) {
 }
 
 // A scheduler that failed to start was logged as a warning and the server
-// carried on without one, so nothing ran on a schedule. Starting it now
-// returns the error, which serve returns, so the process exits.
-func TestStartSchedulerFailsWhenTheSchedulerCannotStart(t *testing.T) {
+// carried on without one, so nothing ran on a schedule. The error ends serve
+// now, so the process exits.
+func TestServeFailsWhenTheSchedulerCannotStart(t *testing.T) {
 	st, err := storetest.NewSQLiteStore(filepath.Join(t.TempDir(), "s.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -34,21 +34,21 @@ func TestStartSchedulerFailsWhenTheSchedulerCannotStart(t *testing.T) {
 		defer cancel()
 		_ = eng.Close(ctx)
 	})
+	served := false
+	serve := func() error { served = true; return nil }
 
-	sched, stop, err := startScheduler(eng, listFailsStore{st})
-	if err == nil || !strings.Contains(err.Error(), "scheduler failed to start") {
+	sched, stop := newScheduler(eng, listFailsStore{st})
+	defer stop()
+	if err := serveWithScheduler(sched, serve); err == nil || !strings.Contains(err.Error(), "scheduler failed to start") {
 		t.Fatalf("err = %v, want a scheduler start failure", err)
 	}
-	if sched != nil || stop != nil {
-		t.Fatal("a failed start returned a scheduler")
+	if served {
+		t.Fatal("the server was started without its scheduler")
 	}
 
-	sched, stop, err = startScheduler(eng, st)
-	if err != nil {
-		t.Fatalf("a working store failed to start the scheduler: %v", err)
+	sched, stop = newScheduler(eng, st)
+	defer stop()
+	if err := serveWithScheduler(sched, serve); err != nil || !served {
+		t.Fatalf("served = %v, err = %v with a store that works", served, err)
 	}
-	if sched == nil {
-		t.Fatal("no scheduler returned")
-	}
-	stop()
 }

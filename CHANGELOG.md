@@ -31,6 +31,9 @@ reconstruct from git archaeology.
   server reached over plain http every copy button failed, also those for a token that is shown only once. _hc12r_
 - **The details of a driver have their borders and muted text.** Their styles used color names that do not exist, which a
   browser skips without a word. The interface's checks fail on such a name now. _hc12r_
+- **A run that was missed while the server was down has its secrets.** The server started such runs before it had read its encryption key. They used the
+  encrypted text as the password, sent it to the system they connect to, and failed. Runs on a schedule start once the server is ready now. This
+  concerns a server that does everything in one process (`--mode all`, the default). _hc12r_
 - **Servers that start together on an empty PostgreSQL database all start.** Some could exit once with `duplicate key value violates unique constraint
   "pg_type_typname_nsp_index"`, because one of the sets of tables was created without waiting for its turn. _hc12r_
 - **A task can return several files that have a media type.** Each run of a task whose output is a collection of files failed when the files declared
